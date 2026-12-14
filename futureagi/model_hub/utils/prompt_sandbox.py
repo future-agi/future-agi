@@ -324,7 +324,9 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.max_render_chars = max_render_chars
+        self._loop_steps = 0
         self.globals.pop("lipsum", None)
+        self.globals["range"] = self._bounded_range
         self.filters["format"] = _bounded_format_filter
         self.filters["replace"] = _bounded_replace
         self.filters["center"] = _bounded_center
@@ -333,6 +335,20 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
         self.filters["truncate"] = _bounded_truncate
         self.filters["join"] = _bounded_join
         self.concat = self._bounded_concat  # type: ignore[method-assign]
+
+    def _bounded_range(self, *args: Any) -> Iterable[int]:
+        raw_range = range(*args)
+        if len(raw_range) > 100_000:
+            raise PromptRenderLimitError(self.max_render_chars)
+
+        def _iter() -> Iterable[int]:
+            for item in raw_range:
+                self._loop_steps += 1
+                if self._loop_steps > 100_000:
+                    raise PromptRenderLimitError(self.max_render_chars)
+                yield item
+
+        return _iter()
 
     def _bounded_concat(self, parts: Iterable[str]) -> str:
         collected: list[str] = []

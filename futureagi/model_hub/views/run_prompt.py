@@ -124,6 +124,15 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.utils.bounded_template_render import (
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
+from model_hub.utils.prompt_sandbox import (
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+)
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
@@ -456,6 +465,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "masked_actual_key": self._mask_gateway_provider_credential(cred),
                     "auth_failed_at": None,
                     "auth_error_class": None,
+                    "source": "gateway",
                 }
             )
         return entries
@@ -466,6 +476,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         legacy_items = list(self.get_serializer(queryset, many=True).data)
+        for item in legacy_items:
+            if isinstance(item, dict):
+                item.setdefault("source", "model_hub")
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )
@@ -781,13 +794,6 @@ class _JinjaRenderBudget:
 _active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
     "_active_render_budget", default=None
 )
-
-
-class PromptRenderLimitError(ValueError):
-    def __init__(self, message: str | None = None) -> None:
-        super().__init__(
-            message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters."
-        )
 
 
 def _check_render_budget() -> None:
@@ -1232,45 +1238,31 @@ def render_template(
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
                 raise PromptRenderLimitError() from None
             return rendered
-        remaining = _MAX_JINJA_RENDER_CHARS
-        chunks = []
-        budget_token = _active_render_budget.set(
-            _JinjaRenderBudget(
-                deadline=time.monotonic() + _MAX_JINJA_RENDER_SECONDS,
-                max_iterations=_MAX_JINJA_LOOP_ITERATIONS,
-            )
-        )
+        vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
         try:
-            for chunk in _jinja2_env.from_string(processed).generate(
-                **render_variables(safe_ctx, bindings, _jinja2_env)
-            ):
-                _check_render_budget()
+            return render_jinja_bounded(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=_MAX_JINJA_RENDER_SECONDS,
+            )
+        except NonSerializableContextError:
+            sandbox_env = PromptSandbox(max_render_chars=_MAX_JINJA_RENDER_CHARS)
+            remaining = _MAX_JINJA_RENDER_CHARS
+            chunks = []
+            for chunk in sandbox_env.from_string(processed).generate(**vars_dict):
                 if len(chunk) > remaining:
-                    raise PromptRenderLimitError()
+                    raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
                 if chunk:
                     remaining -= len(chunk)
                     chunks.append(chunk)
-        finally:
-            _active_render_budget.reset(budget_token)
-        return "".join(chunks)
+            return "".join(chunks)
 
     else:
         raise ValueError(
             f"Unknown template_format: {template_format}. "
             f"Supported: {TEMPLATE_FORMAT_FSTRING}, {TEMPLATE_FORMAT_MUSTACHE}, {TEMPLATE_FORMAT_JINJA2}"
         )
-
-
-class JsonStr(dict):
-    """Dict subclass that renders as its original JSON string via str()/Jinja.
-    Allows {{col.key}} via dict attribute access while {{col}} outputs the raw JSON."""
-
-    def __init__(self, data, raw):
-        super().__init__(data)
-        self._raw = raw
-
-    def __str__(self):
-        return self._raw
 
 
 def populate_placeholders(
@@ -2049,8 +2041,15 @@ class RunPrompts:
                 ]
 
                 # Ensure all futures complete
+                declined_rows = 0
                 for future in as_completed(futures):
-                    future.result()  # This will raise exceptions if any occurred in a thread
+                    # This will raise exceptions if any occurred in a thread.
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_rows += 1
+
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(futures) and declined_rows == len(futures)
 
             # Check if prompt was edited during processing by comparing updated_at
             # This prevents this workflow from overwriting status when a new workflow was started
@@ -2069,15 +2068,25 @@ class RunPrompts:
             current_status = current_prompt["status"]
             current_updated_at = current_prompt["updated_at"]
 
-            # Only set COMPLETED if:
+            # Only set COMPLETED (FAILED when every row was declined) if:
             # 1. Status is still RUNNING
             # 2. updated_at hasn't changed (no edit happened during processing)
             if (
                 current_status == StatusType.RUNNING.value
                 and current_updated_at == start_updated_at
             ):
+                if all_rows_declined:
+                    logger.warning(
+                        "RunPrompts_run_prompt_usage_declined",
+                        run_prompt_id=str(self.run_prompt_id),
+                        declined_rows=declined_rows,
+                    )
                 RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                    status=StatusType.COMPLETED.value
+                    status=(
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
                 )
             else:
                 # Either status changed or prompt was edited during processing
@@ -2142,6 +2151,7 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
+            usage_declined = False
             # api_call_log_row = None
             try:
                 logger.info(
@@ -2181,6 +2191,15 @@ class RunPrompts:
                             row_id=row_id,
                         )
                         raise ValueError("Error in API call validation")
+                    elif (
+                        api_call_log_row.status
+                        == APICallStatusChoices.RATE_LIMITED.value
+                    ):
+                        # The usage limiter declined this row: nothing is sent
+                        # to the model and nothing is charged.
+                        from model_hub.views.utils.utils import UsageLimitDeclined
+
+                        raise UsageLimitDeclined(api_call_log_row.status)
                     elif (
                         api_call_log_row.status != APICallStatusChoices.PROCESSING.value
                     ):
@@ -2302,23 +2321,40 @@ class RunPrompts:
                 value_info = {"reason": response}
                 status = CellStatus.ERROR.value
             except Exception as e:  # noqa: BLE001 - record row execution failures
-                logger.exception(
-                    "RunPrompts_process_row_error",
-                    run_prompt_id=str(self.run_prompt_id),
-                    row_id=row_id,
-                    error=str(e),
-                    is_llm_error=is_llm_error,
-                )
-                error_message = get_specific_error_message(e, is_llm_error)
-                logger.error(
-                    "RunPrompts_process_row_error_message",
-                    run_prompt_id=str(self.run_prompt_id),
-                    row_id=row_id,
-                    error_message=error_message,
-                )
-                response = str(e)
-                value_info = {"reason": error_message}
-                status = CellStatus.ERROR.value
+                from model_hub.views.utils.utils import UsageLimitDeclined
+
+                if isinstance(e, UsageLimitDeclined):
+                    logger.warning(
+                        "RunPrompts_process_row_usage_declined",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                        status=e.status,
+                    )
+                    response = str(e)
+                    value_info = {
+                        "reason": str(e),
+                        "error_code": e.error_code,
+                    }
+                    status = CellStatus.ERROR.value
+                    usage_declined = True
+                else:
+                    logger.exception(
+                        "RunPrompts_process_row_error",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                        error=str(e),
+                        is_llm_error=is_llm_error,
+                    )
+                    error_message = get_specific_error_message(e, is_llm_error)
+                    logger.error(
+                        "RunPrompts_process_row_error_message",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                        error_message=error_message,
+                    )
+                    response = str(e)
+                    value_info = {"reason": error_message}
+                    status = CellStatus.ERROR.value
 
             # if status == CellStatus.ERROR.value:
             #     try:
@@ -2488,6 +2524,8 @@ class RunPrompts:
                 row_id=row_id,
                 status=status,
             )
+            # True tells the caller the usage limiter declined this row.
+            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -3734,17 +3772,32 @@ def run_all_prompts_task(run_prompt_ids, row_ids):
             )
 
             # Run the prompt for each row ID
+            declined_rows = 0
             for row_id in row_ids:
                 try:
                     row = Row.objects.get(id=row_id)
                     column = Column.objects.get(source_id=run_prompt_id)
-                    run_prompts.process_row(row, column, edit_mode=True)
+                    # True means the usage limiter declined the row.
+                    if run_prompts.process_row(row, column, edit_mode=True) is True:
+                        declined_rows += 1
                 except Exception as e:
                     run_prompt.status = StatusType.FAILED.value
                     run_prompt.save(update_fields=["status"])
                     raise e
 
-            run_prompt.status = StatusType.COMPLETED.value
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(row_ids) and declined_rows == len(row_ids)
+            if all_rows_declined:
+                logger.warning(
+                    "run_all_prompts_task_usage_declined",
+                    run_prompt_id=str(run_prompt_id),
+                    declined_rows=declined_rows,
+                )
+            run_prompt.status = (
+                StatusType.FAILED.value
+                if all_rows_declined
+                else StatusType.COMPLETED.value
+            )
             run_prompt.save(update_fields=["status"])
 
     except Exception as e:
