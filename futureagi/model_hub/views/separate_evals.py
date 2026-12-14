@@ -9081,21 +9081,35 @@ class TestEvaluationTemplateAPIView(APIView):
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
+        template_type = validated_data.get("template_type", None)
+        gate_eval_type = (
+            "code"
+            if template_type == EvalTemplateType.FUNCTION.value
+            else validated_data.get("eval_type")
+        )
         gate = ee_model_gate_for_template(
             validated_data.get("model"),
             template_id=validated_data.get("template_id"),
-            eval_type=validated_data.get("eval_type"),
+            eval_type=gate_eval_type,
         )
         if gate is not None:
             return gate
 
         try:
-            template_type = validated_data.get("template_type", None)
-            mappings = validated_data["config"].get("mapping", {})
+            raw_config = validated_data.get("config")
+            if not isinstance(raw_config, dict):
+                return self._gm.bad_request("config must be a JSON object.")
+            mappings = raw_config.get("mapping", {})
+            if not isinstance(mappings, dict):
+                mappings = {}
             input_data_types = validated_data.get("input_data_types", {})
             model = validated_data.get("model", None)
-            config = validated_data.get("config", {})
-            org = getattr(request, "organization", None) or request.user.organization
+            config = raw_config
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is None:
+                return self._gm.bad_request("Organization is required.")
             workspace = getattr(request, "workspace", None)
             eval_template = None
 

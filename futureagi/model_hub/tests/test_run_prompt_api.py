@@ -1984,16 +1984,16 @@ class TestRetrieveRunPromptColumnConfigView:
         assert response.status_code == status.HTTP_200_OK
 
     def test_retrieve_run_prompt_column_config_missing_column_id(self, auth_client):
-        """Test that missing column_id returns error."""
+        """Test that missing or blank column_id returns 400."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/",
         )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        blank_response = auth_client.get(
+            "/model-hub/develops/retrieve_run_prompt_column_config/?column_id=",
+        )
+        assert blank_response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_run_prompt_column_config_nonexistent_column(self, auth_client):
         """Test that non-existent column returns 404."""
@@ -3173,16 +3173,12 @@ class TestRetrieveRunPromptColumnConfigExtended:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_config_invalid_uuid_rejected(self, auth_client):
-        """Test that invalid UUID format is handled."""
+        """Test that invalid UUID format returns 400."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/?column_id=invalid-uuid",
         )
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
