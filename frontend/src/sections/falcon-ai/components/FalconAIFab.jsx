@@ -5,7 +5,7 @@ import { paths } from "src/routes/paths";
 import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
 import useFalconStore from "../store/useFalconStore";
-import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useHasOpenDrawer } from "src/hooks/use-drawer-stack";
 
 export { FalconIcon };
@@ -18,7 +18,7 @@ export { FalconIcon };
 // eslint-disable-next-line react-refresh/only-export-components -- the hook belongs with the button it mirrors
 export function useOpenFalconAI() {
   const navigate = useNavigate();
-  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const toggleSidebar = useFalconStore((s) => s.toggleSidebar);
   return useCallback(() => {
     if (!falconAllowed) {
@@ -32,7 +32,7 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
-  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
