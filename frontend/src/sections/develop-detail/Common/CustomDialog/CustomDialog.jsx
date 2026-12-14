@@ -8,7 +8,7 @@ import {
   IconButton,
   Typography,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { styled } from "@mui/system";
 import { LoadingButton } from "@mui/lab";
@@ -25,19 +25,6 @@ const StyledBox = styled(Box)(() => ({
     padding: "0",
   },
 }));
-
-const StyledIconButton = styled(IconButton)({
-  position: "absolute",
-  top: "12px",
-  right: "12px",
-});
-
-const StyleDialog = styled(ClosableDialog)({
-  "& .MuiDialog-paper": {
-    padding: "16px",
-    maxWidth: "560px",
-  },
-});
 
 const CustomDialog = ({
   title,
@@ -80,22 +67,23 @@ const CustomDialog = ({
   );
 
   return (
-    <StyleDialog
+    <ClosableDialog
       open={open}
       onClose={loading ? undefined : handleClose}
       fullWidth
       aria-labelledby="custom-dialog-title"
+      PaperProps={{
+        sx: {
+          padding: "16px",
+          maxWidth: "560px",
+        },
+      }}
     >
       <StyledBox>
-        {/* Decoration beside the title: not a control, hidden from assistive technology. */}
         {preTitleIcon && (
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}
-          >
+          <IconButton size="small" disableRipple>
             <Iconify icon={preTitleIcon} sx={{ color: "text.primary" }} />
-          </Box>
+          </IconButton>
         )}
         <DialogTitle id="custom-dialog-title">
           <Typography
@@ -108,12 +96,6 @@ const CustomDialog = ({
           </Typography>
         </DialogTitle>
       </StyledBox>
-
-      {loading && (
-        <StyledIconButton aria-label="Close" disabled>
-          <Iconify icon="solar:close-linear" color="text.primary" />
-        </StyledIconButton>
-      )}
 
       {children}
 
@@ -142,7 +124,7 @@ const CustomDialog = ({
           </LoadingButton>
         </Box>
       </DialogActions>
-    </StyleDialog>
+    </ClosableDialog>
   );
 };
 

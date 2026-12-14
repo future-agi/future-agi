@@ -204,7 +204,7 @@ VOLUME_ROLES = ('app-data', 'postgres-data', 'clickhouse-data')
 
 
 class RehearsalError(RuntimeError):
-    pass
+    fixed_assertion_detail = None
 
 
 class ManualRelease(RehearsalError):
@@ -215,8 +215,12 @@ class ManualRelease(RehearsalError):
 
 
 def need(ok, reason):
+    """Use a producer-owned reason, never an observed or expected value."""
     if not ok:
-        raise RehearsalError(reason)
+        error = RehearsalError(reason)
+        if type(reason) is str:
+            error.fixed_assertion_detail = reason[:512]
+        raise error
 
 
 def equal(actual, expected, reason):
@@ -225,6 +229,17 @@ def equal(actual, expected, reason):
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+# The package command's own closed vocabulary: the phases it reports and the
+# producer files whose check lines it reports. Anything else on its stderr is
+# ignored.
+PACKAGE_PHASES = frozenset({
+    'read_qualification_row', 'validate_executed_evidence', 'read_local_test_key',
+    'generate_ephemeral_test_key', 'sign_local_test_manifest', 'verify_local_test_package'})
+PACKAGE_CHECK_FILES = frozenset({
+    'rehearse_update_compatibility.py', 'build_update_compatibility_proof.py',
+    'compatibility.py', 'update_rehearsal_qualification.py', 'update_rehearsal_resources.py'})
 
 
 class CommandError(RehearsalError):
@@ -244,11 +259,14 @@ class CommandError(RehearsalError):
         for code in re.findall(r'(?m)^(?:qualification|release rehearsal) refused: ([a-z_]+)$', text):
             if code in MANUAL_REASONS:
                 self.refusal_code = code
-        # package prints its own closed code, phase and a path-free source line.
+        # package prints its own closed code, phase and a path-free source line;
+        # a value outside the fixed vocabulary is never kept.
         for code, phase in re.findall(r'(?m)^local-test package refused: ([a-z_]{1,80}) \(([a-z_]{1,64})\)$', text):
-            self.refusal_code, self.phase = code, phase
-        for location in re.findall(r'(?m)^local-test package check: ([a-z_]{1,64}\.py:[1-9][0-9]{0,5})$', text):
-            self.location = location
+            if (code in MANUAL_REASONS or code == 'suite_failed') and phase in PACKAGE_PHASES:
+                self.refusal_code, self.phase = code, phase
+        for name, line in re.findall(r'(?m)^local-test package check: ([a-z_]{1,64}\.py):([1-9][0-9]{0,5})$', text):
+            if name in PACKAGE_CHECK_FILES:
+                self.location = name + ':' + line
         detail = ''.join(' ' + label + ' ' + value for label, value in
                          (('phase', self.phase), ('at', self.location)) if value)
         super().__init__('rehearsal command failed (%s, exit %d, refusal %s%s)' %
@@ -366,6 +384,9 @@ class ExecutedCases:
     def __init__(self):
         self.cases = {suite: {} for suite in SUITES}
         self.failed = None
+        self.failed_assertion_detail = None
+        self.interruption_boundary = None
+        self.failed_interruption_boundary = None
         self.active_suite = None
         self.timings = []
 
@@ -376,8 +397,14 @@ class ExecutedCases:
         try:
             need(assertion() is None, 'assertions must raise on failure, not return a verdict')
             outcome = 'passed'
-        except BaseException:
+        except BaseException as exc:  # noqa: BLE001 - latch then propagate
             self.failed = (suite, name)
+            self.failed_assertion_detail = (
+                exc.fixed_assertion_detail if type(exc) is RehearsalError else None
+            )
+            self.failed_interruption_boundary = (
+                self.interruption_boundary if suite == 'interruption_restore' else None
+            )
             raise
         finally:
             self.timings.append(dict(suite=suite, assertion=name, outcome=outcome,
@@ -1611,9 +1638,15 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
         refusal_code=code, exception_type=type(exc).__name__[:80], completed_rows=completed_rows,
         suites=states, executed_assertions=counts, failed_assertion=list(failed) if failed else None,
         active_suite=active, assertion_timings=executed.timings if isinstance(executed, ExecutedCases) else [])
+    if failed and executed.failed_assertion_detail is not None:
+        result['failed_assertion_detail'] = executed.failed_assertion_detail
+    if failed and executed.failed_interruption_boundary is not None:
+        result['interruption_boundary'] = executed.failed_interruption_boundary
     if isinstance(exc, RehearsalError):
-        # Only this producer's own fixed diagnostics, not third-party stderr.
-        result['assertion_detail'] = str(exc)[:512]
+        if not failed or isinstance(exc, ManualRelease):
+            result['assertion_detail'] = str(exc)[:512]
+        elif type(exc) is RehearsalError and exc.fixed_assertion_detail is not None:
+            result['assertion_detail'] = exc.fixed_assertion_detail
     if getattr(exc, 'reason_code', None) is not None:
         # The updater check that refused, as basename:line; never locals or paths.
         package = Path(sys.modules['deploy.update'].__file__).resolve().parent
@@ -2382,12 +2415,10 @@ def package(argv):
 
 def _check_location(exc):
     """Innermost frame in our producer/packager: basename and line, never locals."""
-    names = {'rehearse_update_compatibility.py', 'build_update_compatibility_proof.py', 'compatibility.py',
-             'update_rehearsal_qualification.py', 'update_rehearsal_resources.py'}
     location, trace = None, exc.__traceback__
     while trace is not None:
         name = Path(trace.tb_frame.f_code.co_filename).name
-        if name in names and trace.tb_frame.f_code.co_name not in ('need', 'equal', 'require', '_need'):
+        if name in PACKAGE_CHECK_FILES and trace.tb_frame.f_code.co_name not in ('need', 'equal', 'require', '_need'):
             location = name + ':' + str(trace.tb_lineno)
         trace = trace.tb_next
     return location

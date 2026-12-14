@@ -4,6 +4,7 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping
@@ -11,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote, quote_plus
 from uuid import UUID, uuid4
 
 import structlog
@@ -65,6 +67,7 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -142,10 +145,12 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
-def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
-    simulator_env = _platform_simulator_material()
-    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
-    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+def _launch_spec(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    *,
+    run_id: str | None = None,
+):
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
     else:
@@ -154,11 +159,19 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
+    ttl_seconds = max(600, timeout + 300)
+    effective_run_id = run_id or f"reading-{uuid4().hex[:16]}"
+    simulator_env = _platform_simulator_material(
+        run_id=effective_run_id,
+        ttl_seconds=ttl_seconds,
+    )
+    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
         disk_gb=disk_gb,
-        ttl_seconds=max(600, timeout + 300),
+        ttl_seconds=ttl_seconds,
         os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
         labels=labels,
         allowed_domains=tuple(sorted(domains)),
@@ -208,31 +221,35 @@ def _sandbox(
     if still_wanted is not None and not still_wanted():
         raise _reading_stopped()
     provider = _provider()
-    spec, env, material, timeout = _launch_spec(provider, labels)
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
-    with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
-        try:
-            if on_created is not None:
-                on_created(sandbox)
-            ready, ready_env = _prepared(
-                sandbox, source_archive, job_document, material, files, env
-            )
-            yield ready, ready_env, timeout
-            if stopped.is_set():
-                raise _reading_stopped()
-        except Exception:
-            if stopped.is_set():
-                raise _reading_stopped() from None
-            raise
-        finally:
+    key_run_id = f"reading-{uuid4().hex[:16]}"
+    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
+    try:
+        sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+        with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
             try:
-                provider.delete(sandbox, timeout=120, wait=True)
-            except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
-                logger.warning(
-                    "reading_sandbox_not_deleted",
-                    sandbox=str(sandbox.id),
-                    exc_info=True,
+                if on_created is not None:
+                    on_created(sandbox)
+                ready, ready_env = _prepared(
+                    sandbox, source_archive, job_document, material, files, env
                 )
+                yield ready, ready_env, timeout
+                if stopped.is_set():
+                    raise _reading_stopped()
+            except Exception:
+                if stopped.is_set():
+                    raise _reading_stopped() from None
+                raise
+            finally:
+                try:
+                    provider.delete(sandbox, timeout=120, wait=True)
+                except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+                    logger.warning(
+                        "reading_sandbox_not_deleted",
+                        sandbox=str(sandbox.id),
+                        exc_info=True,
+                    )
+    finally:
+        revoke_ephemeral_sandbox_key(key_run_id)
 
 
 def _prepared(sandbox, source_archive, job_document, material, files, env):
@@ -663,28 +680,71 @@ def read_version(
     )
 
 
-def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
-    """Recursively redact any leaked sandbox/platform secret strings from collected reading documents."""
-    tokens = [s for s in secrets if isinstance(s, str) and len(s) >= 6]
-    if not tokens:
-        return value
+def _secret_variants(secrets: Iterable[str]) -> list[str]:
+    """Expand raw secrets into raw, base64, URL-encoded, hex, and JSON-escaped variants."""
+    variants: set[str] = set()
+    for secret in secrets:
+        if not isinstance(secret, str) or len(secret) < 6:
+            continue
+        raw_bytes = secret.encode("utf-8")
+        std_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        url_b64 = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
+        hex_lower = raw_bytes.hex()
+        json_escaped = json.dumps(secret)[1:-1]
+        json_ascii = json.dumps(secret, ensure_ascii=True)[1:-1]
+        json_double = json.dumps(json_escaped)[1:-1]
+        candidates = (
+            secret,
+            std_b64,
+            std_b64.rstrip("="),
+            url_b64,
+            url_b64.rstrip("="),
+            quote(secret, safe=""),
+            quote_plus(secret),
+            hex_lower,
+            hex_lower.upper(),
+            json_escaped,
+            json_ascii,
+            json_double,
+        )
+        for candidate in candidates:
+            if len(candidate) >= 6:
+                variants.add(candidate)
+    # Longest first so encoded/escaped forms match cleanly before shorter substrings.
+    return sorted(variants, key=len, reverse=True)
+
+
+def _scrub_with_variants(value: Any, variants: list[str]) -> Any:
     if isinstance(value, str):
         scrubbed = value
-        for token in tokens:
+        for token in variants:
             if token in scrubbed:
                 scrubbed = scrubbed.replace(token, "[REDACTED]")
         return scrubbed
     if isinstance(value, list):
-        return [_scrub_reading_value(item, tokens) for item in value]
+        return [_scrub_with_variants(item, variants) for item in value]
     if isinstance(value, tuple):
-        return tuple(_scrub_reading_value(item, tokens) for item in value)
+        return tuple(_scrub_with_variants(item, variants) for item in value)
     if isinstance(value, dict):
-        return {k: _scrub_reading_value(v, tokens) for k, v in value.items()}
+        return {
+            (
+                _scrub_with_variants(k, variants) if isinstance(k, str) else k
+            ): _scrub_with_variants(v, variants)
+            for k, v in value.items()
+        }
     return value
 
 
-def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
-    vals = list(run.secret_values or ())
+def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively redact raw and encoded sandbox/platform secrets from keys and values."""
+    variants = _secret_variants(secrets)
+    if not variants:
+        return value
+    return _scrub_with_variants(value, variants)
+
+
+def _process_reading_secrets() -> tuple[str, ...]:
+    vals: list[str] = []
     for env_key in (
         "AGENTCC_INTERNAL_API_KEY",
         "AGENTCC_HARNESS_API_KEY",
@@ -693,6 +753,14 @@ def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
     ):
         v = str(os.environ.get(env_key) or "").strip()
         if v and v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
+def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
+    vals = list(run.secret_values or ())
+    for v in _process_reading_secrets():
+        if v not in vals:
             vals.append(v)
     return tuple(vals)
 
@@ -1252,6 +1320,7 @@ def scan_source(scan_id: UUID | str) -> None:
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 
     def collect(run: SandboxRun):
+        secrets = _all_reading_secrets(run)
         captured_diagnostics[0] = _persist_reading_diagnostics(
             run,
             scope="scan",
@@ -1261,16 +1330,25 @@ def scan_source(scan_id: UUID | str) -> None:
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
+            failure = _crashed(run) if run.exit_code else _invalid(error)
             return (
-                (_crashed(run) if run.exit_code else _invalid(error)),
+                _scrub_reading_value(failure, secrets),
                 None,
                 _spend(run.sandbox),
             )
         if found.failure is not None:
-            return found.failure, None, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(found.failure, secrets),
+                None,
+                _spend(run.sandbox),
+            )
         if run.exit_code:
-            return _crashed(run), None, _spend(run.sandbox)
-        return None, found.scan, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(_crashed(run), secrets),
+                None,
+                _spend(run.sandbox),
+            )
+        return None, _scrub_reading_value(found.scan, secrets), _spend(run.sandbox)
 
     def keep_sandbox_id(sandbox) -> None:
         kept = AgentScan.no_workspace_objects.filter(
@@ -1455,6 +1533,12 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
+    process_secrets = _process_reading_secrets()
+    if process_secrets:
+        if report is not None:
+            report = _scrub_reading_value(report, process_secrets)
+        if failure is not None:
+            failure = _scrub_reading_value(failure, process_secrets)
     finished = AgentScan.no_workspace_objects.filter(
         id=scan.id,
         status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),

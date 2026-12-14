@@ -1773,7 +1773,9 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
     assert ask_instance.init_kwargs == run_kwargs
 
     # Nested system_prompt/messages equal to template.config and truly unknown nested keys
-    # reach the run's evaluator init_kwargs (not the ask's), so each must be refused.
+    # reach the run's evaluator init_kwargs (not the ask's), so each must be refused. A
+    # nested user_id never names the member the run's evaluator acts as, and the ask
+    # refuses it too.
     for nested_key, nested_val, expected_code in (
         (
             "system_prompt",
@@ -1810,7 +1812,10 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
             model=diverging_cfg.model,
             workspace=workspace,
         )
-        assert nested_key in run_with_nested.init_kwargs
+        if nested_key == "user_id":
+            assert run_with_nested.init_kwargs.get(nested_key) is None
+        else:
+            assert nested_key in run_with_nested.init_kwargs
         assert nested_key not in ask_instance.init_kwargs
         with pytest.raises(LaunchRefused) as refused:
             ask_engine.configured_eval(

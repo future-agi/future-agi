@@ -79,7 +79,7 @@ branch other than `main`, add `--from-source`; see
    [deployment telemetry](#telemetry-and-outbound-connections) sends and how
    to opt out.
 
-The first boot sets up the databases and takes a few minutes (on a slow or busy
+The first boot sets up the databases and typically takes 10–15 minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
 <http://localhost:3000> meanwhile shows a **Future AGI is starting** page with the
 current phase, and the API answers `503` with
@@ -102,7 +102,7 @@ Useful flags:
 | `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
 | `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
 | `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
-| `--no-telemetry`       | Turn deployment telemetry off: writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts. See [Telemetry](#telemetry-and-outbound-connections).                                                                                                                                 |
+| `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
 `-FromSource`, `-Force`, `-SkipUserCreation`, `-NoUp`, `-WipeVolumes`,
@@ -292,20 +292,34 @@ builds native images.
 
 ### Hosted Simulate / RL environments
 
-Running, customizing, or designing hosted Simulate RL environments requires a
-sandbox-reachable public `https://` callback URL so isolated sandboxes can report
-results back to the platform:
+Running, customizing, or designing hosted Simulate RL environments on a
+self-hosted install requires all of the following prerequisites (see also the
+optional `sandbox` extra in the container/extras section below and the full
+[Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)):
 
-- Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example` in `.env` (or, on
-  self-hosted installs without `CLOUD_DEPLOYMENT`, configure a public `https://`
-  `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate automatically uses as a
-  trusted fallback).
-- For local development without a public hostname, point
-  `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding to the backend API.
-- While no public `https://` callback URL is configured, environment run-plan
-  preflight checks report the environment as not runnable (`public_base_url_missing`
-  or `public_base_url_invalid`) and launch endpoints return HTTP `400` with
-  configuration guidance instead of failing at runtime.
+- **Public HTTPS callback URL:** Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example`
+  in `.env` (or, on self-hosted installs without `CLOUD_DEPLOYMENT`, configure a
+  public `https://` `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate
+  automatically uses as a trusted fallback). For local development without a
+  public hostname, point `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding
+  to the backend API.
+- **Sandbox runtime extra & provider credentials:** Rebuild or install the
+  backend with the optional `sandbox` extra (`--build-arg EXTRAS=sandbox` in
+  `futureagi/Dockerfile.oss`, or `COMPOSE_PROFILES=sandbox`), then set
+  `HOSTED_SANDBOX_PROVIDER` (`daytona` or `e2b`) and its credentials/runtime
+  template (`DAYTONA_API_KEY` + `ALK_DAYTONA_SNAPSHOT` or
+  `ALK_DAYTONA_DOCKERFILE`, or `E2B_API_KEY` + `ALK_E2B_TEMPLATE_REFERENCE`).
+- **Simulator model provider:** Configure `SIMULATOR_LLM_PROVIDER` (default
+  `vertex`) and the corresponding model credentials or AI Gateway BYOK provider
+  key.
+- **Repository / folder code connections (optional):** Code connections (GitHub
+  and folder upload in Simulate agent pickers) are off by default on self-hosted
+  installs. Operators who want Simulate to read agent source code can set
+  `HARNESS_AGENT_READING_ENABLED=true` in `.env` and restart the backend.
+- While any required hosted runner prerequisite is missing, environment run-plan
+  preflight checks and Build from scratch report the missing items in plain
+  language with a link to the configuration reference and disable launch instead
+  of failing at runtime.
 
 ### Download size
 
@@ -420,6 +434,46 @@ Standalone runs `fi-collector` inside `app` with default soft memory limit
 - **High-volume workloads:** switch to [Distributed (at scale)](#distributed-at-scale)
   or [Helm (Distributed on Kubernetes)](#helm-distributed-on-kubernetes) for
   dedicated collector replicas and higher sustained throughput.
+
+#### Memory limits per container (optional)
+
+By default the Standalone containers have no memory limit, so on a small host
+one busy container can take memory the others need. To give each its own
+limit on an 8 GB host, use the tested example
+`deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
+1 GB, ClickHouse 4 GB):
+
+```bash
+cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
+./bin/install                                    # or: docker compose up -d
+```
+
+If you already have a `docker-compose.override.yml`, merge the file's three
+`mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
+installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
+not load `docker-compose.override.yml`; add the file to that list instead, keeping
+the files already in it:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+```
+
+On native Windows, Compose separates the files with `;` instead of `:`.
+
+ClickHouse sizes its own memory budget to three quarters of its limit. The
+values were tested with a fresh install and steady trace ingestion, not with
+heavy query loads or large data volumes. If a process is killed for memory,
+raise that container's limit. The `app` container restarts a killed process
+inside it, so `docker compose ps` alone can miss it; check each container's
+memory events instead (cgroup v2, the default on current Docker hosts; on an
+older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
+means something was killed:
+
+```bash
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+```
+
+Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
 #### Code evals and the sandbox
 
@@ -816,14 +870,14 @@ Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
 services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: on
-Standalone, empty uses the release tag pinned in `docker-compose.yml` (kept in
-sync by release automation so a checkout never pulls a mismatched floating
-`:latest` image); on Distributed, empty means `latest`. Setting a release such
-as `v1.65.0` pins it explicitly, and `local` uses images built from the
-checkout by `./bin/install --from-source` (recommended on an unreleased
-checkout before the pinned tag is published). After changing `.env`, run
-`docker compose up -d`: it recreates the containers whose settings changed and
-keeps the data.
+Standalone, empty uses the release tag pinned in the checked-out
+`docker-compose.yml` (kept in sync by release automation so a checkout never
+pulls a mismatched floating `:latest` image); on Distributed, empty means
+`latest`. Setting a release such as `v1.66.0` pins it explicitly, and `local`
+uses images built from the checkout by `./bin/install --from-source`
+(recommended on an unreleased checkout before the pinned tag is published).
+After changing `.env`, run `docker compose up -d`: it recreates the containers
+whose settings changed and keeps the data.
 
 For self-hosted UI runtime overrides (written to `config.js` at container start
 without rebuilding the frontend image), set `VITE_AG_GRID_LICENSE_KEY` (optional
@@ -989,17 +1043,19 @@ administrator accounts, and then sends usage counts on a schedule. It never
 sends traces, prompts, completions, datasets or any other content. To opt
 out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
 set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
+the setting send nothing, no registration included; running containers keep
+their settings until they are recreated with the same files and environment,
+and a value set in your shell or a compose override can still turn it back on,
+which the installer reports. The installer shows what telemetry sends before
+it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
+and schedule, how the opt-out works, how to see what your install
 sent, and every other outbound connection, with what an install that allows
 no outbound traffic must also set.
 
@@ -1424,6 +1480,11 @@ Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
 
+Vertex AI credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN`
+together with `GCP_PROJECT_ID` and `GCP_LOCATION`) are also required if you use
+synthetic data generation. Without Vertex AI configured, synthetic dataset
+generation requests will fail with a missing provider credentials error.
+
 For an operator-configured Vertex provider on an official Google endpoint, you
 can omit `api_key`. With no explicit provider credentials, the gateway uses the
 service-account file named by `GOOGLE_APPLICATION_CREDENTIALS` if that variable
@@ -1515,10 +1576,27 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. An install that follows `:latest` (empty version keys) gets the new
-release this way; one whose version keys are set, by you or by `./bin/update`,
-keeps running those versions until you change the keys (or use
-`./bin/update`, below).
+start. A Standalone install with empty version keys runs the release pinned in the
+checked-out `docker-compose.yml`, so it gets the new release this way (a
+Distributed one with empty keys follows `:latest`); one whose version keys are
+set, by you or by `./bin/update`, keeps running those versions until you change
+the keys (or use `./bin/update`, below).
+
+When you upgrade from an earlier release, note these changes:
+
+- An install with telemetry turned off sends nothing, no registration
+  included. Earlier releases still sent one registration, without email
+  addresses.
+- Every installer run makes `.env` private: it is rewritten owner-only
+  (`0600`), and a `.env` that is a symlink is replaced by a private file
+  holding the same values.
+- The installer stops when `.env` has a quoted value that is never closed, or
+  text after a closing quote that is not another assignment (Docker Compose
+  cannot read such a file either). The message names the line number, never a
+  value; fix that line by hand and run the installer again.
+- `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
+  other image tags) to `.env` only after the images are built, so a failed or
+  interrupted build keeps the tags `.env` had.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1546,7 +1624,7 @@ git fetch --tags && git checkout vX.Y.Z   # the release's compose files
 ./bin/update apply
 ```
 
-The first update pins the version keys of an install that followed `:latest`;
+The first update pins the version keys of an install that left them empty;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization

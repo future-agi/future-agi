@@ -1,12 +1,12 @@
 """The agent-learning-kit contract for LiveKit and phone connect-only jobs."""
 
-import re
 from collections.abc import Mapping
 from typing import Any
 
+from simulate.services.phone_telephony import E164_PATTERN as _E164
+
 CONFIGURED_CONNECTORS = ("livekit", "phone")
 TARGET_SYSTEM_PROMPT_MAX_CHARS = 65_536
-_E164 = re.compile(r"\+[1-9]\d{1,14}")
 
 
 CONNECTION_ERRORS = {

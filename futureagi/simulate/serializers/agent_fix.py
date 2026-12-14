@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -139,8 +140,26 @@ class AgentFixLaunchSerializer(serializers.Serializer):
     )
     # The most the agent may spend per conversation, in US dollars; none by default.
     cost_limit_usd = serializers.FloatField(required=False, allow_null=True)
+    # Optional proposer (engine) model chosen from settings.AGENT_FIX_ENGINE_MODELS.
+    proposer_model = serializers.CharField(
+        max_length=200, required=False, allow_null=True, default=None
+    )
     # Email the caller once when this Epoch finishes.
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate_proposer_model(self, value):
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        allowed = list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+        if cleaned not in allowed:
+            raise serializers.ValidationError(
+                f"proposer_model {cleaned!r} is not an allowed engine model. "
+                f"Allowed models: {', '.join(allowed) if allowed else 'none configured'}."
+            )
+        return cleaned
 
     def validate_cost_limit_usd(self, value):
         if value is not None and not (math.isfinite(value) and value > 0):
@@ -265,6 +284,9 @@ class AgentFixRequestSerializer(serializers.Serializer):
     # What the fix is held to beyond the scenarios. A fix started before these existed
     # reads as FixRequest reads it: untraced, so its lock and cost limit are not verified.
     allowed_models = serializers.ListField(child=serializers.CharField(), default=list)
+    proposer_model = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     reply_latency_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
     cost_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
     cost_limit_usd = serializers.FloatField(allow_null=True, default=None)
@@ -1517,6 +1539,11 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     surfaces = AgentFixLaunchSurfaceSerializer(many=True)
     defaults = AgentFixLaunchDefaultsSerializer()
     limits = AgentFixLaunchLimitsSerializer()
+    engine_models = serializers.SerializerMethodField()
+
+    def get_engine_models(self, obj) -> list[str]:
+        return list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+
     # Set when Start must be disabled, with the reason launch would give.
     blocked = AgentFixLaunchBlockedSerializer(allow_null=True)
     # Set when a launch that first writes variations would be refused, with the reason.

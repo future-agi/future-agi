@@ -2,14 +2,20 @@
 
 import json
 from datetime import timedelta
+from typing import Any
 
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
-from simulate.models.chat_simulator import SDKPromptChatSend
-from simulate.services.test_executor import (
-    PROMPT_CHAT_ACTIVITY_TIMEOUT,
-    PROMPT_CHAT_TERMINAL_KEY,
+import simulate.models.chat_simulator as _chat_simulator_models
+import simulate.services.test_executor as _test_executor
+
+SDKPromptChatSend: Any = getattr(_chat_simulator_models, "SDKPromptChatSend", None)
+PROMPT_CHAT_ACTIVITY_TIMEOUT: Any = getattr(
+    _test_executor, "PROMPT_CHAT_ACTIVITY_TIMEOUT", None
+)
+PROMPT_CHAT_TERMINAL_KEY: Any = getattr(
+    _test_executor, "PROMPT_CHAT_TERMINAL_KEY", None
 )
 
 SDK_PROMPT_CHAT_LAST_SEND_KEY = "prompt_chat_sdk_last_send"
@@ -97,7 +103,7 @@ def reserve_send(
     return send
 
 
-def complete_send(send: SDKPromptChatSend, response: dict) -> str:
+def complete_send(send: Any, response: dict) -> str:
     """Save the replay result in the same transaction as its usage receipt."""
     if not SDKPromptChatSend.objects.filter(
         pk=send.pk, lease_expires_at=send.lease_expires_at, response__isnull=True

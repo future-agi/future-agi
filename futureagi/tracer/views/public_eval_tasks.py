@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any, cast
 
 import structlog
 from django.core import signing
@@ -119,7 +120,9 @@ def _weekly_spend(task_ids, start):
     Same rows as the gate: the primary, ``[start, start + 7 days)``. A task
     with no charge has spent 0; one with any unknown charge has None.
     """
-    spend = {str(task_id): Decimal("0") for task_id in task_ids}
+    spend: dict[str, Decimal | None] = {
+        str(task_id): Decimal("0") for task_id in task_ids
+    }
     if not spend:
         return spend
     rows = (
@@ -317,11 +320,18 @@ class PublicEvalTaskListView(_PublicEvalTaskView):
         ),
     )
     def post(self, request, project_id):
-        from tracer.views.eval_task import (
-            EvalTaskCreateRefused,
-            EvalTaskView,
-            create_eval_task,
+        import tracer.views.eval_task as _eval_task_views
+
+        EvalTaskView = _eval_task_views.EvalTaskView
+
+        class _FallbackCreateRefused(Exception):
+            task = None
+            detail: Any = None
+
+        EvalTaskCreateRefused: Any = getattr(
+            _eval_task_views, "EvalTaskCreateRefused", _FallbackCreateRefused
         )
+        create_eval_task: Any = cast(Any, _eval_task_views).create_eval_task
 
         project = request.public_project
         body = request.validated_data

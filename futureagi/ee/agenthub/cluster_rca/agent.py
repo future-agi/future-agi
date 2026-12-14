@@ -22,10 +22,13 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 from django.db.models import Q
 
 from ee.agenthub.cluster_rca import selectors
 from ee.agenthub.cluster_rca.constants import (
+    CLUSTER_RCA_ABSENT_BUCKET_KEYS,
     CLUSTER_RCA_COMPACT_KEEP_RECENT,
     CLUSTER_RCA_CONVERGENCE_DIMS,
     CLUSTER_RCA_CONVERGENCE_GRACE,
@@ -130,6 +133,14 @@ _ERROR_MARKER_RE = re.compile(
 )
 _ERROR_WINDOW_CHARS = 240  # verbatim context kept around each marker
 _ERROR_BLOCK_BUDGET = 24_000  # cap on the total verbatim-error block
+# Claims about an evaluator's configuration on an eval-sourced cluster must be
+# grounded in a read(entity='eval_config') call. Negative lookbehind on ASCII
+# letters avoids false hits like "prevalence" matching "eval" while matching
+# snake_case ("eval_config", "pass_threshold") and hyphenated forms.
+_EVAL_CONFIG_DIAGNOSIS_RE = re.compile(
+    r"(?<![a-z])(?:eval|evaluator|judge|metric|threshold)|mapping",
+    re.IGNORECASE,
+)
 
 # Inline span I/O budgets for read(trace).
 #
@@ -295,6 +306,49 @@ def _rollup_to_list(agg_result: dict, offset: int, limit: int) -> dict:
     }
 
 
+_SCANNER_DEFINING_FIELDS: dict[str, str] = {
+    "scan_issue_category": "issue_category",
+    "scan_issue_group": "issue_group",
+    "scan_issue_fix_layer": "fix_layer",
+}
+
+
+def _is_absent_bucket_key(key: Any, group_by: str) -> bool:
+    """Return True when an aggregate bucket key represents an absent/null value."""
+    if key is None:
+        return True
+    if not isinstance(key, str):
+        return False
+    normalized = key.strip().lower()
+    if normalized in ("none", "null"):
+        # Attributes can carry literal strings such as tool_choice="none".
+        return not group_by.startswith("attr.")
+    return normalized in CLUSTER_RCA_ABSENT_BUCKET_KEYS
+
+
+def _finalize_aggregate_result(
+    buckets: list[dict[str, Any]],
+    total: int,
+    group_by: str,
+    metric: str,
+) -> dict[str, Any]:
+    """Sort buckets desc, attach pct, and flag single-bucket 100% results."""
+    buckets.sort(key=lambda b: b["count"], reverse=True)
+    for b in buckets:
+        b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
+    result: dict[str, Any] = {
+        "buckets": buckets,
+        "total": total,
+        "group_by": group_by,
+        "metric": metric,
+    }
+    nonzero = [b for b in buckets if (b.get("count") or 0) > 0]
+    if len(nonzero) == 1 and nonzero[0]["count"] == total:
+        result["degenerate"] = True
+        result["information"] = "none"
+    return result
+
+
 def _match_snippet(query: str, *fields: Any, window: int = 80) -> str:
     """Find the first occurrence of `query` (case-insensitive) across the
     given fields and return a centered window around it, with ellipses.
@@ -411,11 +465,21 @@ class ClusterAnalysisAgent:
         "version": "version",
     }
 
+    # Lazily cached TraceErrorGroup row for cluster-defining group_by checks.
+    _cluster_def_key: tuple[str, str] | None = None
+    _cluster_def_group: Any = None
+
     # Optional workspace gate, read before every tool call. None runs ungated.
     _workspace_check: Callable[[], bool] | None = None
     # Set when the gate refuses the forced synthesis; ``run()`` then reports
     # ``workspace_unavailable``.
     _workspace_refused: bool = False
+    # Eval-config read gate state (class defaults keep __new__ test harnesses safe).
+    _cluster_source: str | None = None
+    _cluster_eval_config_uuid: str | None = None
+    _read_eval_config_uuids: set[str] | None = None
+    _eval_config_read: bool = False
+    _forcing_synthesis: bool = False
 
     def __init__(
         self,
@@ -521,6 +585,11 @@ class ClusterAnalysisAgent:
         # Public attribute — the LLM-facing identifier. UI / logs see this.
         self.cluster_id: str = self.cluster_label
         self.project_id: str = cluster_ctx["project_id"]
+        self._cluster_source = cluster_ctx.get("source")
+        self._cluster_eval_config_uuid = cluster_ctx.get("eval_config_id")
+        self._read_eval_config_uuids = set()
+        self._eval_config_read = False
+        self._forcing_synthesis = False
 
         # Pre-register the cluster alias both ways so any tool that receives
         # the label as filter.cluster_id can resolve it.
@@ -1173,7 +1242,11 @@ class ClusterAnalysisAgent:
                     return False
                 if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
                     return False
-                result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                self._forcing_synthesis = True
+                try:
+                    result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                finally:
+                    self._forcing_synthesis = False
                 self.on_event(
                     "tool_result",
                     {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
@@ -1291,6 +1364,26 @@ class ClusterAnalysisAgent:
         if handler is None:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Unknown tool: {tool_name}")
 
+        falcon_ctx = getattr(self, "_falcon_tool_context", None)
+        if falcon_ctx is not None:
+            from ee.falcon_ai._compat import acts_in_organization
+            from ee.falcon_ai.tool_scope import workspace_access_allowed
+
+            allowed = (
+                workspace_access_allowed(falcon_ctx, falcon_ctx.workspace)
+                if getattr(falcon_ctx, "workspace", None) is not None
+                else (
+                    getattr(falcon_ctx, "user", None) is not None
+                    and acts_in_organization(
+                        falcon_ctx.user, getattr(falcon_ctx, "organization", None)
+                    )
+                )
+            )
+            if not allowed:
+                return tool_error(
+                    ERROR_CODE_UNAVAILABLE, "Access to this workspace has been revoked."
+                )
+
         # Auto-scope: the agent works within ONE cluster, so default the run's
         # cluster_id into the filter. The LLM never has to repeat it and never
         # trips "filter.cluster_id is required".
@@ -1357,23 +1450,106 @@ class ClusterAnalysisAgent:
                 result["_convergence_signal"] = self._convergence_hint()
         return result
 
-    def _record_dominant_dimension(self, group_by, result: dict) -> None:
+    def _get_cluster_definition(self) -> Any:
+        """Lazily load and cache the cluster row to detect defining fields."""
+        cluster_uuid = getattr(self, "cluster_uuid", None)
+        project_id = getattr(self, "project_id", None)
+        if not cluster_uuid or not project_id:
+            return None
+        cache_key = (str(cluster_uuid), str(project_id))
+        if self._cluster_def_key == cache_key:
+            return self._cluster_def_group
+        try:
+            group = selectors.get_cluster_for_read(str(cluster_uuid), str(project_id))
+        except (
+            DatabaseError,
+            ValidationError,
+            LookupError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            logger.warning(
+                "cluster_rca_definition_lookup_failed",
+                cluster_uuid=str(cluster_uuid),
+                error_type=type(exc).__name__,
+            )
+            group = None
+        self._cluster_def_key = cache_key
+        self._cluster_def_group = group
+        return group
+
+    def _cluster_defining_group_by_reason(
+        self, group_by: str, buckets: list[dict[str, Any]], total: int
+    ) -> str | None:
+        """Reject only a complete rollup that repeats the cluster's own value."""
+        if group_by not in _SCANNER_DEFINING_FIELDS and group_by != "eval_metric":
+            return None
+        # A scanner seed can differ from later members. A member trace can
+        # also have results for more than one eval. Check actual counts before
+        # consulting the cluster row, including when a filter narrowed scope.
+        if total <= 0 or len(buckets) != 1 or buckets[0]["count"] != total:
+            return None
+        key = buckets[0]["key"]
+        if _is_absent_bucket_key(key, group_by):
+            return None
+        group = self._get_cluster_definition()
+        if group is None:
+            return None
+        source = getattr(group, "source", None)
+        if source == "scanner":
+            field_attr = _SCANNER_DEFINING_FIELDS.get(group_by)
+            if field_attr is not None:
+                raw_val = getattr(group, field_attr, None)
+                val = raw_val.strip() if isinstance(raw_val, str) else ""
+                if val and val == key:
+                    return (
+                        f"group_by='{group_by}' only repeats the cluster value "
+                        f"'{val}' in this selection. Try scan_issue_count by "
+                        "scan_issue_confidence or trace_count by version."
+                    )
+        elif source == "eval" and group_by == "eval_metric":
+            cfg = (
+                getattr(group, "eval_config", None)
+                if getattr(group, "eval_config_id", None)
+                else None
+            )
+            cfg_name = getattr(cfg, "name", None) if cfg is not None else None
+            raw_name = cfg_name or getattr(group, "issue_group", None)
+            eval_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            if eval_name and eval_name == key:
+                return (
+                    "group_by='eval_metric' only repeats the cluster's eval "
+                    f"'{eval_name}' in this selection. Use "
+                    "list(dimension='eval_results') or read(entity='eval_result') "
+                    "for scores and explanations, or group by version."
+                )
+        return None
+
+    def _record_dominant_dimension(self, group_by: Any, result: dict) -> None:
         """Remember a dimension on which the cluster collapsed to one value.
 
         A dimension counts as dominant when its top bucket holds
         >= CLUSTER_RCA_DOMINANT_PCT of a non-trivial total — a 1/1=100% split
-        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL.
+        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL. Null,
+        empty, or sentinel keys (e.g. ``(no version)``, ``(none)``) represent
+        uniform absence and are excluded. The aggregate handler already
+        rejects results that only restate a cluster's defining value.
         """
-        if not group_by:
+        if not group_by or result.get("is_error"):
             return
+        group_by_str = str(group_by)
         buckets = result.get("buckets") or []
         total = result.get("total") or 0
         if not buckets or total < CLUSTER_RCA_DOMINANT_MIN_TOTAL:
             return
         top = max(buckets, key=lambda b: b.get("count", 0))
+        key = top.get("key")
+        if _is_absent_bucket_key(key, group_by_str):
+            return
         pct = top.get("pct", 0) or 0
         if pct >= CLUSTER_RCA_DOMINANT_PCT:
-            self._dominant_dims[str(group_by)] = (str(top.get("key")), float(pct))
+            self._dominant_dims[group_by_str] = (str(key), float(pct))
 
     def _convergence_hint(self) -> str:
         """Conclude-now nudge naming the dimensions that already localized the
@@ -1486,9 +1662,20 @@ class ClusterAnalysisAgent:
                   "attr.<key>" → ClickHouse value distribution.
                   eval.* / ann.* / time-bucket group_bys still deferred.
 
-        Returns {buckets: [{key, count, pct}], total, group_by, metric}.
+        Returns {buckets: [{key, count, pct}], total, group_by, metric},
+        plus {degenerate: true, information: "none"} on single-bucket 100%
+        results. Rejects rollups that only repeat the cluster's defining value.
         """
+        return self._run_aggregate(metric, filter, group_by)
 
+    def _run_aggregate(
+        self,
+        metric: str,
+        filter: dict,
+        group_by: str,
+        *,
+        reject_cluster_defining: bool = True,
+    ) -> dict:
         if metric not in ("trace_count", "span_count", "scan_issue_count"):
             return tool_error(
                 ERROR_CODE_INVALID_ARGS,
@@ -1545,6 +1732,7 @@ class ClusterAnalysisAgent:
                 "trace_count": [
                     "version",
                     "session_id",
+                    "eval_metric",
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
@@ -1560,6 +1748,7 @@ class ClusterAnalysisAgent:
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
+                    "scan_issue_confidence",
                 ],
             }.get(metric, [])
             return tool_error(
@@ -1570,16 +1759,11 @@ class ClusterAnalysisAgent:
                 "list(dimension='attribute_keys') shows available keys.)",
             )
 
-        # Sort desc by count, attach pct.
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by,
-            "metric": metric,
-        }
+        if reject_cluster_defining:
+            reason = self._cluster_defining_group_by_reason(group_by, buckets, total)
+            if reason is not None:
+                return tool_error(ERROR_CODE_INVALID_ARGS, reason)
+        return _finalize_aggregate_result(buckets, total, group_by, metric)
 
     def _agg_trace_count(
         self,
@@ -1717,17 +1901,11 @@ class ClusterAnalysisAgent:
         rows = aggregate_attribute_over_traces(
             self.project_id, trace_uuids, attr_key, distinct_traces=distinct_traces
         )
-        buckets = [{"key": r.value, "count": r.count} for r in rows]
-        total = sum(b["count"] for b in buckets)
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by_label,
-            "metric": metric,
-        }
+        buckets: list[dict[str, Any]] = [
+            {"key": r.value, "count": r.count} for r in rows
+        ]
+        total = sum(int(b["count"]) for b in buckets)
+        return _finalize_aggregate_result(buckets, total, group_by_label, metric)
 
     def _tool_compare(self, set_a: dict, set_b: dict) -> dict:
         """Compare two trace populations defined by filters.
@@ -2086,19 +2264,21 @@ class ClusterAnalysisAgent:
         self, filter: dict, limit: int, offset: int = 0
     ) -> dict:
         """Distinct scan_issue categories in cluster. Wraps aggregate."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_category",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 
     def _list_fix_layers(self, filter: dict, limit: int, offset: int = 0) -> dict:
         """Distinct fix_layer values across the cluster's scan issues."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_fix_layer",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 
@@ -2312,6 +2492,11 @@ class ClusterAnalysisAgent:
         group = selectors.get_cluster_for_read(uuid, self.project_id)
         if group is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"cluster '{id}' not found")
+        if str(group.id) == self.cluster_uuid:
+            self._cluster_source = group.source
+            self._cluster_eval_config_uuid = (
+                str(group.eval_config_id) if group.eval_config_id else None
+            )
 
         payload: dict[str, Any] = {
             # `id` is the LLM-facing label. _uuid is kept for client deep-links.
@@ -2919,7 +3104,19 @@ class ClusterAnalysisAgent:
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
         cfg = selectors.get_eval_config_for_read(cfg_uuid, self.project_id)
         if cfg is None:
+            if (
+                self._cluster_eval_config_uuid
+                and cfg_uuid == self._cluster_eval_config_uuid
+            ):
+                if self._read_eval_config_uuids is None:
+                    self._read_eval_config_uuids = set()
+                self._read_eval_config_uuids.add(cfg_uuid)
+                self._eval_config_read = True
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
+        if self._read_eval_config_uuids is None:
+            self._read_eval_config_uuids = set()
+        self._read_eval_config_uuids.add(str(cfg.id))
+        self._eval_config_read = True
         return {
             "id": self._mint_alias("eval_config", cfg.id),
             "_uuid": str(cfg.id),
@@ -2993,6 +3190,45 @@ class ClusterAnalysisAgent:
     # WRITE TOOLS — submit_finding / submit_synthesis (in-memory for now)
     # ------------------------------------------------------------------------
 
+    def _eval_config_gate_error(self, *texts: Any) -> dict[str, Any] | None:
+        """Gate eval-configuration claims on eval-sourced clusters until
+        ``read(entity='eval_config')`` has run.
+
+        Returns a ``tool_error`` naming the exact call to make when a
+        submission must be rejected, or ``None`` when it may proceed.
+        """
+        if self._forcing_synthesis or self._cluster_source != "eval":
+            return None
+        combined = "\n".join(str(t) for t in texts if t)
+        if not combined or not _EVAL_CONFIG_DIAGNOSIS_RE.search(combined):
+            return None
+        read_ids = self._read_eval_config_uuids or set()
+        if self._cluster_eval_config_uuid:
+            if self._cluster_eval_config_uuid in read_ids:
+                return None
+            cfg_alias = self._mint_alias("eval_config", self._cluster_eval_config_uuid)
+        else:
+            if self._eval_config_read:
+                return None
+            cfg_alias = next(
+                (
+                    label
+                    for label in self._alias_to_uuid
+                    if label.startswith(self._ALIAS_PREFIXES["eval_config"])
+                ),
+                None,
+            )
+            if cfg_alias is None:
+                return None
+        return tool_error(
+            ERROR_CODE_INVALID_ARGS,
+            "This is an eval-sourced cluster and your submission diagnoses "
+            "the evaluator or its configuration, but you have not read its "
+            f"eval_config yet. Call read(entity='eval_config', id='{cfg_alias}') "
+            "first to inspect the actual mapping, config, and thresholds "
+            "before submitting.",
+        )
+
     def _tool_submit_finding(self, **finding: Any) -> dict:
         try:
             finding_type = FindingType(finding["finding_type"])
@@ -3000,14 +3236,20 @@ class ClusterAnalysisAgent:
         except (KeyError, ValueError) as exc:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Invalid enum: {exc}")
 
+        title = finding.get("title", "")
+        description = finding.get("description", "")
+        gate_err = self._eval_config_gate_error(title, description)
+        if gate_err is not None:
+            return gate_err
+
         with self._counter_lock:
             self._finding_counter += 1
             finding_id = f"F{self._finding_counter:03d}"
 
         new_finding = ClusterFinding(
             finding_type=finding_type,
-            title=finding.get("title", ""),
-            description=finding.get("description", ""),
+            title=title,
+            description=description,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(finding.get("evidence_trace_ids")),
             evidence_span_ids=self._evidence_uuids(finding.get("evidence_span_ids")),
@@ -3036,9 +3278,14 @@ class ClusterAnalysisAgent:
                 "2-sentence root cause (what is wrong + why).",
             )
 
+        fix_text = payload.get("fix", "")
+        gate_err = self._eval_config_gate_error(synthesis_text, fix_text)
+        if gate_err is not None:
+            return gate_err
+
         self.synthesis = ClusterSynthesis(
             synthesis=synthesis_text,
-            fix=payload.get("fix", ""),
+            fix=fix_text,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(payload.get("evidence_trace_ids")),
             suggested_questions=[

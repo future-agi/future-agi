@@ -234,8 +234,8 @@ export default function ProviderManagementSection() {
       title="Providers · Bring Your Own Key (BYOK)"
       description={
         <>
-          Add your own provider API keys for AI Gateway routing and usage
-          tracking. Have a Claude Pro/Max, ChatGPT/Codex, or Gemini
+          Add your own provider API keys (including Anthropic API keys) for AI
+          Gateway routing and usage tracking. Have a ChatGPT/Codex or Gemini
           subscription? Sign in via OAuth in{" "}
           <Link
             component={RouterLink}

@@ -997,6 +997,13 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 	if !IsOAuthAuthType(acct.AuthType) {
 		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
+	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
+		quarantined := *acct
+		quarantined.Paused = true
+		quarantined.UpdatedAt = time.Now().UTC()
+		_ = m.store.Put(&quarantined)
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
 		return nil, err
@@ -1722,6 +1729,9 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
 			continue
 		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
+			continue
+		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
 		// Only refresh and persist models for accounts the caller is authorized to mutate (P1-4).
 		if CanMutate(caller, a) {
@@ -1867,6 +1877,9 @@ func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	targets := make([]*Account, 0, len(accounts))
 	for _, a := range accounts {
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
+			continue
+		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		targets = append(targets, a)

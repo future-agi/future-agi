@@ -328,7 +328,10 @@ func issuedBatchID(id string) bool {
 // batch, from the shared store.
 func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 	if p.replicated != nil {
-		return p.Lookup(context.Background(), orgID, batchID)
+		b, err := p.Lookup(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
+		}
 	}
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
@@ -366,7 +369,10 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 // found, and keeps running with no request left.
 func (p *Processor) CancelFor(batchID, orgID string) (*Batch, error) {
 	if p.replicated != nil {
-		return p.CancelByID(context.Background(), orgID, batchID)
+		b, err := p.CancelByID(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
+		}
 	}
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound

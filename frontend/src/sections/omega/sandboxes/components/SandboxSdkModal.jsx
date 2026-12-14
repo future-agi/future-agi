@@ -75,10 +75,20 @@ omega sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
   };
 }
 
-export function SandboxSdkSnippets({ sandboxId = null }) {
-  const [lang, setLang] = useState("python");
+export function SandboxSdkSnippets({
+  sandboxId = null,
+  pythonSdkReleased = false,
+  cliReleased = false,
+}) {
+  const allSnippets = buildSnippets(sandboxId);
+  const snippets = {
+    ...(pythonSdkReleased ? { python: allSnippets.python } : {}),
+    rest: allSnippets.rest,
+    ...(cliReleased ? { cli: allSnippets.cli } : {}),
+  };
+  const [chosenLang, setLang] = useState(pythonSdkReleased ? "python" : "rest");
+  const lang = snippets[chosenLang] ? chosenLang : "rest";
   const [copied, setCopied] = useState("");
-  const snippets = buildSnippets(sandboxId);
   const current = snippets[lang];
 
   const copy = (key, text) => {
@@ -116,7 +126,7 @@ export function SandboxSdkSnippets({ sandboxId = null }) {
           }}
         >
           <Typography typography="s3" color="text.secondary" fontWeight={500}>
-            1. Install SDK
+            {lang === "rest" ? "1. REST API" : "1. Install SDK"}
           </Typography>
           <Button
             size="small"
@@ -192,9 +202,17 @@ export function SandboxSdkSnippets({ sandboxId = null }) {
 
 SandboxSdkSnippets.propTypes = {
   sandboxId: PropTypes.string,
+  pythonSdkReleased: PropTypes.bool,
+  cliReleased: PropTypes.bool,
 };
 
-export default function SandboxSdkModal({ open, onClose, sandboxId = null }) {
+export default function SandboxSdkModal({
+  open,
+  onClose,
+  sandboxId = null,
+  pythonSdkReleased = false,
+  cliReleased = false,
+}) {
   return (
     <ClosableDialog
       open={open}
@@ -208,14 +226,18 @@ export default function SandboxSdkModal({ open, onClose, sandboxId = null }) {
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Typography typography="m1" fontWeight={600}>
-          SDK Quickstart
+          {pythonSdkReleased ? "SDK Quickstart" : "API Quickstart"}
         </Typography>
         <Typography typography="s2" color="text.secondary">
           Spin up isolated cloud compute and execute code in seconds.
         </Typography>
       </DialogTitle>
       <DialogContent sx={{ pt: 1 }}>
-        <SandboxSdkSnippets sandboxId={sandboxId} />
+        <SandboxSdkSnippets
+          sandboxId={sandboxId}
+          pythonSdkReleased={pythonSdkReleased}
+          cliReleased={cliReleased}
+        />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button variant="contained" size="small" onClick={onClose}>
@@ -230,4 +252,6 @@ SandboxSdkModal.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   sandboxId: PropTypes.string,
+  pythonSdkReleased: PropTypes.bool,
+  cliReleased: PropTypes.bool,
 };

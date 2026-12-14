@@ -417,8 +417,8 @@ redis:
       digest: ""
     # -- Redis `maxmemory`; keep it below the memory limit.
     maxmemory: 384mb
-    # -- Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state.
-    maxmemoryPolicy: volatile-lru
+    # -- Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure.
+    maxmemoryPolicy: noeviction
     persistence:
       # -- Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only.
       enabled: true
@@ -939,14 +939,18 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      max_in_flight: 1024
     providers:
       openai:
         base_url: https://api.openai.com
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        # Leave max_concurrent and conn_pool_size unset: remote entries default
-        # to 1024 (local entries to 10). Explicit operator overrides still win.
+        # Remote entries default to 1024 for max_concurrent and conn_pool_size
+        # (local entries to 10). Keep max_concurrent explicit for Helm chart
+        # hardening checks and leave conn_pool_size unset so remote defaults
+        # apply; explicit operator overrides still win.
+        max_concurrent: 1024
         models:
           - gpt-4o
           - gpt-4o-mini
@@ -1104,8 +1108,8 @@ codeExecutor:
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { cpu: "2", memory: 1Gi }
-  # -- With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS.
-  allowInternetEgress: true
+  # -- Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress.
+  allowInternetEgress: false
   # -- Extra environment variables, as `NAME: value`.
   extraEnv: {}
   # -- Pod annotations.
@@ -1248,7 +1252,7 @@ gatewayApi:
 
 networkPolicy:
   # -- NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox.
-  enabled: false
+  enabled: true
   # -- Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source.
   ingressFrom: []
 

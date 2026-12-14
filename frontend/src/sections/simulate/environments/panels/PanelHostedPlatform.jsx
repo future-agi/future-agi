@@ -36,7 +36,6 @@ import {
   phoneNumberError,
 } from "../components/phoneNumber";
 import { livekitUrlErrorOf } from "../components/livekitUrl";
-import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import { PREFLIGHT_FIELD } from "./preflightChecks";
 import KeysNotChecked from "../components/KeysNotChecked";
@@ -44,13 +43,14 @@ import DisabledReason from "../components/DisabledReason";
 import {
   ChipToggle,
   FormFooter,
+  ParallelRow,
   PreflightRow,
+  ScenarioRow,
 } from "../buildDrawer/forms/formBits";
 import DrawerEnvValues from "../buildDrawer/forms/DrawerEnvValues";
 import { DEFAULT_BRANCH, REPO_VISIBILITY } from "../repoProviders";
 import { BTN_SX, FILL_SX } from "../buildDrawer/drawerStyles";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
-import ParallelismField from "./ParallelismField";
 import { isParallelismOverLimit } from "../parallelism.constants";
 import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
 import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
@@ -928,14 +928,8 @@ export default function PanelHostedPlatform({
             </Collapse>
           </>
         )}
-        <ScenarioCount value={scenarioCount} onChange={set("scenarioCount")} />
-        <ParallelismField
-          value={build.parallelism}
-          input={build.parallelismInput}
-          onChange={build.setParallelism}
-          enabled={build.parallelismEnabled}
-          admitted={build.admittedParallelism}
-        />
+        <ScenarioRow value={scenarioCount} onChange={set("scenarioCount")} />
+        <ParallelRow build={build} />
         <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
         {canEdit && build.sources && (
           <BuildSourceFields

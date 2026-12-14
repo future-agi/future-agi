@@ -11,7 +11,13 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import DatabaseError, InterfaceError, models, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    OperationalError,
+    models,
+    transaction,
+)
 from django.db.models import (
     Avg,
     BooleanField,
@@ -2215,6 +2221,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             scrub_pii_in_trace_rows([row])
             serializer.save(**row)
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
@@ -2375,6 +2383,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )
@@ -2394,17 +2403,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         query = getattr(request, "validated_query_data", {})
         try:
-            raw_trace_id = kwargs.get("pk")
-            trace_id = raw_trace_id
-            if isinstance(raw_trace_id, str):
-                candidate = raw_trace_id.strip()
-                if len(candidate) == 32 and all(
-                    ch in "0123456789abcdefABCDEF" for ch in candidate
-                ):
-                    try:
-                        trace_id = str(UUID(hex=candidate))
-                    except ValueError:
-                        trace_id = candidate
+            trace_id = kwargs.get("pk")
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2434,7 +2433,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     query.get("test_execution_id") or query.get("call_execution_id")
                 ),
             )
-            return self._gm.bad_request(
+            return self._gm.not_found(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
@@ -2479,10 +2478,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.custom_error_response(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "Trace details could not be loaded",
-                code="internal_server_error",
+            return self._gm.internal_server_error_response(
+                "Trace details could not be loaded"
             )
 
     # Keys to strip from the list response (heavy / detail-only fields).
@@ -2933,6 +2930,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
@@ -3468,6 +3467,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
@@ -4379,8 +4380,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             test_execution_id = request.validated_query_data.get("test_execution_id")
             call_execution_id = request.validated_query_data.get("call_execution_id")
             run_scope = None
+            run_denied = False
             if test_execution_id is not None or call_execution_id is not None:
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -4390,6 +4393,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     test_execution_id=test_execution_id,
                     call_execution_id=call_execution_id,
                 )
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=test_execution_id,
+                    call_execution_id=call_execution_id,
+                )
+            if run_denied:
+                # A run the caller may not read finds nothing; it never falls
+                # back to the caller's own projects.
+                return self._gm.not_found("trace_id not found")
             if run_scope is not None:
                 project_ids = run_scope_project_ids(run_scope, pinned_project_id)
             else:
@@ -4915,10 +4927,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # detail does. A read that fails leaves the detail unavailable.
         span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
         evidence_strict = False
-        if (
-            not hasattr(detail, "has_unserved_span_rows")
-            or detail.has_unserved_span_rows
-        ):
+        if getattr(detail, "has_unserved_span_rows", False):
             key = simulation_recordings.trace_evidence_key(project_id, trace_id)
             if read_deadline is None:
                 read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
@@ -5478,7 +5487,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         # Phase 1: Paginated traces (light columns only — no input/output)
         bounded_page = None
-        count_result = None
         bounded_error_code = builder.bounded_filter_degraded_error_code()
         if bounded_error_code == "unsupported_filter_shape":
             raise UnsupportedFilterShapeError(
@@ -5544,32 +5552,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                 result.data = [by_trace[row["trace_id"]] for row in ranked]
         elif list_sort:
-            query, params = builder.build_usage_sorted_query(
-                list_sort, include_total=True
-            )
+            query, params = builder.build_usage_sorted_query(list_sort)
             result = analytics.execute_ch_query(
                 query,
                 params,
                 timeout_ms=read_deadline.remaining_ms(),
                 settings=page_read_settings,
             )
-            if result.data and "_total_rows" in result.data[0]:
-                total_count = int(result.data[0]["_total_rows"])
-                for row in result.data:
-                    row.pop("_total_rows", None)
-            elif not result.data and page_number == 0:
-                total_count = 0
-            else:
-                count_query, count_params = builder.build_usage_sorted_query(
-                    list_sort, count_only=True
-                )
-                count_result = analytics.execute_ch_query(
-                    count_query,
-                    count_params,
-                    timeout_ms=read_deadline.remaining_ms(),
-                    settings=page_read_settings,
-                )
-                total_count = count_result.data[0]["total"]
+            count_query, count_params = builder.build_usage_sorted_query(
+                list_sort, count_only=True
+            )
+            count_result = analytics.execute_ch_query(
+                count_query,
+                count_params,
+                timeout_ms=read_deadline.remaining_ms(),
+                settings=page_read_settings,
+            )
+            total_count = count_result.data[0]["total"]
         elif builder.supports_bounded_filter_scan():
             from tracer.selectors.trace_filter_reads import read_bounded_filter_page
             from tracer.services.clickhouse.query_service import QueryResult
@@ -5751,23 +5750,18 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
-        count_rows = count_result.data if count_result is not None else []
-        query_count = (
-            bounded_page.query_count
-            if bounded_page is not None
-            else (1 if count_result is None else 2)
-        )
+        query_count = bounded_page.query_count if bounded_page is not None else 2
         query_rows_returned = (
             bounded_page.rows_returned
             if bounded_page is not None
-            else len(result.data) + len(count_rows or [])
+            else len(result.data) + len(count_result.data or [])
         )
         query_result_payload_bytes = (
             bounded_page.result_payload_bytes
             if bounded_page is not None
             else len(
                 json.dumps(
-                    [result.data, count_rows],
+                    [result.data, count_result.data],
                     default=str,
                     ensure_ascii=False,
                     separators=(",", ":"),
@@ -8333,7 +8327,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         response = {
             "column_config": column_config,
             "metadata": metadata,
-            "table": table_data,
+            "table": _sanitize_nonfinite_floats(table_data),
         }
 
         return self._gm.success_response(response)

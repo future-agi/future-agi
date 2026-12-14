@@ -302,6 +302,17 @@ class TestBooleanFeatureEnforcement:
                     "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects.get",
                     return_value=target_ws_mem,
                 ),
+                # The view looks up and locks the target before it decides;
+                # this test needs no database, so those steps are stubbed.
+                patch("accounts.views.rbac_views.User.objects.filter"),
+                patch(
+                    "accounts.views.rbac_views.lock_account_and_membership",
+                    return_value=MagicMock(level_or_legacy=Level.MEMBER),
+                ),
+                patch(
+                    "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects.select_for_update"
+                ),
+                patch("accounts.views.rbac_views.transaction.atomic"),
                 patch("accounts.views.rbac_views.log_audit"),
             ):
                 mock_org_filter.return_value.first.return_value = MagicMock(

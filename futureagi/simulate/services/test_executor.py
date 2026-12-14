@@ -26,6 +26,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.execution_metadata import (
+    append_tool_columns_to_execution_metadata,
+    replace_tool_columns_in_execution_metadata,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -285,11 +289,18 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.run_test import CreateCallExecution
-from simulate.models.simulator_agent import SimulatorAgent
+from simulate.models.scenarios import run_test_scenario_scope
+from simulate.models.simulator_agent import (
+    SimulatorAgent,
+    run_test_simulator_agent_scope,
+)
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import SimulationCallType
 from simulate.selectors.runs import user_executions
-from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+from simulate.services.branch_deviation_analyzer import (
+    BranchDeviationAnalyzer,
+    serialize_branch_analysis,
+)
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
     is_harness_run_test,
@@ -332,6 +343,7 @@ from simulate.utils.verdicts import (
     has_stored_verdict,
     held_harness_result,
     store_eval_row,
+    top_up_payer,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
@@ -747,8 +759,12 @@ class TestExecutor:
                 agent_version = run_test.agent_version
 
                 if simulator_id:
+                    # Only an agent in the run test's organization and
+                    # workspace scope; any other id uses the run test's own.
                     try:
-                        simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                        simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test), id=simulator_id
+                        )
                     except SimulatorAgent.DoesNotExist:
                         logger.warning(
                             f"Simulator agent not found: {simulator_id}, using default"
@@ -826,7 +842,7 @@ class TestExecutor:
             for scenario_id in scenario_ids:
                 try:
                     scenario = Scenarios.objects.get(
-                        id=scenario_id, organization=run_test.organization
+                        run_test_scenario_scope(run_test), id=scenario_id
                     )
                     scenario_objects[scenario_id] = scenario
 
@@ -3280,18 +3296,14 @@ class TestExecutor:
                             logger.error(f"Error creating transcript record: {str(e)}")
                             traceback.print_exc()
 
-                # Perform branch analysis on the committed transcript
+                # Perform branch analysis on the committed transcript; store it
+                # with the input fingerprint so later graph or transcript edits
+                # trigger a recompute.
                 analyzer = BranchDeviationAnalyzer()
+                input_fingerprint = analyzer.input_fingerprint_for_call(call_execution)
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 
-                # Format response
-                response_data = {
-                    "new_nodes": analysis.new_nodes,
-                    "new_edges": analysis.new_edges,
-                    "current_path": analysis.current_path,
-                    "expected_path": analysis.expected_path,
-                    "analysis_summary": analysis.analysis_summary,
-                }
+                response_data = serialize_branch_analysis(analysis, input_fingerprint)
 
                 # An unavailable analysis has no path; do not store it.
                 if analysis.current_path:
@@ -3747,14 +3759,34 @@ class TestExecutor:
                         )
                         # Continue without metrics if calculation fails
 
-                # Store metadata if available
+                # Store metadata if available, stripping backend-owned control keys
                 if call_data.metadata:
-                    # Merge with existing metadata
-                    existing_metadata = call_execution.call_metadata or {}
-                    existing_metadata |= call_data.metadata.get(provider_key, {})
-                    call_execution.call_metadata = (
-                        existing_metadata | call_data.metadata
+                    from simulate.services.alk_simulate_ingestion import (
+                        _RESERVED_CALL_METADATA_KEYS,
                     )
+
+                    existing_metadata = dict(call_execution.call_metadata or {})
+                    provider_meta = call_data.metadata.get(provider_key, {})
+                    filtered_provider_meta = (
+                        {
+                            k: v
+                            for k, v in provider_meta.items()
+                            if k not in _RESERVED_CALL_METADATA_KEYS
+                        }
+                        if isinstance(provider_meta, dict)
+                        else None
+                    )
+                    if filtered_provider_meta:
+                        existing_metadata |= filtered_provider_meta
+                    top_level = {}
+                    for k, v in call_data.metadata.items():
+                        if k in _RESERVED_CALL_METADATA_KEYS:
+                            continue
+                        if k == provider_key and filtered_provider_meta is not None:
+                            top_level[k] = filtered_provider_meta
+                        else:
+                            top_level[k] = v
+                    call_execution.call_metadata = existing_metadata | top_level
 
                 call_execution.transcript_available = call_data.transcript_available
                 call_execution.duration_seconds = int(call_data.duration_seconds)
@@ -5511,7 +5543,11 @@ class TestExecutor:
             # )
             scenario_ids = call_execution.test_execution.scenario_ids or []
             scenario_column_order_qs = (
-                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+                Scenarios.objects.filter(
+                    run_test_scenario_scope(call_execution.test_execution.run_test),
+                    id__in=scenario_ids,
+                    deleted=False,
+                )
                 .select_related("dataset")
                 .values_list("dataset__column_order", flat=True)
                 if scenario_ids
@@ -5631,7 +5667,10 @@ class TestExecutor:
                                 column_dataset_name = column.dataset.name
                                 # Find which scenario uses this dataset
                                 column_scenario = Scenarios.objects.get(
-                                    dataset=column.dataset
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    dataset=column.dataset,
                                 )
                                 if column_scenario:
                                     column_scenario_name = column_scenario.name
@@ -5642,7 +5681,11 @@ class TestExecutor:
                         test_scenarios = (
                             list(
                                 Scenarios.objects.filter(
-                                    id__in=scenario_ids, deleted=False
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    id__in=scenario_ids,
+                                    deleted=False,
                                 ).values_list("name", flat=True)
                             )
                             if scenario_ids
@@ -5756,6 +5799,10 @@ class TestExecutor:
             source = eval_source(call_execution.test_execution_id)
             # A fix's check run counts what its evals bill, and nobody reads its localizer.
             check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
+            # A later winner's top-up of another fix's run names its payer in the row it grades.
+            payer = top_up_payer(
+                (call_execution.eval_outputs or {}).get(str(eval_config.id))
+            )
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -5768,7 +5815,9 @@ class TestExecutor:
                 source=source,
                 call_context=_call_context,
                 on_billed=partial(
-                    accrue_run_eval_cost, call_execution.test_execution_id
+                    accrue_run_eval_cost,
+                    call_execution.test_execution_id,
+                    **({"top_up_for": payer} if payer else {}),
                 ),
             )
 
@@ -5923,16 +5972,6 @@ class TestExecutor:
                 test_execution=test_execution
             )
 
-            # Initialize execution_metadata if not present
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-
-            # Step 1: Remove all tool_evaluation columns from column_order
-            column_order = test_execution.execution_metadata.get("column_order", [])
-            non_tool_columns = [
-                col for col in column_order if col.get("type") != "tool_evaluation"
-            ]
-
             # Step 2 & 3: Collect and consolidate tool columns by columnName
             # Map: columnName -> (canonical_id, canonical_column_def)
             column_name_to_canonical = {}
@@ -6026,16 +6065,14 @@ class TestExecutor:
                     )
                     calls_updated += 1
 
-            # Step 6: Append consolidated tool columns to column_order
-            # Sort by column name for consistent ordering
+            # Step 6: Replace tool_evaluation columns on the freshly locked row
+            # so concurrent metadata keys and non-tool columns stay intact.
             consolidated_tool_columns = [
                 col_def for (col_id, col_def) in column_name_to_canonical.values()
             ]
-            column_order = non_tool_columns + consolidated_tool_columns
-
-            # Save the updated column_order
-            test_execution.execution_metadata["column_order"] = column_order
-            test_execution.save(update_fields=["execution_metadata"])
+            replace_tool_columns_in_execution_metadata(
+                test_execution, consolidated_tool_columns
+            )
 
             if id_mappings or column_name_to_canonical:
                 logger.info(
@@ -6232,19 +6269,20 @@ class TestExecutor:
             # Hybrid approach: Update both test_execution (for immediate UI visibility)
             # AND call_execution.evaluation_data (for safety/aggregation later)
 
-            # Initialize test_execution metadata if needed
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-
-            # Create a copy of the list to avoid mutating the original reference
-            # This ensures Django's JSONField change detection works correctly
-            test_column_order = list(
-                test_execution.execution_metadata.get("column_order", [])
+            # Read stored column_order without mutating stale execution_metadata.
+            stored_meta = (
+                test_execution.execution_metadata
+                if isinstance(test_execution.execution_metadata, dict)
+                else {}
+            )
+            stored_order = stored_meta.get("column_order")
+            test_column_order = (
+                list(stored_order) if isinstance(stored_order, list) else []
             )
 
             call_column_order = []
             tool_eval_ids_map = {}  # Map idx to tool_eval_id for the second phase
-            columns_updated = False
+            new_tool_columns: list[dict[str, Any]] = []
             tool_name_counts = {}  # tool_name -> occurrence count (per-call) for stable column naming
 
             for idx, tool_call in enumerate(tool_calls_data):
@@ -6263,9 +6301,13 @@ class TestExecutor:
                     existing_col = None
                     tool_eval_id = None
                     for col in test_column_order:
-                        if col.get("type") == "tool_evaluation" and (
-                            col.get("column_name") == column_name
-                            or col.get("columnName") == column_name
+                        if (
+                            isinstance(col, dict)
+                            and col.get("type") == "tool_evaluation"
+                            and (
+                                col.get("column_name") == column_name
+                                or col.get("columnName") == column_name
+                            )
                         ):
                             existing_col = col
                             tool_eval_id = col["id"]
@@ -6288,7 +6330,7 @@ class TestExecutor:
                             "type": "tool_evaluation",
                         }
                         test_column_order.append(column_def)
-                        columns_updated = True
+                        new_tool_columns.append(column_def)
                     else:
                         column_def = existing_col
 
@@ -6319,10 +6361,12 @@ class TestExecutor:
                     )
                     traceback.print_exc()
 
-            # Update test_execution column_order if new columns were added (for immediate UI visibility)
-            if columns_updated:
-                test_execution.execution_metadata["column_order"] = test_column_order
-                test_execution.save(update_fields=["execution_metadata"])
+            # Merge new tool columns into the locked row's execution_metadata
+            # so concurrent keys and columns are never overwritten.
+            if new_tool_columns:
+                append_tool_columns_to_execution_metadata(
+                    test_execution, new_tool_columns
+                )
 
             # Store this call's column_order in evaluation_data (for verification/aggregation later)
             # Even if empty, we store it to track that this call was processed

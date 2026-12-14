@@ -803,12 +803,12 @@ async def fetch_and_persist_call_result(
                 rec["stereo"] = recording_urls.stereo_recording_url
             if recording_urls.recording_url:
                 rec["combined"] = recording_urls.recording_url
+            pending_provider_merges: list[tuple[str, dict[str, object]]] = []
             if recording_urls.provider_call_data is not None:
-                call.provider_call_data = recording_urls.provider_call_data
-                if "provider_call_data" not in update_fields:
-                    update_fields.append("provider_call_data")
+                for pkey, pval in recording_urls.provider_call_data.items():
+                    if isinstance(pval, dict):
+                        pending_provider_merges.append((pkey, dict(pval)))
             elif rec:
-                provider_data = call.provider_call_data or {}
                 # Store under the account that actually holds the call data. For
                 # SIP outbound that is the customer's provider key (already
                 # written by fetch_and_store — "bland" for Bland); using the
@@ -818,11 +818,7 @@ async def fetch_and_persist_call_result(
                 recording_provider = (
                     input.client_provider if use_customer_account else input.provider
                 )
-                pdata = provider_data.setdefault(recording_provider, {})
-                pdata["recording"] = rec
-                call.provider_call_data = provider_data
-                if "provider_call_data" not in update_fields:
-                    update_fields.append("provider_call_data")
+                pending_provider_merges.append((recording_provider, {"recording": rec}))
 
             activity.heartbeat(f"recordings persisted for {input.call_id}")
 
@@ -869,7 +865,8 @@ async def fetch_and_persist_call_result(
 
                 if costs.usage_snapshot is not None:
                     for category in ("stt", "llm", "tts"):
-                        cat_data = costs.usage_snapshot.get(category, {})
+                        raw_cat = costs.usage_snapshot.get(category)
+                        cat_data = raw_cat if isinstance(raw_cat, dict) else {}
                         cost_value = getattr(costs, category, 0.0)
                         if cat_data or cost_value:
                             cost_breakdown[category] = {
@@ -909,6 +906,13 @@ async def fetch_and_persist_call_result(
                 # Too close to the deadline: the workflow may already have
                 # failed the call, so this attempt writes nothing further.
                 raise VapiCallDataFetchError("VAPI call data unavailable.")
+            if pending_provider_merges:
+                from simulate.repositories.call_execution import CallExecutionRepository
+
+                for pkey, pval in pending_provider_merges:
+                    await CallExecutionRepository.merge_provider_call_data(
+                        input.call_id, pkey, pval
+                    )
             if update_fields:
                 await call.asave(update_fields=update_fields)
 
@@ -1312,14 +1316,13 @@ async def calculate_conversation_metrics(
         # The raw latency includes our simulator's STT pipeline delay
         # (endpointing + transcription). Subtract it so the metric
         # reflects the customer agent's actual response time.
-        livekit_data = provider_call_data.get("livekit", {})
-        sim_metrics = livekit_data.get("usage", {}).get("simulator_metrics")
-        if sim_metrics and isinstance(sim_metrics, dict):
+        sim_metrics = _extract_livekit_simulator_metrics(provider_call_data)
+        if sim_metrics:
             raw_latency = metrics_dict.get("avg_agent_latency_ms")
-            if raw_latency is not None:
-                bridge_overhead_ms = sim_metrics.get(
-                    "endpointing", 0
-                ) + sim_metrics.get("transcriber", 0)
+            if isinstance(raw_latency, int | float) and not isinstance(
+                raw_latency, bool
+            ):
+                bridge_overhead_ms = _livekit_bridge_overhead_ms(sim_metrics)
                 adjusted = int(raw_latency - bridge_overhead_ms)
                 if adjusted > 0:
                     metrics_dict["avg_agent_latency_ms"] = adjusted
@@ -1380,3 +1383,40 @@ async def calculate_conversation_metrics(
         activity.logger.error(f"Failed to calculate conversation metrics: {str(e)}")
         activity.logger.exception(f"Failed to calculate conversation metrics: {str(e)}")
         raise
+
+
+def _extract_livekit_simulator_metrics(
+    provider_call_data: object,
+) -> dict[str, object] | None:
+    """Read LiveKit simulator_metrics from provider_call_data.livekit.simulator_metrics
+    (the path written by the agent worker), falling back to legacy usage.simulator_metrics."""
+    if not isinstance(provider_call_data, dict):
+        return None
+    raw_livekit = provider_call_data.get("livekit")
+    if not isinstance(raw_livekit, dict):
+        return None
+    top_level = raw_livekit.get("simulator_metrics")
+    if isinstance(top_level, dict):
+        return top_level
+    raw_usage = raw_livekit.get("usage")
+    if isinstance(raw_usage, dict):
+        nested = raw_usage.get("simulator_metrics")
+        if isinstance(nested, dict):
+            return nested
+    return None
+
+
+def _livekit_bridge_overhead_ms(sim_metrics: dict[str, object]) -> float:
+    endpointing = sim_metrics.get("endpointing", 0)
+    transcriber = sim_metrics.get("transcriber", 0)
+    ep_val = (
+        max(0.0, float(endpointing))
+        if isinstance(endpointing, int | float) and not isinstance(endpointing, bool)
+        else 0.0
+    )
+    tr_val = (
+        max(0.0, float(transcriber))
+        if isinstance(transcriber, int | float) and not isinstance(transcriber, bool)
+        else 0.0
+    )
+    return ep_val + tr_val

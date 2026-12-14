@@ -289,6 +289,13 @@ export function useUnpinBaseline(datasetId, options = {}) {
   });
 }
 
+export const CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE =
+  "Canonical experiment run catalog is unavailable. Use classic results.";
+
+export function isCanonicalRunCatalogUnavailableError(error) {
+  return error?.message === CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE;
+}
+
 /**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's
@@ -305,9 +312,7 @@ export async function fetchExperimentDetail(experimentId, signal) {
     !Array.isArray(detail.runs) ||
     typeof detail.runs_has_more !== "boolean"
   ) {
-    throw new Error(
-      "Canonical experiment run catalog is unavailable. Use classic results.",
-    );
+    throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
   }
   if (!detail.runs_has_more) {
     if (detail.runs.length !== detail.runs_total)

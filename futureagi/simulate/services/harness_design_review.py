@@ -1389,6 +1389,8 @@ def _back_to_waiting(job: HostedHarnessJob, review: dict[str, Any]) -> None:
 
 
 def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
+    from functools import partial
+
     from simulate.services.agent_contracts import remove_contract
     from simulate.services.harness_designs import AWAITING_REVIEW
 
@@ -1413,8 +1415,8 @@ def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
             job, review.get("approved_seed_key") or review.get("approved_contract_key")
         )
         _back_to_waiting(job, review)
-    if seed_key:
-        remove_contract(seed_key)
+        if seed_key:
+            transaction.on_commit(partial(remove_contract, seed_key))
     logger.info("design_review_reopened_sources_refused", environment_id=str(job_id))
     return True
 

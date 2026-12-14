@@ -43,6 +43,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -52,7 +53,10 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v1"
+REWARD_DEFINITION = "futureagi.reward.v2"
+# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
+# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
+KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -334,6 +338,7 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    platform_base_url = public_base_url(request, error_status=503)
     training_run = None
     if training_run_name is not None:
         training_run = join_or_create_training_run(
@@ -431,18 +436,10 @@ def start_run(
         if earlier.get("secret"):
             _forget_policy_key(environment.organization_id, earlier["secret"])
     try:
-        from simulate.services.hosted_harness_ingress import (
-            _trusted_self_hosted_https_fallback,
-        )
-
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or _trusted_self_hosted_https_fallback()
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -641,7 +638,10 @@ def reward(
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
     zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
     mapping does not know, so it earns none; one naming none predates the stamp."""
-    if reward_definition not in (None, REWARD_DEFINITION):
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
         return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED
@@ -1143,6 +1143,17 @@ def _attempt_status(
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
+
+
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
 
 
 def attempt_rows(

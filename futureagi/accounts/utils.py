@@ -27,6 +27,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
+from accounts.services.invite_grants import (
+    INVITE_RESEND,
+    check_pending_invite_grant,
+    invite_workspace_levels,
+)
 from accounts.services.invite_identity import (
     InviteAddressRefused,
     resolve_invite_account,
@@ -117,7 +122,8 @@ def resolve_org_role(user, organization):
     """Return the user's role in the given organization via membership lookup.
 
     Falls back to user.organization_role only for truly legacy accounts
-    (users with no membership records at all for this org).
+    (users with no membership records at all for this org, soft-deleted
+    rows included).
     """
     mem = OrganizationMembership.no_workspace_objects.filter(
         user=user, organization=organization, is_active=True
@@ -128,7 +134,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership.no_workspace_objects.filter(
+        has_any_membership = OrganizationMembership._base_manager.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:
@@ -385,6 +391,12 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         user.organization = organization
         user.organization_role = "Owner"
         user.is_active = True
+        try:
+            from omega_rollout.service import seed_selfhost_defaults
+
+            seed_selfhost_defaults()
+        except Exception:  # noqa: BLE001 - rollout seeding must not block signup
+            logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
         user.save()
 
         # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -596,23 +608,65 @@ def persist_pending_org_invite(
     return invite
 
 
-def refresh_pending_invite_expiration(organization, email):
+def refresh_pending_invite_expiration(organization, email, *, actor):
     """Reset the expiry of the matching PENDING OrganizationInvite for this
-    email, if one exists (#2437).
+    email, if one exists (#2437), and return it.
 
-    Every place that resends an invitation email must call this, or the
-    invite still reads as expired anywhere OrganizationInvite.is_expired is
-    checked (e.g. the members list), even though a fresh email went out.
-    A no-op when there's no matching invite row — not every legacy invitee
-    has one, and that's fine; resending still just re-sends their email.
+    Every place that resends an invitation email must call this, before the
+    email goes out, or the invite still reads as expired anywhere
+    OrganizationInvite.is_expired is checked (e.g. the members list), even
+    though a fresh email went out.
+
+    ``actor`` must be allowed to resend the invite at its own level, the rule
+    InviteResendAPIView applies. Otherwise this raises InviteGrantRefused,
+    changes nothing, and the caller sends no email.
+
+    Returns None when there's no matching invite row. Not every legacy
+    invitee has one, and that's fine: resending still just re-sends their
+    email.
     """
     invite = OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=email,
         status=InviteStatus.PENDING,
     ).first()
-    if invite:
-        invite.refresh_expiration()
+    if invite is None:
+        return None
+    check_pending_invite_grant(
+        actor,
+        organization,
+        operation=INVITE_RESEND,
+        org_level=invite.level,
+        workspace_levels=invite_workspace_levels(invite),
+        existing_invite=invite,
+    )
+    invite.refresh_expiration()
+    return invite
+
+
+def invite_resend_skip_event(user, organization):
+    """Return the log event for an invitation resend that must send nothing to
+    ``user``, or None when the email may go out.
+
+    A fresh invitation link suits only an account still waiting on its invite
+    in ``organization``: never a deactivated account (it comes back only
+    through Reactivate), never an active account, and never one without a
+    pending invitation (the state the accept link needs). The per-member and
+    bulk resend routes ask this before they issue a password or a link, and
+    answer a skipped recipient exactly as they answer one that was sent it.
+    """
+    if user.is_deactivated:
+        return "invite_email_skipped_deactivated_account"
+    if user.is_active:
+        return "invite_email_skipped_active_account"
+    has_pending_invite = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=user.email,
+        status=InviteStatus.PENDING,
+    ).exists()
+    if not has_pending_invite:
+        return "invite_email_skipped_no_pending_invite"
+    return None
 
 
 def build_invite_accept_link(user, *, offer=None, mailbox_only=False):

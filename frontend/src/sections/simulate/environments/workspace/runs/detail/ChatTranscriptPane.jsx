@@ -40,10 +40,11 @@ const SPEAKER_KEY = { agent: "assistant", customer: "user", task: "system" };
 // so a made-up mm:ss there would misrepresent the transcript. Fall back to the
 // turn ordinal instead of inventing a timestamp.
 function turnStamp(turn, index) {
-  if (turn.at == null) return `#${index + 1}`;
-  const m = Math.floor(turn.at / 60);
-  const s = Math.floor(turn.at % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  if (turn.at == null || !Number.isFinite(turn.at)) return `#${index + 1}`;
+  const totalSeconds = Math.max(0, Math.floor(turn.at));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 const CLAMP_LINES = 4;

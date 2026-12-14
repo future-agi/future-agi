@@ -15,6 +15,7 @@ import "quill/dist/quill.snow.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import { captureAwsMarketplaceLinkCode } from "./auth/aws-marketplace-link";
 import { SplashScreen } from "./components/loading-screen";
 import {
   CURRENT_ENVIRONMENT,
@@ -47,6 +48,10 @@ import {
   scrubInsightsSpan,
 } from "./utils/insights-telemetry";
 import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
+import {
+  scrubBlockedUiBreadcrumb,
+  withoutDocumentAddresses,
+} from "./utils/replay-link-events";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
@@ -60,6 +65,10 @@ import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 import { applyTranslationDomGuard } from "./utils/translationDomGuard";
 
 applyTranslationDomGuard();
+
+// Move an AWS Marketplace link code out of the address bar before Sentry,
+// PostHog or the router read the URL.
+captureAwsMarketplaceLinkCode();
 
 const IS_PRODUCTION = CURRENT_ENVIRONMENT === "production";
 const DEFAULT_TRACES_SAMPLE_RATE = IS_PRODUCTION ? 0.1 : 1.0;
@@ -150,16 +159,30 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  // Each hook runs the SAML projection first, then Insights, then the embed scrubber.
+  // Each hook runs the SAML projection first, then Insights, then the replay
+  // and previewed-document scrubbers, then the embed scrubber. A click or key
+  // breadcrumb loses what an element inside a replay block shows
+  // (scrubBlockedUiBreadcrumb). Events, transactions and spans lose the
+  // address of a previewed document (withoutDocumentAddresses); breadcrumbs
+  // lose it inside the events that send them.
   beforeBreadcrumb: (breadcrumb, hint) =>
     sentryBeforeBreadcrumb(
-      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+      scrubBlockedUiBreadcrumb(
+        scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+        hint,
+      ),
     ),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
   beforeSendSpan: (span) =>
-    scrubEmbedSecrets(scrubInsightsSpan(scrubSamlSpan(span))),
+    scrubEmbedSecrets(
+      withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    ),
   beforeSendTransaction: (event) =>
-    sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event))),
+    sentryScrubEvent(
+      withoutDocumentAddresses(
+        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+      ),
+    ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -184,7 +207,11 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return sentryScrubEvent(scrubInsightsEvent(scrubSamlTelemetryEvent(event)));
+    return sentryScrubEvent(
+      withoutDocumentAddresses(
+        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+      ),
+    );
   },
 });
 
@@ -328,7 +355,10 @@ bootstrapSamlSession();
 root.render(
   <HelmetProvider>
     <AfterFirstPaint />
-    <BrowserRouter>
+    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+        state (useUrlState) writes window.location and compares it with the
+        router's searchParams; both change in the same render. */}
+    <BrowserRouter useTransitions={false}>
       <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>

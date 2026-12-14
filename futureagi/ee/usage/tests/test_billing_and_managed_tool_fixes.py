@@ -20,12 +20,15 @@ from ee.usage.serializers.contracts import (
 from ee.usage.services import billing_engine, rating, tool_credit_settlement
 from ee.usage.views.custom_billing import enrich_billing_summary_payload
 
-ManagedToolPriceRate = pytest.importorskip(
-    "agentcc.models.managed_tool_price_rate"
-).ManagedToolPriceRate
-AgentccToolCall = pytest.importorskip("agentcc.models.mcp_tool_call").AgentccToolCall
-managed_tool_pricing = pytest.importorskip("agentcc.services.managed_tool_pricing")
-_text = pytest.importorskip("agentcc.services.mcp_tool_call_ingestion")._text
+
+def _managed_tool_price_rate():
+    return pytest.importorskip(
+        "agentcc.models.managed_tool_price_rate"
+    ).ManagedToolPriceRate
+
+
+def _managed_tool_pricing():
+    return pytest.importorskip("agentcc.services.managed_tool_pricing")
 
 
 class TestBillingP02CustomBillingEnrichment:
@@ -137,6 +140,7 @@ class TestManagedToolSettlementP11ZeroDoubleCharge:
         """If Attempt 1 settled against wallet (no scoped grant), and Attempt 2 replays
         the same event_id after an mcp scoped grant was added, consume_scoped_credits
         MUST NOT be called and charged_micros MUST be 0."""
+        _managed_tool_pricing()
         fake_org = SimpleNamespace(pk="org-p11")
         existing_entry = SimpleNamespace(pk="entry-1", charge_state="settled_wallet")
 
@@ -186,6 +190,10 @@ class TestManagedToolSettlementP11ZeroDoubleCharge:
 
 class TestManagedToolIngestionP12CredentialType:
     def test_credential_type_field_and_text_helper_allow_managed_vendor(self):
+        AgentccToolCall = pytest.importorskip(
+            "agentcc.models.mcp_tool_call"
+        ).AgentccToolCall
+        _text = pytest.importorskip("agentcc.services.mcp_tool_call_ingestion")._text
         field = AgentccToolCall._meta.get_field("credential_type")
         assert field.max_length == 32
         assert _text("managed_vendor", 32) == "managed_vendor"
@@ -193,11 +201,14 @@ class TestManagedToolIngestionP12CredentialType:
 
 class TestManagedToolPricingP13ValidationAndSSRF:
     def test_check_constraints_present_on_model(self):
+        ManagedToolPriceRate = _managed_tool_price_rate()
         names = {c.name for c in ManagedToolPriceRate._meta.constraints}
         assert "agentcc_mtpr_upstream_gte_0" in names
         assert "agentcc_mtpr_markup_bps_range" in names
 
     def test_sync_managed_tool_rates_rejects_negative_upstream_via_full_clean(self):
+        ManagedToolPriceRate = _managed_tool_price_rate()
+        managed_tool_pricing = _managed_tool_pricing()
         mock_qs = MagicMock()
         mock_qs.filter.return_value.first.return_value = None
         with (
@@ -220,6 +231,7 @@ class TestManagedToolPricingP13ValidationAndSSRF:
                 )
 
     def test_ssrf_private_and_metadata_ips_blocked(self):
+        managed_tool_pricing = _managed_tool_pricing()
         for bad_url in (
             "http://169.254.169.254/latest/meta-data/",
             "http://127.0.0.1:8080/prices.json",
@@ -231,12 +243,15 @@ class TestManagedToolPricingP13ValidationAndSSRF:
                 managed_tool_pricing.load_rates_from_json_source(bad_url)
 
     def test_feed_size_cap_enforced(self, tmp_path: Path):
+        managed_tool_pricing = _managed_tool_pricing()
         big_file = tmp_path / "huge.json"
         big_file.write_bytes(b" " * (managed_tool_pricing.MAX_PRICING_FEED_BYTES + 10))
         with pytest.raises(ValueError, match="maximum allowed size"):
             managed_tool_pricing.load_rates_from_json_source(str(big_file))
 
     def test_expired_db_rate_is_not_served(self):
+        ManagedToolPriceRate = _managed_tool_price_rate()
+        managed_tool_pricing = _managed_tool_pricing()
         now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
         expired_row = SimpleNamespace(
             app_id="exa",

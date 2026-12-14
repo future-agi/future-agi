@@ -217,7 +217,7 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(description).toHaveValue(v2Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     await expect(card1.getByLabel('Weight')).toHaveCount(1, { timeout: UI_READY });
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
     await expect(page.getByText(child2Name, { exact: true })).toHaveCount(0, { timeout: UI_READY });
     await expect(runComposite).toBeEnabled({ timeout: UI_READY });
@@ -261,7 +261,7 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(description).toHaveValue(v1Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v1', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v1', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('1', { timeout: UI_READY });
     await expect(viewingBanner).toHaveCount(0, { timeout: UI_READY });

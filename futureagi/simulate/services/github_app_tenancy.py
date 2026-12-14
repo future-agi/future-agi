@@ -44,5 +44,5 @@ def platform_github_app_refused() -> bool:
         return True
     try:
         return len(_live_org_ids()) >= 2
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed when organization count cannot be read
         return True

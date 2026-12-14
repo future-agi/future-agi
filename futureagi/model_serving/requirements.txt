@@ -54,7 +54,7 @@ filetype
 
 # HTTP and networking
 requests==2.32.3
-urllib3==2.2.2
+urllib3==2.8.0
 httptools==0.6.1
 h11==0.16.0
 httpx==0.28.1

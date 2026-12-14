@@ -15,6 +15,7 @@ from django.db.models import Count, Q
 from simulate.models import (
     CallLogEntry,
     ChatMessageModel,
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
@@ -30,6 +31,7 @@ from simulate.services import (
     rl_runs,
     rl_sessions,
     rl_ui_runs,
+    sandbox_logs,
 )
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
@@ -979,6 +981,20 @@ def _resolve_attempt(
     raise _attempt_not_found()
 
 
+def _json_value(value: Any) -> Any:
+    """Moves store arguments and outputs as JSON text; read back an object or list, and keep any other text as is.
+
+    Text such as ``null``, ``true`` or ``1e3`` stays a string, so plain replies aren't changed.
+    """
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return value
+        return parsed if isinstance(parsed, (Mapping, list)) else value
+    return value
+
+
 def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
     """Build replay steps from ``first_message``, ``speech_tool`` moves, and tool calls."""
     replay: list[dict[str, Any]] = []
@@ -989,12 +1005,17 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
         if not isinstance(move, Mapping):
             continue
         tool = str(move.get("tool") or "")
-        args = move.get("arguments") or {}
+        args = _json_value(move.get("arguments")) or {}
         if tool == speech_tool:
             agent_msg = args.get("message") if isinstance(args, Mapping) else None
             if agent_msg:
                 replay.append({"role": "agent", "text": str(agent_msg)})
-            customer_msg = move.get("output")
+            customer_msg = _json_value(move.get("output"))
+            if isinstance(customer_msg, Mapping) and "customer" in customer_msg:
+                # A reply that only ends the conversation has an empty customer line; skip it.
+                customer_msg = customer_msg.get("customer")
+            elif isinstance(customer_msg, Mapping):
+                customer_msg = move.get("output")
             if customer_msg:
                 replay.append({"role": "customer", "text": str(customer_msg)})
         elif tool == "end_conversation":
@@ -1009,7 +1030,7 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
                     "tool": tool,
                     "arguments": args if isinstance(args, Mapping) else {},
                     "ok": bool(move.get("ok")),
-                    "output": move.get("output"),
+                    "output": _json_value(move.get("output")),
                 }
             )
     return replay
@@ -1143,12 +1164,7 @@ def attempt_detail(
     meta = _scenario_metadata(target, [key])
     title, _ = meta.get(key, (key, None))
     credits_map = rl_credits.hosted_execution_credits([execution])
-    has_log = (
-        execution.call_execution_id is not None
-        and CallLogEntry.objects.filter(
-            call_execution_id=execution.call_execution_id
-        ).exists()
-    )
+    has_log = _hosted_has_log(execution)
     run_meta = (run.payload or {}).get("metadata") or {}
     return {
         "attempt_ref": f"e_{execution.call_execution_id}",
@@ -1205,6 +1221,95 @@ def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
     return lines
 
 
+def _latest_hosted_attempts(
+    job_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, HostedHarnessAttempt]:
+    """The latest attempt per job: the one the trial log reader in ``sandbox_logs`` reads."""
+    latest: dict[uuid.UUID, HostedHarnessAttempt] = {}
+    attempts = HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id__in=set(job_ids)
+    ).order_by("job_id", "-attempt_number")
+    for attempt in attempts.only(
+        "id",
+        "job_id",
+        "attempt_number",
+        "diagnostics_object_key",
+        "diagnostics_captured_at",
+    ):
+        latest.setdefault(attempt.job_id, attempt)
+    return latest
+
+
+def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
+    """Whether ``attempt_log`` returns lines for this execution: call logs, or the trial's own harness lines."""
+    if CallLogEntry.objects.filter(
+        call_execution_id=execution.call_execution_id
+    ).exists():
+        return True
+    call_exec = getattr(execution, "call_execution", None)
+    # The reader adds the call's own error as a line even with no harness events, unless the trial's
+    # logs have expired; so a call error only skips the cheap "nothing to read" exits, and the reader decides.
+    has_call_error = call_exec is not None and bool(
+        str(call_exec.error_message or "").strip()
+    )
+    if not has_call_error:
+        attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
+        if attempt is None:
+            return False
+        if (
+            not attempt.diagnostics_object_key
+            and not attempt.events.filter(accepted=True).exists()
+        ):
+            return False
+    return bool(_hosted_sandbox_log_lines(execution)[0])
+
+
+def _hosted_sandbox_log_lines(
+    execution: HostedHarnessExecution,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Trial-scoped Path B harness log lines when CallLogEntry is absent, and whether the reader cut them.
+
+    ``at`` is the reader's time of day (``HH:MM:SS.mmm``); the reader keeps no date per line.
+    """
+    call_exec = getattr(execution, "call_execution", None)
+    if call_exec is None:
+        return [], False
+    trial_logs = sandbox_logs.build_trial_sandbox_logs(call_exec)
+    if not trial_logs.get("available"):
+        return [], False
+    lines = [
+        {
+            "at": entry.get("ts") or None,
+            "level": (entry.get("level") or "info").lower(),
+            "text": entry.get("message") or "",
+        }
+        for step in trial_logs.get("steps") or []
+        for entry in step.get("entries") or []
+    ]
+    return lines, bool(trial_logs.get("truncated"))
+
+
+def _hosted_attempt_log_lines(
+    execution: HostedHarnessExecution,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Log lines for a hosted execution from CallLogEntry or the sandbox fallback, and whether they were cut."""
+    entries = list(
+        CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
+        .order_by("logged_at", "created_at")
+        .only("logged_at", "severity_text", "body")
+    )
+    if entries:
+        return [
+            {
+                "at": entry.logged_at.isoformat() if entry.logged_at else None,
+                "level": (entry.severity_text or "info").lower(),
+                "text": entry.body or "",
+            }
+            for entry in entries
+        ], False
+    return _hosted_sandbox_log_lines(execution)
+
+
 def attempt_log(
     request,
     attempt_ref: str,
@@ -1239,26 +1344,10 @@ def attempt_log(
     if hosted_pair is None:
         raise _attempt_not_found()
     _, execution = hosted_pair
-    if execution.call_execution_id is None:
+    lines, truncated = _hosted_attempt_log_lines(execution)
+    if not lines:
         raise _log_not_kept()
-    entries = list(
-        CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
-        .order_by("logged_at", "created_at")
-        .only("logged_at", "severity_text", "body")
-    )
-    if not entries:
-        raise _log_not_kept()
-    return {
-        "lines": [
-            {
-                "at": entry.logged_at.isoformat() if entry.logged_at else None,
-                "level": (entry.severity_text or "info").lower(),
-                "text": entry.body or "",
-            }
-            for entry in entries
-        ],
-        "truncated": False,
-    }
+    return {"lines": lines, "truncated": truncated}
 
 
 def run_logs(
@@ -1315,8 +1404,8 @@ def run_logs(
             }
         )
 
-    call_ids = [
-        ex.call_execution_id
+    allowed_executions = [
+        (run, ex)
         for run, ex in executions
         if ex.call_execution_id is not None
         and _is_allowed_train_key(
@@ -1327,6 +1416,7 @@ def run_logs(
             lock_obj=run.locked_version,
         )
     ]
+    call_ids = [ex.call_execution_id for _, ex in allowed_executions]
     if call_ids:
         log_counts = {
             item["call_execution_id"]: (item["total"], item["errors"])
@@ -1340,9 +1430,23 @@ def run_logs(
                 ),
             )
         }
-        for run, execution in executions:
+        missing_execs = [
+            (run, ex)
+            for run, ex in allowed_executions
+            if not (log_counts.get(ex.call_execution_id) or (0, 0))[0]
+        ]
+        fallback_counts = (
+            sandbox_logs.count_trial_event_lines([ex for _, ex in missing_execs])
+            if missing_execs
+            else {}
+        )
+        for run, execution in allowed_executions:
             counts = log_counts.get(execution.call_execution_id)
-            if not counts or counts[0] == 0:
+            if counts and counts[0] > 0:
+                error_count = counts[1]
+            elif execution.call_execution_id in fallback_counts:
+                error_count = fallback_counts[execution.call_execution_id].errors
+            else:
                 continue
             key = execution.source_scenario.scenario_key
             result_label, _, _, _, _ = _hosted_result(run, execution)
@@ -1357,7 +1461,7 @@ def run_logs(
                     "attempt_ref": f"e_{execution.call_execution_id}",
                     "scenario": key,
                     "result": result_label,
-                    "errors": counts[1],
+                    "errors": error_count,
                     "finished_at": finished,
                     "_sort": finished or "",
                 }

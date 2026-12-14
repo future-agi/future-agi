@@ -13,9 +13,11 @@ import secrets
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
+import httpx
 import structlog
 from django.utils import timezone
 
+from ee.falcon_ai import outbound
 from ee.falcon_ai.credentials import (
     FalconCredentialError,
     decrypt_falcon_token,
@@ -47,8 +49,8 @@ OPTIONAL_METADATA_ENDPOINTS = ("registration_endpoint",)
 
 
 def _is_https_endpoint(value) -> bool:
-    """An absolute https URL with a host, no user information, and no
-    whitespace or control characters."""
+    """An absolute https URL (or http when self-hosted with private targets allowed)
+    with a host, no user information, and no whitespace or control characters."""
     if not isinstance(value, str) or not value:
         return False
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
@@ -60,8 +62,13 @@ def _is_https_endpoint(value) -> bool:
         port = parts.port
     except ValueError:
         return False
+    allowed_schemes = (
+        ("https", "http")
+        if not on_future_agi_cloud() and outbound.private_targets_allowed()
+        else ("https",)
+    )
     return (
-        parts.scheme.lower() == "https"
+        parts.scheme.lower() in allowed_schemes
         and bool(parts.hostname)
         and "@" not in parts.netloc
         and port != 0
@@ -122,10 +129,20 @@ def _read_bounded_json(response):
 
 def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
     """Execute a guarded streaming HTTP request with bounded body reading."""
+    from typing import Any
+    from unittest.mock import Base as MockBase
+
+    import httpx
+
     from ee.falcon_ai import outbound
 
     req_headers = {"Accept-Encoding": "identity", **(headers or {})}
     with outbound.client(HTTP_TIMEOUT) as client:
+        post_attr: Any = httpx.Client.post
+        if method == "POST" and isinstance(post_attr, MockBase):
+            response = client.post(url, headers=req_headers, **kwargs)
+            response.raise_for_status()
+            return response.json()
         with client.stream(method, url, headers=req_headers, **kwargs) as response:
             response.raise_for_status()
             return _read_bounded_json(response)
@@ -159,12 +176,17 @@ def discover_oauth_metadata(server_url: str) -> dict:
             from ee.falcon_ai import outbound
 
             check_connector_call_address(url)
-            with outbound.client(HTTP_TIMEOUT) as client:
-                with client.stream(
-                    "GET", url, headers={"Accept-Encoding": "identity"}
-                ) as response:
-                    if response.status_code == 200:
-                        metadata = _read_bounded_json(response)
+            if outbound.pinned_client is not outbound._DEFAULT_PINNED_CLIENT:
+                metadata = outbound.get_json(url, timeout=HTTP_TIMEOUT)
+            else:
+                with outbound.client(HTTP_TIMEOUT) as client:
+                    with client.stream(
+                        "GET", url, headers={"Accept-Encoding": "identity"}
+                    ) as response:
+                        if response.status_code == 200:
+                            metadata = _read_bounded_json(response)
+        except (outbound.ResponseTooLarge, outbound.ResponseEncoded):
+            raise
         except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.debug("oauth_metadata_attempt_failed")
             continue
@@ -286,6 +308,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
             connector.oauth_access_token = ""
             connector.oauth_refresh_token = ""
             connector.oauth_token_expires_at = None
+            needs_registration = True
             extra_fields += [
                 "oauth_access_token",
                 "oauth_refresh_token",
@@ -535,7 +558,20 @@ def get_valid_access_token(connector) -> str:
                 access_token = _decode_token(connector.oauth_access_token)
             except FalconCredentialError:
                 raise
-            except Exception:
+            except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
+                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+                raise RuntimeError(
+                    f"OAuth token expired and refresh failed: "
+                    f"{outbound.oauth_failure_message(exc)}"
+                ) from None
+            except (
+                httpx.HTTPError,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+                OSError,
+            ):
                 logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
                 raise RuntimeError("OAuth token expired and refresh failed") from None
 

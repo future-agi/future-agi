@@ -11,7 +11,6 @@ import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 
 const OAUTH_PROVIDERS = [
   { id: "openai-codex", label: "OpenAI Codex (OAuth)" },
-  { id: "anthropic", label: "Anthropic (OAuth)" },
   { id: "gemini", label: "Google Gemini (OAuth)" },
 ];
 

@@ -173,7 +173,6 @@ AddEvalsComparisonChild.propTypes = {
 const AddEvalsComparison = () => {
   const { compareOpen, setCompareOpen } = useWorkbenchEvaluationContext();
   const onClose = () => setCompareOpen(false);
-
   return (
     <SideDrawer
       size="md"
@@ -184,6 +183,8 @@ const AddEvalsComparison = () => {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

@@ -2,6 +2,11 @@
 
 import json
 
+from agentic_eval.core.utils.jinja_utils import (
+    PLACEHOLDER_PATTERN,
+    nest_dotted_value,
+)
+
 _AUTO_CONTEXT_ROOTS = ("row", "span", "trace", "session", "call")
 
 
@@ -31,23 +36,18 @@ def render_prompt(prompt, template_context, template_format, env):
     )
 
     # Preserve the existing flat dotted-key handling.
-    raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt_to_render)
-    for var_name in raw_vars:
+    # Dotted variable names (e.g., {{json_col.field}}) are flat keys in
+    # template_context but Jinja2 interprets dots as nested object access.
+    # Nest them into dicts/lists so Jinja resolves naturally. Skip
+    # auto-context roots — those are handled by AgentEvaluator separately.
+    for var_name in PLACEHOLDER_PATTERN.findall(prompt_to_render):
         stripped = var_name.strip()
-        if "." in stripped and stripped in safe_context:
-            # Dotted variable names (e.g., {{json_col.field}}) are flat
-            # keys in template_context but Jinja2 interprets dots as
-            # nested object access. Nest them into dicts so Jinja
-            # resolves naturally. Skip auto-context roots — those are
-            # handled by AgentEvaluator separately.
+        if " " not in stripped and "." in stripped and stripped in safe_context:
             root = stripped.split(".")[0]
             if root not in _AUTO_CONTEXT_ROOTS:
                 parts = stripped.split(".")
                 value = safe_context.pop(stripped)
-                target = safe_context
-                for part in parts[:-1]:
-                    target = target.setdefault(part, {})
-                target[parts[-1]] = value
+                nest_dotted_value(safe_context, parts, value)
 
     # In Jinja mode, parse JSON strings to native objects right
     # before rendering so {% for %} loops work correctly.

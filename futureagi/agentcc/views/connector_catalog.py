@@ -8,6 +8,7 @@ server state.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import threading
@@ -33,6 +34,17 @@ from tfc.utils.general_methods import GeneralMethods
 _DEFAULT_BUNDLE_PATH = (
     Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 )
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+_GATEWAY_FALLBACK_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "agentcc-gateway"
+    / "catalog"
+    / "connectors"
+    / "dist"
+    / "catalog.json.gz"
+)
 _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: tuple[str, int, int] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
@@ -42,12 +54,28 @@ _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
 
 def _bundle_path() -> Path:
     override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
-    return Path(override) if override else _DEFAULT_BUNDLE_PATH
+    if override:
+        return Path(override)
+    if _DEFAULT_BUNDLE_PATH.exists():
+        return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
+    if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
+        return _GATEWAY_FALLBACK_BUNDLE_PATH
+    return _DEFAULT_BUNDLE_PATH
+
+
+def _read_bundle_json(path: Path) -> dict[str, Any]:
+    raw_bytes = path.read_bytes()
+    if path.suffix == ".gz":
+        raw_bytes = gzip.decompress(raw_bytes)
+    data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
+    return data
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
     """Load and cache the connector catalog JSON bundle if present on disk."""
-    global _CACHED_BUNDLE, _CACHED_KEY
+    global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
 
     path = _bundle_path()
     try:
@@ -66,7 +94,7 @@ def _load_catalog_bundle() -> dict[str, Any]:
             return _CACHED_BUNDLE
 
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = _read_bundle_json(path)
     except (OSError, ValueError, TypeError):
         return {
             "version": "",
@@ -122,13 +150,11 @@ def _connected_app_ids(organization) -> set[str]:
             .order_by("-version")
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
         return set()
-    if config_row is None or not isinstance(config_row.config_json, dict):
+    if config_row is None or not isinstance(config_row.mcp, dict):
         return set()
-    mcp_cfg = config_row.config_json.get("mcp")
-    if not isinstance(mcp_cfg, dict):
-        return set()
+    mcp_cfg = config_row.mcp
     servers = mcp_cfg.get("servers")
     if not isinstance(servers, dict):
         return set()
@@ -152,7 +178,9 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     tier = serializers.CharField(max_length=32, required=False)
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
-    limit = serializers.IntegerField(min_value=1, max_value=200, required=False, default=50)
+    limit = serializers.IntegerField(
+        min_value=1, max_value=200, required=False, default=50
+    )
 
 
 class ConnectorCatalogMetaSerializer(serializers.Serializer):
@@ -231,11 +259,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 if str(app.get("tier") or "").strip().lower() == tier_filter
                 or any(
                     isinstance(p, dict)
-                    and str(
-                        p.get("tier")
-                        or (p.get("quality") or {}).get("tier")
-                        or ""
-                    )
+                    and str(p.get("tier") or (p.get("quality") or {}).get("tier") or "")
                     .strip()
                     .lower()
                     == tier_filter

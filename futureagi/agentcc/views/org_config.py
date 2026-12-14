@@ -11,6 +11,8 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_config_validation import guardrails_remediation_error
+from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -20,6 +22,7 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -157,7 +160,9 @@ def _has_enabled_protect_guardrail(guardrails: object) -> bool:
     return False
 
 
-class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccOrgConfigViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
     permission_classes = [IsAuthenticated]
@@ -234,7 +239,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
 
-            guardrails = data.get("guardrails", {})
+            # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
+            # Keep only the policy links the active config already holds.
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("guardrails", flat=True)
+                .first()
+            )
+            guardrails = without_client_policy_refs(data.get("guardrails", {}), active)
+            if guardrails:
+                data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
@@ -451,6 +467,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups
             )
+            # Nor with a remediation the gateway does not support, which would
+            # detect matches without redacting them.
+            reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract

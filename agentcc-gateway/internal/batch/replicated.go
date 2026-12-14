@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,19 @@ const (
 	// reached its maximum age. The item had been sent, so its outcome is unknown;
 	// it is never sent again.
 	timeoutMessage = "timeout: the batch reached its maximum age while this item was running; its outcome is unknown and it was not retried"
+
+	// callerUnavailableMessage is the result of an item of a batch whose
+	// submitter the replica running it does not hold: a batch taken over from
+	// the replica that accepted it (only that replica holds the caller), or one
+	// whose record names no caller kind. The item is never run without its
+	// submitter's identity. A resubmit under the same idempotency key answers
+	// this batch again, so the requests go again under a new key.
+	callerUnavailableMessage = "not run: this batch's submitter is not available on the replica that ran it; submit the requests again with a new Idempotency-Key"
+
+	// callerRefusedMessage prefixes the result of the item that found the
+	// batch's submitter can no longer run it (its key revoked or expired, or its
+	// delegation withdrawn). The batch is cancelled then, so no later item runs.
+	callerRefusedMessage = "cancelled: the key that submitted this batch can no longer run it: "
 
 	// defaultItemCeiling is the longest one item is expected to run: provider
 	// timeouts of up to five minutes, plus a retry or a failover attempt. No new
@@ -102,7 +116,9 @@ var ErrOwnerRequired = errors.New("batch owner is required")
 // NewSharedProcessor creates a processor whose batches live in store, so every
 // replica sees them. Exactly one replica executes a batch (the lease holder); if
 // it stops, another replica resumes the batch without re-sending any item that
-// was already sent.
+// was already sent. With WithSharedStore as well, SubmitFor's batches (the
+// unkeyed ones) live in that shared store instead, as NewProcessor's do, and
+// only SubmitWithKey and SubmitWithKeyAs batches live in store.
 func NewSharedProcessor(handler BatchHandler, store ReplicatedStore, opts ...Option) *Processor {
 	p := newSharedProcessor(handler, store, defaultLeaseTTL, defaultHeartbeat, defaultReapEvery)
 	for _, opt := range opts {
@@ -121,6 +137,9 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 		stopCh:     make(chan struct{}),
 		done:       make(chan struct{}),
 		drained:    make(chan struct{}),
+		lease:      defaultOwnerLease,
+		renewEvery: defaultLeaseRenew,
+		clock:      realClock{},
 		replicated: store,
 		replicaID:  "replica-" + strings.TrimPrefix(generateBatchID(), "batch-"),
 		leaseTTL:   leaseTTL,
@@ -128,6 +147,7 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 		reapEvery:  reapEvery,
 		maxAge:     defaultBatchMaxAge,
 	}
+	p.unheldGrace = 3 * leaseTTL
 	go p.cleanupLoop()
 	go p.reapLoop()
 	return p
@@ -191,6 +211,13 @@ func (p *Processor) HasReplicatedStore() bool {
 	return p.replicated != nil
 }
 
+// KeepsUnkeyedInReplicatedStore reports whether an unkeyed batch lives in the
+// replicated store too: a processor with a replicated store and no shared one
+// (WithSharedStore).
+func (p *Processor) KeepsUnkeyedInReplicatedStore() bool {
+	return p.replicated != nil && p.shared == nil
+}
+
 func (p *Processor) SubmitCtx(ctx context.Context, owner string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
 	return p.SubmitWithKey(ctx, owner, "", requests, maxConc)
 }
@@ -206,11 +233,56 @@ func (p *Processor) SubmitCtx(ctx context.Context, owner string, requests []*mod
 // batch's maximum age, is ErrIdempotencyKeyExpired. In memory mode the key holds
 // while this replica keeps the batch.
 func (p *Processor) SubmitWithKey(ctx context.Context, owner, key string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
+	return p.submitWithKey(ctx, owner, key, runAs{}, requests, maxConc)
+}
+
+// runAs is who a batch's items run as: its submitter (CallerFor,
+// CallerForAPIKey) and the trace id of the submit, both on each item's context.
+// The zero value is an internal batch, which runs with no principal.
+type runAs struct {
+	caller   Caller
+	traceID  string
+	accepted time.Time
+	// createdNs is the CreatedAt of the batch record it was stored for, so a
+	// later batch under the same id never runs as this caller.
+	createdNs int64
+}
+
+// itemContext puts the submitter and trace id on ctx, as SubmitFor does. An
+// internal batch's items get no caller, as before.
+func (a runAs) itemContext(ctx context.Context) context.Context {
+	if a.traceID != "" {
+		ctx = models.WithTraceID(ctx, a.traceID)
+	}
+	if a.caller.principal == nil && a.caller.KeyID == "" && a.caller.OrgID == "" {
+		return ctx
+	}
+	return withCaller(ctx, a.caller)
+}
+
+// SubmitWithKeyAs is SubmitWithKey for a batch that runs as caller, with
+// traceID on each item's context. Its owner is the caller's org, or its key id
+// when it has none. Each item runs with the caller on its context and passes
+// callerRejection before it starts, so the items of a key revoked (or a
+// delegation withdrawn) after the submit do not run. The batch records the
+// caller's key id and kind only. The replica that accepted it holds the caller
+// and runs it; a replica that takes it over holds no caller for it, and answers
+// its unstarted items with callerUnavailableMessage instead of running them
+// without one.
+func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, traceID string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
+	owner := caller.OrgID
+	if owner == "" {
+		owner = caller.KeyID
+	}
+	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+}
+
+func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
 	if owner == "" {
 		return nil, ErrOwnerRequired
 	}
 	if p.replicated == nil {
-		return p.submit(owner, key, requests, maxConc)
+		return p.submit(owner, key, as, requests, maxConc)
 	}
 	if !p.beginWork() {
 		if key != "" {
@@ -236,7 +308,8 @@ func (p *Processor) SubmitWithKey(ctx context.Context, owner, key string, reques
 	if maxConc > len(requests) {
 		maxConc = len(requests)
 	}
-	m := Meta{ID: id, Owner: owner, Status: "processing", Total: len(requests), MaxConc: maxConc, CreatedAt: time.Now(), RequestHash: hash}
+	m := Meta{ID: id, Owner: owner, Status: "processing", Total: len(requests), MaxConc: maxConc, CreatedAt: time.Now(), RequestHash: hash,
+		KeyID: as.caller.KeyID, CallerKind: as.caller.storedKind()}
 	if err := p.replicated.Create(ctx, m, requests, p.maxAge); err != nil {
 		if key != "" && (errors.Is(err, ErrBatchExists) || errors.Is(err, ErrBatchIDUsed)) {
 			// Submitted before under this key: never create or run a second one.
@@ -244,7 +317,14 @@ func (p *Processor) SubmitWithKey(ctx context.Context, owner, key string, reques
 		}
 		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
 	}
+	// Only this replica holds the caller, and it holds it before the batch can
+	// be claimed (confirm), so its own reaper never finds the batch without it.
+	if m.CallerKind != callerKindInternal {
+		as.accepted, as.createdNs = time.Now(), m.CreatedAt.UnixNano()
+		p.callers.Store(m.ID, as)
+	}
 	if err := p.register(m.ID); err != nil {
+		p.callers.Delete(m.ID)
 		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
 	}
 	// Until this succeeds no replica can claim the batch, so a failure anywhere
@@ -254,6 +334,7 @@ func (p *Processor) SubmitWithKey(ctx context.Context, owner, key string, reques
 	if err := p.confirm(m.ID); err != nil {
 		if p.discard(m.ID) {
 			// Ended while never accepted: it never runs, so a resubmit is safe.
+			p.callers.Delete(m.ID)
 			return nil, err
 		}
 		// The confirm may have been applied, and the batch may run or have run.
@@ -485,6 +566,8 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 	b := &Batch{
 		ID:          m.ID,
+		OrgID:       m.Owner,
+		KeyID:       m.KeyID,
 		Owner:       m.Owner,
 		Status:      m.Status,
 		Total:       m.Total,
@@ -538,11 +621,13 @@ func (p *Processor) reapOnce(ctx context.Context) {
 		return
 	}
 	defer p.work.Done()
+	p.forgetStaleCallers()
 	ids, err := p.replicated.Unleased(ctx)
 	if err != nil {
 		slog.Warn("batch: could not list unclaimed batches", "error", err)
 		return
 	}
+	unleased := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		select {
 		case <-p.stopCh:
@@ -552,12 +637,43 @@ func (p *Processor) reapOnce(ctx context.Context) {
 		if _, mine := p.local.Load(id); mine {
 			continue
 		}
+		unleased[id] = true
+		if !p.mayClaim(ctx, id) {
+			continue
+		}
 		lease, err := p.replicated.Claim(ctx, id, p.replicaID, p.leaseTTL)
 		if err != nil {
 			continue // held by another replica, finished, or the store is down
 		}
+		p.unheldSince.Delete(id)
 		p.work.Go(func() { p.runShared(lease) })
 	}
+	// A batch no longer unleased (claimed, finished or gone) starts over.
+	p.unheldSince.Range(func(id, _ any) bool {
+		if !unleased[id.(string)] {
+			p.unheldSince.Delete(id)
+		}
+		return true
+	})
+}
+
+// mayClaim reports whether this replica may claim the unleased batch id now.
+// A batch submitted by a key, whose caller this replica does not hold, is left
+// to the replica that accepted it (its own claim, or its reaper after a
+// handback) for unheldGrace from when this replica first found it unleased.
+// After that its replica is taken to be gone, and the claim answers its
+// unstarted items as not run. A batch whose state cannot be read now is left
+// for the next pass.
+func (p *Processor) mayClaim(ctx context.Context, id string) bool {
+	m, err := p.replicated.Meta(ctx, id)
+	if err != nil {
+		return false
+	}
+	if _, runs := p.runAsFor(m); runs {
+		return true // an internal batch, or one whose caller this replica holds
+	}
+	first, _ := p.unheldSince.LoadOrStore(id, time.Now())
+	return time.Since(first.(time.Time)) >= p.unheldGrace
 }
 
 // runShared executes the batch the lease is for, until it is finished, cancelled,
@@ -571,7 +687,7 @@ func (p *Processor) reapOnce(ctx context.Context) {
 // results while the lease is still held, and the batch is then handed back.
 func (p *Processor) runShared(l Lease) {
 	bg := context.Background()
-	ctx, cancel := context.WithCancel(bg)
+	runCtx, cancel := context.WithCancel(bg)
 	defer cancel()
 	p.local.Store(l.ID, context.CancelFunc(cancel))
 	defer p.local.Delete(l.ID)
@@ -605,12 +721,18 @@ func (p *Processor) runShared(l Lease) {
 		return
 	}
 	if m.CompletedAt != nil {
+		p.callers.Delete(l.ID)
 		_ = p.replicated.Release(bg, l)
 		return
 	}
 	if m.CancelRequested {
 		cancel()
 	}
+	// Each item runs as the batch's submitter. A batch submitted by a key is
+	// run only by the replica that accepted it, which holds its caller; any
+	// other replica answers its unstarted items without running them.
+	as, held := p.runAsFor(m)
+	ctx := as.itemContext(runCtx)
 
 	var lost, halted atomic.Bool
 	halt := func() { halted.Store(true) }
@@ -659,6 +781,10 @@ func (p *Processor) runShared(l Lease) {
 			p.writeResult(l, i, &Result{Index: i, Status: "error", Error: interruptedMessage}, &lost, halt)
 			continue
 		}
+		if !held {
+			p.writeResult(l, i, &Result{Index: i, Status: "error", Error: callerUnavailableMessage}, &lost, halt)
+			continue
+		}
 		wg.Add(1)
 		go func(idx int, r *models.ChatCompletionRequest) {
 			defer wg.Done()
@@ -670,7 +796,9 @@ func (p *Processor) runShared(l Lease) {
 	<-hbDone
 
 	if lost.Load() {
-		return // the replica that took over finishes the batch
+		// The replica that took over finishes the batch, without this caller.
+		p.callers.Delete(l.ID)
+		return
 	}
 	if halted.Load() {
 		_ = p.replicated.Release(bg, l) // let another replica resume it
@@ -678,7 +806,42 @@ func (p *Processor) runShared(l Lease) {
 	}
 	if err := p.replicated.Finish(bg, l, time.Now(), p.retention); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, ErrNotFound) {
 		slog.Warn("batch: could not finish the batch; it will be finished by the next replica that claims it", "batch_id", l.ID, "error", err)
+		return
 	}
+	p.callers.Delete(l.ID)
+}
+
+// runAsFor is who the items of the batch m run as on this replica, and whether
+// they may run here. An internal batch runs as before, with no caller. A batch
+// submitted by a key runs only with the caller this replica stored when it
+// accepted that same batch record. Any other batch, one whose record names no
+// kind included, does not run here.
+func (p *Processor) runAsFor(m *Meta) (runAs, bool) {
+	if m.CallerKind == callerKindInternal {
+		return runAs{}, true
+	}
+	if m.CallerKind == "" {
+		return runAs{}, false
+	}
+	if v, ok := p.callers.Load(m.ID); ok && v.(runAs).createdNs == m.CreatedAt.UnixNano() {
+		return v.(runAs), true
+	}
+	return runAs{}, false
+}
+
+// forgetStaleCallers drops the callers of batches this replica accepted that
+// are past their maximum age: another replica finished them, or they ended.
+func (p *Processor) forgetStaleCallers() {
+	maxAge := p.maxAge
+	if maxAge <= 0 {
+		maxAge = defaultBatchMaxAge
+	}
+	p.callers.Range(func(id, v any) bool {
+		if time.Since(v.(runAs).accepted) > maxAge {
+			p.callers.Delete(id)
+		}
+		return true
+	})
 }
 
 // settleWithoutRequests finishes a batch whose request bodies are gone while it
@@ -747,6 +910,19 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		p.writeResult(l, idx, &Result{Index: idx, Status: "error", Error: expiredMessage}, lost, halt)
 		return
 	}
+	// As processBatch: the submitter is checked when the item has its slot, not
+	// when it was queued, so a key revoked or a delegation withdrawn since the
+	// submit starts nothing more. The batch is cancelled on every replica.
+	if reason := p.callerRejection(ctx); reason != "" {
+		if _, err := p.replicated.Cancel(bg, l.ID); err != nil {
+			slog.Warn("batch: could not record the cancel of a batch whose submitter was refused", "batch_id", l.ID, "error", err)
+		}
+		cancel()
+		if !lost.Load() {
+			p.writeResult(l, idx, &Result{Index: idx, Status: "cancelled", Error: callerRefusedMessage + string(reason)}, lost, halt)
+		}
+		return
+	}
 
 	// Record the item as started before sending it, so no replica ever sends it
 	// again: this atomic claim on (batch id, item index) is what keeps an item to
@@ -777,7 +953,15 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 	// The call carries the item's stable request id (ItemRequestID), so its usage
 	// record is the same on every replica.
 	resp, metadata, err, timedOut := p.callWithinDeadline(withItem(ctx, l.ID, idx), r, limits)
-	result := &Result{Index: idx}
+	// The item's request id, billable flag and charge, as processBatch records
+	// them.
+	result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
+	if costStr, ok := metadata["cost"]; ok {
+		if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
+			result.Cost = cost
+			result.CostKnown = metadata["cost_known"] == "true"
+		}
+	}
 	if timedOut {
 		result.Status = "error"
 		result.Error = timeoutMessage
@@ -790,11 +974,6 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		if resp != nil && resp.Usage != nil {
 			result.InputTokens = resp.Usage.PromptTokens
 			result.OutputTokens = resp.Usage.CompletionTokens
-		}
-		if costStr, ok := metadata["cost"]; ok {
-			if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
-				result.Cost = cost
-			}
 		}
 	}
 	if lost.Load() {
@@ -891,7 +1070,7 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func (p *Processor) submit(owner, key string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
+func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
 	id, hash := generateBatchID(), ""
 	if key != "" {
 		var err error
@@ -907,12 +1086,16 @@ func (p *Processor) submit(owner, key string, requests []*models.ChatCompletionR
 		maxConc = len(requests)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// Each item runs as the submitter, and processBatch checks it before each
+	// item starts.
+	runCtx, cancel := context.WithCancel(context.Background())
+	ctx := as.itemContext(runCtx)
 
 	b := &Batch{
 		ID:          id,
 		Status:      "processing",
 		OrgID:       owner,
+		KeyID:       as.caller.KeyID,
 		Total:       len(requests),
 		Results:     make([]*Result, len(requests)),
 		MaxConc:     maxConc,

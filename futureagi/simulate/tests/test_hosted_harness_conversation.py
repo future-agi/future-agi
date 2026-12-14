@@ -2963,6 +2963,78 @@ def test_chat_run_detail_leaves_out_a_soft_deleted_call(organization, workspace)
 
 
 @pytest.mark.django_db
+def test_chat_runs_show_failures_as_the_job_read_shows_them(
+    organization, workspace, settings
+):
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+    from simulate.tests.test_harness_public_failure_surfaces import (
+        POISON_TEXT,
+        _assert_clean_for_customer,
+        _assert_present_for_staff,
+    )
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    _, receipt = _seal(run, hosted, "refund", "agent")
+    receipt.body = {
+        "status": "errored",
+        "failure": {
+            "code": "agent_crashed_on_start",
+            "message": POISON_TEXT,
+            "details": {"stderr": POISON_TEXT},
+        },
+    }
+    receipt.save(update_fields=["body"])
+    job.failure = {
+        "domain": "infrastructure",
+        "code": "guest_crashed",
+        "message": POISON_TEXT,
+        "details": {"guest_log_tail": POISON_TEXT},
+    }
+    job.save(update_fields=["failure"])
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="http://testserver",
+        provider_ref="test",
+        attempt=None,
+        ttl_seconds=600,
+    )
+
+    def chat_runs(body):
+        response = APIClient().post(
+            f"{BASE}/{conversation.id}/runs/",
+            body,
+            format="json",
+            **_headers(capability),
+        )
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    # The chat's own reads are a customer's.
+    [row] = chat_runs({})["runs"]
+    detail = chat_runs({"run_id": str(job.pk)})
+    assert row["failure"] is None
+    assert detail["failure"] is None
+    assert row["public_failure"] is not None
+    assert detail["public_failure"] == row["public_failure"]
+    [call] = detail["calls"]
+    assert call["failure"]["message"] == "Your agent stopped while starting up."
+    _assert_clean_for_customer([row, detail])
+    _assert_clean_for_customer(conversation_overview(conversation)["recent_runs"])
+
+    [staff_row] = conversation_runs(conversation, audience="staff")["runs"]
+    staff_detail = conversation_runs(conversation, run_id=str(job.pk), audience="staff")
+    assert staff_row["failure"] == job.failure
+    assert staff_detail["failure"] == job.failure
+    _assert_present_for_staff(staff_detail["calls"][0]["failure"])
+
+
+@pytest.mark.django_db
 def test_a_question_asked_again_under_a_new_id_takes_the_answer_and_never_holds_the_old_one(
     organization,
 ):

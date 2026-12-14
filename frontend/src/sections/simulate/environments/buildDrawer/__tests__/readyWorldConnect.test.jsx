@@ -215,9 +215,11 @@ it("does not select an incompatible saved agent", async () => {
   mount();
   await openRetell();
   fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
-  expect(
-    await screen.findByText(/this world requires a chat agent/),
-  ).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByText(/this world requires a chat agent/),
+    ).toBeVisible(),
+  );
   expect(screen.queryByRole("radio", { name: "New agent" })).toBeNull();
   expect(fit).toHaveBeenLastCalledWith({
     suiteId: "selected-suite",

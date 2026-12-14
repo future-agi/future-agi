@@ -445,10 +445,11 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    service: (provider, onboardingToken) =>
+    service: (provider, onboardingToken, { selectAccount = false } = {}) =>
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
+        select_account: selectAccount ? "1" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
@@ -456,6 +457,7 @@ export const endpoints = {
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
+    awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
     config: apiPath("/accounts/config/"),
     createOrganization: apiPath("/accounts/organizations/create/"),
@@ -601,7 +603,10 @@ export const endpoints = {
     list: apiPath("/model-hub/knowledge-base/get/"),
     // Pickers: every knowledge base of the organization as {id, name}.
     pickerList: apiPath("/model-hub/knowledge-base/list/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },
@@ -2381,12 +2386,12 @@ export const endpoints = {
         credential_id: credentialId,
       }),
     mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
-    mcpRegistry: uncontractedApiPath("/agentcc/mcp-registry/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
-      uncontractedApiPath("/agentcc/mcp-registry/{entry_id}/", {
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
         entry_id: entryId,
       }),
-    connectorCatalog: uncontractedApiPath("/agentcc/connectors/catalog/"),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
@@ -2415,7 +2420,7 @@ export const endpoints = {
         gateway_id: gatewayId,
       }),
     mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
-    accountPoolsAnalytics: uncontractedApiPath("/agentcc/account-pools/analytics"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),

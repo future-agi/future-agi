@@ -42,6 +42,7 @@ import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/us
 const PROMPT_RUN_SOCKET_FALLBACK_MS = 10000;
 const PROMPT_RUN_STATUS_TIMEOUT_MS = 120000;
 const PROMPT_RUN_STATUS_INTERVAL_MS = 2500;
+const EMPTY_SELECTED_VERSIONS = [];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -141,7 +142,7 @@ const WorkbenchProvider = ({ children }) => {
   );
   const [selectedVersions, setSelectedVersions] = useUrlState(
     "selected-versions",
-    [],
+    EMPTY_SELECTED_VERSIONS,
   );
   const selectedVersionsRef = useRef(selectedVersions);
   selectedVersionsRef.current = selectedVersions;
@@ -751,7 +752,7 @@ const WorkbenchProvider = ({ children }) => {
         id: getRandomId(),
       },
     ]);
-    if (data?.is_draft) {
+    if (data?.is_draft && urlTab !== "Playground") {
       setCurrentTab("Playground");
     }
 
@@ -880,7 +881,7 @@ const WorkbenchProvider = ({ children }) => {
                 // Server-initiated auth-fail closes: settle the version's
                 // Promise, clear its spinner, and surface the reason so
                 // Promise.allSettled + the UI don't hang.
-                handleAuthFailClose({
+                const handled = handleAuthFailClose({
                   event,
                   cleanup: () => {
                     closeSocketByIndex(`compare-${versionIndex}`);
@@ -888,6 +889,16 @@ const WorkbenchProvider = ({ children }) => {
                   },
                   reject,
                   buildRejection: (reason) => ({ version, error: reason }),
+                });
+                if (handled) return;
+                // Any other close also settles this version, so its spinner
+                // stops and Promise.allSettled does not wait on it. The run is
+                // not sent again. A version that already completed keeps its
+                // result: rejecting a settled promise does nothing.
+                setLoadingStatusByIndex(versionIndex, false);
+                reject({
+                  version,
+                  error: "Connection closed before the run finished",
                 });
               },
             });
@@ -1224,7 +1235,6 @@ const WorkbenchProvider = ({ children }) => {
     },
   });
 
-  const runFromDraft = useRef([]);
   const { mutate: runPromptTemplate } = useMutation({
     /**
      *
@@ -1233,19 +1243,6 @@ const WorkbenchProvider = ({ children }) => {
      */
     mutationFn: async ({ index }) => {
       const payload = getRunTemplatePayload(index);
-      // IT-R4 G4 P2: save the editor first, so the run reads what is on
-      // screen (a variable value typed < 0.5 s ago is still waiting for its
-      // debounced save; the stream only names the version). Only a draft
-      // is saved in place; a committed version is never edited.
-      if (runFromDraft.current[index] && selectedVersions[index]?.version)
-        try {
-          await axios.post(
-            endpoints.develop.runPrompt.runTemplatePrompt(id),
-            getSaveTemplatePayload(index, false),
-          );
-        } catch {
-          // the run still starts on the saved version
-        }
 
       const socketKey = `run-${index}`;
       closeSocketByIndex(socketKey, { stopWaitingRun: false });
@@ -2010,9 +2007,6 @@ const WorkbenchProvider = ({ children }) => {
       return;
     }
 
-    // Only drafts are saved in place before the stream; this Run then
-    // clears isDraft.
-    runFromDraft.current = current.map((v) => Boolean(v?.isDraft));
     // If no index we run all
     if (index === undefined) {
       runningVersionIndexMapping.current = current.reduce(

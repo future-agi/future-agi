@@ -2300,6 +2300,89 @@ describe("RunDialog split of a locked version", () => {
       expect(onOpenAgentVersions).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["validate_first", "Run will validate first", "not_run"],
+      ["run_unvalidated", "Will run unvalidated", "check_unavailable"],
+    ])(
+      "aligns the readiness verdict and keeps the first fix secondary when Run is enabled (%s)",
+      (next, expectedVerdict, validationState) => {
+        state.report = {
+          ...report({ state: validationState }),
+          selection: selection({
+            running: 0,
+            next,
+            held_back: {
+              count: 2,
+              keys: ["k1", "k2"],
+              names: {},
+              by: { not_validated: 2 },
+            },
+          }),
+        };
+        renderDialog({ onOpenAgentVersions: vi.fn() });
+        const summary = screen.getByTestId("readiness-summary");
+        expect(summary).toHaveTextContent(expectedVerdict);
+        expect(summary).not.toHaveTextContent("Can't start");
+        expect(runButton()).toBeEnabled();
+        expect(
+          within(screen.getByTestId("ready-to-run")).getByRole("button", {
+            name: "Open agent versions",
+          }),
+        ).toHaveClass("MuiButton-outlined");
+      },
+    );
+
+    it("promotes the first fix and says Can't start when running is 0 with no next step", () => {
+      state.report = {
+        ...report({ state: "ready" }),
+        selection: selection({
+          running: 0,
+          next: null,
+          held_back: {
+            count: 2,
+            keys: ["k1", "k2"],
+            names: {},
+            by: { tool_routing: 2 },
+          },
+        }),
+      };
+      renderDialog({ onOpenAgentVersions: vi.fn() });
+      const summary = screen.getByTestId("readiness-summary");
+      expect(summary).toHaveTextContent("Can't start");
+      expect(runButton()).toBeDisabled();
+      expect(
+        within(screen.getByTestId("ready-to-run")).getByRole("button", {
+          name: "Open agent versions",
+        }),
+      ).toHaveClass("MuiButton-contained");
+    });
+
+    it("keeps Can't start, Run disabled, and the first fix primary when the pair check failed even with next set", () => {
+      state.report = {
+        ...report({ state: "failed", error: null }),
+        selection: selection({
+          running: 0,
+          next: "validate_first",
+          held_back: {
+            count: 2,
+            keys: ["k1", "k2"],
+            names: {},
+            by: { not_validated: 2 },
+          },
+        }),
+      };
+      renderDialog({ onOpenAgentVersions: vi.fn() });
+      const summary = screen.getByTestId("readiness-summary");
+      expect(summary).toHaveTextContent("Can't start");
+      expect(summary).toHaveTextContent("the last check failed");
+      expect(runButton()).toBeDisabled();
+      expect(
+        within(screen.getByTestId("ready-to-run")).getByRole("button", {
+          name: "Open agent versions",
+        }),
+      ).toHaveClass("MuiButton-contained");
+    });
+
     it("says a re-check of versions already checked started nothing", () => {
       state.report = report();
       const answer = { data: { validation: { state: "ready", job_id: null } } };

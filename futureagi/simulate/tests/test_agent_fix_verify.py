@@ -39,6 +39,8 @@ from simulate.services.agent_fix_github import open_pull_request
 from simulate.services.agent_fix_runs import close_fix_run, request_stop
 from simulate.services.agent_fix_verify import (
     VERIFY_CHECK_LABEL,
+    VERIFY_TRIALS,
+    _estimated_verify_budget_usd,
     advance_verify_change,
     prepare_recheck_candidate,
     start_verify_change,
@@ -56,6 +58,7 @@ from simulate.tests.test_agent_fix_api import browser_client as browser_client
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
+    _executions,
     _fix_run,
     _locked_version,
     _receipt,
@@ -142,6 +145,27 @@ def _hosted_vapi_environment(user, workspace, storage) -> HostedHarnessJob:
     return built
 
 
+def _trial_receipts(run, by_key):
+    """Give each trial of ``run`` its own receipt: ``by_key`` holds one
+    ``{sub_goal: held}`` per trial of each scenario, in trial order."""
+    by_scenario: dict[str, list] = {}
+    for execution in sorted(_executions(run), key=lambda one: one.trial_index):
+        by_scenario.setdefault(execution.source_scenario.scenario_key, []).append(
+            execution
+        )
+    for key, executions in by_scenario.items():
+        assert len(executions) == len(by_key[key])
+        for execution, held in zip(executions, by_key[key], strict=True):
+            _receipt(execution.call_execution, key, held)
+
+
+def _finish(run):
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        terminal_at=timezone.now(),
+    )
+
+
 class TestStartVerifyChange:
     def test_starts_for_both_code_and_hosted_vapi_agents(
         self, environment, source_run, user, workspace, storage, verify_boundaries
@@ -196,14 +220,22 @@ class TestStartVerifyChange:
         assert vapi_fix.state == AgentFixRun.State.RUNNING
         assert vapi_fix.candidates.first().agent_version_id == vapi_v2.id
 
-    def test_held_back_never_zeroed_for_locked_and_unlocked_runs(
+    def test_held_back_holds_only_cases_the_baseline_passed_in_most_trials(
         self, environment, user, browser_client
     ):
-        # Locked split: KEYS[1] in test split, KEYS[0] in train split.
-        locked_run = _run(environment, key="locked-baseline")
-        _receipts(
+        # Locked split: KEYS[1] in test split, KEYS[0] in train split. KEYS[1] passed
+        # in most baseline trials, so it has something to hold and stays held back.
+        locked_run = _run(environment, key="locked-baseline", trials=3)
+        _trial_receipts(
             locked_run,
-            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": False}},
+            {
+                KEYS[0]: [{"refunded": False}] * 3,
+                KEYS[1]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": True},
+                ],
+            },
         )
         _locked_version(locked_run, train=[KEYS[0]], test=[KEYS[1]])
         v2 = _add_candidate_version(environment)
@@ -257,7 +289,10 @@ class TestStartVerifyChange:
         )
         assert response2.status_code == 201, response2.content
         body2 = response2.json()
-        assert len(body2["request"]["held_back_scenario_keys"]) >= 1
+        # Every case failed every baseline trial: none has anything to hold, so all
+        # three are plain targets.
+        assert body2["request"]["held_back_scenario_keys"] == []
+        assert sorted(body2["request"]["target_scenario_keys"]) == sorted(three_keys)
         assert body2["plan"]["held_back"] == len(
             body2["request"]["held_back_scenario_keys"]
         )
@@ -454,10 +489,17 @@ class TestAdvanceVerifyChange:
         )
 
     def test_fails_closed_on_unjudged_held_back(self, environment, user):
-        locked_run = _run(environment, key="locked-fail-closed")
-        _receipts(
+        locked_run = _run(environment, key="locked-fail-closed", trials=3)
+        _trial_receipts(
             locked_run,
-            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": False}},
+            {
+                KEYS[0]: [{"refunded": False}] * 3,
+                KEYS[1]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": True},
+                ],
+            },
         )
         _locked_version(locked_run, train=[KEYS[0]], test=[KEYS[1]])
         v2 = _add_candidate_version(environment)
@@ -473,10 +515,10 @@ class TestAdvanceVerifyChange:
             fix_run=fix_run, fix_label=VERIFY_CHECK_LABEL
         )
         # Target KEYS[0] passes, but held-back KEYS[1] has no receipt (unjudged)
-        ex0 = check_run.scenario_executions.select_related(
+        for ex0 in check_run.scenario_executions.select_related(
             "source_scenario", "call_execution"
-        ).get(source_scenario__scenario_key=KEYS[0])
-        _receipt(ex0.call_execution, KEYS[0], {"refunded": True})
+        ).filter(source_scenario__scenario_key=KEYS[0]):
+            _receipt(ex0.call_execution, KEYS[0], {"refunded": True})
         HostedHarnessJob.no_workspace_objects.filter(id=check_run.id).update(
             state=HostedHarnessJob.State.COMPLETED,
             terminal_at=timezone.now(),
@@ -506,10 +548,10 @@ class TestAdvanceVerifyChange:
             fix_run=fix2, fix_label=VERIFY_CHECK_LABEL
         )
         # Only target KEYS[0] judged; passing must-pass KEYS[1] missing
-        ex2_0 = check2.scenario_executions.select_related(
+        for ex2_0 in check2.scenario_executions.select_related(
             "source_scenario", "call_execution"
-        ).get(source_scenario__scenario_key=KEYS[0])
-        _receipt(ex2_0.call_execution, KEYS[0], {"refunded": True})
+        ).filter(source_scenario__scenario_key=KEYS[0]):
+            _receipt(ex2_0.call_execution, KEYS[0], {"refunded": True})
         HostedHarnessJob.no_workspace_objects.filter(id=check2.id).update(
             state=HostedHarnessJob.State.COMPLETED,
             terminal_at=timezone.now(),
@@ -544,6 +586,221 @@ class TestAdvanceVerifyChange:
         check_run.refresh_from_db()
         assert check_run.fix_label == VERIFY_CHECK_LABEL
         verify_boundaries.start_gw.assert_called_once()
+
+
+class TestVerifyRepeatedTrials:
+    """A scenario counts as passed only in most of its trials, on both versions."""
+
+    def _check_run(self, environment, source_run, user):
+        v2 = _add_candidate_version(environment)
+        _ready(
+            environment,
+            v2.id,
+            environment.environment_version,
+            environment.suite_version,
+        )
+        fix_run = start_verify_change(source_run, agent_version_id=v2.id, user=user)
+        assert advance_verify_change(str(fix_run.id)) is False
+        check_run = HostedHarnessJob.no_workspace_objects.get(
+            fix_run=fix_run, fix_label=VERIFY_CHECK_LABEL
+        )
+        return fix_run, check_run
+
+    def test_check_run_repeats_each_scenario_on_the_baseline_seed(
+        self, environment, user
+    ):
+        # A baseline the user ran on its own seed: a check run without one would take
+        # the environment's instead.
+        seeded = _run(environment, key="seeded-baseline", seed=424242)
+        _receipts(seeded, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+        assert seeded.seed == 424242 != environment.seed
+        fix_run, check_run = self._check_run(environment, seeded, user)
+
+        assert VERIFY_TRIALS == 3
+        assert fix_run.plan["repeats"] == VERIFY_TRIALS
+        assert check_run.scenario_executions.count() == len(KEYS) * VERIFY_TRIALS
+        assert check_run.seed == 424242
+        # The credit estimate holds every trial, not one.
+        assert Decimal(str(fix_run.request["budget_usd"])) == (
+            _estimated_verify_budget_usd(environment, len(KEYS), runs=VERIFY_TRIALS)
+        )
+        assert _estimated_verify_budget_usd(
+            environment, len(KEYS), runs=VERIFY_TRIALS
+        ) > _estimated_verify_budget_usd(environment, len(KEYS))
+
+    def test_one_lucky_pass_in_three_trials_is_not_a_fix(
+        self, environment, source_run, user
+    ):
+        fix_run, check_run = self._check_run(environment, source_run, user)
+        _trial_receipts(
+            check_run,
+            {
+                KEYS[0]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": False},
+                ],
+                KEYS[1]: [{"refunded": True}] * 3,
+            },
+        )
+        _finish(check_run)
+        assert advance_verify_change(str(fix_run.id)) is True
+
+        fix_run.refresh_from_db()
+        candidate = fix_run.candidates.get()
+        assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+        assert candidate.outcome == CandidateOutcome.REJECTED.value
+        assert candidate.verdict["accepted"] is False
+        assert candidate.verdict["target_pass_rate"] == [0.0, 0.0]
+
+    def test_a_pass_in_most_trials_is_a_fix_and_one_failed_trial_no_regression(
+        self, environment, source_run, user
+    ):
+        fix_run, check_run = self._check_run(environment, source_run, user)
+        _trial_receipts(
+            check_run,
+            {
+                KEYS[0]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": True},
+                ],
+                # The must-pass case fails one trial in three: not a regression.
+                KEYS[1]: [
+                    {"refunded": True},
+                    {"refunded": True},
+                    {"refunded": False},
+                ],
+            },
+        )
+        _finish(check_run)
+        assert advance_verify_change(str(fix_run.id)) is True
+
+        fix_run.refresh_from_db()
+        candidate = fix_run.candidates.get()
+        assert fix_run.state == AgentFixRun.State.READY
+        assert candidate.outcome == CandidateOutcome.WINNER.value
+        assert candidate.verdict["target_pass_rate"] == [0.0, 1.0]
+        assert candidate.verdict["must_pass_regressions"] == []
+
+    def test_a_must_pass_case_failing_most_trials_is_a_regression(
+        self, environment, source_run, user
+    ):
+        fix_run, check_run = self._check_run(environment, source_run, user)
+        _trial_receipts(
+            check_run,
+            {
+                KEYS[0]: [{"refunded": True}] * 3,
+                KEYS[1]: [
+                    {"refunded": False},
+                    {"refunded": True},
+                    {"refunded": False},
+                ],
+            },
+        )
+        _finish(check_run)
+        assert advance_verify_change(str(fix_run.id)) is True
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+        assert fix_run.candidates.get().verdict["must_pass_regressions"] == [
+            f"{KEYS[1]}: refunded"
+        ]
+
+    def test_a_flaky_only_baseline_is_refused_before_it_starts(self, environment, user):
+        """Ticket regression: a 3-trial baseline whose one failure is a single trial has
+        nothing a change can fix, so a lucky candidate pass can never be a winner."""
+        flaky_run = _run(environment, key="flaky-baseline", trials=3)
+        _trial_receipts(
+            flaky_run,
+            {
+                KEYS[0]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": True},
+                ],
+                KEYS[1]: [{"refunded": True}] * 3,
+            },
+        )
+        v2 = _add_candidate_version(environment)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            start_verify_change(flaky_run, agent_version_id=v2.id, user=user)
+        assert refused.value.code == "fix_verify_nothing_to_fix"
+        assert not AgentFixRun.no_workspace_objects.filter(
+            source_run=flaky_run
+        ).exists()
+
+    def _locked_verify(self, environment, user, run):
+        _locked_version(run, train=[KEYS[0]], test=[KEYS[1]])
+        v2 = _add_candidate_version(environment)
+        _ready(
+            environment,
+            v2.id,
+            environment.environment_version,
+            environment.suite_version,
+        )
+        fix_run = start_verify_change(run, agent_version_id=v2.id, user=user)
+        assert advance_verify_change(str(fix_run.id)) is False
+        check_run = HostedHarnessJob.no_workspace_objects.get(
+            fix_run=fix_run, fix_label=VERIFY_CHECK_LABEL
+        )
+        return fix_run, check_run
+
+    def test_held_back_cases_the_baseline_failed_never_read_passed(
+        self, environment, user
+    ):
+        """Ticket regression: every held-back case failed in the baseline and the
+        candidate fails them all. They are plain targets, so no held-back check passes."""
+        run = _run(environment, key="all-held-back-failed")
+        _receipts(run, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": False}})
+        fix_run, check_run = self._locked_verify(environment, user, run)
+        assert fix_run.request["held_back_scenario_keys"] == []
+        assert sorted(fix_run.request["target_scenario_keys"]) == sorted(KEYS)
+
+        _receipts(
+            check_run, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": False}}
+        )
+        _finish(check_run)
+        assert advance_verify_change(str(fix_run.id)) is True
+
+        fix_run.refresh_from_db()
+        verdict = fix_run.candidates.get().verdict
+        assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+        assert verdict["held_back_pass_rate"] is None
+        assert [tier["name"] for tier in verdict["tiers"]] == ["target", "must-pass"]
+        assert verdict["tiers"][0]["status"] == "failed"
+
+    def test_a_held_back_case_the_candidate_breaks_fails_the_held_back_check(
+        self, environment, user
+    ):
+        run = _run(environment, key="held-back-can-fail", trials=3)
+        _trial_receipts(
+            run,
+            {
+                KEYS[0]: [{"refunded": False}] * 3,
+                KEYS[1]: [
+                    {"refunded": True},
+                    {"refunded": False},
+                    {"refunded": True},
+                ],
+            },
+        )
+        fix_run, check_run = self._locked_verify(environment, user, run)
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[1]]
+
+        _receipts(
+            check_run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": False}}
+        )
+        _finish(check_run)
+        assert advance_verify_change(str(fix_run.id)) is True
+
+        fix_run.refresh_from_db()
+        verdict = fix_run.candidates.get().verdict
+        assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+        assert verdict["held_back_pass_rate"] == [1.0, 0.0]
+        held = next(tier for tier in verdict["tiers"] if tier["name"] == "held-back")
+        assert held["status"] == "failed"
 
 
 class TestAgentFixVerifyWorkflow:

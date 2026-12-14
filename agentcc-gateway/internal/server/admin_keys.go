@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -155,7 +156,12 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
 		return
 	}
-	key, rawKey := h.keyStore.Create(req.Name, owner, req.Models, req.Providers, req.Metadata, mode)
+	expiresAt, apiErr := parseKeyExpiry(req.ExpiresAt)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
@@ -164,7 +170,7 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	key = h.keyStore.Snapshot(key)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"id":                   key.ID,
 		"key":                  rawKey, // Full key shown only on creation.
 		"key_prefix":           key.KeyPrefix,
@@ -175,7 +181,32 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		"models":               key.AllowedModels,
 		"providers":            key.AllowedProviders,
 		"created_at":           key.CreatedAt,
-	})
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
+	}
+	json.NewEncoder(w).Encode(resp)
+}
+
+// parseKeyExpiry reads a create request's expires_at: nil when it is absent,
+// else an RFC 3339 time that must be in the future. A key past its expiry
+// authenticates nothing, so a create with one already past is refused rather
+// than minting a key that never works.
+func parseKeyExpiry(raw *string) (*time.Time, *models.APIError) {
+	if raw == nil {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(*raw))
+	if err != nil {
+		return nil, models.ErrBadRequest("invalid_expires_at",
+			"expires_at must be an RFC 3339 timestamp, such as 2030-01-02T15:04:05Z")
+	}
+	if !t.After(time.Now()) {
+		return nil, models.ErrBadRequest("invalid_expires_at", "expires_at must be in the future")
+	}
+	// Stored and shown in UTC, whatever offset the caller wrote.
+	t = t.UTC()
+	return &t, nil
 }
 
 // ImportKeys handles POST /-/keys/sync: the control plane pushes keys it holds
@@ -248,6 +279,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if key.IsManaged() {
 		resp["credit_balance"] = key.BalanceUSD()
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
 	}
 	if len(key.AllowedModels) > 0 {
 		resp["allowed_models"] = key.AllowedModels
@@ -371,6 +405,9 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if lastUsed := key.GetLastUsedAt(); lastUsed != nil {
 		resp["last_used_at"] = lastUsed
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
 	}
 	if len(key.AllowedModels) > 0 {
 		resp["allowed_models"] = key.AllowedModels

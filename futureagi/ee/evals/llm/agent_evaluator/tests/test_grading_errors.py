@@ -965,6 +965,9 @@ def test_direct_eval_entrypoints_keep_truthy_runtime_named_inputs_strict(
 @pytest.fixture
 def sdk_protect_post(monkeypatch, protect_engine):
     """SDK view -> utility -> engine -> evaluator, with synthetic side effects."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_response", lambda *_args, **_kw: None
+    )
     from sdk.utils import evaluations as eval_utils
     from sdk.views import evaluations as eval_views
 

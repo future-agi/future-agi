@@ -210,15 +210,27 @@ def _write_script(run_dir: str, name: str, script: str) -> str:
     return f"{JAIL_SANDBOX_DIR}/{name}"
 
 
+def _allow_network_setting() -> bool:
+    """Whether nsjail runs may share the pod network (-N).
+
+    Disabled by default so user eval code runs inside an isolated network
+    namespace (CLONE_NEWNET, loopback only) and has no network path to
+    internal datastores, DB proxies, or cloud metadata endpoints.
+    """
+    raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
+    network_flags = ["-N"] if _allow_network_setting() else []
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
         *limits,
-        "-N",  # Allow network access — code can fetch URLs
+        *network_flags,
         "-R",
         "/",  # Bind-mount root read-only
         "-T",
@@ -528,13 +540,6 @@ if __name__ == "__main__":
 def _build_js_script(code: str, input_data: dict) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
-
     return f"""'use strict';
 const inputData = {input_json};
 
@@ -612,6 +617,7 @@ class HealthResource:
             "node": NODE_PATH,
             # null: runs can connect to every port.
             "egress_ports": _egress_ports(),
+            "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
         }
 
 

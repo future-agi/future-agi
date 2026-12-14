@@ -20,7 +20,8 @@ from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
 from google import genai
 from google.genai.types import HttpOptions
-from openai import AsyncOpenAI, OpenAI
+from litellm import completion
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm.completion_result import (
@@ -41,6 +42,7 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
@@ -53,6 +55,8 @@ from model_hub.utils.custom_model_credentials import (
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
+    vertex_token_exchange_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -101,6 +105,25 @@ LogData = dict[str, Any]
 Message = dict[str, Any]
 Messages = list[Message]
 Payload = dict[str, Any]
+
+
+class GatewayTransportError(Exception):
+    """Every gateway attempt failed in transport: connection error, timeout,
+    or an HTTP 5xx from the gateway. Raised by ``_try_gateway_completion``
+    only when its caller opts in; a 4xx/auth error, a missing gateway client
+    or a skipped gateway is never this error."""
+
+
+def _is_gateway_transport_error(exc: BaseException) -> bool:
+    """Connection failure, timeout (``APITimeoutError`` is an
+    ``APIConnectionError``) or a gateway 5xx. The builtin ``TimeoutError``
+    is not one: ``_try_gateway_completion`` raises it for its own deadline."""
+    if isinstance(exc, APIConnectionError):
+        return True
+    if isinstance(exc, APIStatusError):
+        status_code = getattr(exc, "status_code", None)
+        return isinstance(status_code, int) and status_code >= 500
+    return False
 
 
 def log_to_clickhouse(log_data: LogData) -> None:
@@ -391,7 +414,7 @@ class LLM:
                 anthropic_key = (
                     raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
                 )
-            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore
+            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
             self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
             openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
@@ -571,8 +594,14 @@ class LLM:
         payload: dict,
         tools: list | None = None,
         deadline_monotonic: float | None = None,
+        raise_on_transport_failure: bool = False,
     ) -> Any | None:
-        """Attempt completion via the Agentcc gateway. Returns response or None on failure."""
+        """Attempt completion via the Agentcc gateway. Returns response or None on failure.
+
+        With ``raise_on_transport_failure``, a run whose every attempt failed
+        in transport (connection, timeout, gateway 5xx) raises
+        ``GatewayTransportError`` instead of returning None. Any other
+        failure, a missing client and a skipped gateway still return None."""
         if deadline_monotonic is not None and self._requires_managed_transport(
             payload.get("model")
         ):
@@ -601,6 +630,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        last_error: BaseException | None = None
+        all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 gateway_client = self._gateway_client
@@ -620,6 +651,9 @@ class LLM:
                         kwargs["timeout"] = remaining
                 return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                last_error = gw_err
+                if not _is_gateway_transport_error(gw_err):
+                    all_transport = False
                 logger.warning(
                     "gateway_attempt_failed",
                     error=str(gw_err),
@@ -637,6 +671,10 @@ class LLM:
                             ) from gw_err
                         delay = min(delay, remaining)
                     time.sleep(delay)
+        if raise_on_transport_failure and last_error is not None and all_transport:
+            raise GatewayTransportError(
+                f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
+            ) from last_error
         return None
 
     def _try_managed_ai_completion(
@@ -2620,6 +2658,17 @@ class LLM:
         except EmptyCompletionError:
             raise
         except Exception as e:
+            if vertex_sign_in_failed(e):
+                # A fixed message; Google's token endpoint reply is not shown.
+                logger.error(
+                    "llm_call_failed",
+                    model=self.model_name,
+                    provider=provider,
+                    error_type=type(e).__name__,
+                )
+                raise ValueError(
+                    f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+                ) from e
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.
@@ -2643,4 +2692,7 @@ class LLM:
                 error_type=type(current).__name__,
                 exc_info=True,
             )
-            raise ValueError(f"LLM call failed ({self.model_name}): {root_msg}") from e
+            # A failed Vertex token exchange never shows the token
+            # endpoint's response body.
+            user_msg = vertex_token_exchange_error(e) or root_msg
+            raise ValueError(f"LLM call failed ({self.model_name}): {user_msg}") from e

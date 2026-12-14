@@ -467,7 +467,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -498,7 +499,9 @@ def prepare_eval_config(
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
         template_model_cfg = eval_template.config.get("model")
-        model_switched = bool(model and model != template_model_cfg)
+        model_switched = bool(
+            model and template_model_cfg and model != template_model_cfg
+        )
         config["provider"] = (
             None if model_switched else eval_template.config.get("provider")
         )
@@ -610,7 +613,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model
@@ -978,7 +980,9 @@ def create_eval_instance(
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
-    elif config and eval_type_id == "CustomPromptEvaluator":
+    elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
+        # A user id in a stored or request-supplied configuration never names
+        # the member an evaluator acts as.
         config.pop("user_id", None)
 
     # Pass template_format only to evaluators that support it (via **kwargs)

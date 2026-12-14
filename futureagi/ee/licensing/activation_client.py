@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -266,14 +266,17 @@ def _activate() -> ServiceToken | None:
     retry_after = None
     status = None
     try:
+        post_fn: Callable[..., Any]
         try:
             from tracer.services.background_transport import httpx_post
+
+            post_fn = httpx_post
         except ImportError:
             import httpx
 
-            httpx_post = httpx.post
+            post_fn = httpx.post
 
-        response = httpx_post(url, json=payload, headers=headers or None, timeout=10.0)
+        response = post_fn(url, json=payload, headers=headers or None, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)
@@ -416,14 +419,17 @@ def dispatch_managed_request(
     """
     import httpx
 
+    post_fn: Callable[..., Any]
     try:
         from tracer.services.background_transport import httpx_post
+
+        post_fn = httpx_post
     except ImportError:
-        httpx_post = httpx.post
+        post_fn = httpx.post
 
     try:
         mark_paid_dispatch()
-        response = httpx_post(
+        response = post_fn(
             url,
             json=json_body,
             timeout=timeout,
@@ -465,16 +471,15 @@ async def dispatch_managed_stream(
         "x-agentcc-include-metadata": "true",
     }
     try:
+        client_options_fn: Callable[[], dict[str, Any]]
         try:
             from tracer.services.background_transport import async_client_options
+
+            client_options_fn = async_client_options
         except ImportError:
+            client_options_fn = dict
 
-            def async_client_options() -> dict:
-                return {}
-
-        async with httpx.AsyncClient(
-            timeout=timeout, **async_client_options()
-        ) as client:
+        async with httpx.AsyncClient(timeout=timeout, **client_options_fn()) as client:
             mark_paid_dispatch()
             async with client.stream(
                 "POST",

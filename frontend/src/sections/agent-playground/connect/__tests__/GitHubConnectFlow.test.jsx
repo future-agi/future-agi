@@ -802,7 +802,7 @@ describe("GitHubConnectFlow", () => {
     pick("x");
     next();
 
-    expect(screen.getByText("acme/one")).toBeInTheDocument();
+    expect(screen.getByText("acme/one · x.py")).toBeInTheDocument();
     expect(connectBody()).toMatchObject({
       repository: "acme/one",
       entry: "x.py",

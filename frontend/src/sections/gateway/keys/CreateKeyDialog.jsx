@@ -1,364 +1,241 @@
-import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
-import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
-  Alert,
-  Button,
-  DialogActions,
-  DialogContent,
+  Dialog,
   DialogTitle,
-  IconButton,
-  Stack,
+  DialogContent,
+  DialogActions,
+  Button,
   TextField,
+  Stack,
+  Alert,
   Typography,
+  IconButton,
+  InputAdornment,
+  Chip,
+  Autocomplete,
 } from "@mui/material";
-import { ClosableDialog } from "src/components/custom-dialog";
-import { enqueueSnackbar } from "notistack";
-
-import { usePendingSave } from "../hooks/usePendingSave";
-import { GatewayIcon } from "../shell/gateway-icons";
-import EventTime from "../components/EventTime";
-import GatewayDateTimeField from "../components/GatewayDateTimeField";
-import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
+import Iconify from "src/components/iconify";
+import OneTimeSecretField from "src/components/one-time-secret-field";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { useCreateApiKey } from "./hooks/useApiKeys";
-import AccessListField from "./AccessListField";
-import AllowedProvidersField from "./AllowedProvidersField";
-import { LABEL_ABOVE_STYLE } from "./labelAbove";
-import { useKeyAccessOptions } from "./useKeyAccessOptions";
 
-// Create an API key. The secret comes back once; the page shows it in the
-// one-time reveal (onCreated), never here.
-const CreateKeyDialog = ({
-  open,
-  onClose,
-  onCreated,
-  gatewayId,
-  organizationId,
-}) => {
+const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
+  const [step, setStep] = useState("form"); // "form" | "success"
   const [name, setName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  const [showNameRejection, setShowNameRejection] = useState(false);
+  const [owner, setOwner] = useState("");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
-  const [expiry, setExpiry] = useState("");
-  const [expiryIncomplete, setExpiryIncomplete] = useState(false);
-  const [expiryFieldKey, setExpiryFieldKey] = useState(0);
-  const [createdWithNewerDraft, setCreatedWithNewerDraft] = useState(false);
-  const draftVersion = useRef(0);
-  // Lock dismissal immediately, before React renders the pending state.
-  const createInFlight = useRef(false);
-  const createKey = useCreateApiKey();
-  const {
-    pending: creating,
-    timedOut,
-    error,
-    submitted,
-    run,
-    reset,
-  } = usePendingSave();
-  const { modelOptions } = useKeyAccessOptions(gatewayId);
+  const [createdKey, setCreatedKey] = useState("");
+  const [copied, setCopied] = useState(false);
 
-  const resetForm = useCallback(() => {
-    reset();
-    createInFlight.current = false;
-    draftVersion.current = 0;
+  const createMutation = useCreateApiKey();
+
+  const resetForm = () => {
+    setStep("form");
     setName("");
-    setNameTouched(false);
-    setShowNameRejection(false);
+    setOwner("");
     setAllowedModels([]);
     setAllowedProviders([]);
-    setExpiry("");
-    setExpiryIncomplete(false);
-    setExpiryFieldKey((n) => n + 1);
-    setCreatedWithNewerDraft(false);
-  }, [reset]);
-
-  // The parent can close the form or change workspaces or gateways independently
-  // of its dismiss buttons. Invalidate that submission before the next draft.
-  useLayoutEffect(resetForm, [gatewayId, organizationId, open, resetForm]);
+    setCreatedKey("");
+    setCopied(false);
+  };
 
   const handleClose = () => {
-    // Wait briefly for the show-once secret. Once the request times out, the
-    // user can close the dialog even if it may still succeed on the server.
-    if (createInFlight.current) return;
     resetForm();
     onClose();
   };
 
-  const markDraftEdited = () => {
-    if (!createInFlight.current) draftVersion.current += 1;
-  };
-
-  const changeDraft = (setter, value) => {
-    if (createInFlight.current) return false;
-    markDraftEdited();
-    setter(value);
-    return true;
-  };
-
-  const expiryDate = expiry ? new Date(expiry) : null;
-  const expiryValid =
-    !expiryIncomplete &&
-    (!expiry ||
-      (Number.isFinite(expiryDate.getTime()) &&
-        isoToLocalInput(expiryDate.toISOString()) === expiry.slice(0, 16)));
-  const expiryError =
-    expiryIncomplete || (expiry && !expiryValid)
-      ? "Enter a valid expiry or choose Clear expiry."
-      : expiryDate && expiryDate.getTime() <= Date.now()
-        ? "Choose a future expiry."
-        : "";
-  const zoneLabel = timeZoneLabel(
-    expiryValid && expiryDate ? expiryDate : new Date(),
-  );
-  const clearExpiry = () => {
-    if (createInFlight.current) return;
-    markDraftEdited();
-    setExpiry("");
-    setExpiryIncomplete(false);
-    setExpiryFieldKey((n) => n + 1);
-  };
-
   const handleCreate = () => {
-    if (createInFlight.current) return;
-    const keyName = name.trim();
-    if (!keyName) {
-      setNameTouched(true);
-      return;
-    }
-    if (expiryError) return;
-    setShowNameRejection(false);
-    setCreatedWithNewerDraft(false);
-    const payload = {
-      gateway_id: gatewayId,
-      name: keyName,
-      allowed_models: allowedModels,
-      allowed_providers: allowedProviders,
-      ...(expiryDate ? { expires_at: expiryDate.toISOString() } : {}),
-    };
-    run(
-      { payload, draftVersion: draftVersion.current },
-      () => {
-        createInFlight.current = true;
-        return createKey(payload);
+    createMutation.mutate(
+      {
+        gateway_id: gatewayId,
+        name,
+        owner,
+        allowed_models: allowedModels,
+        allowed_providers: allowedProviders,
       },
       {
-        onError: () => {
-          createInFlight.current = false;
-          setShowNameRejection(true);
-        },
-        onSuccess: (result, { snapshot }) => {
-          createInFlight.current = false;
-          onCreated({
-            name: result?.name || payload.name,
-            secret: result?.key || "",
-            id: result?.id,
-            gatewayKeyId: result?.gatewayKeyId ?? result?.gateway_key_id,
-            allowedModels:
-              result?.allowedModels ??
-              result?.allowed_models ??
-              payload.allowed_models,
-            allowedProviders:
-              result?.allowedProviders ??
-              result?.allowed_providers ??
-              payload.allowed_providers,
-            // A legacy reply may normalize omitted lists to []. Retain the
-            // submitted restrictions too, rather than widening the example.
-            requestedModels: payload.allowed_models,
-            requestedProviders: payload.allowed_providers,
-          });
-          if (draftVersion.current !== snapshot.draftVersion) {
-            // The reveal opens above this form. Coming back to it must not
-            // erase edits made after a timeout let the user resume typing.
-            setCreatedWithNewerDraft(true);
-          } else {
-            handleClose();
-          }
-        },
-        onStale: ({ ok }) => {
-          if (ok) {
-            enqueueSnackbar(
-              "An earlier request created an API key. Its secret can’t be shown. Rotate the key to get a new secret.",
-              { variant: "warning" },
-            );
-          }
+        onSuccess: (result) => {
+          setCreatedKey(result?.key || "");
+          setStep("success");
         },
       },
     );
   };
 
-  const nameError = nameTouched && !name.trim();
-  const errorCode = error?.response?.data?.code ?? error?.code;
-  const errorMessage =
-    errorCode === "personal_key_workspace_required"
-      ? "Choose or join a workspace to create API keys."
-      : getGatewayAuthenticationErrorMessage(error) ||
-        error?.message ||
-        (typeof error?.result === "string" ? error.result : null) ||
-        "Failed to create key";
-  const errorStatus = error?.response?.status ?? error?.statusCode;
-  // Field validation is serialized as "name: <message>" by the API.
-  const rejectedNameMessage =
-    errorStatus === 400 && typeof errorMessage === "string"
-      ? errorMessage.match(/^name:\s+(.+)$/)?.[1]
-      : undefined;
-  // Report a failed submission without marking a corrected draft invalid.
-  const submittedName = submitted?.payload.name;
-  const nameFieldError =
-    showNameRejection && submittedName === name.trim()
-      ? rejectedNameMessage
-      : undefined;
-  const priorNameRefusal =
-    showNameRejection && rejectedNameMessage && submittedName !== name.trim()
-      ? `The name "${submittedName}" was refused: ${rejectedNameMessage}`
-      : undefined;
-  const nameHelp = [
-    nameError ? "Enter a name to continue" : nameFieldError,
-    priorNameRefusal,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(createdKey);
+    if (!ok) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  if (step === "success") {
+    return (
+      <Dialog
+        open={open}
+        onClose={handleClose}
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 720 } }}
+        fullWidth
+      >
+        <DialogTitle>API Key Created</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} mt={1}>
+            <Alert severity="warning">
+              Copy this key now. It will not be shown again.
+            </Alert>
+            <OneTimeSecretField
+              fullWidth
+              size="small"
+              value={createdKey}
+              InputProps={{
+                readOnly: true,
+                sx: { fontFamily: "monospace", fontSize: "0.875rem" },
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton onClick={handleCopy} size="small" aria-label="Copy API key">
+                      {copied ? (
+                        <Iconify
+                          icon="solar:check-linear"
+                          sx={{ color: "success.main" }}
+                        />
+                      ) : (
+                        <Iconify icon="solar:copy-linear" />
+                      )}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              }}
+            />
+            <Typography variant="body2" color="text.secondary">
+              <strong>Name:</strong> {name}
+              {owner && (
+                <>
+                  {" "}
+                  &middot; <strong>Owner:</strong> {owner}
+                </>
+              )}
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button size="small" variant="contained" onClick={handleClose}>
+            Done
+          </Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
 
   return (
-    <ClosableDialog
+    <Dialog
       open={open}
-      onClose={creating ? undefined : handleClose}
-      disableEscapeKeyDown={creating}
+      onClose={handleClose}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>Create API key</DialogTitle>
-      {creating && (
-        <IconButton
-          aria-label="Close"
-          size="small"
-          onClick={handleClose}
-          disabled
-          sx={{ position: "absolute", top: 12, right: 12, zIndex: 1 }}
-        >
-          <GatewayIcon name="close" size={16} />
-        </IconButton>
-      )}
+      <DialogTitle>Create API Key</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} mt={1} onInputCapture={markDraftEdited}>
+        <Stack spacing={2.5} mt={1}>
           <TextField
             label="Name"
             fullWidth
             required
             size="small"
             value={name}
-            disabled={creating}
-            onChange={(e) => {
-              if (changeDraft(setName, e.target.value))
-                setShowNameRejection(false);
-            }}
-            onBlur={() => setNameTouched(true)}
-            error={nameError || Boolean(nameFieldError)}
-            helperText={nameHelp}
-            placeholder="e.g. checkout-service"
-            autoFocus
-            InputLabelProps={{ style: LABEL_ABOVE_STYLE }}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g., production-key"
           />
-          <Typography typography="s2" color="text.secondary">
-            This personal key belongs to your signed-in account.
-          </Typography>
-          <AccessListField
-            label="Allowed models"
+          <TextField
+            label="Owner"
+            fullWidth
+            size="small"
+            value={owner}
+            onChange={(e) => setOwner(e.target.value)}
+            placeholder="e.g., team-backend"
+          />
+          <Autocomplete
+            multiple
+            freeSolo
+            size="small"
+            options={[]}
             value={allowedModels}
-            onChange={(next) => changeDraft(setAllowedModels, next)}
-            options={modelOptions}
-            disabled={creating}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            onChange={(_, val) => setAllowedModels(val)}
+            renderTags={(value, getTagProps) =>
+              value.map((option, index) => (
+                <Chip
+                  label={option}
+                  size="small"
+                  {...getTagProps({ index })}
+                  key={option}
+                />
+              ))
+            }
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Allowed Models"
+                placeholder="Type model name + Enter (empty = all)"
+                helperText="Leave empty to allow all models"
+              />
+            )}
           />
-          <AllowedProvidersField
-            gatewayId={gatewayId}
-            label="Allowed providers"
+          <Autocomplete
+            multiple
+            freeSolo
+            size="small"
+            options={[]}
             value={allowedProviders}
-            onChange={(next) => changeDraft(setAllowedProviders, next)}
-            disabled={creating}
+            onChange={(_, val) => setAllowedProviders(val)}
+            renderTags={(value, getTagProps) =>
+              value.map((option, index) => (
+                <Chip
+                  label={option}
+                  size="small"
+                  {...getTagProps({ index })}
+                  key={option}
+                />
+              ))
+            }
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Allowed Providers"
+                placeholder="Type provider name + Enter (empty = all)"
+                helperText="Leave empty to allow all providers"
+              />
+            )}
           />
-          <Stack spacing={0.5}>
-            <GatewayDateTimeField
-              key={`expiry-${expiryFieldKey}`}
-              label="Expiry"
-              value={expiry}
-              disabled={creating}
-              onChange={(next, meta) => {
-                if (createInFlight.current) return;
-                markDraftEdited();
-                setExpiry(next);
-                setExpiryIncomplete(Boolean(meta?.invalid));
-              }}
-              error={Boolean(expiryError)}
-              helperText={expiryError || `Optional. Times are in ${zoneLabel}.`}
-            />
-            <Stack
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              spacing={1}
-            >
-              <Typography typography="s2" color="text.secondary">
-                {expiryError ? null : expiryDate ? (
-                  <>
-                    Expires <EventTime value={expiryDate} />
-                  </>
-                ) : (
-                  "No expiry."
-                )}
-              </Typography>
-              <Button
-                size="small"
-                onClick={clearExpiry}
-                disabled={creating || (!expiry && !expiryIncomplete)}
-                sx={{ flexShrink: 0 }}
-              >
-                Clear expiry
-              </Button>
-            </Stack>
-          </Stack>
-          {timedOut ? (
-            <Alert severity="warning">
-              The server did not reply. Your changes are still here. The key may
-              still be created. Check the key list before you try again.
-            </Alert>
-          ) : error && !rejectedNameMessage ? (
-            <Alert severity="error">{errorMessage}</Alert>
-          ) : null}
-          {createdWithNewerDraft && (
-            <Alert severity="info" role="status">
-              Key created. Your newer changes were not used.
+          {createMutation.isError && (
+            <Alert severity="error">
+              {createMutation.error?.message ||
+                createMutation.error?.result ||
+                "Failed to create key"}
             </Alert>
           )}
         </Stack>
       </DialogContent>
-      <DialogActions
-        sx={{ "& .MuiButton-root": { minHeight: { xs: 44, sm: 0 } } }}
-      >
-        <Button onClick={handleClose} disabled={creating}>
-          Cancel
-        </Button>
+      <DialogActions>
+        <Button onClick={handleClose}>Cancel</Button>
         <Button
           variant="contained"
-          color="primary"
           onClick={handleCreate}
-          disabled={creating || Boolean(expiryError)}
-          aria-live="polite"
+          disabled={!name.trim() || createMutation.isPending}
         >
-          {creating ? "Creating key…" : timedOut ? "Try again" : "Create key"}
+          {createMutation.isPending ? "Creating..." : "Create"}
         </Button>
       </DialogActions>
-    </ClosableDialog>
+    </Dialog>
   );
 };
 
 CreateKeyDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  onCreated: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
-  organizationId: PropTypes.string,
 };
 
 export default CreateKeyDialog;

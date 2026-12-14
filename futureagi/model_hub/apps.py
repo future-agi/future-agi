@@ -373,10 +373,13 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
     try:
         from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
 
-        summary = reconcile_all()
+        using = kwargs.get("using") or "default"
+        summary = reconcile_all(using=using)
         logger.info("oss_upgrade_data_reconciled", summary=summary)
     except Exception:
         logger.exception("oss_upgrade_data_reconcile_failed")
+        if sender is not None:
+            raise
 
 
 class ModelHubConfig(AppConfig):

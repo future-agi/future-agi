@@ -17,6 +17,8 @@ import { useNavigate } from "react-router-dom";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { OMEGA_PART } from "src/sections/omega/shell/rollout";
+import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import {
   capsCanOffer,
@@ -435,6 +437,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const [creating, setCreating] = useState(false);
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
+  const pythonSdkReleased = useOmegaPart(OMEGA_PART.SDK_PYTHON);
+  const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const [activeSurface, setActiveSurface] = useState("fleet");
   const [openedSetupFor, setOpenedSetupFor] = useState(null);
   const [dismissedCheck, setDismissedCheck] = useState(null);
@@ -727,6 +731,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     content = (
       <ImageRegistryView
         caps={caps}
+        pythonSdkReleased={pythonSdkReleased}
         onLaunchWithImage={(chosenImage) => {
           if (canCreate) {
             setLaunchImage(chosenImage ?? null);
@@ -805,7 +810,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
               startIcon={<SandboxIcon name="terminal" size={15} />}
               data-testid="sandbox-sdk-quickstart"
             >
-              SDK Quickstart
+              {pythonSdkReleased ? "SDK Quickstart" : "API Quickstart"}
             </Button>
             {caps?.settings?.canEdit && (
               // The same outlined secondary button as Code beside it.
@@ -913,7 +918,12 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           <RecoveryCheckResult recovery={recovery} />
         )}
         {content}
-        <SandboxSdkModal open={sdkOpen} onClose={() => setSdkOpen(false)} />
+        <SandboxSdkModal
+          open={sdkOpen}
+          onClose={() => setSdkOpen(false)}
+          pythonSdkReleased={pythonSdkReleased}
+          cliReleased={cliReleased}
+        />
       </Box>
       {(caps || creating) && (
         <CreateSandboxDrawer

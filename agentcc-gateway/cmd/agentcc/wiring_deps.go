@@ -31,6 +31,7 @@ type wiringDeps struct {
 	cfg            *config.Config
 	registry       *providers.Registry
 	redis          *redisstate.Client // nil without Redis
+	stateRedis     *redisstate.Client // redis's pool with the state stores' own breaker; nil without Redis
 	keyStore       *auth.KeyStore
 	catalogStore   *catalog.Store
 	catalogSources []catalog.Source

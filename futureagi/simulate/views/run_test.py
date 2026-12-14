@@ -58,6 +58,8 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.models.scenarios import run_test_scenario_scope
+from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.models.test_execution import (
     CallExecutionSnapshot,
     EvalExplanationSummaryStatus,
@@ -871,6 +873,20 @@ class CreateRunTestView(APIView):
                 if forbidden is not None:
                     return forbidden
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    validated_data.get("evaluations_config", []),
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
+
             # Evaluation groups come only from the request's organization and
             # current workspace, plus the sample groups. Any other id answers
             # 404 before anything is created.
@@ -1046,7 +1062,11 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             validated_data = request.validated_data
@@ -1068,6 +1088,7 @@ class RunTestDetailView(APIView):
 
                 if "simulator_agent_id" in validated_data:
                     simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test),
                         id=validated_data["simulator_agent_id"],
                         organization=user_organization,
                     )
@@ -1219,12 +1240,24 @@ class RunTestExecutionView(APIView):
             requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
-            # Get all available scenario IDs for this run test
+            # Get all available scenario IDs for this run test, inside the
+            # organization and workspace scope its runs load scenarios from
             run_test_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_scenario_scope(run_test), deleted=False
+                ).values_list("id", flat=True)
             )
 
             if scenario_ids:
+                # A run executes only scenarios attached to this run test.
+                attached_ids = {
+                    str(scenario_id) for scenario_id in run_test_scenario_ids
+                }
+                requested_ids = {str(scenario_id) for scenario_id in scenario_ids}
+                if not requested_ids <= attached_ids:
+                    return self.gm.not_found(
+                        "One or more selected scenarios are not attached to this run test."
+                    )
                 final_scenario_ids = scenario_ids
             else:
                 final_scenario_ids = [
@@ -1280,7 +1313,9 @@ class RunTestExecutionView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "execution_id": str(repository_execution.id),
+                        "execution_id": _queued_execution_id(
+                            queued, repository_execution.id
+                        ),
                         "run_test_id": str(run_test.id),
                         "status": queued.get("status", {}).get("stage", "queued"),
                         "total_scenarios": len(final_scenario_ids),
@@ -1321,6 +1356,16 @@ class RunTestExecutionView(APIView):
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     )
                 resolved_max_credits = None
+
+            # A requested simulator agent must be in the run test's organization
+            # and workspace scope; any other id answers as a missing agent.
+            if (
+                simulator_id
+                and not SimulatorAgent.objects.filter(
+                    run_test_simulator_agent_scope(run_test), id=simulator_id
+                ).exists()
+            ):
+                return self.gm.not_found("Simulator agent not found")
 
             # Route to the hosted runner (released SDK) when enabled and the run
             # is eligible; otherwise fall through to the native Temporal/Celery
@@ -1402,8 +1447,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -1519,8 +1569,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -4238,7 +4293,7 @@ class CallExecutionDetailView(APIView):
                 f"Failed to retrieve call execution: {str(e)}"
             )
 
-    # used only for marking call failed.
+    # used only for marking call completed, failed, or cancelled.
     @validated_request(
         request_serializer=CallExecutionStatusUpdateSerializer,
         responses={
@@ -4252,6 +4307,12 @@ class CallExecutionDetailView(APIView):
     def patch(self, request, call_execution_id, *args, **kwargs):
         """Update the status of a specific call execution"""
         try:
+            from simulate.services.alk_simulate_ingestion import (
+                FINISHED_CALL_WRITE_REFUSAL,
+                is_terminal_call,
+            )
+            from simulate.views.chat_simulation import exclude_platform_owned_calls
+
             # Get the organization of the logged-in user
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -4260,27 +4321,56 @@ class CallExecutionDetailView(APIView):
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user")
 
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            new_status = request.validated_data["status"]
+            caller_settable_statuses = (
+                CallExecution.CallStatus.COMPLETED,
+                CallExecution.CallStatus.FAILED,
+                CallExecution.CallStatus.CANCELLED,
+            )
+            if not is_internal_runner and new_status not in caller_settable_statuses:
+                return self.gm.bad_request(
+                    "Status must be one of completed, failed, or cancelled"
+                )
+
             # Get the call execution
+            calls_qs = (
+                CallExecution.objects.all()
+                if is_internal_runner
+                else exclude_platform_owned_calls(CallExecution.objects.all())
+            )
             get_object_or_404(
-                CallExecution,
+                calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
+                deleted=False,
                 test_execution__run_test__organization=user_organization,
                 test_execution__run_test__deleted=False,
             )
 
-            new_status = request.validated_data["status"]
             # Do NOT persist raw error details from the client into DB.
             # Use a safe generic reason instead (prevents leaking internal errors/stacktraces).
             generic_failure_reason = "Error processing simulation"
             ended_reason = request.validated_data.get("ended_reason")
 
-            # Update status atomically
+            # Update status atomically. Only the call row is locked, so a status
+            # update never waits on work holding its run or execution rows.
             with transaction.atomic():
-                # Lock the call execution to prevent race conditions
-                call_execution_locked = CallExecution.objects.select_for_update().get(
-                    id=call_execution_id
-                )
+                locked_qs = CallExecution.objects.select_for_update(of=("self",))
+                if not is_internal_runner:
+                    locked_qs = exclude_platform_owned_calls(locked_qs)
+                call_execution_locked = locked_qs.filter(
+                    id=call_execution_id,
+                    deleted=False,
+                    test_execution__run_test__organization=user_organization,
+                    test_execution__run_test__deleted=False,
+                ).first()
+                if call_execution_locked is None:
+                    return self.gm.not_found("Call execution not found")
+                if not is_internal_runner and is_terminal_call(call_execution_locked):
+                    return self.gm.custom_error_response(
+                        409, FINISHED_CALL_WRITE_REFUSAL
+                    )
 
                 old_status = call_execution_locked.status
                 call_execution_locked.status = new_status
@@ -4808,15 +4898,22 @@ class TestExecutionBulkDeleteView(APIView):
             count = len(deleted_ids)
 
             with transaction.atomic():
+                now = timezone.now()
                 # The delete leaves an environment's run without its execution, like
                 # a run not begun yet; hide each finished one with it.
                 HostedHarnessJob.no_workspace_objects.filter(
                     test_execution_id__in=deleted_ids,
                     environment__isnull=False,
                     state__in=finished,
-                ).update(deleted=True, deleted_at=timezone.now())
-                # Hard delete (cascades to call executions)
-                test_executions.delete()
+                ).update(deleted=True, deleted_at=now)
+                # Soft delete like the single delete: a queryset delete would
+                # cascade away calls, receipts and investigations.
+                CallExecution.objects.filter(
+                    test_execution_id__in=deleted_ids, deleted=False
+                ).update(deleted=True, deleted_at=now)
+                TestExecution.objects.filter(id__in=deleted_ids).update(
+                    deleted=True, deleted_at=now
+                )
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
@@ -4995,7 +5092,11 @@ class RunTestComponentsUpdateView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             with transaction.atomic():
@@ -5048,6 +5149,7 @@ class RunTestComponentsUpdateView(APIView):
                     simulator_agent_id = data["simulator_agent_id"]
                     try:
                         simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test),
                             id=simulator_agent_id,
                             organization=user_organization,
                             deleted=False,
@@ -5384,6 +5486,20 @@ class AddEvalConfigView(APIView):
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    evaluations_config,
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
 
             # Get existing eval config names for this run test
             existing_eval_configs = SimulateEvalConfig.objects.filter(
@@ -6515,7 +6631,11 @@ class CSVExportView(APIView):
             if export_type == "runtest":
                 # Export RunTest data
                 run_test = get_object_or_404(
-                    RunTest, id=item_id, organization=user_organization, deleted=False
+                    RunTest,
+                    run_test_workspace_filter(request),
+                    id=item_id,
+                    organization=user_organization,
+                    deleted=False,
                 )
 
                 # Get all call executions for all test executions of this run test
@@ -7190,15 +7310,19 @@ def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
     runner. One transaction under the execution's row lock, the lock ALK /batch
     allocation takes first, then the call's: no batch sees the call reset and
     claimable before it is the hosted runner's. The execution's other calls,
-    and who records them, are left as they are."""
+    and who records them, are left as they are. A call allocated from a
+    manifest keeps its manifest identity, so /batch adopts that same call."""
     from simulate.services.alk_simulate_ingestion import (
         HOSTED_RUNNER_RESULT_SINK,
+        MANIFEST_CALL_METADATA_KEYS,
         with_result_sink,
     )
 
     with transaction.atomic():
         TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
-        clear_call_for_rerun(call_execution)
+        clear_call_for_rerun(
+            call_execution, keep_metadata_keys=MANIFEST_CALL_METADATA_KEYS
+        )
         call_execution.call_metadata = with_result_sink(
             call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
         )
@@ -7386,6 +7510,15 @@ def _dispatch_repository_harness_rerun(
         workspace=test_execution.run_test.workspace,
         environment_values=environment_values,
     )
+
+
+def _queued_execution_id(queued, source_execution_id) -> str:
+    """The execution a saved-environment rerun queued, so a caller polls the new run
+    rather than the finished one it was started from. A provider reply that names no
+    execution keeps the source execution's id."""
+    job = queued.get("job") if isinstance(queued, dict) else None
+    new_id = job.get("test_execution_id") if isinstance(job, dict) else None
+    return str(new_id or source_execution_id)
 
 
 def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
@@ -8311,7 +8444,9 @@ class CallExecutionRerunView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "test_execution_id": str(test_execution.id),
+                        "test_execution_id": _queued_execution_id(
+                            queued, test_execution.id
+                        ),
                         "rerun_type": rerun_type,
                         "total_processed": 0,
                         "harness_job_id": repository_job_id,
@@ -8372,10 +8507,6 @@ class CallExecutionRerunView(APIView):
                             # voice_settings / phone. The hosted runner ignores
                             # it and drives the released SDK instead.
                             _create_rerun_call_execution(call_execution)
-
-                    # Mark as pending - will be launched via Temporal below
-                    call_execution.status = CallExecution.CallStatus.PENDING
-                    call_execution.save()
 
                     has_pending_calls = True
                     logger.info(
@@ -8789,7 +8920,9 @@ class TestExecutionRerunView(APIView):
                             "total_test_executions": len(execution_ids),
                             "results": [
                                 {
-                                    "test_execution_id": str(source_execution.id),
+                                    "test_execution_id": _queued_execution_id(
+                                        queued, source_execution.id
+                                    ),
                                     "success_count": len(execution_ids),
                                     "failure_count": 0,
                                     "successful_reruns": execution_ids,

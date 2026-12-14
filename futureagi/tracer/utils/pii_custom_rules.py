@@ -18,20 +18,19 @@ or any matched value.
 """
 
 import functools
+import importlib
 import json
 import re
 import string
 import time
+from typing import NoReturn
 
 try:
     import re2
 except ImportError:  # the binding is missing from this image
     re2 = None
 
-try:  # Python 3.11+
-    from re import _parser as sre_parse
-except ImportError:  # pragma: no cover
-    import sre_parse
+sre_parse = importlib.import_module("re._parser")
 
 MAX_CUSTOM_RULES = 20
 MAX_PATTERN_LENGTH = 512
@@ -88,7 +87,7 @@ class _Frame:
         self.nested_factor = 1
 
 
-def _reject(position: int, reason: str):
+def _reject(position: int, reason: str) -> NoReturn:
     raise CustomRuleError(f"{reason} (at character {position + 1}).")
 
 
@@ -113,7 +112,7 @@ def to_python_pattern(pattern: str) -> str:
     frames = [_Frame()]
     group_names: set[str] = set()
     # What the next quantifier would repeat: None, "atom" or a closed group frame.
-    last = None
+    last: str | _Frame | None = None
 
     while i < n:
         c = pattern[i]
@@ -224,20 +223,25 @@ def to_python_pattern(pattern: str) -> str:
             if i < n and pattern[i] in "*+?{":
                 _reject(i, "Nested or possessive quantifier")
             group = last if isinstance(last, _Frame) else None
-            count = high if high != _INFINITE else max(low, 1)
-            product = max(count, 1) * (group.count_product if group else 1)
+            if high == _INFINITE:
+                count_val = max(low, 1)
+                product = count_val * (group.count_product if group else 1)
+            else:
+                count_int = int(high)
+                product = max(count_int, 1) * (group.count_product if group else 1)
             if product > MAX_REPEAT_COUNT:
                 _reject(
                     i - len(token), f"Nested repeat counts exceed {MAX_REPEAT_COUNT}"
                 )
             frames[-1].count_product = max(frames[-1].count_product, product)
             if group and high > 1 and (group.has_repeat or group.has_alternation):
-                factor = high * group.nested_factor
-                if (
-                    high == _INFINITE
-                    or group.has_unbounded
-                    or factor > MAX_NESTED_REPEAT
-                ):
+                if high == _INFINITE or group.has_unbounded:
+                    _reject(
+                        i - len(token),
+                        "Nested repetition can backtrack catastrophically",
+                    )
+                factor = int(high) * group.nested_factor
+                if factor > MAX_NESTED_REPEAT:
                     _reject(
                         i - len(token),
                         "Nested repetition can backtrack catastrophically",

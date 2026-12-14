@@ -3,7 +3,10 @@ import json
 from django.conf import settings
 from rest_framework import serializers
 
-from model_hub.constants import MAX_EMPTY_DATASET_ROWS
+from model_hub.constants import (
+    MAX_DATASET_COLUMN_CONCURRENCY,
+    MAX_EMPTY_DATASET_ROWS,
+)
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
@@ -1302,7 +1305,24 @@ class PerformanceReportCreateResponseSerializer(serializers.Serializer):
     result = PerformanceReportSerializer()
 
 
-class VectorDBColumnRequestSerializer(serializers.Serializer):
+_COLUMN_CONCURRENCY_ERROR = (
+    f"Concurrency must be between 1 and {MAX_DATASET_COLUMN_CONCURRENCY}."
+)
+
+
+# Bounds ``concurrency``: it sizes a worker thread pool that runs one job per
+# row. A validate method rather than field bounds (and a comment rather than a
+# docstring), so the published request schema is unchanged.
+class _ColumnConcurrencyCapMixin:
+    def validate_concurrency(self, value):
+        if not 1 <= value <= MAX_DATASET_COLUMN_CONCURRENCY:
+            raise serializers.ValidationError(_COLUMN_CONCURRENCY_ERROR)
+        return value
+
+
+class VectorDBColumnRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     column_id = serializers.UUIDField()
     new_column_name = serializers.CharField(required=False, allow_blank=True)
     sub_type = serializers.CharField()
@@ -1321,14 +1341,18 @@ class VectorDBColumnRequestSerializer(serializers.Serializer):
     vector_length = serializers.IntegerField(required=False)
 
 
-class ExtractJsonColumnRequestSerializer(serializers.Serializer):
+class ExtractJsonColumnRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     column_id = serializers.UUIDField()
     json_key = serializers.CharField()
     new_column_name = serializers.CharField(required=False, allow_blank=True)
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
-class ClassifyColumnRequestSerializer(serializers.Serializer):
+class ClassifyColumnRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     column_id = serializers.UUIDField()
     labels = serializers.ListField(child=serializers.CharField())
     language_model_id = serializers.CharField(required=False, default="gpt-4o")
@@ -1336,7 +1360,9 @@ class ClassifyColumnRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField(required=False, allow_blank=True)
 
 
-class ExtractEntitiesRequestSerializer(serializers.Serializer):
+class ExtractEntitiesRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     column_id = serializers.UUIDField()
     instruction = serializers.CharField()
     language_model_id = serializers.CharField(required=False, default="gpt-4")
@@ -1344,19 +1370,23 @@ class ExtractEntitiesRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField(required=False, allow_blank=True)
 
 
-class AddApiColumnRequestSerializer(serializers.Serializer):
+class AddApiColumnRequestSerializer(_ColumnConcurrencyCapMixin, serializers.Serializer):
     column_name = serializers.CharField()
     config = serializers.JSONField()
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
-class PythonCodeColumnRequestSerializer(serializers.Serializer):
+class PythonCodeColumnRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     code = serializers.CharField()
     new_column_name = serializers.CharField(required=False, allow_blank=True)
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
-class ConditionalColumnRequestSerializer(serializers.Serializer):
+class ConditionalColumnRequestSerializer(
+    _ColumnConcurrencyCapMixin, serializers.Serializer
+):
     config = serializers.ListField(child=serializers.JSONField())
     new_column_name = serializers.CharField()
     concurrency = serializers.IntegerField(required=False, default=5)
@@ -2202,10 +2232,12 @@ class EvalFeedbackListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     value = serializers.CharField(allow_blank=True)
     explanation = serializers.CharField(allow_blank=True)
+    feedback_improvement = serializers.CharField(allow_blank=True)
     source = serializers.CharField(allow_blank=True)
     source_id = serializers.CharField(allow_blank=True)
     action_type = serializers.CharField(allow_blank=True)
     user_name = serializers.CharField(allow_blank=True)
+    user_id = serializers.CharField(allow_blank=True)
     created_at = serializers.CharField()
     user_eval_metric_id = serializers.CharField(allow_blank=True)
     custom_eval_config_id = serializers.CharField(allow_blank=True)
@@ -3255,6 +3287,7 @@ class ComparePreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     dataset_ids = serializers.ListField(child=serializers.UUIDField())
     dataset_info = serializers.JSONField(required=False, default=dict)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -3548,6 +3581,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(required=False, allow_blank=True)
     protect_flash = serializers.BooleanField(required=False, default=False)
 
@@ -3575,3 +3609,34 @@ class ExperimentAdditionalEvaluationsRequestSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         allow_empty=False,
     )
+
+
+class KnowledgeBaseReadinessResultSerializer(serializers.Serializer):
+    ready = serializers.BooleanField()
+    message = serializers.CharField(allow_blank=True)
+
+
+class KnowledgeBaseReadinessResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseReadinessResultSerializer()
+
+
+class KnowledgeBaseRetryRequestSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    file_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+    )
+
+
+class KnowledgeBaseRetryResultSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    retried_file_ids = serializers.ListField(child=serializers.UUIDField())
+    detail = serializers.CharField()
+
+
+class KnowledgeBaseRetryResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseRetryResultSerializer()

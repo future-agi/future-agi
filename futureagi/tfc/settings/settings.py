@@ -1140,32 +1140,54 @@ def _voice_switch(name: str, raw: str) -> bool:
     raise ImproperlyConfigured(f"{name} must be true or false")
 
 
-def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
-    """A voice worker secret or key, which must not be the shared secret, also
-    when the two differ only in surrounding whitespace."""
+def _not_the_shared_secret(
+    name: str,
+    value: str,
+    shared: str,
+    *,
+    forbidden_name: str = "INTERNAL_API_SECRET",
+) -> str:
+    """A voice worker secret or key, which must not equal a forbidden secret,
+    also when the two differ only in surrounding whitespace."""
 
     from django.core.exceptions import ImproperlyConfigured
 
     if value.strip() and value.strip() == shared.strip():
-        raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+        raise ImproperlyConfigured(f"{name} must differ from {forbidden_name}")
     return value
 
 
+def _not_django_secret_key(name: str, value: str, secret_key: str) -> str:
+    """Voice signing keys must not reuse Django's SECRET_KEY."""
+    return _not_the_shared_secret(name, value, secret_key, forbidden_name="SECRET_KEY")
+
+
 # Signing key for per-call voice worker tokens; empty turns the tokens off.
-VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
+# Stripped once at settings load so whitespace-only values are consistently off.
+VOICE_CALL_TOKEN_KEY = _not_django_secret_key(
     "VOICE_CALL_TOKEN_KEY",
-    os.getenv("VOICE_CALL_TOKEN_KEY", ""),
-    INTERNAL_API_SECRET,
+    _not_the_shared_secret(
+        "VOICE_CALL_TOKEN_KEY",
+        os.getenv("VOICE_CALL_TOKEN_KEY", "").strip(),
+        INTERNAL_API_SECRET,
+    ),
+    SECRET_KEY,
 )
 # Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
 VOICE_CALL_TOKEN_KEY_FALLBACKS = [
-    _not_the_shared_secret("VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET)
+    _not_django_secret_key(
+        "VOICE_CALL_TOKEN_KEY_FALLBACKS",
+        _not_the_shared_secret(
+            "VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET
+        ),
+        SECRET_KEY,
+    )
     for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
 ]
 # Accepted by the LiveKit phone-resolution route only; empty disables it.
 VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
     "VOICE_PHONE_RESOLUTION_SECRET",
-    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", "").strip(),
     INTERNAL_API_SECRET,
 )
 
@@ -1184,6 +1206,20 @@ def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
     return legacy_on
 
 
+def _voice_phone_resolution_credential(legacy_on: bool, phone_secret: str) -> bool:
+    """The phone-resolution legacy switch may be off only while
+    VOICE_PHONE_RESOLUTION_SECRET is set."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not phone_secret.strip():
+        raise ImproperlyConfigured(
+            "VOICE_PHONE_RESOLUTION_LEGACY_SECRET can be false only while "
+            "VOICE_PHONE_RESOLUTION_SECRET is set"
+        )
+    return legacy_on
+
+
 # Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
 VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
     _voice_switch(
@@ -1193,9 +1229,12 @@ VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
     VOICE_CALL_TOKEN_KEY,
 )
 # Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
-VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
-    "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
-    os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_phone_resolution_credential(
+    _voice_switch(
+        "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+        os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+    ),
+    VOICE_PHONE_RESOLUTION_SECRET,
 )
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
@@ -1279,7 +1318,7 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
-HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 1073741824)
+HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
 ALK_HARNESS_SANDBOX_TOKEN = os.getenv("ALK_HARNESS_SANDBOX_TOKEN", "")
@@ -1852,12 +1891,57 @@ HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
 )
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
-# creation, page and API runs, reruns and resumes are refused before anything is reset,
+# creation, chat, page and API runs, reruns and resumes are refused before any write,
 # and every launch is refused, so runs started another way end failed with no call.
 # Chat and LiveKit agents still run; classic Run Test voice calls are not covered.
 HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
+
+
+def _dial_prefix_list(name: str) -> list[str]:
+    return [entry.strip() for entry in os.getenv(name, "").split(",") if entry.strip()]
+
+
+def _optional_positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "invalid_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    if value <= 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "non_positive_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    return value
+
+
+# Outbound SIP dial destination policy (TH-12113).
+# Comma-separated E.164 prefixes (e.g. "+1,+44,+91" and "+1900,+1976,+1876").
+# When both are empty, any valid E.164 destination is allowed with a warning
+# (OSS self-hosters pay for their own trunk; Cloud sets both in Helm).
+# Carrier-side geo permissions on the outbound trunk remain the primary control.
+PLATFORM_DIAL_ALLOWED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_ALLOWED_PREFIXES"
+)
+PLATFORM_DIAL_BLOCKED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_BLOCKED_PREFIXES"
+)
+# Optional per-run cap on PSTN calls (scenarios * trials) for jobs that dial over
+# platform phone telephony; applies in OSS as well. Unset / None disables the cap.
+PLATFORM_DIAL_MAX_CALLS_PER_RUN: int | None = _optional_positive_env_int(
+    "PLATFORM_DIAL_MAX_CALLS_PER_RUN"
+)
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = _env_int("ALK_HOSTED_READING_TIMEOUT", 2400)
 
@@ -2225,6 +2309,9 @@ RECAPTCHA_HOSTNAMES = tuple(
 # successful signups count; an IPv6 client counts per /64. 0 disables a cap.
 # OSS and local (ENV_TYPE=local) installs are never capped.
 SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = int(
+    os.getenv("SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY", "20") or "20"
+)
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )

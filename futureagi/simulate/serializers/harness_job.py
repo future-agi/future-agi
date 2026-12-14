@@ -57,6 +57,11 @@ from simulate.services.harness_credentials import (
     agent_version_secret_ref,
     infer_credential_purpose,
 )
+from simulate.services.phone_telephony import (
+    E164_PATTERN,
+    PHONE_DESTINATION_NOT_ALLOWED,
+    dial_destination_error,
+)
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
     validate_website_source,
@@ -491,7 +496,6 @@ def names_agent_version(agent, metadata) -> bool:
 
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
 _E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
@@ -522,7 +526,12 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
         error = phone_number_error(value)
         if error:
             raise serializers.ValidationError(error)
-        return value.strip()
+        cleaned = value.strip()
+        if destination_error := dial_destination_error(cleaned):
+            raise serializers.ValidationError(
+                destination_error, code=PHONE_DESTINATION_NOT_ALLOWED
+            )
+        return cleaned
 
 
 def _declared_tools(value: Any) -> bool:
@@ -544,6 +553,8 @@ class HarnessAgentSerializer(serializers.Serializer):
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             HOSTED_AGENT,
@@ -741,6 +752,19 @@ class HarnessAgentSerializer(serializers.Serializer):
                 # Dialing policy also checks country-specific national lengths.
                 if error := phone_number_error(config.get("phone_number")):
                     raise serializers.ValidationError({"config": error})
+            return attrs
+        if connector in {"http", "chat_endpoint"}:
+            if mode is not None and mode != "connect_only":
+                raise serializers.ValidationError(
+                    {"mode": "HTTP chat endpoint targets support connect_only only"}
+                )
+            endpoint_url = str(
+                config.get("url") or config.get("endpoint_url") or ""
+            ).strip()
+            if not endpoint_url.startswith(("http://", "https://")):
+                raise serializers.ValidationError(
+                    {"config": "url must be an http:// or https:// endpoint"}
+                )
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
@@ -1699,6 +1723,10 @@ class HarnessRunWarningSerializer(serializers.Serializer):
         required=False,
         help_text="Every scenario the warning is about, when it names scenarios.",
     )
+    details = serializers.DictField(
+        required=False,
+        help_text="Optional structured warning metadata such as documentation paths.",
+    )
 
 
 class HarnessCapabilityExcludedSerializer(serializers.Serializer):
@@ -2250,6 +2278,7 @@ class HarnessScenarioAmendSerializer(serializers.Serializer):
 
 SCENARIO_AMEND_CODES = (
     "applied",
+    "unchanged",
     "fault_invalid",
     "needs_rework",
     "not_editable",
@@ -2282,7 +2311,8 @@ class HarnessScenarioAmendReceiptSerializer(serializers.Serializer):
     why = serializers.CharField()
     code = serializers.ChoiceField(
         choices=SCENARIO_AMEND_CODES,
-        help_text="applied (also when queued); fault_invalid: the test world cannot apply the test condition; "
+        help_text="applied (also when queued); unchanged: the field already had that value (outcome applied); "
+        "fault_invalid: the test world cannot apply the test condition; "
         "needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: "
         "the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
     )

@@ -82,7 +82,7 @@ class ScoreAnalyticsCategorySerializer(serializers.Serializer):
 
 
 class ScoreAnalyticsDistributionSerializer(serializers.Serializer):
-    label = ScoreAnalyticsLabelSerializer()
+    label = ScoreAnalyticsLabelSerializer()  # type: ignore[assignment]  # shadows Field.label
     kind = serializers.ChoiceField(choices=["numeric", "categorical", "text"])
     n = serializers.IntegerField()
     mean = serializers.FloatField(allow_null=True)
@@ -114,7 +114,7 @@ class ScoreAnalyticsPointSerializer(serializers.Serializer):
 
 
 class ScoreAnalyticsAgreementSerializer(serializers.Serializer):
-    label = ScoreAnalyticsLabelSerializer()
+    label = ScoreAnalyticsLabelSerializer()  # type: ignore[assignment]  # shadows Field.label
     kind = serializers.ChoiceField(choices=["numeric", "categorical", "incompatible"])
     status = serializers.ChoiceField(
         choices=["ok", "insufficient_overlap", "incompatible"]

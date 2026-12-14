@@ -1,9 +1,7 @@
 import SideDrawer from "src/components/side-drawer";
 import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
-import RerunScopeField from "../RerunScopeField";
-import { withRerunScope } from "../rerunScope";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import {
@@ -32,9 +30,6 @@ import {
 import { ShowComponent } from "src/components/show";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { transformDynamicColumnConfig } from "../common";
-import { savedApiCallForm } from "./savedApiCallForm";
-import { rerunResultToast } from "../rerunResult";
-import { apiCallFormOf, responsePathOffered } from "./responsePath";
 
 const getDefaultValue = () => {
   return {
@@ -46,8 +41,6 @@ const getDefaultValue = () => {
       headers: [],
       body: "",
       output_type: "string",
-      // Only include response_path when enabled.
-      ...(responsePathOffered() ? { response_path: "$" } : {}),
     },
     concurrency: "",
   };
@@ -119,9 +112,10 @@ export const AddColumnApiCallChild = ({
         endpoints.develop.addColumns.updateDynamicColumn(editId),
         data,
       ),
-    onSuccess: (res) => {
-      const toast = rerunResultToast("API Calls", res);
-      enqueueSnackbar(toast.text, { variant: toast.variant });
+    onSuccess: () => {
+      enqueueSnackbar("API Call column updated successfully", {
+        variant: "success",
+      });
       queryClient.invalidateQueries({
         queryKey: ["dynamic-column-config", editId],
       });
@@ -213,22 +207,14 @@ export const AddColumnApiCallChild = ({
     return false;
   };
 
-  const [rerunScope, setRerunScope] = useState("all");
-  const onSubmit = (submitted) => {
+  const onSubmit = (formValues) => {
     if (!validateDotInColumnNames()) return;
-    if (!validateBodyVariable(submitted)) return;
-    // Omit response_path unless explicitly enabled.
-    const formValues = apiCallFormOf(submitted);
+    if (!validateBodyVariable(formValues)) return;
     if (editId) {
-      updateColumn(
-        withRerunScope(
-          {
-            config: { ...formValues },
-            operation_type: "api_call",
-          },
-          rerunScope,
-        ),
-      );
+      updateColumn({
+        config: { ...formValues },
+        operation_type: "api_call",
+      });
       return;
     }
     if (onFormSubmit) {
@@ -242,7 +228,7 @@ export const AddColumnApiCallChild = ({
     if (!validateDotInColumnNames()) return;
     if (!validateBodyVariable(formValues)) return;
     if (!onFormSubmit) {
-      preview({ config: apiCallFormOf(formValues).config });
+      preview({ config: formValues.config });
     }
   });
 
@@ -276,7 +262,6 @@ export const AddColumnApiCallChild = ({
             {editId ? "Edit API Call" : "Add API Call"}
           </Typography>
           <IconButton
-            aria-label="Close api calls"
             onClick={() => {
               reset();
               onClose();
@@ -313,16 +298,6 @@ export const AddColumnApiCallChild = ({
             fieldName="config.output_type"
             options={OutputTypeOptions}
           />
-          <ShowComponent condition={responsePathOffered()}>
-            <FormTextFieldV2
-              label="Response path"
-              size="small"
-              control={control}
-              fieldName="config.response_path"
-              placeholder="$.message"
-              helperText="The part of the JSON response the cell keeps; $ keeps all of it."
-            />
-          </ShowComponent>
           <RequestBody
             control={control}
             contentFieldName="config.url"
@@ -396,9 +371,6 @@ export const AddColumnApiCallChild = ({
             </AccordionDetails>
           </Accordion>
         </Box>
-        {editId && (
-          <RerunScopeField value={rerunScope} onChange={setRerunScope} />
-        )}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {!onFormSubmit && (
             <LoadingButton
@@ -460,33 +432,23 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
   const allColumns = useDatasetColumnConfig(dataset, true);
 
   const memoizedInitialData = useMemo(() => {
-    if (!columnConfig) return initialData;
-    // A column saved from this form stores the
-    // form itself (`{column_name, config: {url, params: [...]}, concurrency}`);
-    // Configure reopens it as saved. Older configs keep the backend shape.
-    const saved = savedApiCallForm(columnConfig, (c) =>
-      transformDynamicColumnConfig("api_call", c, allColumns),
-    );
-    return (
-      saved ??
-      transformDynamicColumnConfig("api_call", columnConfig, allColumns)
-    );
+    return columnConfig
+      ? transformDynamicColumnConfig("api_call", columnConfig, allColumns)
+      : initialData;
   }, [columnConfig, allColumns, initialData]);
-
   return (
     <SideDrawer
       size="md"
       open={openAddColumnApiCall}
       onClose={onClose}
-      variant="temporary"
+      variant="persistent"
       PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
-        "aria-label": "API calls",
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 1300,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

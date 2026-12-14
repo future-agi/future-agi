@@ -367,7 +367,9 @@ def test_member_can_run_a_template(monkeypatch):
 
     run_template.assert_awaited_once()
     assert run_template.await_args.kwargs["execution"] is execution
-    execution.save.assert_called_once_with()
+    execution.save.assert_called_once_with(
+        update_fields=["variable_names", "updated_at"]
+    )
     assert execution.variable_names == {"name": ["changed"]}
     consumer.close.assert_not_awaited()
     assert _error_frames(consumer) == []
@@ -477,7 +479,9 @@ def test_template_without_workspace_runs_from_the_default_workspace(monkeypatch)
     )
 
     run_template.assert_awaited_once()
-    execution.save.assert_called_once_with()
+    execution.save.assert_called_once_with(
+        update_fields=["variable_names", "updated_at"]
+    )
     consumer.close.assert_not_awaited()
     assert _error_frames(consumer) == []
 

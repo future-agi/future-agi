@@ -112,6 +112,10 @@ def test_openrouter_gateway_byok_key_resolves_for_eval_judge_unpatched(monkeypat
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
         ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
+        ),
         patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
     ):
         # 1. Direct provider_keys lookup resolves encrypted gateway credential.
@@ -195,6 +199,10 @@ def test_openrouter_model_hub_key_and_binding_model_override_resolve(monkeypatch
             side_effect=__import__(
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
         ),
         patch.object(
             LiteLLMModelManager, "_find_api_key_entry", return_value=api_key_row
@@ -502,6 +510,10 @@ def test_plain_gpt_4o_mini_judge_falls_back_to_openrouter_byok_org(monkeypatch):
             side_effect=__import__(
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
         ),
         patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
     ):

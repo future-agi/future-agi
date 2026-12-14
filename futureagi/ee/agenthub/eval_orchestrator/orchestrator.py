@@ -23,27 +23,27 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
-from ee.turing.client import TuringClient
 from ee.agenthub.eval_orchestrator.prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from ee.agenthub.eval_orchestrator.tools import (
     ORCHESTRATOR_TOOLS_BASE,
-    TOOL_SEARCH_KB,
-    TOOL_GET_FEEDBACK_EXAMPLES,
     TOOL_CALL_MCP,
+    TOOL_GET_FEEDBACK_EXAMPLES,
+    TOOL_SEARCH_KB,
 )
 from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
+    _truncate,
     build_trace_outline,
     serialize_span_full,
-    _truncate,
 )
+from ee.turing.client import TuringClient
 
 logger = structlog.get_logger(__name__)
 
@@ -75,18 +75,19 @@ class EvalConfig:
     criteria: str  # raw eval criteria (may be vague)
     input_scope: str  # "span" | "trace" | "session" | "dataset_row" | "cell"
     source_id: str  # ID of the object being evaluated
-    choices: Optional[list] = (
+    choices: list | None = (
         None  # None → scorer mode (0.0–1.0), or ["Passed","Failed"], or custom labels
     )
 
-    eval_template_id: Optional[str] = None  # for feedback retrieval; None on first run
-    kb_id: Optional[str] = None  # connected KB id, or None
-    available_resources: Optional[dict] = None  # from gather_available_resources()
+    eval_template_id: str | None = None  # for feedback retrieval; None on first run
+    kb_id: str | None = None  # connected KB id, or None
+    available_resources: dict | None = None  # from gather_available_resources()
 
     # Caller scope. When set, data reads are limited to this organization and
     # workspace instead of the organization the source belongs to.
     organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
+    user: Any = None  # accounts.models.User
 
 
 class InputResolver:
@@ -129,7 +130,7 @@ class EvalOrchestrator:
         self,
         eval_config: EvalConfig,
         scout_brief: dict,
-        input_resolver: Optional[InputResolver] = None,
+        input_resolver: InputResolver | None = None,
     ) -> None:
         """
         Args:
@@ -162,8 +163,8 @@ class EvalOrchestrator:
         )
 
         if self._orchestrator_is_turing:
-            self.turing_client: Optional[TuringClient] = TuringClient()
-            self.llm: Optional[LLM] = None
+            self.turing_client: TuringClient | None = TuringClient()
+            self.llm: LLM | None = None
         else:
             self.turing_client = None
             self.llm = LLM(
@@ -183,10 +184,10 @@ class EvalOrchestrator:
         self.tools = self._build_tool_list()
 
         # Tracking state
-        self._final_result: Optional[dict] = None
+        self._final_result: dict | None = None
         self._investigation_complete: bool = False
         self._eval_calls: int = 0
-        self._model_used: Optional[str] = None
+        self._model_used: str | None = None
         self._resources_used: list = []
         self._drill_down_performed: bool = False
         self._orchestrator_turns: int = 0
@@ -204,7 +205,7 @@ class EvalOrchestrator:
         # when the agent doesn't explicitly pass the `media` parameter.
         self._detected_media: list[dict] = []
         # Cache org_id for scoping inspect queries
-        self._org_id: Optional[str] = self._resolve_organization_id()
+        self._org_id: str | None = self._resolve_organization_id()
         self._preload_media()
 
     # ------------------------------------------------------------------
@@ -314,12 +315,12 @@ class EvalOrchestrator:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _is_turing_model(model_name: Optional[str]) -> bool:
+    def _is_turing_model(model_name: str | None) -> bool:
         lower = (model_name or "").lower()
         return any(lower.startswith(p) for p in EvalOrchestrator.TURING_MODEL_PREFIXES)
 
     @staticmethod
-    def _parse_tool_call_from_response(content: str) -> Optional[dict]:
+    def _parse_tool_call_from_response(content: str) -> dict | None:
         """
         Extract a prompt-based tool call from the model's response.
 
@@ -556,8 +557,8 @@ class EvalOrchestrator:
             return serialize_span_full(span)
 
     def _inspect_trace(self, trace_id: str, depth: str) -> dict:
-        from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
 
         qs = self._scope_to_caller(Trace.objects.all(), "project")
         trace = qs.get(id=trace_id)
@@ -581,9 +582,9 @@ class EvalOrchestrator:
             }
 
     def _inspect_session(self, session_id: str, depth: str) -> dict:
-        from tracer.models.trace_session import TraceSession
-        from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
+        from tracer.models.trace_session import TraceSession
 
         qs = self._scope_to_caller(TraceSession.objects.all(), "project")
         session = qs.get(id=session_id)
@@ -623,7 +624,7 @@ class EvalOrchestrator:
     _DATA_TYPE_TO_MEDIA = {"image": "image", "audio": "audio", "document": "pdf"}
 
     def _inspect_dataset_row(self, row_id: str, depth: str) -> dict:
-        from model_hub.models.develop_dataset import Row, Cell
+        from model_hub.models.develop_dataset import Cell, Row
 
         qs = self._scope_to_caller(Row.objects.all(), "dataset")
         row = qs.get(id=row_id)
@@ -682,7 +683,7 @@ class EvalOrchestrator:
                     getattr(cell.column, "data_type", "text"), cell.value
                 )
             elif scope == "dataset_row":
-                from model_hub.models.develop_dataset import Row, Cell
+                from model_hub.models.develop_dataset import Cell
 
                 cells = Cell.objects.filter(row_id=source_id).select_related("column")
                 for cell in cells:
@@ -703,8 +704,8 @@ class EvalOrchestrator:
                     self._detect_media_in_text(span.input)
                     self._detect_media_in_text(span.output)
             elif scope == "session":
-                from tracer.models.trace import Trace
                 from tracer.models.observation_span import ObservationSpan
+                from tracer.models.trace import Trace
 
                 trace_ids = Trace.objects.filter(session_id=source_id).values_list(
                     "id", flat=True
@@ -892,7 +893,7 @@ class EvalOrchestrator:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
             return {"error": str(e), "chunks": []}
 
-    def _resolve_organization_id(self) -> Optional[str]:
+    def _resolve_organization_id(self) -> str | None:
         """
         Use the caller's organization when the config carries one. Otherwise
         derive organization_id from the source object — mirrors how
@@ -966,7 +967,7 @@ class EvalOrchestrator:
             return [cell.value or ""], [cell.column.name]
 
         if scope == "dataset_row":
-            from model_hub.models.develop_dataset import Row, Cell
+            from model_hub.models.develop_dataset import Cell, Row
             from model_hub.models.evals_metric import UserEvalMetric
 
             row = Row.objects.get(id=source_id)
@@ -1108,6 +1109,29 @@ class EvalOrchestrator:
         )
         return {"fewshots": fewshots, "count": count}
 
+    def _check_mcp_attempt(
+        self,
+        connector_id: Any,
+        organization_id: Any,
+        tool_name: str,
+        expected_target: tuple[str, str],
+    ) -> None:
+        """Recheck connector settings and caller access before an outbound
+        MCP request; raises ``AttemptRefused`` when unavailable."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+
+        error = check_connector_tool_attempt(
+            connector_id=connector_id,
+            tool_name=tool_name,
+            caller=self.eval_config.user,
+            workspace=self.eval_config.workspace,
+            organization_id=organization_id,
+            expected_target=expected_target,
+        )
+        if error:
+            raise AttemptRefused(error)
+
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
         # Verify tool is in the available resources
@@ -1119,72 +1143,169 @@ class EvalOrchestrator:
                 "error": f"MCP tool '{tool_name}' is not available. Available: {sorted(known_names)}"
             }
 
-        try:
-            from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
-            from ee.falcon_ai.models import MCPConnector
-            from ee.falcon_ai.tool_scope import (
-                accessible_connectors,
-                connector_for_execution,
-                current_tool_context,
-            )
+        unavailable = {
+            "tool_name": tool_name,
+            "result": {
+                "content": f"Tool '{tool_name}' is no longer available",
+                "is_error": True,
+            },
+        }
 
+        try:
             org_id = self._resolve_organization_id()
-            tool_ctx = current_tool_context()
-            if tool_ctx.user is not None:
-                connectors = accessible_connectors(tool_ctx)
-            else:
-                # Find the connector that has this tool
-                connectors = MCPConnector.objects.filter(
-                    organization_id=org_id,
-                    is_active=True,
-                    is_verified=True,
+            if not hasattr(self.eval_config, "user"):
+                return self._call_mcp_from_ambient_scope(tool_name, params, org_id)
+
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import (
+                _caller_has_connector_access,
+                _enabled_tool_schemas,
+            )
+            from ee.falcon_ai.models import MCPConnector
+            from ee.falcon_ai.tool_scope import current_tool_context
+
+            caller = self.eval_config.user
+            if not org_id or getattr(caller, "pk", None) is None:
+                return unavailable
+
+            workspace = getattr(self.eval_config, "workspace", None)
+            guard = getattr(current_tool_context(), "background_analysis", None)
+            if guard is not None:
+                guard.check()
+
+            # Find an accessible connector that currently exposes this tool
+            connectors = MCPConnector.objects.filter(
+                organization_id=org_id,
+                is_active=True,
+                is_verified=True,
+            ).select_related("organization")
+            if workspace is not None:
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                connectors = connectors.filter(
+                    workspace_filter(workspace, field_name="workspace")
                 )
-            connector = None
-            for c in connectors:
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
+
+            connector: MCPConnector | None = None
+            for candidate in connectors:
+                has_tool = any(
+                    schema.get("name") == tool_name
+                    for schema in _enabled_tool_schemas(candidate)
+                )
+                if not has_tool:
+                    continue
+                if _caller_has_connector_access(candidate, caller, workspace):
+                    connector = candidate
                     break
 
-            if not connector:
-                return {"error": f"No connector found with tool '{tool_name}'"}
+            if connector is None:
+                return unavailable
 
-            before_send = None
-            if tool_ctx.user is not None:
-                connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
-                if connector is None:
-                    return {
-                        "error": f"MCP tool '{tool_name}' is no longer available in this workspace."
-                    }
+            connector_id = connector.id
+            connector_org_id = connector.organization_id
+            expected_target = (connector.server_url, connector.transport)
+            sent = False
 
-                def _check_before_send():
-                    if connector_for_execution(connector.pk, tool_name, tool_ctx) is None:
-                        raise AttemptRefused(
-                            f"Tool '{tool_name}' is no longer available in this workspace."
-                        )
-
-                before_send = _check_before_send
+            def before_send() -> None:
+                nonlocal sent
+                if guard is not None:
+                    guard.check()
+                self._check_mcp_attempt(
+                    connector_id,
+                    connector_org_id,
+                    tool_name,
+                    expected_target,
+                )
+                sent = True
 
             proxy = MCPConnectorProxy()
-            try:
-                result = proxy.execute_tool_sync(
-                    connector, tool_name, params, before_send=before_send
-                )
-            except AttemptRefused as refused:
-                return {"error": str(refused)}
+            if guard is not None:
+                proxy.background_analysis = guard
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=before_send
+            )
 
-            if "mcp" not in self._resources_used:
+            if sent and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
             logger.error("_tool_call_mcp failed", tool_name=tool_name, error=str(e))
             return {"error": str(e)}
+
+    def _call_mcp_from_ambient_scope(
+        self, tool_name: str, params: dict, org_id: str | None
+    ) -> dict:
+        """Invoke an external MCP tool using the ambient tool context when
+        ``eval_config`` does not carry an explicit caller."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
+        from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
+        from ee.falcon_ai.tool_scope import (
+            accessible_connectors,
+            connector_for_execution,
+            current_tool_context,
+        )
+
+        tool_ctx = current_tool_context()
+        if (
+            tool_ctx.user is None
+            or tool_ctx.organization is None
+            or tool_ctx.workspace is None
+            or (org_id and str(tool_ctx.organization.pk) != str(org_id))
+        ):
+            return {"error": "Connector is not available in this workspace."}
+
+        connectors = accessible_connectors(tool_ctx)
+        connector = None
+        for candidate in connectors:
+            if any(
+                schema.get("name") == tool_name
+                for schema in _enabled_tool_schemas(candidate)
+            ):
+                connector = candidate
+                break
+
+        if connector is None:
+            return {"error": "Connector is not available in this workspace."}
+
+        connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
+        if connector is None:
+            return {"error": "Connector is not available in this workspace."}
+
+        connector_pk = connector.pk
+        connector_org_id = connector.organization_id
+        connector_workspace_id = connector.workspace_id
+        expected_target = (connector.server_url, connector.transport)
+        refused_before_send = False
+        sent = False
+
+        def _check_before_send() -> None:
+            nonlocal refused_before_send, sent
+            live = connector_for_execution(connector_pk, tool_name, tool_ctx)
+            if (
+                live is None
+                or live.organization_id != connector_org_id
+                or live.workspace_id != connector_workspace_id
+                or (live.server_url, live.transport) != expected_target
+            ):
+                if not sent:
+                    refused_before_send = True
+                raise AttemptRefused("Connector is not available in this workspace.")
+            sent = True
+
+        proxy = MCPConnectorProxy()
+        guard = getattr(tool_ctx, "background_analysis", None)
+        if guard is not None:
+            proxy.background_analysis = guard
+        try:
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=_check_before_send
+            )
+        except AttemptRefused as refused:
+            return {"error": str(refused)}
+
+        if not refused_before_send and "mcp" not in self._resources_used:
+            self._resources_used.append("mcp")
+        return {"tool_name": tool_name, "result": result}
 
     # ------------------------------------------------------------------
     # Criteria formalization tool
@@ -1194,7 +1315,7 @@ class EvalOrchestrator:
         self,
         raw_criteria: str,
         data_summary: str,
-        choices: Optional[list] = None,
+        choices: list | None = None,
         response_format: str = "custom",
     ) -> dict:
         """
@@ -1207,7 +1328,7 @@ class EvalOrchestrator:
             or flash_config.provider == self.TURING_PROVIDER
         )
         if flash_is_turing:
-            formalization_client: Optional[TuringClient] = TuringClient()
+            formalization_client: TuringClient | None = TuringClient()
             formalization_llm = None
         else:
             formalization_client = None
@@ -1330,8 +1451,8 @@ Respond with ONLY the JSON object, no markdown fences."""
         choices: list,
         model: str = "small",
         supplementary_context: str = "",
-        fewshots: Optional[list] = None,
-        media: Optional[list] = None,
+        fewshots: list | None = None,
+        media: list | None = None,
     ) -> dict:
         """
         Execute a single LLM judge call.
@@ -1357,7 +1478,7 @@ Respond with ONLY the JSON object, no markdown fences."""
             or model_config.provider == self.TURING_PROVIDER
         )
         if eval_is_turing:
-            eval_turing_client: Optional[TuringClient] = TuringClient()
+            eval_turing_client: TuringClient | None = TuringClient()
             eval_llm = None
         else:
             eval_turing_client = None
@@ -1434,7 +1555,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         data: str,
         choices: list,
         supplementary_context: str = "",
-        fewshots: Optional[list] = None,
+        fewshots: list | None = None,
     ) -> str:
         """Build the prompt for the single LLM judge call."""
         parts = [f"## Evaluation Criteria\n{criteria}"]

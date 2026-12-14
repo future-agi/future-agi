@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -279,6 +280,14 @@ class StandaloneEvalView(APIView):
                     )
                 new_config = value
 
+            from tfc.ee_gates import turing_oss_gate_response
+
+            gate_response = turing_oss_gate_response(
+                "protect_flash" if protect_flash else "protect"
+            )
+            if gate_response is not None:
+                return gate_response
+
             output_entries = [{"evaluations": []}]
             properties = get_mixpanel_properties(
                 user=request.user,
@@ -315,6 +324,15 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+        except UpstreamUnavailableError:
+            # The model gateway could not be reached (connection, timeout or
+            # 5xx after retries): retryable, not a server bug.
+            logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
+            return self._gm.custom_error_response(
+                503,
+                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+                code="service_unavailable",
+            )
         except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
             # The judge's text can quote a provider's reply: log the class only.
             logger.error(
@@ -683,6 +701,16 @@ class StandaloneEvalView_v2(APIView):
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
+
+            from tfc.ee_gates import turing_oss_gate_for_template
+
+            gate_response = turing_oss_gate_for_template(
+                model,
+                template_id=eval_template.id,
+                eval_type=getattr(eval_template, "eval_type", None),
+            )
+            if gate_response is not None:
+                return gate_response
 
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)

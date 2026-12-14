@@ -15,10 +15,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import structlog
+
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.harness_releases import MCP_CLIENT
 from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
 
 CODE_SOURCE_KINDS = (
     HarnessAgentVersionRuntime.SourceKind.GITHUB,
@@ -115,6 +119,21 @@ def _setup(agent_version: AgentVersion) -> AgentVersionSetup | None:
     ).first()
 
 
+def _start_missing_contract_reading(agent_version: AgentVersion) -> None:
+    from temporalio.service import RPCError
+
+    from simulate.tasks.harness_agent_versions import schedule_agent_contract_reading
+
+    try:
+        schedule_agent_contract_reading(agent_version.id)
+    except (RPCError, RuntimeError, OSError):
+        logger.warning(
+            "code_agent_contract_reading_not_started",
+            agent_version_id=str(agent_version.id),
+            exc_info=True,
+        )
+
+
 def _contract(
     agent_version: AgentVersion, *, allow_empty_tools: bool = False
 ) -> dict[str, Any]:
@@ -127,10 +146,16 @@ def _contract(
     if not isinstance(contract, dict) or (
         not allow_empty_tools and not has_tool_reading(contract)
     ):
+        _start_missing_contract_reading(agent_version)
         raise _error(
             "agent_tools_unavailable",
-            "this agent's tools haven't been read from its code yet; check its Definition "
-            "tab and confirm it",
+            "reading this agent's tools from its code now; this panel will update "
+            "automatically once it finishes",
+        )
+    if not contract.get("tools"):
+        raise _error(
+            "agent_tools_unavailable",
+            "this agent's code reading found no tools",
         )
     assert contract is not None
     return {**contract, "tools": contract.get("tools") or []}

@@ -56,15 +56,25 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
-        # Skip a run that is already settled (e.g. a retry after the result
-        # was saved). This is a read-then-act check, not an atomic claim.
-        if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
-            settled, evaluation = evaluation.status, None  # nothing to save
-            return {"evaluation_id": evaluation_id, "status": settled}
-
-        # Mark as processing
+        # Mark as processing, unless the row was already settled (a retry after
+        # the result was saved) or failed (start-failure handling or the
+        # PENDING reconciler): a conditional update keeps us from resurrecting
+        # a row that pollers have treated as final.
+        moved = Evaluation.no_workspace_objects.filter(
+            id=evaluation_id,
+            status__in=[StatusChoices.PENDING, StatusChoices.PROCESSING],
+        ).update(status=StatusChoices.PROCESSING)
+        if not moved:
+            # Leave the row untouched (no save in finally).
+            settled, evaluation = evaluation.status, None
+            if settled in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+                return {"evaluation_id": evaluation_id, "status": settled}
+            return {
+                "evaluation_id": evaluation_id,
+                "status": "skipped",
+                "error": "evaluation is no longer pending",
+            }
         evaluation.status = StatusChoices.PROCESSING
-        evaluation.save(update_fields=["status"])
 
         # Run the actual evaluation
         eval_result = _run_eval(
@@ -89,6 +99,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         evaluation.output_type = eval_result.get("output")
         evaluation.value = eval_result.get("value")
         evaluation.status = StatusChoices.COMPLETED
+        evaluation.error_message = None
 
         # NB: the engine's `failure` flag is a verdict indicator
         # (e.g. "this eval returned a Fail choice"), not an execution

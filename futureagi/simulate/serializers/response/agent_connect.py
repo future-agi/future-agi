@@ -96,8 +96,18 @@ class ConnectedAgentResponseSerializer(serializers.Serializer):
     )
 
 
+class HostedRunnerBlockerSerializer(serializers.Serializer):
+    code = serializers.CharField(read_only=True)
+    message = serializers.CharField(read_only=True)
+    docs_path = serializers.CharField(read_only=True, required=False, allow_blank=True)
+
+
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):
     reading_enabled = serializers.BooleanField(read_only=True)
+    hosted_runner_ready = serializers.BooleanField(read_only=True, required=False)
+    hosted_runner_blockers = HostedRunnerBlockerSerializer(
+        many=True, read_only=True, required=False
+    )
 
 
 class AgentFoundCheckResponseSerializer(serializers.Serializer):

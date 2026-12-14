@@ -1,9 +1,5 @@
 import structlog
 
-from ee.agenthub.synthetic_data_agent.provider_resolver import (
-    resolve_synthetic_llm_config,
-)
-
 logger = structlog.get_logger(__name__)
 import math
 import uuid
@@ -110,6 +106,7 @@ class SyntheticDataAgent:
         organization_id=None,
         workspace_id=None,
         api_key=None,
+        org_id: str | None = None,
     ):
         from ee.agenthub.synthetic_data_agent.provider_resolver import (
             resolve_synthetic_llm_config,
@@ -124,7 +121,9 @@ class SyntheticDataAgent:
             temperature=temperature,
             max_tokens=max_tokens,
             api_key=api_key,
-            organization_id=str(organization_id) if organization_id else None,
+            organization_id=str(organization_id or org_id)
+            if (organization_id or org_id)
+            else None,
             workspace_id=str(workspace_id) if workspace_id else None,
         )
         self._resolved_llm_config = resolved
@@ -142,6 +141,7 @@ class SyntheticDataAgent:
             max_tokens=resolved.max_tokens,
             provider=resolved.provider,
             api_key=resolved.api_key,
+            org_id=org_id or (str(organization_id) if organization_id else None),
         )
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()

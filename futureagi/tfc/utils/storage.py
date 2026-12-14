@@ -10,6 +10,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlparse
 
@@ -31,6 +32,7 @@ from tfc.utils.storage_client import (
     ensure_bucket,
     extract_object_key,
     get_object_url,
+    get_presigned_object_url,
     get_storage_client,
 )
 
@@ -1349,7 +1351,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
@@ -1448,13 +1451,24 @@ def resolve_owned_kb_id(
     return kb_uuid
 
 
-def get_file_from_s3(
-    kb_id,
-    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
-    *,
-    organization_id=None,
-    workspace_id=None,
-):
+# Knowledge base files are private: models read them through signed links that
+# stay valid for an hour, long enough for a multi-stage evaluation; users read
+# them through the authenticated download route.
+KB_FILE_URL_EXPIRY = timedelta(hours=1)
+
+
+def kb_file_url(key):
+    """A short-lived signed read link for one knowledge base object key."""
+    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+
+
+def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
+    """Object keys of a knowledge base's files, when the caller owns the KB.
+
+    Returns an empty list when the KB does not resolve for ``organization_id``
+    (and ``workspace_id``, see :func:`resolve_owned_kb_id`). Raises
+    ``ValueError`` when the bucket is missing or the listing fails.
+    """
     owned_kb_id = resolve_owned_kb_id(
         kb_id,
         organization_id=organization_id,
@@ -1475,17 +1489,34 @@ def get_file_from_s3(
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
-
-        file_urls = []
-
-        for obj in objects:
-            url = get_object_url(bucket_name, obj.object_name)
-            file_urls.append(url)
-
-        return file_urls
+        return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
         raise ValueError("Error retrieving files from S3")
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    """``(object_key, signed_url)`` for each file of a KB the caller owns.
+
+    The key identifies the file (for de-duplication and its format); the
+    signed URL is what a model is given to read it.
+    """
+    keys = list_kb_object_keys(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    try:
+        return [(key, kb_file_url(key)) for key in keys]
+    except Exception as e:
+        logger.exception("kb_file_url_signing_failed")
+        raise ValueError("Error retrieving files from S3") from e
 
 
 def audio_bytes_from_url_or_base64(

@@ -332,6 +332,48 @@ describe("useMyEnvironments", () => {
       unmount();
     });
 
+    it("polls slowly for parked source_read_failed and source_needs_repair rows and stays at 10s while reading or applying sources", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-f", "source_failed"), stage: "source_read_failed" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-r", "needs_review"), stage: "source_needs_repair" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-rs", "reading_sources"), stage: "reading_sources" },
+          { ...envRow("env-f", "source_failed"), stage: "source_read_failed" },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 1,
+        results: [
+          {
+            ...envRow("env-as", "applying_sources"),
+            stage: "applying_sources",
+          },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
     it("stops polling once every row is finished", async () => {
       listHarnessEnvironments.mockResolvedValue({
         count: 1,

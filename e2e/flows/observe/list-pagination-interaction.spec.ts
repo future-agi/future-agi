@@ -60,9 +60,14 @@ async function readDwellCounters(page: Page): Promise<{ pointerdown: number; poi
 // below it. A transition of that class proves a React commit, not merely an
 // AG Grid animation. Notify the router without moving the pressed mouse,
 // opening a menu over the click target, or navigating to a new document.
+// The grid sits in its own wrapper Box inside that root, so the root is the
+// innermost element that holds both the visible grid and the pager's Next
+// button (ancestors come first in document order, so it is the last match).
 async function driveGridRenders(page: Page, cycles: number): Promise<void> {
-  const root = page.locator('.clean-data-table:visible').locator('xpath=..')
-    .filter({ has: pagerButton(page, 'Next page') });
+  const root = page.locator('div')
+    .filter({ has: page.locator('.clean-data-table:visible') })
+    .filter({ has: pagerButton(page, 'Next page') })
+    .last();
   await expect(root).not.toContainClass('cell-wrap'); // default Short height
   for (let i = 0; i < cycles; i += 1) {
     for (const height of ['Medium', 'Short']) {

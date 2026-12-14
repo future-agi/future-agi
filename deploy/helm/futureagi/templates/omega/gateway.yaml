@@ -107,6 +107,10 @@ spec:
             - name: jwks
               mountPath: /etc/omega-gateway/jwks
               readOnly: true
+            - name: route-policy
+              mountPath: /etc/omega-gateway/route-policy.json
+              subPath: route-policy.json
+              readOnly: true
             {{- if include "futureagi.omega.gateway.ca" . }}
             - name: upstream-ca
               mountPath: /etc/omega-gateway/ca
@@ -119,6 +123,10 @@ spec:
             {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
       volumes:
+        - name: route-policy
+          configMap:
+            name: {{ include "futureagi.omega.gateway.routePolicyConfigMapName" . }}
+            defaultMode: 0444
         - name: jwks
           {{- if $jwks.existingSecret }}
           secret:
@@ -192,4 +200,15 @@ spec:
 ---
 {{ include "futureagi.pdb" (dict "root" . "component" "omega-gateway" "name" (include "futureagi.component" $ctx) "pdb" $g.pdb) }}
 {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "futureagi.omega.gateway.routePolicyConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+data:
+  route-policy.json: |-
+{{ .Files.Get "files/omega-gateway-route-policy.json" | indent 4 }}
 {{- end }}

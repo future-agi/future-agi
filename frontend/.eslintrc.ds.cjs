@@ -119,6 +119,17 @@ module.exports = {
         "ds-no-bare-dialog": "off",
       },
     },
+    {
+      // Screens carried to dev from the release line before these checks
+      // applied to them. Each is removed from the list once migrated; the
+      // import warnings still apply.
+      files: require("./scripts/eslint-rules/ds-release-carryover.cjs"),
+      rules: {
+        "ds-no-non-solar-icon": "off",
+        "ds-no-bare-dialog": "off",
+        "no-restricted-syntax": "off",
+      },
+    },
   ],
   rules: {
     "react/prop-types": "off",

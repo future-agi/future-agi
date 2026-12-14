@@ -172,6 +172,10 @@ def issue_ephemeral_sandbox_key(
                 "sandbox runs require per-run ephemeral gateway keys, but gateway admin credentials are not configured",
                 status_code=503,
             )
+        logger.warning(
+            "sandbox_ephemeral_key_admin_token_missing",
+            run_id=str(run_id),
+        )
         return None
 
     scoped_models = _normalize_models(models)

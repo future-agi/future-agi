@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from django.db.models import Count, Q
 
@@ -121,15 +121,18 @@ def list_queues(request, project, *, limit: int, cursor: str | None) -> PublicPa
             for status in QueueItemStatus
         }
     )
-    return _page(
-        request,
-        project,
-        rows,
-        resource=QUEUE_CURSOR_RESOURCE,
-        query={"project_id": str(project.pk)},
-        limit=limit,
-        cursor=cursor,
-        render=_queue_record,
+    return cast(
+        PublicPage,
+        _page(
+            request,
+            project,
+            rows,
+            resource=QUEUE_CURSOR_RESOURCE,
+            query={"project_id": str(project.pk)},
+            limit=limit,
+            cursor=cursor,
+            render=_queue_record,
+        ),
     )
 
 
@@ -171,17 +174,20 @@ def list_items(
     rows = project_items(project, queue)
     if status:
         rows = rows.filter(status=status)
-    return _page(
-        request,
-        project,
-        rows,
-        resource=ITEM_CURSOR_RESOURCE,
-        query={
-            "project_id": str(project.pk),
-            "queue_id": str(queue.pk),
-            "status": status,
-        },
-        limit=limit,
-        cursor=cursor,
-        render=_item_record,
+    return cast(
+        PublicPage,
+        _page(
+            request,
+            project,
+            rows,
+            resource=ITEM_CURSOR_RESOURCE,
+            query={
+                "project_id": str(project.pk),
+                "queue_id": str(queue.pk),
+                "status": status,
+            },
+            limit=limit,
+            cursor=cursor,
+            render=_item_record,
+        ),
     )

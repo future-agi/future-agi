@@ -544,13 +544,20 @@ browsers.
 
 On S3 and S3-compatible services, the app creates the bucket on the first
 upload with a policy that lets anyone read an object by its URL, except what
-the app reads only with its own keys: agent code under `agent-fix/`,
-`harness-sources/`, `code-archives/`, `harness-conversations/` and
-`agent-contracts/`, and the harness archives and records under
-`harness-environments/`, `harness-suites/`, `harness-authoring/`,
-`harness-sealed/`, `harness-assembled/`, `harness-bundles/`,
-`harness-releases/` and `harness-diagnostics/`. Those stay private to the
-app's own credentials. Nobody can list or write without the app's keys.
+the app reads only with its own keys or serves through short-lived signed
+links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
+`harness-conversations/` and `agent-contracts/`; Falcon attachments under
+`falcon-ai/`; the harness archives and records under `harness-environments/`,
+`harness-suites/`, `harness-authoring/`, `harness-sealed/`,
+`harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`,
+`harness-releases/` and `harness-diagnostics/`; environment source files and
+design documents under `environment-source-imports/`,
+`environment-source-snapshots/` and `harness-design-documents/`; trial
+screenshots and replay videos under `harness-trial-media/`; and knowledge base
+files under `knowledge-base/`. Those stay private to the app's own
+credentials: models read knowledge base files through short-lived signed
+links, and users download them through the app. Nobody can list or write
+without the app's keys.
 
 With `objectStorage.mode=bundled`, the app also keeps the policy of an
 existing bucket current. Each backend and worker process checks it once, on
@@ -574,6 +581,7 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sources/*",
     "arn:aws:s3:::futureagi/code-archives/*",
     "arn:aws:s3:::futureagi/harness-conversations/*",
+    "arn:aws:s3:::futureagi/falcon-ai/*",
     "arn:aws:s3:::futureagi/agent-contracts/*",
     "arn:aws:s3:::futureagi/harness-environments/*",
     "arn:aws:s3:::futureagi/harness-suites/*",
@@ -581,8 +589,14 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sealed/*",
     "arn:aws:s3:::futureagi/harness-assembled/*",
     "arn:aws:s3:::futureagi/harness-bundles/*",
+    "arn:aws:s3:::futureagi/harness-bundle-uploads/*",
     "arn:aws:s3:::futureagi/harness-releases/*",
-    "arn:aws:s3:::futureagi/harness-diagnostics/*"
+    "arn:aws:s3:::futureagi/harness-diagnostics/*",
+    "arn:aws:s3:::futureagi/environment-source-imports/*",
+    "arn:aws:s3:::futureagi/environment-source-snapshots/*",
+    "arn:aws:s3:::futureagi/harness-design-documents/*",
+    "arn:aws:s3:::futureagi/harness-trial-media/*",
+    "arn:aws:s3:::futureagi/knowledge-base/*"
   ],
   "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 }
@@ -706,9 +720,10 @@ point there), the CSRF origins, the UI's API URL and
 the URLs are public, `ALLOWED_HOSTS` becomes the API host (plus localhost,
 the in-cluster names and the pod's own IP, which load balancers that
 health-check pods directly send as the Host: an AWS ALB with
-`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; set
-`config.allowedHosts` or `config.corsAllowedOrigins` to `"*"` for the old
-allow-all behaviour.
+`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; list any additional
+hostnames in `config.allowedHosts` or browser origins in
+`config.corsAllowedOrigins` explicitly (wildcard `"*"` is refused when a public
+URL, Ingress, or Gateway API route is configured).
 
 ### Gateway API (recommended)
 
@@ -1181,13 +1196,13 @@ From an install made with a git checkout of this chart:
   in-cluster names of the backend and the pod's IP (`$(POD_IP)`, from a new
   `POD_IP` variable, for load balancers that health-check pods by IP). A
   request with any other Host gets `400 Bad Request`: add the other names
-  your clients or proxies use to `config.allowedHosts`, or set it to `"*"`
-  for the old behaviour.
+  your clients or proxies use to `config.allowedHosts` (wildcard `"*"` is
+  refused when a public URL is configured).
 - **`CORS_ALLOWED_ORIGINS` is derived.** With `config.corsAllowedOrigins`
   empty and a public UI URL, only the UI's origin (plus
   `config.extraCsrfOrigins`) may call the API with credentials, not every
-  origin: list other browser origins in `config.corsAllowedOrigins`, or set
-  it to `"*"`.
+  origin: list other browser origins explicitly in `config.corsAllowedOrigins`
+  (wildcard `"*"` is refused when a public URL is configured).
 - The bundled PostgreSQL and Redis restart once, onto images pinned by
   digest (`postgres:16.15-trixie`, `redis:7.4.11-alpine`); their data stays.
   MinIO keeps the same pinned image, but an `objectStorage.bundled.image.tag`
@@ -1592,7 +1607,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `redis.bundled.image.tag` | `"7.4.11-alpine"` | Tag of the bundled Redis image: an exact 7.x release. |
 | `redis.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
 | `redis.bundled.maxmemory` | `"384mb"` | Redis `maxmemory`; keep it below the memory limit. |
-| `redis.bundled.maxmemoryPolicy` | `"volatile-lru"` | Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state. |
+| `redis.bundled.maxmemoryPolicy` | `"noeviction"` | Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure. |
 | `redis.bundled.persistence.enabled` | `true` | Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only. |
 | `redis.bundled.persistence.size` | `"2Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `redis.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
@@ -1875,7 +1890,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
-| `codeExecutor.allowInternetEgress` | `true` | With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS. |
+| `codeExecutor.allowInternetEgress` | `false` | Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress. |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |
@@ -1927,7 +1942,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.timeouts.request` | `"300s"` | Route timeout of API requests (Gateway API duration, e.g. `300s`). Empty: the Gateway's default, often 15 s, which cuts long requests. |
 | `gatewayApi.timeouts.websocket` | `"24h"` | Route timeout of the WebSocket paths (`/ws/`). `0s` disables it where the Gateway supports that; some also need a backend or client traffic policy for idle connections (README). |
 | `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
-| `networkPolicy.enabled` | `false` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
+| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |
