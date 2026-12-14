@@ -21,8 +21,14 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.services.clickhouse.v2.curated_writer import (
+    CuratedEndUser,
+    CuratedSession,
+)
+from tracer.services.clickhouse.v2.deterministic_id import (
+    deterministic_end_user_id,
+    deterministic_trace_session_id,
+)
 from tracer.tests.id_tokens import (
     TEST_ID_TOKEN_SECRET,
     assert_collision_logged,
@@ -944,6 +950,74 @@ def test_a_sent_end_user_drop_mark_is_not_kept(monkeypatch, redact):
 
     assert mark not in stored
     assert stored["userId"] == "customer-42"
+
+
+# ---------------------------------------------------------------------------
+# The session: its row and id are derived from the trace's sessionId
+# ---------------------------------------------------------------------------
+
+
+def _session_drops(logs) -> list[dict]:
+    return [entry for entry in logs if entry["event"] == "span_session_dropped"]
+
+
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_the_session_id_matches_the_otlp_paths(
+    monkeypatch, api_client, organization, workspace, secret
+):
+    """A sessionId redaction changes gets the OTLP paths' session token. Without
+    a key it would be a plain token distinct sessions share, so that trace keeps
+    no session; a sessionId redaction leaves as sent keeps its session."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _trace_events("trace-1", "obs-1")
+    second = _trace_events("trace-2", "obs-2")
+    first[0]["body"]["sessionId"] = f"sess-{EMAIL}"
+    second[0]["body"]["sessionId"] = "sess-42"
+
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            langfuse_upsert, "CuratedSession", wraps=CuratedSession
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        response = _post(client, first + second)
+
+    assert response.status_code == 207, response.content
+    traces, spans = _stored(organization)
+    by_trace = {t.external_id: t for t in traces}
+    obs = {s.id: s for s in spans}
+    kept = deterministic_trace_session_id(project.id, "sess-42")
+    assert by_trace["trace-2"].session_id == kept
+    assert obs["obs-2"].span_attributes["session.id"] == "sess-42"
+    curated_ids = [
+        call.kwargs["external_session_id"] for call in curated.call_args_list
+    ]
+    assert EMAIL not in _stored_text(traces, spans)
+    assert EMAIL not in json.dumps(curated_ids + logs, default=str)
+    if not secret:
+        assert by_trace["trace-1"].session_id is None
+        assert "session.id" not in obs["obs-1"].span_attributes
+        assert curated_ids == ["sess-42"]
+        assert _session_drops(logs) == [
+            {
+                "event": "span_session_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "session_id_redacted",
+            }
+        ]
+        return
+    session_id = f"sess-{expected_id_token(project, EMAIL)}"
+    assert by_trace["trace-1"].session_id == deterministic_trace_session_id(
+        project.id, session_id
+    )
+    assert obs["obs-1"].span_attributes["session.id"] == session_id
+    assert sorted(curated_ids) == sorted([session_id, "sess-42"])
+    assert _session_drops(logs) == []
 
 
 # ---------------------------------------------------------------------------

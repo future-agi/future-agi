@@ -838,16 +838,6 @@ def _scrub_session_ids(attributes: dict, sign: IdSigner | None) -> dict:
     return scrubbed
 
 
-def _session_id_pairs(sent: dict, stored: dict) -> list[tuple[object, object]]:
-    """Each of the session's id attributes (``_SESSION_ID_ATTRIBUTES``) of
-    *sent*, paired with its value in *stored*."""
-    return [
-        (sent[key], stored.get(key))
-        for key in _SESSION_ID_ATTRIBUTES
-        if sent.get(key) is not None
-    ]
-
-
 # The attribute dicts of a span row that hold the end user's id attributes.
 _END_USER_ID_ROW_FIELDS = ("span_attributes", "eval_attributes")
 # The fields of a span row that link it to an end user.
@@ -1148,12 +1138,10 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
     attributes keep their tokens."""
     row = parsed["observation_span"]
     pairs: list[tuple[object, object]] = []
-    session_pairs: list[tuple[object, object]] = []
     attributes = row.get("span_attributes")
     if isinstance(attributes, dict):
         scrubbed = _scrub_keyed_ids(attributes, sign)
         pairs.extend(_end_user_id_pairs(attributes, scrubbed))
-        session_pairs.extend(_session_id_pairs(attributes, scrubbed))
         legacy = row.get("eval_attributes")
         row["span_attributes"] = scrubbed
         if legacy is attributes:
@@ -1161,7 +1149,6 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
         elif isinstance(legacy, dict):
             row["eval_attributes"] = _scrub_keyed_ids(legacy, sign)
             pairs.extend(_end_user_id_pairs(legacy, row["eval_attributes"]))
-            session_pairs.extend(_session_id_pairs(legacy, row["eval_attributes"]))
     end_user = parsed.get("end_user")
     if isinstance(end_user, dict):
         for field, key in _END_USER_ID_FIELDS:
@@ -1178,8 +1165,10 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
             SpanAttributes.SESSION_ID, session_name, sign
         )
         parsed["session_name"] = scrubbed_session
-        session_pairs.append((session_name, scrubbed_session))
-        if drops_session(session_pairs):
+        # Only ``session.id`` names the session (``session_name_from_attributes``);
+        # a redacted alias such as ``gen_ai.conversation.id`` keeps its token in
+        # the attributes but does not drop a session it does not name.
+        if drops_session([(session_name, scrubbed_session)]):
             parsed["session_name"] = None
             log_session_dropped(row["project"].pk)
 

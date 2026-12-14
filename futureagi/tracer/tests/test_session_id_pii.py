@@ -335,6 +335,42 @@ def test_single_otel_endpoint_plain_mode_drops_redacted_session_only(
     assert drops == []
 
 
+@override_settings(ID_TOKEN_SECRET="")
+def test_single_otel_endpoint_plain_mode_keeps_session_when_only_an_alias_is_redacted(
+    auth_client, organization, workspace
+):
+    """Without a key, only session.id names the session: a redacted alias
+    (gen_ai.conversation.id) keeps its token but does not drop an unchanged
+    session.id's session."""
+    project = _project(organization, workspace, redaction=True)
+    span = _otel_span(
+        project,
+        span_id="a1b2000000000031",
+        attributes={"session.id": "sess-42", "gen_ai.conversation.id": f"conv:{EMAIL}"},
+    )
+
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        mock.patch.object(
+            otel_span_module, "CuratedSession", wraps=CuratedSession
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        response = auth_client.post(SINGLE_SPAN_INGEST, [span], format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    stored = ObservationSpan.no_workspace_objects.get(pk=span["span_id"])
+    assert stored.span_attributes["session.id"] == "sess-42"
+    assert stored.span_attributes["gen_ai.conversation.id"] == f"conv:{TOKEN}"
+    trace = Trace.no_workspace_objects.get(pk=stored.trace_id)
+    assert trace.session_id == deterministic_trace_session_id(project.id, "sess-42")
+    curated_ids = [
+        call.kwargs["external_session_id"] for call in curated.call_args_list
+    ]
+    assert curated_ids == ["sess-42"]
+    assert _session_drops(logs, project) == []
+
+
 def test_single_otel_endpoint_tokenizes_session_aliases_and_preserves_no_session(
     auth_client, organization, workspace
 ):
