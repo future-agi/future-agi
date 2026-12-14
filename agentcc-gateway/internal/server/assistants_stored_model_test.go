@@ -92,12 +92,19 @@ func TestAssistantsStoredModelLookupFailsClosed(t *testing.T) {
 			}
 		})
 	}
-	for _, body := range []string{`{}`, `{"assistant_id":"../asst_1"}`, `{"assistant_id":"asst_1/x"}`} {
-		t.Run("runs create "+body, func(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{}`, http.StatusForbidden},
+		{`{"assistant_id":"../asst_1"}`, http.StatusBadRequest},
+		{`{"assistant_id":"asst_1/x"}`, http.StatusBadRequest},
+	} {
+		t.Run("runs create "+tc.body, func(t *testing.T) {
 			g := newAsstGateway(t, key, false)
 			g.up.lookup.Store(storedModel("gpt-4o", http.StatusOK))
-			if w := g.do("POST", "/v1/threads/th_1/runs", body, ""); w.Code != http.StatusForbidden || g.up.calls.Load() != 0 || g.up.lookups.Load() != 0 {
-				t.Fatalf("status %d, upstream calls %d, lookups %d; want 403, none and none: %s", w.Code, g.up.calls.Load(), g.up.lookups.Load(), w.Body)
+			if w := g.do("POST", "/v1/threads/th_1/runs", tc.body, ""); w.Code != tc.want || g.up.calls.Load() != 0 || g.up.lookups.Load() != 0 {
+				t.Fatalf("status %d, upstream calls %d, lookups %d; want %d, none and none: %s", w.Code, g.up.calls.Load(), g.up.lookups.Load(), tc.want, w.Body)
 			}
 		})
 	}

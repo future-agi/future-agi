@@ -279,31 +279,39 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	cfg := ClientConfig{ServerID: "crash-loop", TransportType: "stdio"}
 	cfg.Command, cfg.Args = stdioHelperCommand("--marker", marker, "--exit-after-handshake")
 	c := NewClient(cfg)
-	c.reconnectBase = 200 * time.Millisecond
+	c.reconnectBase = 300 * time.Millisecond
 	t.Cleanup(func() { c.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := c.Connect(ctx); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	var starts []int64
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(starts) < 4; time.Sleep(50 * time.Millisecond) {
-		starts = starts[:0]
+	var starts, exits []int64
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline) && (len(starts) < 4 || len(exits) < 3); time.Sleep(50 * time.Millisecond) {
+		starts, exits = starts[:0], exits[:0]
 		for _, l := range readMarker(marker) {
-			if f := strings.Split(l, "_"); f[0] == "start" && len(f) == 3 {
-				ms, _ := strconv.ParseInt(f[2], 10, 64)
+			f := strings.Split(l, "_")
+			if len(f) != 3 {
+				continue
+			}
+			ms, _ := strconv.ParseInt(f[2], 10, 64)
+			switch f[0] {
+			case "start":
 				starts = append(starts, ms)
+			case "exit":
+				exits = append(exits, ms)
 			}
 		}
 	}
-	if len(starts) < 4 {
-		t.Fatalf("%d child starts in 15 s; the crash loop was not reconnected", len(starts))
+	if len(starts) < 4 || len(exits) < 3 {
+		t.Fatalf("%d child starts and %d exits in 20 s; the crash loop was not reconnected", len(starts), len(exits))
 	}
-	// Delays 200, 400 and 800 ms: the third gap is about 600 ms longer than
-	// the first. A backoff that restarts at 200 ms keeps the gaps equal.
-	first, third := starts[1]-starts[0], starts[3]-starts[2]
-	if third-first < 400 {
-		t.Errorf("gaps between child starts %d ms then %d ms: the backoff did not grow across reconnects", first, third)
+	// Measure exit->next-start so variable child handshake time (especially under
+	// -race) does not mask the backoff growth. Delays 300, 600 and 1200 ms make the
+	// third gap ~900 ms longer than the first.
+	first, third := starts[1]-exits[0], starts[3]-exits[2]
+	if third-first < 500 {
+		t.Errorf("gaps from child exit to next start %d ms then %d ms: the backoff did not grow across reconnects", first, third)
 	}
 }
 

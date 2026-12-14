@@ -186,8 +186,17 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
+		var inspectionInput *CheckInput
+		if rc.NativeInspectionRequest != nil {
+			inspectionInput = &CheckInput{
+				Request:            rc.NativeInspectionRequest,
+				Metadata:           checkMetadata(rc),
+				CallerMetadataKeys: rc.CustomMetadataKeys,
+				InspectionOnly:     true,
+			}
+		}
 
-		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
+		result := p.engine.runPreWithInspection(ctx, input, inspectionInput, keyPolicy, reqPolicy)
 		pluginResult := p.processResult(rc, result)
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
@@ -868,10 +877,17 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 // read it (answerForChecks), shaped for g (answerInputFor: a check that
 // judges the answer's shape does not apply to a model's refusal).
 func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, stage Stage, metadata map[string]string) *CheckInput {
+	req := requestForChecks(ctx, rc)
+	inspectionOnly := false
+	if stage == StagePre && !rewritesRequest(g) && inspectsNativeRequest(g) && rc.NativeInspectionRequest != nil {
+		req = rc.NativeInspectionRequest
+		inspectionOnly = true
+	}
 	input := &CheckInput{
-		Request:            requestForChecks(ctx, rc),
+		Request:            req,
 		Metadata:           metadata,
 		CallerMetadataKeys: rc.CustomMetadataKeys,
+		InspectionOnly:     inspectionOnly,
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)

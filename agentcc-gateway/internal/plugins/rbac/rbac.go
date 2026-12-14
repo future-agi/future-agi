@@ -127,6 +127,11 @@ func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext)
 	return pipeline.ResultContinue()
 }
 
+// EnforcesModelAccess implements pipeline.ModelRestrictionGate.
+func (p *Plugin) EnforcesModelAccess() bool {
+	return p != nil && p.enabled && p.store != nil
+}
+
 // AdmitModel implements pipeline.ModelAdmission.
 func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
 	return p.CheckHop(ctx, rc, "", model)

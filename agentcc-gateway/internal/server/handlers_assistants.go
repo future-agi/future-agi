@@ -890,6 +890,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, err)
 		return
 	}
+	if apiErr := validateAssistantID(fields.AssistantID); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -1140,6 +1144,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	if apiErr := validateAssistantID(fields.AssistantID); apiErr != nil {
+		models.WriteError(w, apiErr)
 		return
 	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {

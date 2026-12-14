@@ -124,6 +124,10 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 	return nil
 }
 
+// EnforcesModelAccess implements pipeline.ModelRestrictionGate; budget checks
+// per-model spend on fallback hops rather than model-level ACLs.
+func (p *Plugin) EnforcesModelAccess() bool { return false }
+
 // AdmitModel implements pipeline.ModelAdmission.
 func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
 	return p.CheckHop(ctx, rc, "", model)

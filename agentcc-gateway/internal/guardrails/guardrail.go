@@ -174,6 +174,19 @@ func rewritesRequest(g Guardrail) bool {
 	return ok && r.RewritesRequest()
 }
 
+// NativeRequestInspector is implemented by read-only checks (such as
+// secret-detection) that scan the full native inspection projection of a
+// pass-through request (non-text parts, schemas, and residual native fields)
+// instead of the editable chat view.
+type NativeRequestInspector interface {
+	InspectsNativeRequest() bool
+}
+
+func inspectsNativeRequest(g Guardrail) bool {
+	n, ok := g.(NativeRequestInspector)
+	return ok && n.InspectsNativeRequest()
+}
+
 // Masker is a check type that can rewrite the request it reads, whatever one
 // check of it is configured to do (pii-detection). Masked is the check that
 // rewrites it: itself when it already does (a remediation of mask, redact

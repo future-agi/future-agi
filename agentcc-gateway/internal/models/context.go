@@ -167,6 +167,11 @@ type RequestContext struct {
 	// key policies. It must not replace legacy org/static inspection views or the
 	// typed request forwarded to the provider (completions, embeddings, speech).
 	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+
+	// NativeInspectionRequest holds an immutable, read-only chat-shaped view of
+	// a native request (such as GenAI NativeInspectionRequest) for non-rewriting
+	// pre-stage checks, while PassThrough remains the editable view for rewriters.
+	NativeInspectionRequest *ChatCompletionRequest `json:"-"`
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -573,6 +578,7 @@ func (rc *RequestContext) Release() {
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
+	rc.NativeInspectionRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.GuardrailInspectionOnly = false

@@ -483,6 +483,33 @@ func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, mode
 	return nil
 }
 
+// ModelRestrictionGate may be implemented by a ModelAdmission plugin to report
+// whether it currently enforces model-access restrictions for requests that
+// omit an explicit model (such as inherited Assistants runs).
+type ModelRestrictionGate interface {
+	EnforcesModelAccess() bool
+}
+
+// HasModelAdmission reports whether any registered plugin enforces model
+// access admission checks.
+func (e *Engine) HasModelAdmission() bool {
+	if e == nil {
+		return false
+	}
+	for _, p := range e.plugins {
+		if gate, ok := p.(ModelRestrictionGate); ok {
+			if gate.EnforcesModelAccess() {
+				return true
+			}
+			continue
+		}
+		if _, ok := p.(ModelAdmission); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // AdmitProvider runs the ProviderAdmission checks for provider, in priority
 // order, and returns the first refusal.
 func (e *Engine) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {

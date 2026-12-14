@@ -96,12 +96,18 @@ func NewEngine(cfg config.GuardrailsConfig, registry map[string]Guardrail) *Engi
 
 // RunPre executes all pre-stage guardrails with optional per-key policy.
 func (e *Engine) RunPre(ctx context.Context, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy) *PipelineResult {
-	return e.run(ctx, StagePre, e.preGuardrails, input, p, rp, false)
+	return e.run(ctx, StagePre, e.preGuardrails, input, nil, p, rp, false)
+}
+
+// runPreWithInspection executes pre-stage guardrails, giving non-rewriting rules
+// the immutable native inspection input when provided while rewriters keep input.
+func (e *Engine) runPreWithInspection(ctx context.Context, input, inspectionInput *CheckInput, p *policy.Policy, rp policy.RequestPolicy) *PipelineResult {
+	return e.run(ctx, StagePre, e.preGuardrails, input, inspectionInput, p, rp, false)
 }
 
 // RunPost executes all post-stage guardrails with optional per-key policy.
 func (e *Engine) RunPost(ctx context.Context, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy) *PipelineResult {
-	return e.run(ctx, StagePost, e.postGuardrails, input, p, rp, false)
+	return e.run(ctx, StagePost, e.postGuardrails, input, nil, p, rp, false)
 }
 
 // RunPostUnenforced runs the post-stage guardrails on the answer of a
@@ -112,7 +118,7 @@ func (e *Engine) RunPost(ctx context.Context, input *CheckInput, p *policy.Polic
 // done, log, and the rules after it run. So the request log and the
 // response headers never say a rule blocked an answer that was served.
 func (e *Engine) RunPostUnenforced(ctx context.Context, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy) *PipelineResult {
-	return e.run(ctx, StagePost, e.postGuardrails, input, p, rp, true)
+	return e.run(ctx, StagePost, e.postGuardrails, input, nil, p, rp, true)
 }
 
 // PreCount returns the number of pre-stage guardrails.
@@ -131,7 +137,7 @@ func (e *Engine) PostCount() int {
 	return len(e.postGuardrails)
 }
 
-func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, input *CheckInput, p *policy.Policy, rp policy.RequestPolicy, unenforced bool) *PipelineResult {
+func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, input, inspectionInput *CheckInput, p *policy.Policy, rp policy.RequestPolicy, unenforced bool) *PipelineResult {
 	result := &PipelineResult{}
 
 	// Per-request policy: disabled skips all guardrails.
@@ -149,9 +155,12 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		}
 
 		// A check that judges the answer's shape does not apply to a model's
-		// refusal (answerInputFor).
+		// refusal (answerInputFor). On native routes with a complete inspection
+		// projection, non-rewriting pre-stage checks read it directly.
 		in := input
-		if stage == StagePost {
+		if stage == StagePre && inspectionInput != nil && !rewritesRequest(rule.guardrail) && inspectsNativeRequest(rule.guardrail) {
+			in = inspectionInput
+		} else if stage == StagePost {
 			in = answerInputFor(ctx, rule.guardrail, input)
 		}
 

@@ -194,6 +194,7 @@ func (h *stdioHelper) answer(msg *Message) {
 		if h.exitAfterShake {
 			defer func() {
 				time.Sleep(50 * time.Millisecond)
+				h.mark("exit %d %d", os.Getpid(), time.Now().UnixMilli())
 				helperExit(0)
 			}()
 		}
