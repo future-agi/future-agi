@@ -596,3 +596,97 @@ def test_another_agent_still_takes_the_project_of_an_agent_no_environment_made(
     assert other.production_project_id == first.id
     # The move removes the poller that was off along with the link.
     assert _poller(poller) == (first.id, False, True)
+
+
+def _environment_job_for(agent, version):
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessJob
+
+    return HostedHarnessJob.no_workspace_objects.create(
+        run_id=uuid.uuid4(),
+        idempotency_key=f"env-obs-{uuid.uuid4().hex[:12]}",
+        request_digest="a" * 64,
+        schema_version="futureagi.harness-job.v1",
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now(),
+        organization=agent.organization,
+        workspace=agent.workspace,
+        agent_version=version,
+        payload={"metadata": {"agent_definition_id": str(agent.id)}},
+    )
+
+
+def test_edit_route_still_refuses_observability_toggle_for_environment_owned_agent(
+    auth_client, agent, checked
+):
+    before = _stored(agent, checked)
+
+    response = auth_client.put(
+        f"{AGENTS}{agent.id}/edit/",
+        {"observability_enabled": True},
+        format="json",
+    )
+
+    _assert_refused(response)
+    assert _stored(agent, checked) == before
+
+
+def test_environment_observability_route_links_project_and_enables_observability(
+    auth_client, agent, checked, monkeypatch
+):
+    from tracer.services import observability_switch
+
+    job = _environment_job_for(agent, checked)
+    project = _observe_project(agent, "env-observe-project")
+    calls = []
+
+    def _fake_set_obs(**kwargs):
+        calls.append(kwargs["enabled"])
+        return None
+
+    monkeypatch.setattr(observability_switch, "set_agent_observability", _fake_set_obs)
+
+    link_resp = auth_client.put(
+        f"/simulate/api/harness-environments/{job.id}/observability/",
+        {"production_project_id": str(project.id)},
+        format="json",
+    )
+    assert link_resp.status_code == status.HTTP_200_OK, link_resp.content
+    agent.refresh_from_db()
+    assert agent.production_project_id == project.id
+
+    obs_resp = auth_client.put(
+        f"/simulate/api/harness-environments/{job.id}/observability/",
+        {"observability_enabled": True},
+        format="json",
+    )
+    assert obs_resp.status_code == status.HTTP_200_OK, obs_resp.content
+    assert calls == [True]
+
+
+def test_environment_observability_route_cannot_steal_another_environments_project(
+    auth_client, agent, checked
+):
+    first = _observe_project(agent, "owned-by-env-a")
+    _linked_to(agent, first, enabled=False)
+
+    other = _other_agent(agent)
+    other_version = other.create_version("Initial", "First version", status="active")
+    _owned_by(other_version, "environment")
+    other_job = _environment_job_for(other, other_version)
+
+    response = auth_client.put(
+        f"/simulate/api/harness-environments/{other_job.id}/observability/",
+        {"production_project_id": str(first.id), "confirm_move": True},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
+    other.refresh_from_db()
+    assert other.production_project_id is None

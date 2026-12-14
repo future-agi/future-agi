@@ -470,6 +470,7 @@ def reserve_production_project(
     name: str | None = None,
     workspace: Workspace | None = None,
     user_id: str | None = None,
+    allow_environment_owned: bool = False,
 ) -> Project:
     """Create a new empty Observe project and link it as the agent's production project."""
     base_name = (
@@ -485,7 +486,8 @@ def reserve_production_project(
             .select_related("observability_provider__project", "organization")
             .get(pk=agent_definition.pk)
         )
-        _refuse_environment_owned(locked)
+        if not allow_environment_owned:
+            _refuse_environment_owned(locked)
         locked_is_source = _is_source_agent(locked)
         if _has_active_hosted_poller(locked, is_source=locked_is_source):
             raise ProductionProjectError(
@@ -570,6 +572,7 @@ def link_production_project(
     project_id: uuid.UUID | None,
     workspace: Workspace | None,
     confirm_move: bool = False,
+    allow_environment_owned: bool = False,
 ) -> Project | None:
     """Point any agent at an Observe project of its workspace, or clear the link."""
     from simulate.services.harness_agent_versions import environment_owned
@@ -584,7 +587,8 @@ def link_production_project(
                 .select_related("observability_provider__project")
                 .get(pk=agent_definition.pk)
             )
-            _refuse_environment_owned(locked)
+            if not allow_environment_owned:
+                _refuse_environment_owned(locked)
             locked_is_source = _is_source_agent(locked)
             if _has_active_hosted_poller(locked, is_source=locked_is_source):
                 raise ProductionProjectError(
@@ -650,7 +654,8 @@ def link_production_project(
         )
         locked_by_id = {row.pk: row for row in locked_rows}
         locked = locked_by_id[agent_definition.pk]
-        _refuse_environment_owned(locked)
+        if not allow_environment_owned:
+            _refuse_environment_owned(locked)
         if not _project_matches_scope(
             project, agent_definition=locked, workspace=workspace
         ):
@@ -783,6 +788,7 @@ def apply_production_project_selection(
     workspace: Workspace | None,
     user_id: str | None = None,
     existing_agent: bool = False,
+    allow_environment_owned: bool = False,
 ) -> Project | None:
     """Apply optional connect/create/edit project fields without silent auto-create.
 
@@ -801,6 +807,7 @@ def apply_production_project_selection(
                 project_id=selection.project_id,
                 workspace=workspace,
                 confirm_move=selection.confirm_move,
+                allow_environment_owned=allow_environment_owned,
             )
         if selection.project_name is not None:
             return reserve_production_project(
@@ -808,6 +815,7 @@ def apply_production_project_selection(
                 name=selection.project_name,
                 workspace=workspace,
                 user_id=user_id,
+                allow_environment_owned=allow_environment_owned,
             )
         return agent_definition.production_project
 
@@ -817,6 +825,7 @@ def apply_production_project_selection(
             project_id=selection.project_id,
             workspace=workspace,
             confirm_move=selection.confirm_move,
+            allow_environment_owned=allow_environment_owned,
         )
     if selection.project_name is not None or selection.reserve_project:
         return reserve_production_project(
@@ -824,6 +833,7 @@ def apply_production_project_selection(
             name=selection.project_name,
             workspace=workspace,
             user_id=user_id,
+            allow_environment_owned=allow_environment_owned,
         )
     if selection.project_id_provided and not existing_agent:
         return link_production_project(
@@ -831,6 +841,7 @@ def apply_production_project_selection(
             project_id=None,
             workspace=workspace,
             confirm_move=selection.confirm_move,
+            allow_environment_owned=allow_environment_owned,
         )
     return None
 

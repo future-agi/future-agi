@@ -164,6 +164,7 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentEvalRequirementSerializer,
     HarnessEnvironmentListQuerySerializer,
     HarnessEnvironmentListResponseSerializer,
+    HarnessEnvironmentObservabilityRequestSerializer,
     HarnessEnvironmentRenameSerializer,
     HarnessEnvironmentRunEvaluationQueuedSerializer,
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
@@ -233,6 +234,11 @@ from simulate.serializers.harness_job import (
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
+)
+from simulate.serializers.response.agent_definition import (
+    AgentDefinitionEditResponseSerializer,
+    AgentDefinitionResponseSerializer,
+    ProductionProjectConflictResponseSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
 from simulate.serializers.sandbox_logs import (
@@ -1232,6 +1238,139 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 expected_revision=request.validated_data.get("expected_revision"),
             )
         )
+
+    @viewer_denied("change observability")
+    @validated_request(
+        request_serializer=HarnessEnvironmentObservabilityRequestSerializer,
+        responses={
+            200: AgentDefinitionEditResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
+        },
+        request_methods=["PUT"],
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_observability",
+    )
+    @action(detail=True, methods=["put"], url_path="observability")
+    def observability(self, request, pk=None):
+        """Toggle observability or link a tracing project for this environment's own agent."""
+        from django.db import transaction
+
+        from simulate.services.harness_environment import (
+            resolve_environment_agent_id,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.production_project import (
+            ProductionProjectConflict,
+            ProductionProjectError,
+            apply_production_project_selection,
+            conflict_body,
+            extract_project_selection,
+            lock_org_project_links,
+            lock_project_row,
+        )
+        from simulate.views.agent_definition import lock_request_agent
+        from tfc.routers import force_primary
+        from tracer.services.observability_switch import (
+            ObservabilityRefused,
+            observability_is_on,
+            set_agent_observability,
+        )
+        from tracer.services.observability_switch import (
+            refusal_body as obs_refusal_body,
+        )
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        agent_id = resolve_environment_agent_id(job)
+        if agent_id is None:
+            return self._not_found()
+
+        validated = dict(request.validated_data)
+        project_selection = extract_project_selection(validated, request.data)
+        request_org = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        try:
+            with force_primary(), transaction.atomic():
+                if (
+                    project_selection.has_any
+                    or validated.get("observability_enabled") is True
+                ):
+                    lock_org_project_links(request_org.pk)
+                    if project_selection.project_id is not None:
+                        lock_project_row(request_org.pk, project_selection.project_id)
+                agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                if validated.get("observability_enabled") is False:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=False,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=agent,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=str(request.user.id),
+                        existing_agent=False,
+                        allow_environment_owned=True,
+                    )
+                if validated.get("observability_enabled") is True:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=True,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if "observability_enabled" in validated:
+                    state = observability_is_on(agent)
+                    pks = {
+                        v.pk
+                        for v in (agent.active_version, agent.latest_version)
+                        if v is not None
+                    }
+                    locked_versions = (
+                        AgentVersion.no_workspace_objects.select_for_update()
+                        .filter(pk__in=pks)
+                        .order_by("pk")
+                    )
+                    for v_pk, raw in locked_versions.values_list(
+                        "pk", "configuration_snapshot"
+                    ):
+                        snapshot = dict(raw) if isinstance(raw, dict) else {}
+                        snapshot["observability_enabled"] = state
+                        AgentVersion.no_workspace_objects.filter(pk=v_pk).update(
+                            configuration_snapshot=snapshot
+                        )
+            return Response(
+                {
+                    "message": "Agent observability updated successfully",
+                    "agent": AgentDefinitionResponseSerializer(agent).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except HostedHarnessError as exc:
+            return Response(
+                {"code": exc.code, "message": exc.message, "detail": exc.message},
+                status=exc.status_code,
+            )
+        except AgentDefinition.DoesNotExist:
+            return self._not_found()
+        except ObservabilityRefused as error:
+            return Response(obs_refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
+        except ProductionProjectError as error:
+            return Response(
+                {"detail": str(error), "message": str(error)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
     @viewer_denied("change actors")
     @validated_request(
