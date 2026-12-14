@@ -44890,14 +44890,40 @@ export interface RlUiCompareRunApi {
   training_pass_rate: number;
 }
 
+/**
+ * A change of 10 points or more with 3 or more scored on each side is a call.
+ */
+export type RlUiCompareTrainingApiVerdict =
+  (typeof RlUiCompareTrainingApiVerdict)[keyof typeof RlUiCompareTrainingApiVerdict];
+
+export const RlUiCompareTrainingApiVerdict = {
+  improved: "improved",
+  worse: "worse",
+  not_enough_to_tell: "not enough to tell",
+} as const;
+
+/**
+ * The training change and its own call, whichever basis the headline takes.
+ */
+export interface RlUiCompareTrainingApi {
+  /** Last run's training pass rate minus the first's; null when either has none scored. */
+  delta: number;
+  /** A change of 10 points or more with 3 or more scored on each side is a call. */
+  verdict: RlUiCompareTrainingApiVerdict;
+}
+
 export interface RlUiCompareHeadlineApi {
   /** @minLength 1 */
   basis: string;
   /** @minLength 1 */
   baseline: string;
   delta: number;
-  /** @minLength 1 */
+  /**
+   * The call on ``delta``: "no_held_out" when the basis is training.
+   * @minLength 1
+   */
   verdict: string;
+  training: RlUiCompareTrainingApi;
 }
 
 export interface RlUiCompareCountsApi {
@@ -45070,7 +45096,10 @@ export interface RlUiRunRowApi {
 }
 
 export interface RlUiRunListApi {
+  /** Every row, the untagged bucket included when there is one. */
   count: number;
+  /** The named runs only: ``count`` without the untagged bucket. */
+  named_count: number;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -45246,8 +45275,20 @@ export interface RlUiWorkspaceRunListApi {
   results: RlUiWorkspaceRunRowApi[];
 }
 
+export interface RlUiLockListItemApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+  /** The environment's scenario or environment version is no longer the one this lock froze. */
+  stale: boolean;
+  /** When the environment's current versions became its default, if after the lock; else null. */
+  changed_at: string;
+}
+
 export interface RlUiLockListApi {
-  results: RlUiLockRefApi[];
+  results: RlUiLockListItemApi[];
 }
 
 export type RlEvaluationRequestApiMode =

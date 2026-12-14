@@ -107913,7 +107913,28 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.number(),
-    verdict: zod.string().min(1),
+    verdict: zod
+      .string()
+      .min(1)
+      .describe(
+        'The call on ``delta``: "no_held_out" when the basis is training.',
+      ),
+    training: zod
+      .object({
+        delta: zod
+          .number()
+          .describe(
+            "Last run's training pass rate minus the first's; null when either has none scored.",
+          ),
+        verdict: zod
+          .enum(["improved", "worse", "not enough to tell"])
+          .describe(
+            "A change of 10 points or more with 3 or more scored on each side is a call.",
+          ),
+      })
+      .describe(
+        "The training change and its own call, whichever basis the headline takes.",
+      ),
   }),
   counts: zod.object({
     better: zod.number(),
@@ -108100,7 +108121,12 @@ export const SimulateApiRlUiReadyRunsListQueryParams = zod.object({
 });
 
 export const SimulateApiRlUiReadyRunsListResponse = zod.object({
-  count: zod.number(),
+  count: zod
+    .number()
+    .describe("Every row, the untagged bucket included when there is one."),
+  named_count: zod
+    .number()
+    .describe("The named runs only: ``count`` without the untagged bucket."),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
@@ -108529,7 +108555,28 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.number(),
-    verdict: zod.string().min(1),
+    verdict: zod
+      .string()
+      .min(1)
+      .describe(
+        'The call on ``delta``: "no_held_out" when the basis is training.',
+      ),
+    training: zod
+      .object({
+        delta: zod
+          .number()
+          .describe(
+            "Last run's training pass rate minus the first's; null when either has none scored.",
+          ),
+        verdict: zod
+          .enum(["improved", "worse", "not enough to tell"])
+          .describe(
+            "A change of 10 points or more with 3 or more scored on each side is a call.",
+          ),
+      })
+      .describe(
+        "The training change and its own call, whichever basis the headline takes.",
+      ),
   }),
   counts: zod.object({
     better: zod.number(),
@@ -108675,16 +108722,23 @@ export const SimulateApiRlUiLocksListParams = zod.object({
 
 export const SimulateApiRlUiLocksListResponse = zod.object({
   results: zod.array(
-    zod
-      .object({
-        id: zod.string().uuid(),
-        label: zod.string().min(1),
-        locked_at: zod.string().datetime({ offset: true }),
-        unlocked_at: zod.string().datetime({ offset: true }),
-      })
-      .describe(
-        "The lock the run's first attempt was played on; null before any attempt.",
-      ),
+    zod.object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+      stale: zod
+        .boolean()
+        .describe(
+          "The environment's scenario or environment version is no longer the one this lock froze.",
+        ),
+      changed_at: zod
+        .string()
+        .datetime({ offset: true })
+        .describe(
+          "When the environment's current versions became its default, if after the lock; else null.",
+        ),
+    }),
   ),
 });
 
@@ -108738,7 +108792,12 @@ export const SimulateApiRlUiRunsListQueryParams = zod.object({
 });
 
 export const SimulateApiRlUiRunsListResponse = zod.object({
-  count: zod.number(),
+  count: zod
+    .number()
+    .describe("Every row, the untagged bucket included when there is one."),
+  named_count: zod
+    .number()
+    .describe("The named runs only: ``count`` without the untagged bucket."),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
