@@ -40,11 +40,34 @@ IN_MESSAGE = (
     "IN accepts a subquery or a list of constant values; a table, alias or "
     "column name is not allowed on its right side."
 )
+MODIFIER_MESSAGE = (
+    "Settings, output formats, sampling and statement modifiers are not allowed."
+)
 UNVERIFIABLE = "This query cannot be verified as fully scoped."
 TOO_LARGE = (
     "The scoped query is too large to run; reference fewer datasets in one query."
 )
 SCOPED_SOURCE_PLACEHOLDER = "(SELECT 1 AS __sql_scoped_source)"
+# Statement/query modifiers rejected on every node type (not only Select), so
+# ClickHouse SETTINGS/FORMAT/SAMPLE cannot ride on set operations or subqueries.
+FORBIDDEN_MODIFIER_ARGS = (
+    "settings",
+    "into",
+    "locks",
+    "operation_modifiers",
+    "sample",
+    "options",
+)
+FORBIDDEN_MODIFIER_NODES = (
+    exp.QueryOption,
+    exp.SettingsProperty,
+    exp.TableSample,
+    exp.Into,
+    exp.Lock,
+)
+# Approved functions whose SQLGlot node stores a datetime format string in
+# ``args["format"]`` rather than an output-format clause.
+FORMAT_ARGUMENT_FUNCTIONS = (exp.TimeToStr, exp.StrToTime)
 # Never approve these, even if one is added to FUNCTIONS by mistake: each reads
 # a table, dictionary or setting named by its arguments, or is the function
 # form of IN, which accepts a bare table name.
@@ -372,6 +395,16 @@ def _check_window(node):
     _check_frame_bound(spec.args.get("end"), spec.args.get("end_side"))
 
 
+def _check_modifiers(node):
+    """Reject settings, output formats, sampling and modifiers on any node."""
+    if isinstance(node, FORBIDDEN_MODIFIER_NODES) or any(
+        node.args.get(key) for key in FORBIDDEN_MODIFIER_ARGS
+    ):
+        raise UnsafeQuery(MODIFIER_MESSAGE)
+    if node.args.get("format") and not isinstance(node, FORMAT_ARGUMENT_FUNCTIONS):
+        raise UnsafeQuery(MODIFIER_MESSAGE)
+
+
 def _check_node(node, *, approved_functions=True):
     """Closed syntax and argument rules shared by validation and verification.
 
@@ -427,21 +460,7 @@ def _check_node(node, *, approved_functions=True):
         node.this, exp.Table | exp.Subquery
     ):
         raise UnsafeQuery("Unsupported table source.")
-    if isinstance(node, exp.Select) and any(
-        node.args.get(key)
-        for key in (
-            "settings",
-            "format",
-            "into",
-            "locks",
-            "operation_modifiers",
-            "sample",
-            "options",
-        )
-    ):
-        raise UnsafeQuery(
-            "Settings, output formats, sampling and statement modifiers are not allowed."
-        )
+    _check_modifiers(node)
     if isinstance(node, exp.CTE) and (
         node.args.get("scalar") or not isinstance(node.this, exp.Select | exp.Union)
     ):
@@ -650,13 +669,23 @@ NAME_NODES = (
 
 
 def _unscoped_table_positions(tree, defined_ctes):
-    """Every place in a re-parsed remainder where ClickHouse could read a table.
+    """Every place in a re-parsed remainder where ClickHouse could read a table
+    or override server-enforced query settings.
 
     Written independently of the validation rules on purpose: it must still
-    find an IN-table read or a physical table if a validation rule regresses.
+    find an IN-table read, a physical table or a query modifier if a
+    validation rule regresses.
     """
     for node in tree.walk():
-        if isinstance(node, exp.Table):
+        if isinstance(node, FORBIDDEN_MODIFIER_NODES) or any(
+            node.args.get(key) for key in FORBIDDEN_MODIFIER_ARGS
+        ):
+            yield node
+        elif node.args.get("format") and not isinstance(
+            node, FORMAT_ARGUMENT_FUNCTIONS
+        ):
+            yield node
+        elif isinstance(node, exp.Table):
             if (
                 node.args.get("db")
                 or node.args.get("catalog")

@@ -4,17 +4,24 @@ Unit tests for VapiService centralized error handling.
 Run with: pytest simulate/tests/test_vapi_error_handling.py -v
 """
 
-from unittest.mock import MagicMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import requests
+from structlog.testing import capture_logs
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import (
+    VapiApiError,
+    VapiCallDataFetchError,
+    VapiPermanentCallDataFetchError,
+)
+from ee.voice.services.types.voice import GetCallInput
 from ee.voice.services.vapi_service import (
     _VAPI_DEFAULT_ERROR_MESSAGE,
     VAPI_STATUS_MESSAGES,
     VapiService,
 )
-from ee.voice.services.types.voice import GetCallInput
 
 
 @pytest.fixture
@@ -356,3 +363,210 @@ class TestOutboundCallErrorExposure:
 
         assert "Invalid API Key" not in str(exc_info.value)
         assert "Authentication failed" in str(exc_info.value)
+
+
+class TestProviderErrorLogging:
+    """Provider errors log only HTTP status and bounded error code, never raw bodies."""
+
+    def _run_stored_result_read(self, vapi_service, *, get_mock):
+        from simulate.models.test_execution import CallExecution
+
+        with (
+            patch.object(
+                CallExecution.objects,
+                "aget",
+                new=AsyncMock(return_value=MagicMock()),
+            ),
+            patch("requests.get", get_mock),
+            capture_logs() as events,
+            pytest.raises(VapiCallDataFetchError) as exc_info,
+        ):
+            asyncio.run(
+                vapi_service.fetch_and_store_call_data(
+                    call_execution_id="exec-1",
+                    provider_call_id="vapi-call-1",
+                    status="failed",
+                )
+            )
+        return exc_info.value, events
+
+    @pytest.mark.parametrize(
+        "status_code,json_body,expected_code,expected_exc",
+        [
+            (
+                404,
+                {
+                    "statusCode": 404,
+                    "code": "call_not_found",
+                    "message": "secret-provider-detail",
+                },
+                "call_not_found",
+                VapiPermanentCallDataFetchError,
+            ),
+            (
+                503,
+                {
+                    "error": {
+                        "code": "upstream_unavailable",
+                        "message": "secret-provider-detail",
+                    }
+                },
+                "upstream_unavailable",
+                VapiCallDataFetchError,
+            ),
+            (
+                400,
+                {
+                    "errorCode": "INVALID_CALL_ID",
+                    "message": "secret-provider-detail",
+                },
+                "INVALID_CALL_ID",
+                VapiPermanentCallDataFetchError,
+            ),
+            (
+                410,
+                {
+                    "error_code": "call_expired",
+                    "message": "secret-provider-detail",
+                },
+                "call_expired",
+                VapiPermanentCallDataFetchError,
+            ),
+            (
+                400,
+                {"code": 4001, "message": "secret-provider-detail"},
+                "4001",
+                VapiPermanentCallDataFetchError,
+            ),
+        ],
+    )
+    def test_stored_result_read_logs_status_and_code_only(
+        self, vapi_service, status_code, json_body, expected_code, expected_exc
+    ):
+        mock_resp = _mock_response(status_code, json_body=json_body)
+        err, events = self._run_stored_result_read(
+            vapi_service, get_mock=MagicMock(return_value=mock_resp)
+        )
+
+        assert type(err) is expected_exc
+        assert "secret-provider-detail" not in repr(events)
+        assert events == [
+            {
+                "event": "vapi_api_error",
+                "log_level": "error",
+                "action": "get call",
+                "status_code": status_code,
+                "error_code": expected_code,
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        "status_code,body",
+        [
+            (502, "<html>secret-provider-body</html>"),
+            (
+                404,
+                '{"statusCode": 404, "error": "Not Found",'
+                ' "message": "secret-provider-body"}',
+            ),
+            (500, '{"code": "secret-provider-body with spaces"}'),
+            (500, '{"code": "bad\\nsecret-provider-body=1"}'),
+            (500, '{"code": "secret-provider-body-' + "x" * 60 + '"}'),
+            (500, '{"code": true, "message": "secret-provider-body"}'),
+            (500, '["secret-provider-body"]'),
+        ],
+    )
+    def test_stored_result_read_omits_non_code_error_bodies(
+        self, vapi_service, status_code, body
+    ):
+        mock_resp = _mock_response(status_code, text=body)
+        _, events = self._run_stored_result_read(
+            vapi_service, get_mock=MagicMock(return_value=mock_resp)
+        )
+
+        assert "secret-provider-body" not in repr(events)
+        assert events == [
+            {
+                "event": "vapi_api_error",
+                "log_level": "error",
+                "action": "get call",
+                "status_code": status_code,
+            }
+        ]
+
+    def test_stored_result_read_rate_limit_logs_status_and_code_only(
+        self, vapi_service
+    ):
+        mock_resp = _mock_response(
+            429,
+            json_body={
+                "code": "rate_limit_exceeded",
+                "message": "secret-rate-limit-detail",
+            },
+        )
+        err, events = self._run_stored_result_read(
+            vapi_service, get_mock=MagicMock(return_value=mock_resp)
+        )
+
+        assert type(err) is VapiCallDataFetchError
+        assert "secret-rate-limit-detail" not in repr(events)
+        (api_event,) = [e for e in events if e["event"] == "vapi_api_error"]
+        assert api_event == {
+            "event": "vapi_api_error",
+            "log_level": "error",
+            "action": "get call",
+            "status_code": 429,
+            "error_code": "rate_limit_exceeded",
+            "error_type": "HTTPError",
+        }
+
+    def test_stored_result_read_connection_error_omits_exception_text(
+        self, vapi_service
+    ):
+        err, events = self._run_stored_result_read(
+            vapi_service,
+            get_mock=MagicMock(
+                side_effect=requests.exceptions.ConnectionError("secret-host-detail")
+            ),
+        )
+
+        assert type(err) is VapiCallDataFetchError
+        assert "secret-host-detail" not in repr(events)
+        expected = {
+            "event": "fetch_call_failed",
+            "log_level": "error",
+            "error_type": "ConnectionError",
+        }
+        assert expected in events
+
+    @pytest.mark.parametrize("use_provider_message", [False, True])
+    def test_handle_error_response_logs_status_and_code_not_body(
+        self, vapi_service, use_provider_message
+    ):
+        mock_resp = _mock_response(
+            400,
+            json_body={
+                "statusCode": 400,
+                "code": "wallet_empty",
+                "message": "secret-wallet-detail",
+            },
+        )
+
+        with capture_logs() as events, pytest.raises(VapiApiError) as exc_info:
+            vapi_service._handle_error_response(
+                mock_resp,
+                "create outbound call",
+                use_provider_message=use_provider_message,
+            )
+
+        assert exc_info.value.response_body == mock_resp.text
+        assert "secret-wallet-detail" not in repr(events)
+        assert events == [
+            {
+                "event": "vapi_api_error",
+                "log_level": "error",
+                "action": "create outbound call",
+                "status_code": 400,
+                "error_code": "wallet_empty",
+            }
+        ]

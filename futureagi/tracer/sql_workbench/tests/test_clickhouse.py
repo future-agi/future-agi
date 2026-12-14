@@ -891,6 +891,7 @@ def test_adversarial_corpus_never_returns_foreign_rows(scoped_clickhouse):
                 + compiler_cases.IN_TABLE_BYPASSES
                 + compiler_cases.TABLE_NAME_FUNCTIONS
                 + compiler_cases.CLAUSE_SWEEP
+                + compiler_cases.MODIFIER_BYPASSES
                 + compiler_cases.REVIEWED_GRAMMAR
                 + compiler_cases.GRAMMAR_ESCAPES
                 + compiler_cases.WINDOW_QUERIES
@@ -1054,6 +1055,81 @@ def test_server_table_filters_block_unscoped_sql_under_the_locked_profile(
         if created:
             client.execute(f"DROP USER {principal}")
         client.execute(f"DROP VIEW {view} SYNC")
+
+
+def test_query_level_additional_table_filters_override_cannot_widen_result(
+    scoped_clickhouse, monkeypatch
+):
+    """Query-level SETTINGS cannot clear the runner's server-side filter.
+
+    Because ``additional_table_filters`` is CHANGEABLE_IN_READONLY on the
+    service profile, raw SQL carrying a query-level override would bypass the
+    server filter (verified by the control read). The compiler must refuse
+    every SETTINGS clause across SELECT, set operations and subqueries before
+    it reaches ClickHouse, and even if appended after compilation the AST
+    rewrite still limits results to the caller's tenant.
+    """
+    from django.test import override_settings
+
+    from tracer.sql_workbench.catalog import additional_table_filters
+    from tracer.sql_workbench.compiler import UnsafeQuery
+    from tracer.sql_workbench.runner import run
+
+    client, scope, _ = scoped_clickhouse
+    database = scope.database
+    principal, password, statements = _service_principal(client, scope)
+    created = False
+    try:
+        for statement in statements:
+            client.execute(statement)
+            created = True
+        monkeypatch.setenv("SQL_WORKBENCH_CH_USER", principal)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_PASSWORD", password)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_SECURE", "false")
+        filters = additional_table_filters(scope)
+        with override_settings(CLICKHOUSE_V2=_service_settings(client, database)):
+            scoped_raw = run(
+                f"SELECT name FROM {database}.spans ORDER BY name",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert scoped_raw["rows"] == [["tenant-0"]]
+            # Control: an unscoped raw query with a query-level override clears
+            # additional_table_filters on the locked profile and reads foreign rows.
+            overridden_raw = run(
+                f"SELECT name FROM {database}.spans ORDER BY name "
+                "SETTINGS additional_table_filters = '{}'",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert ["tenant-1"] in overridden_raw["rows"]
+            for query in (
+                "SELECT id FROM spans SETTINGS additional_table_filters = '{}'",
+                "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+                "SELECT * FROM ((SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) INTERSECT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) EXCEPT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+            ):
+                with pytest.raises(UnsafeQuery):
+                    compile_query(query, scope)
+            baseline = compile_query(
+                "(SELECT name FROM spans) UNION ALL (SELECT name FROM spans)", scope
+            )
+            normal = run(baseline, uuid4(), lambda: False, table_filters=filters)
+            assert normal["rows"] == [["tenant-0"], ["tenant-0"]]
+            forced_override = run(
+                f"{baseline} SETTINGS additional_table_filters = '{{}}'",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert forced_override["rows"] == [["tenant-0"], ["tenant-0"]]
+    finally:
+        if created:
+            client.execute(f"DROP USER {principal}")
 
 
 def test_server_table_filters_cover_distributed_and_shard_reads(
