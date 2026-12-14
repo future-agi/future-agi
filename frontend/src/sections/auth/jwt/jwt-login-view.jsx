@@ -51,6 +51,7 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -300,6 +301,9 @@ export default function JwtLoginView() {
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
           if (response.data.refresh) setRefreshToken(response.data.refresh);
+          // This sign-in's account is read on the next page load; an id the
+          // tab kept from an earlier account must not name it until then.
+          sessionStorage.removeItem(SS_KEY_USER_ID);
           navigateAfterSignIn(paths.auth.jwt.org_removed);
           return;
         }
