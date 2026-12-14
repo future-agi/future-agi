@@ -174,22 +174,27 @@ def _setup_experiment_sync(experiment_id: str) -> dict:
         runner = ExperimentRunner(uuid.UUID(experiment_id))
         runner.load_experiment()
 
+        experiment = runner.experiment
+        dataset = runner.dataset
+        if experiment is None or dataset is None:
+            raise RuntimeError(f"Failed to load experiment {experiment_id}")
+
         # Set status to RUNNING only if not already CANCELLED.
         updated = (
-            ExperimentsTable.objects.filter(id=runner.experiment.id)
+            ExperimentsTable.objects.filter(id=experiment.id)
             .exclude(status=StatusType.CANCELLED.value)
             .update(status=StatusType.RUNNING.value)
         )
-        runner.experiment.refresh_from_db(fields=["status"])
-        if updated == 0 and runner.experiment.status == StatusType.CANCELLED.value:
+        experiment.refresh_from_db(fields=["status"])
+        if updated == 0 and experiment.status == StatusType.CANCELLED.value:
             return {
-                "experiment_id": str(runner.experiment.id),
-                "dataset_id": str(runner.dataset.id),
+                "experiment_id": str(experiment.id),
+                "dataset_id": str(dataset.id),
                 "prompt_configs": [],
                 "eval_template_ids": [],
                 "agent_configs": [],
-                "experiment_type": runner.experiment.experiment_type,
-                "has_base_column": runner.experiment.column_id is not None,
+                "experiment_type": experiment.experiment_type,
+                "has_base_column": experiment.column_id is not None,
                 "status": "CANCELLED",
             }
 
@@ -197,26 +202,26 @@ def _setup_experiment_sync(experiment_id: str) -> dict:
         runner.empty_or_create_evals_column()
 
         # V2: Get prompt/agent config IDs
-        prompt_config_ids, agent_config_ids = _get_config_ids(runner.experiment)
+        prompt_config_ids, agent_config_ids = _get_config_ids(experiment)
 
         eval_template_ids = list(
-            runner.experiment.user_eval_template_ids.values_list("id", flat=True)
+            experiment.user_eval_template_ids.values_list("id", flat=True)
         )
 
         activity.logger.info(
             f"Setup experiment {experiment_id}: "
             f"{len(prompt_config_ids)} prompts, {len(agent_config_ids)} agents, "
-            f"{len(eval_template_ids)} evals, dataset {runner.dataset.id}"
+            f"{len(eval_template_ids)} evals, dataset {dataset.id}"
         )
 
         return {
-            "experiment_id": str(runner.experiment.id),
-            "dataset_id": str(runner.dataset.id),
+            "experiment_id": str(experiment.id),
+            "dataset_id": str(dataset.id),
             "prompt_configs": [str(pc_id) for pc_id in prompt_config_ids],
             "eval_template_ids": [str(eid) for eid in eval_template_ids],
             "agent_configs": [str(ac_id) for ac_id in agent_config_ids],
-            "experiment_type": runner.experiment.experiment_type,
-            "has_base_column": runner.experiment.column_id is not None,
+            "experiment_type": experiment.experiment_type,
+            "has_base_column": experiment.column_id is not None,
             "status": "READY",
         }
     finally:
