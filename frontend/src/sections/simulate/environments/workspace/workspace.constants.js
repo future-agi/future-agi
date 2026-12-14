@@ -1133,6 +1133,13 @@ export const HELD_END_COPY = {
   failed: "Never started: the agent version failed its check",
 };
 
+export const REPLACED_ENV_COPY = {
+  title: "Delete the stopped environment?",
+  body: "This build replaces the one that stopped. Delete the stopped one so it doesn't stay in your list. This cannot be undone.",
+  keep: "Keep it",
+  confirm: "Delete",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",

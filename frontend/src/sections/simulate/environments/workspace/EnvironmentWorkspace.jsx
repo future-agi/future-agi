@@ -99,6 +99,7 @@ import { BUILD_QUESTION_COPY, WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
+import ReplacedEnvPrompt from "./ReplacedEnvPrompt";
 import {
   HELD_FOR_CHECK_STAGE,
   buildStartTime,
@@ -294,6 +295,17 @@ export default function EnvironmentWorkspace() {
   // The review of the unsaved changes; WorkspaceDraftBar keeps it in the URL.
   const [searchParams, setSearchParams] = useSearchParams();
   const changesReviewOpen = searchParams.has("reviewChanges");
+  // Set by New build on a stopped build; offers to delete the environment it replaces.
+  const replacedId = searchParams.get("replaces");
+  const clearReplaced = () =>
+    setSearchParams(
+      (current) => {
+        const q = new URLSearchParams(current);
+        q.delete("replaces");
+        return q;
+      },
+      { replace: true },
+    );
   const runMutation = useMutation({
     meta: { errorHandled: true },
     mutationFn: async ({
@@ -1409,6 +1421,7 @@ export default function EnvironmentWorkspace() {
         minHeight: 0,
       }}
     >
+      <ReplacedEnvPrompt replacedId={replacedId} onDone={clearReplaced} />
       <WorkspaceHeader
         env={displayEnv}
         envState={envState}
@@ -1513,7 +1526,7 @@ export default function EnvironmentWorkspace() {
           }
           newBuildHref={
             backedDetail?.settings?.agent?.connector
-              ? `${paths.dashboard.simulate.environments.root}?build=${backedDetail.settings.agent.connector}`
+              ? `${paths.dashboard.simulate.environments.root}?build=${backedDetail.settings.agent.connector}&replaces=${envId}`
               : null
           }
         />
