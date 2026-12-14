@@ -35,7 +35,7 @@ def _deployment_mode() -> str:
         if DeploymentMode.is_cloud():
             return "cloud"
     except Exception:  # noqa: BLE001 - Django settings may be unconfigured in standalone probes
-        pass
+        logger.debug("deployment_mode_check_failed", exc_info=True)
     if _get_setting("EE_LICENSE_KEY"):
         return "ee"
     if _get_setting("AGENTCC_INTERNAL_API_KEY"):
