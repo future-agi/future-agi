@@ -166,6 +166,9 @@ def test_event_types_preview_and_egress(owner, keys):
         "prompt.label.changed",
         "deployment.run.completed",
         "deployment.run.failed",
+        "epoch.completed",
+        "epoch.ready_for_review",
+        "epoch.failed",
     }
     assert types["prompt.label.changed"]["schema"]["$schema"]
     assert "actions" in types["prompt.label.changed"]["filters"]
