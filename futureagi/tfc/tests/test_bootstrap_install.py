@@ -243,9 +243,11 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     )
     logged: list[str] = []
 
-    command.migrate_and_seed(logged.append)
+    failed = command.migrate_and_seed(logged.append)
 
-    # createcachetable failing is logged and does not stop the bootstrap.
+    # createcachetable failing is logged and does not stop the bootstrap,
+    # nor does it ask the caller to run migrate again.
+    assert failed == []
     assert [name for name, _ in ran] == [
         "migrate",
         "seed_system_evals",
@@ -265,12 +267,26 @@ def test_ready_environments_failure_never_stops_the_bootstrap(
     monkeypatch.setattr(command, "call", failing)
     logged: list[str] = []
 
-    command.ready_environments(logged.append)
+    assert command.ready_environments(logged.append) is False
 
     assert logged == [
         "seed_ready_environments failed (continuing): "
         "2 ready environment(s) were not registered"
     ]
+
+
+def test_migrate_and_seed_reports_a_failed_ready_environments_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Standalone bootstrap skips migrate and seeds while its fingerprint is
+    # unchanged; this return value is how it knows to run them again.
+    def call(name, log, **options):
+        if name == "seed_ready_environments":
+            raise CommandError("1 ready environment(s) were not registered")
+
+    monkeypatch.setattr(command, "call", call)
+
+    assert command.migrate_and_seed(lambda _: None) == ["seed_ready_environments"]
 
 
 def test_ready_environments_refused_authorization_is_fatal(
