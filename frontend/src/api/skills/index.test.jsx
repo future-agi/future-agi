@@ -149,6 +149,12 @@ describe('mutations', () => {
     await act(() => result.current.mutateAsync({ revision: 4 }));
     expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/id/draft/', { headers, params: { revision: 4 }, data: {} });
   });
+  it('sends the expected context draft revision as a query parameter with a discard', async () => {
+    axios.delete.mockResolvedValue({});
+    const { result } = renderHook(() => api.useDiscardContextDraft('ctx'), { wrapper });
+    await act(() => result.current.mutateAsync({ revision: 4 }));
+    expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/contexts/ctx/draft/', { headers, params: { revision: 4 }, data: {} });
+  });
   it('sends publish warning acknowledgment and force explicitly', async () => {
     axios.post.mockResolvedValue(envelope({ version: { number: 2 }, unchanged: false }));
     const { result } = renderHook(() => api.usePublishSkillDraft('id'), { wrapper });

@@ -128,6 +128,21 @@ type EmbeddingProvider interface {
 	CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error)
 }
 
+// EmbeddingModelNamer is implemented by embedding adapters that send upstream
+// a model name other than the one in the request they are given.
+type EmbeddingModelNamer interface {
+	EmbeddingModelName(model string) string
+}
+
+// EmbeddingModelName is the exact model p sends upstream for an embedding
+// request for model: model itself unless p states otherwise.
+func EmbeddingModelName(p any, model string) string {
+	if n, ok := p.(EmbeddingModelNamer); ok {
+		return n.EmbeddingModelName(model)
+	}
+	return model
+}
+
 // ImageProvider is implemented by providers that support image generation.
 type ImageProvider interface {
 	CreateImage(ctx context.Context, req *models.ImageRequest) (*models.ImageResponse, error)
@@ -235,7 +250,7 @@ type RealtimeProvider interface {
 }
 
 // SpeechRelayProvider is implemented by speech vendors reached over their own streaming
-// WebSocket APIs, which the gateway relays with the platform's credential.
+// WebSocket APIs.
 type SpeechRelayProvider interface {
 	// Vendor names the vendor whose API is served, at /{vendor}/...
 	Vendor() string

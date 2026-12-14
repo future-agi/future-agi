@@ -39,9 +39,14 @@ async def graph_socket(token: str) -> WebsocketCommunicator:
 
 
 async def receive_close_code(
-    communicator: WebsocketCommunicator, *, timeout: float = 0.2
+    communicator: WebsocketCommunicator, *, timeout: float = 2.0
 ) -> int | None:
-    """Return a close code, or ``None`` when the socket remains open."""
+    """Return a close code, or ``None`` when the socket remains open.
+
+    Callers expect the socket to close, and the consumer reads the database
+    before it closes, so the wait allows for a busy test run. A test that
+    expects no frame at all uses ``no_outbound_frame``, which stays short.
+    """
 
     try:
         message: dict[str, Any] = await communicator.receive_output(timeout=timeout)

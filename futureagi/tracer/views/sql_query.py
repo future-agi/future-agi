@@ -44,6 +44,9 @@ from tracer.sql_workbench.examples import examples
 from tracer.sql_workbench.result_paging import page_snapshot
 from tracer.sql_workbench.runner import QueryUnavailable, derived_metrics_availability
 
+# Optional saved-query settings a PATCH changes only when the body names them.
+SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours"})
+
 
 class SQLViewMixin:
     permission_classes = [IsAuthenticated]
@@ -280,10 +283,16 @@ class SavedSQLQueryViewSet(SQLViewMixin, ViewSet):
         request_serializer=SQLSaveSerializer, responses={200: SQLSavedSerializer}
     )
     def partial_update(self, request, pk=None):
+        # The save serializer fills omitted settings with create defaults. Pass
+        # on only the settings the client sent, so a rename keeps the sharing,
+        # chart and window that dashboards built on this query rely on.
+        changes = {
+            key: value
+            for key, value in request.validated_data.items()
+            if key not in SAVED_QUERY_SETTINGS or key in request.data
+        }
         return Response(
-            SQLSavedSerializer(
-                service.update_saved(self.actor(), pk, **request.validated_data)
-            ).data
+            SQLSavedSerializer(service.update_saved(self.actor(), pk, **changes)).data
         )
 
     @validated_request(

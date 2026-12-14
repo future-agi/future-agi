@@ -28,6 +28,8 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import close_old_connections
+from django.db.models import F, Func, JSONField, TextField, Value
+from django.db.models.functions import Cast
 from django.utils import timezone
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -47,10 +49,11 @@ logger = structlog.get_logger(__name__)
 _MAX_CONCURRENCY = int(os.getenv("ALK_RUNNER_MAX_CONCURRENCY", "4"))
 _child_semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
 
+# Each sink purpose has one worker source and one child destination.
 _SINK_ENV_BY_PURPOSE = {
-    "api_key": "FI_API_KEY",
-    "secret_key": "FI_SECRET_KEY",
-    "internal_api_secret": "FI_INTERNAL_SUBMIT_SECRET",
+    "api_key": ("FI_API_KEY", "FI_API_KEY"),
+    "secret_key": ("FI_SECRET_KEY", "FI_SECRET_KEY"),
+    "internal_api_secret": ("INTERNAL_API_SECRET", "FI_INTERNAL_SUBMIT_SECRET"),
 }
 
 
@@ -147,6 +150,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     # scratch dir or DID lease is taken. _child_environment and
     # _resolve_voice_secret_env repeat the check for their own callers.
     _refuse_denied_secret_env_sources(job)
+    _sink_env_bindings(job)
     # Wait for child capacity before creating scratch state or leasing a scarce
     # DID. Heartbeats keep the Temporal activity alive while all local child
     # slots are occupied.
@@ -312,6 +316,42 @@ async def _acquire_child_slot() -> None:
             activity.heartbeat("waiting_for_child_slot")
 
 
+STATUS_REASON_KEY = "status_reason"
+
+
+def _record_status_reason(execution_id: Any, reason: str | None) -> None:
+    """Set or remove only execution_metadata["status_reason"], in one UPDATE."""
+    from simulate.models.test_execution import TestExecution
+
+    metadata = Func(
+        F("execution_metadata"),
+        template=(
+            "(CASE WHEN jsonb_typeof(%(expressions)s) = 'object' "
+            "THEN %(expressions)s ELSE '{}'::jsonb END)"
+        ),
+        output_field=JSONField(),
+    )
+    if reason:
+        value = Func(
+            metadata,
+            Value([STATUS_REASON_KEY]),
+            Value(reason, output_field=JSONField()),
+            function="jsonb_set",
+            output_field=JSONField(),
+        )
+    else:
+        value = Func(
+            metadata,
+            Cast(Value(STATUS_REASON_KEY), TextField()),
+            template="(%(expressions)s)",
+            arg_joiner=" - ",
+            output_field=JSONField(),
+        )
+    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+        execution_metadata=value
+    )
+
+
 @activity.defn(name="finalize_hosted_execution")
 async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     """Advance the TestExecution to a terminal state.
@@ -339,16 +379,18 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
             )
+            _record_status_reason(input.test_execution_id, None)
 
         await _run_db(_fail_unsettled_ongoing)
         await _run_db(monitor_test_execution_for_chat, input.test_execution_id)
         return "rolled_up"
 
     def _mark_terminal() -> str:
-        execution = TestExecution.objects.get(id=input.test_execution_id)
+        execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
         if input.job_phase == "cancelled":
             execution.status = TestExecution.ExecutionStatus.CANCELLED
             execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason or "stopped")
             CallExecution.objects.filter(
                 test_execution=execution,
                 status__in=[
@@ -371,6 +413,7 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
         ):
             execution.status = TestExecution.ExecutionStatus.FAILED
             execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason)
         if execution.status not in (
             TestExecution.ExecutionStatus.COMPLETED,
             TestExecution.ExecutionStatus.CANCELLED,
@@ -510,6 +553,55 @@ def _is_child_env_allowed(key: str) -> bool:
     return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
 
 
+# Worker env names the DID lease helper may see: interpreter and runtime
+# basics, plus the LiveKit and lease-store names it is given. No admin token or
+# provider key is on this list. The helper ($ALK_SIM_SLOT_LEASE_SCRIPT) is kept
+# outside this repository and its own environment reads are not yet read; a
+# follow-up checks them against this list. A test pins the list here.
+_DID_LEASE_ENV_ALLOW_EXACT = frozenset(
+    {
+        "PATH",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "PYTHONHASHSEED",
+        "PYTHONDONTWRITEBYTECODE",
+        "LANG",
+        "LC_ALL",
+        "HOME",
+        "TMPDIR",
+        "TZ",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        "LIVEKIT_URL",
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "SIM_SLOT_LEASE_STORE",
+    }
+)
+
+
+def _did_lease_environment() -> dict[str, str]:
+    """Build the DID lease helper's environment from an allowlist of worker
+    names, so the helper never inherits the worker's admin tokens or other
+    credentials."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k in _DID_LEASE_ENV_ALLOW_EXACT or k.startswith(_CHILD_ENV_ALLOW_PREFIXES)
+    }
+
+
 # (worker name, child name) pairs the runner overlays after filtering. They
 # carry a credential limited to simulator speech (Gemini TTS in Vertex mode),
 # never the platform key: the worker's own GOOGLE_* values are not a fallback,
@@ -621,6 +713,7 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         # AGENTCC_BASE_URL) are on the allowlist, so no AGENTCC_ prefix.
         "AGENTCC_INTERNAL_API_KEY",
         "AGENTCC_ADMIN_TOKEN",
+        "AGENTCC_ADMIN_TOKEN_PREVIOUS",
         "AGENTCC_WEBHOOK_SECRET",
         "AGENTCC_HARNESS_API_KEY",
         # Channel-layer broker URL (carries its credentials).
@@ -712,6 +805,7 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     # A secret_env ref that would read a denied name from the worker is
     # refused before anything is copied or resolved.
     _refuse_denied_secret_env_sources(job)
+    sink_bindings = _sink_env_bindings(job)
     worker_env = dict(os.environ)
     env = {k: v for k, v in worker_env.items() if _is_child_env_allowed(k)}
     # Counts only: never log a name or a value from the worker env.
@@ -757,10 +851,9 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
             value = os.path.abspath(value)
         env[child_name] = value
 
-    for ref in (sink.get("secret_refs") or {}).values():
-        value = _resolve_secret(ref)
-        dest = _SINK_ENV_BY_PURPOSE.get(ref.get("purpose"))
-        if dest and value:
+    for source, dest in sink_bindings:
+        value = worker_env.get(source)
+        if value:
             env[dest] = value
 
     # Target refs are checked here, before any child is spawned, but resolved
@@ -930,12 +1023,25 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
     return await sync_to_async(_resolve, thread_sensitive=True)()
 
 
-def _resolve_secret(ref: dict[str, Any]) -> str | None:
-    # Slice 1 supports the env manager; platform/secret-manager resolution
-    # (short-lived per-job tokens, §10.1) lands with the hosted deployment.
-    if ref.get("manager") == "env" and ref.get("key"):
-        return os.environ.get(str(ref["key"]))
-    return None
+def _sink_env_bindings(job: dict[str, Any]) -> list[tuple[str, str]]:
+    """Validate all sink refs before reading any worker credential."""
+    bindings = []
+    for purpose, ref in ((job.get("sink") or {}).get("secret_refs") or {}).items():
+        binding = _SINK_ENV_BY_PURPOSE.get(purpose)
+        if (
+            binding is None
+            or not isinstance(ref, dict)
+            or ref.get("manager") != "env"
+            or ref.get("purpose") != purpose
+            or ref.get("key") != binding[0]
+        ):
+            raise ApplicationError(
+                "Each sink secret ref must name the env key for its purpose",
+                type="sink_secret_ref_refused",
+                non_retryable=True,
+            )
+        bindings.append(binding)
+    return bindings
 
 
 async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
@@ -1116,6 +1222,7 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
             str(run_seconds + HOSTED_RUNNER_PARENT_SLACK_SECONDS),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            env=_did_lease_environment(),
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:
@@ -1156,6 +1263,7 @@ async def _release_did_slot(slot: dict[str, Any]) -> None:
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            env=_did_lease_environment(),
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:

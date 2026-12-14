@@ -4,13 +4,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
     input_too_large_refusal,
+)
+from simulate.utils.llm import (
+    check_optimizer_credentials,
+    reflection_model_for,
+    teacher_model_for,
 )
 from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     NothingMeasured,
     raise_if_evaluation_denied,
 )
+
+from .direct_evaluator import ExecutionModelCallFailed
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -52,25 +60,36 @@ from simulate.models import SimulateEvalConfig
 
 
 def _stop_if_nothing_measured(results: list[EvaluationResult]) -> None:
-    """Stop for good when the baseline measured no row of the dataset.
+    """Stop when the baseline measured no row of the dataset.
 
-    The baseline runs on every row, so if each one was refused before
-    anything was sent, no prompt can be scored. A row refused on its own is
-    only left out; a trial pass is never stopped this way, as it may hold one
-    row or a sample.
+    The baseline runs on every row, so if none was measured, no prompt can be
+    scored. A row left out on its own is only left out; a trial pass is never
+    stopped this way, as it may hold one row or a sample.
+
+    If every row was refused before anything was sent, the run stops for
+    good: a retry would be refused the same way. If any row's model call
+    failed instead, the stop is that failure, which the activity retries.
     """
     if not results or any(result.measured for result in results):
         return
+    # A row without a code was refused as too large: only the direct
+    # evaluator's whole-row results carry one.
+    codes = [
+        result.metadata.get("not_measured_code") or INPUT_TOO_LARGE_NOT_SENT
+        for result in results
+    ]
+    code = MODEL_CALL_FAILED if MODEL_CALL_FAILED in codes else codes[0]
+    stopped = [row for row, own in zip(results, codes, strict=True) if own == code]
     reasons = [
         entry.get("reason")
-        for result in results
+        for result in stopped
         for entry in result.metadata.get("not_measured") or []
     ]
-    message = next((reason for reason in reasons if reason), results[0].reason)
-    raise NothingMeasured(
-        f"No row could be graded, so nothing was optimised: {message}",
-        code=INPUT_TOO_LARGE_NOT_SENT,
-    )
+    message = next((reason for reason in reasons if reason), stopped[0].reason)
+    stop = f"No row could be graded, so nothing was optimised: {message}"
+    if code == MODEL_CALL_FAILED:
+        raise ExecutionModelCallFailed(stop)
+    raise NothingMeasured(stop, code=code)
 
 
 def _not_measured_eval(reason: str) -> dict[str, Any]:
@@ -174,6 +193,21 @@ class SimulationEvaluator(Evaluator):
             )
             self._eval_template_cache[template_id_str] = None
             return None
+
+    @staticmethod
+    def _optimiser_eval_template(held_template: Any):
+        """The template one evaluation grades with; see template_for_optimiser_eval."""
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.optimiser_eval_template import (
+            template_for_optimiser_eval,
+        )
+
+        if build_from_version_enabled():
+            # The lookup reads the database from a worker thread.
+            from django.db import close_old_connections
+
+            close_old_connections()
+        return template_for_optimiser_eval(held_template)
 
     def _should_use_eval_runner(self, eval_template: Any) -> bool:
         """
@@ -641,9 +675,17 @@ class SimulationEvaluator(Evaluator):
         Returns:
             Tuple of (score, reason)
         """
+        from model_hub.services.optimiser_eval_template import (
+            model_for_optimiser_eval,
+        )
+
         try:
-            # Get the evaluation template
-            eval_template = eval_config.eval_template
+            # The template every line below reads: the saved row as of its
+            # version when building from saved versions, else the one held.
+            optimiser_template = self._optimiser_eval_template(
+                eval_config.eval_template
+            )
+            eval_template = optimiser_template.template
 
             logger.debug(f"[RUN_EVAL] Starting eval: {eval_template.name}")
             logger.debug(f"[RUN_EVAL] Eval config model: {eval_config.model}")
@@ -773,9 +815,17 @@ class SimulationEvaluator(Evaluator):
                         config.get("config"), dict
                     ):
                         config["config"] = {}
-                    model = getattr(eval_config, "model", None) or getattr(
-                        eval_template_for_runner, "model", None
-                    )
+                    run_kwargs: dict[str, Any] = {}
+                    if optimiser_template.built_from_row:
+                        model = model_for_optimiser_eval(
+                            binding_model=getattr(eval_config, "model", None),
+                            template=eval_template,
+                        )
+                        run_kwargs["resolved_version"] = optimiser_template.version
+                    else:
+                        model = getattr(eval_config, "model", None) or getattr(
+                            eval_template_for_runner, "model", None
+                        )
                     kb_id = getattr(eval_config, "kb_id", None)
                     error_localizer = bool(
                         getattr(eval_config, "error_localizer", False)
@@ -791,6 +841,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        **run_kwargs,
                     )
 
                     if isinstance(eval_result, dict):
@@ -845,7 +896,12 @@ class SimulationEvaluator(Evaluator):
 
             # Pass the model name as-is; downstream eval classes resolve it
             # via ModelConfigs and route through the Turing API internally.
-            model_name = eval_config.model or eval_template.model
+            if optimiser_template.built_from_row:
+                model_name = model_for_optimiser_eval(
+                    binding_model=eval_config.model, template=eval_template
+                )
+            else:
+                model_name = eval_config.model or eval_template.model
             if model_name:
                 config["model"] = model_name
             logger.debug(
@@ -1105,7 +1161,7 @@ class FixYourAgent:
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_synthetic: bool = True,
         optimization_model: str = "vertex_ai/gemini-3.7-flash",
-        api_key: Optional[str] = None,
+        api_key: str | dict | None = None,
         use_issues: bool = True,
         use_evals: bool = True,
         is_inbound: bool = True,
@@ -1121,6 +1177,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1148,7 +1205,19 @@ class FixYourAgent:
                 "the optimiser on environment credentials."
             )
 
-        optimizer_config = optimizer_config or {}
+        # Refuse credentials the optimizer's model calls can't use before any
+        # baseline or optimizer model call is made.
+        check_optimizer_credentials(
+            optimizer_type,
+            optimization_model,
+            optimizer_config,
+            api_key,
+            api_key_provider,
+        )
+
+        # Copy, so the credential added below never lands in the caller's
+        # (possibly persisted) configuration dict.
+        optimizer_config = dict(optimizer_config or {})
 
         # logger.info("=" * 80)
         # logger.info("STARTING AGENT PROMPT OPTIMIZATION")
@@ -1262,13 +1331,13 @@ class FixYourAgent:
         if optimizer_type == "random_search":
             optimizer = RandomSearchOptimizer(
                 generator=generator,
-                teacher_model=optimizer_config.get("teacher_model", optimization_model),
+                teacher_model=teacher_model_for(optimizer_config, optimization_model),
                 num_variations=optimizer_config.get("num_variations", 3),
             )
         elif optimizer_type == "gepa":
             optimizer = GEPAOptimizer(
-                reflection_model=optimizer_config.get(
-                    "reflection_model", optimization_model
+                reflection_model=reflection_model_for(
+                    optimizer_config, optimization_model
                 ),
                 generator_model=optimizer_config.get(
                     "generator_model", optimization_model
@@ -1284,8 +1353,8 @@ class FixYourAgent:
             )
         elif optimizer_type == "bayesian":
             optimizer = BayesianSearchOptimizer(
-                teacher_model_name=optimizer_config.get(
-                    "teacher_model", optimization_model
+                teacher_model_name=teacher_model_for(
+                    optimizer_config, optimization_model
                 ),
                 min_examples=optimizer_config.get("min_examples", 2),
                 max_examples=optimizer_config.get("max_examples", 4),
@@ -1364,6 +1433,14 @@ class FixYourAgent:
                 )
                 logger.warning("baseline_evaluation_denied", code=denial.code)
                 raise
+            except ExecutionModelCallFailed as failed:
+                # Raised, not replaced by an empty baseline: the activity
+                # retries the run.
+                update_agent_optimiser_run_step(
+                    agent_optimiser_run_steps, 2, status="failed", error=str(failed)
+                )
+                logger.warning("baseline_model_calls_failed", code=failed.code)
+                raise
             except Exception as e:
                 logger.error(f"Baseline evaluation failed: {e}", exc_info=True)
                 # Step 2: Failed
@@ -1397,7 +1474,10 @@ class FixYourAgent:
         )
 
         if api_key:
+            # Every optimizer gets the provider the credentials were saved
+            # for, so each of its model calls maps them by that provider.
             optimizer_config["api_key"] = api_key
+            optimizer_config["api_key_provider"] = api_key_provider
 
         try:
             extra_resume_kwargs = {}
@@ -1529,7 +1609,7 @@ class FixYourAgent:
         use_synthetic: bool = True,
         use_issues: bool = True,
         use_evals: bool = True,
-        api_key: Optional[str] = None,
+        api_key: str | dict | None = None,
         issues: Optional[List[Dict[str, Any]]] = None,
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_dual_llm_sim: bool = True,
@@ -1545,6 +1625,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1592,6 +1673,8 @@ class FixYourAgent:
             # Append any missing manifest ids? Keep only existing.
 
         # We also need to extract eval configs from the first call execution
+        from model_hub.services.optimiser_eval_template import stored_binding_model
+
         eval_configs = []
         if call_executions:
             first_call = call_executions[0]
@@ -1633,7 +1716,9 @@ class FixYourAgent:
                         name=eval_data.get("eval_name"),
                         mapping=eval_data.get("mapping"),
                         config=flat_config,
-                        model=eval_data.get("model"),
+                        # The binding's own model when building from saved
+                        # versions; else the stored model, as before.
+                        model=stored_binding_model(eval_data),
                         eval_template=eval_template,
                     )
                     eval_configs.append(config)
@@ -1708,4 +1793,5 @@ class FixYourAgent:
             use_temporal_evaluation=use_temporal_evaluation,
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
+            api_key_provider=api_key_provider,
         )

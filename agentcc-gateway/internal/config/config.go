@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -67,13 +68,14 @@ type Config struct {
 // heartbeats use Redis as the primary store with automatic in-memory fallback
 // via a circuit breaker when Redis is unavailable.
 type RedisStateConfig struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Address  string        `yaml:"address" json:"address"`
-	Password string        `yaml:"password" json:"-"`
-	DB       int           `yaml:"db" json:"db"`
-	PoolSize int           `yaml:"pool_size" json:"pool_size"`
-	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	Enabled        bool          `yaml:"enabled" json:"enabled"`
+	Address        string        `yaml:"address" json:"address"`
+	Password       string        `yaml:"password" json:"-"`
+	DB             int           `yaml:"db" json:"db"`
+	PoolSize       int           `yaml:"pool_size" json:"pool_size"`
+	Timeout        time.Duration `yaml:"timeout" json:"timeout"`
+	Prefix         string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -509,6 +511,150 @@ type ProviderConfig struct {
 	DecisionProxy       func(*http.Request) (*url.URL, error)                             `yaml:"-" json:"-"`
 }
 
+// ProviderCredentials lists the credential values of every configured
+// provider: API keys, AWS secret keys and session tokens, the private key of
+// a Google service account, and the values of headers whose name marks a
+// credential (with the token alone as well, for a value that follows a known
+// scheme such as "Bearer <token>").
+// The gateway removes them from the error text it records, since an upstream
+// can quote its key back.
+func (c *Config) ProviderCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Providers {
+		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		for name, value := range p.Headers {
+			value = strings.TrimSpace(value)
+			if value == "" || !credentialHeaderName(name) {
+				continue
+			}
+			out = append(out, value)
+			if token := schemeToken(value); token != "" {
+				out = append(out, token)
+			}
+		}
+	}
+	return out
+}
+
+// ServiceAccountPrivateKey is the private_key of a Google service account
+// key file's JSON, or "" when there is none to read.
+func ServiceAccountPrivateKey(serviceAccountJSON string) string {
+	if strings.TrimSpace(serviceAccountJSON) == "" {
+		return ""
+	}
+	var account struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if err := json.Unmarshal([]byte(serviceAccountJSON), &account); err != nil {
+		return ""
+	}
+	return account.PrivateKey
+}
+
+// VideoCredentials lists the credentials the video service calls out with:
+// each video provider's API key and the S3 artifact store's secret key. The
+// gateway removes them from the error text it records, as it does
+// ProviderCredentials. Call it once secret references are resolved.
+func (c *Config) VideoCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Video.Providers {
+		if p.APIKey != "" {
+			out = append(out, p.APIKey)
+		}
+	}
+	if s := c.Video.Artifacts.S3.SecretKey; s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// AgentCredentials lists the credentials the gateway sends to the external
+// A2A agents and upstream MCP servers it is configured with: bearer tokens and
+// API key values. The gateway removes them from the error text it records, as
+// it does ProviderCredentials, since an upstream can quote them back.
+func (c *Config) AgentCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, a := range c.A2A.Agents {
+		for _, s := range []string{a.Auth.Token, a.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	for _, m := range c.MCP.Servers {
+		for _, s := range []string{m.Auth.Token, m.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// credentialSchemes are the authorization schemes after which a header value
+// carries the token as its second word.
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
+
+// nonCredentialHeaderSuffixes end the names of headers that carry an
+// identifier, a type, a version or a limit rather than a credential.
+var nonCredentialHeaderSuffixes = []string{
+	"-id", "-type", "-scheme", "-version", "-scope", "-scopes", "-limit", "-budget",
+}
+
+// nonCredentialHeaderNames are exact header names known to carry no
+// credential. Only whole names are listed, never a prefix.
+var nonCredentialHeaderNames = []string{"idempotency-key", "x-portkey-provider"}
+
+// schemeToken returns the token of a "<scheme> <token>" header value when the
+// scheme is a known one, or "" otherwise.
+func schemeToken(value string) string {
+	scheme, token, ok := strings.Cut(value, " ")
+	if !ok {
+		return ""
+	}
+	for _, known := range credentialSchemes {
+		if strings.EqualFold(scheme, known) {
+			return strings.TrimSpace(token)
+		}
+	}
+	return ""
+}
+
+// credentialHeaderName reports whether a configured header carries a
+// credential, such as Authorization, x-api-key or api-key.
+func credentialHeaderName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, known := range nonCredentialHeaderNames {
+		if lower == known {
+			return false
+		}
+	}
+	for _, suffix := range nonCredentialHeaderSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
+	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 type LoggingConfig struct {
 	Level          string               `yaml:"level" json:"level"`
 	Format         string               `yaml:"format" json:"format"` // json, text
@@ -517,11 +663,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -935,6 +1082,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1022,7 +1173,8 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1075,7 +1227,7 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
@@ -1477,8 +1629,11 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
@@ -1526,6 +1681,8 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -1592,6 +1749,14 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 }
 
 // Validate checks that the config is valid.

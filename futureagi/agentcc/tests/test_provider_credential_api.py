@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.db import DataError
 from pydantic import ValidationError
+from urllib3.exceptions import ReadTimeoutError
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -917,6 +918,33 @@ class TestFetchModelsKeepsTheSavedKeyOnItsBaseURL:
 
         assert response.status_code == 200, response.json()
         assert mock_fetch.call_args[0][2:4] == ("sk-typed", "google")
+
+    @pytest.mark.parametrize("body", [{}, {"base_url": ""}, {"base_url": "/"}])
+    def test_a_callers_own_key_is_not_listed_without_a_base_url(
+        self, secondary_org_client, body
+    ):
+        # With no base URL the listing would fall back to OpenAI's host,
+        # whatever provider the typed key is for.
+        session = MagicMock()
+
+        with (
+            patch(
+                "agentcc.views.provider_credential.build_ssrf_safe_session",
+                return_value=session,
+            ) as build_session,
+            patch("agentcc.views.provider_credential.http_requests") as plain_http,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/provider-credentials/fetch_models/",
+                {"api_key": "sk-typed", "api_format": "openai", **body},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.json()
+        assert "base_url is required" in response.json()["message"]
+        build_session.assert_not_called()
+        session.get.assert_not_called()
+        plain_http.get.assert_not_called()
 
 
 @pytest.mark.integration
@@ -1977,6 +2005,63 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         cred.refresh_from_db()
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
+
+    def test_an_edit_that_sends_no_display_name_keeps_the_saved_one(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # The gateway dialog sends no display name, so a timeout edit must not
+        # replace the saved one with the provider ID.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._update(secondary_org_client, default_timeout=30)
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.default_timeout_seconds == 30
+        assert cred.display_name == "Synthetic"
+
+    @pytest.mark.parametrize("is_active", [True, False])
+    def test_an_add_never_replaces_a_saved_provider(
+        self, secondary_org_context, secondary_org_client, push, is_active
+    ):
+        # The dialog's add says create_only. A provider saved under the same
+        # ID, a turned-off one that no provider list shows included, keeps its
+        # settings and key.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, is_active=is_active)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(
+            secondary_org_client,
+            base_url=self.NEW_URL,
+            api_key=self.NEW_KEY,
+            create_only=True,
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "already exists" in response.json()["message"]
+        assert self.NEW_KEY not in response.content.decode()
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    def test_an_add_under_a_new_id_creates_the_provider(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._update(
+            secondary_org_client, api_key=self.NEW_KEY, create_only=True
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred = AgentccProviderCredential.no_workspace_objects.get(
+            organization=org_b, provider_name="custom", deleted=False
+        )
+        assert cred.base_url == self.SAVED_URL
+        assert "create_only" not in cred.extra_config
 
     def test_the_typesafe_alias_is_not_a_new_format(
         self, secondary_org_context, secondary_org_client, push
@@ -3086,8 +3171,50 @@ class TestSecretsOutsideTheEncryptedCredentials:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.parametrize(
+    "error_type",
+    [http_requests.ConnectTimeout, http_requests.ReadTimeout, ReadTimeoutError],
+)
+def test_model_lookup_timeout_is_actionable(secondary_org_client, error_type):
+    def timeout(*args, **kwargs):
+        if error_type is ReadTimeoutError:
+            try:
+                raise ReadTimeoutError(None, "/", "private request details")
+            except ReadTimeoutError as exc:
+                raise http_requests.ConnectionError(exc) from exc
+        raise error_type("private request details")
+
+    # A key of the caller's own is listed only at the base URL it names, so
+    # the lookup goes through the SSRF-safe session.
+    session = MagicMock()
+    session.get.side_effect = timeout
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+        patch("agentcc.views.provider_credential.logger") as logger,
+    ):
+        response = secondary_org_client.post(
+            "/agentcc/provider-credentials/fetch_models/",
+            {"api_key": "synthetic-key", "base_url": "https://provider.example"},
+            format="json",
+        )
+
+    assert response.status_code == 504
+    assert response.json()["code"] == "provider_timeout"
+    assert "base URL" in response.json()["message"]
+    assert "private request details" not in response.content.decode()
+    logger.warning.assert_called_once_with("fetch_models_timeout")
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("upstream_status", [401, 403, 404])
 def test_a_listing_error_logs_neither_the_key_nor_its_url(
-    secondary_org_context, secondary_org_client
+    secondary_org_context, secondary_org_client, upstream_status
 ):
     # Gemini lists models with the key in the query string, which an HTTP
     # error's text repeats.
@@ -3100,11 +3227,10 @@ def test_a_listing_error_logs_neither_the_key_nor_its_url(
         encrypted_credentials=CredentialManager.encrypt({"api_key": key}),
         api_format="gemini",
     )
-    response_404 = MagicMock(status_code=404)
     error = http_requests.HTTPError(
-        "404 Client Error for url: https://generativelanguage.googleapis.com"
-        f"/v1beta/models?key={key}",
-        response=response_404,
+        f"{upstream_status} Client Error for url: "
+        f"https://generativelanguage.googleapis.com/v1beta/models?key={key}",
+        response=MagicMock(status_code=upstream_status),
     )
 
     with (
@@ -3121,13 +3247,150 @@ def test_a_listing_error_logs_neither_the_key_nor_its_url(
             format="json",
         )
 
-    assert response.status_code == 200, response.json()
+    assert response.status_code == 502, response.json()
+    if upstream_status == 404:
+        assert "base URL" in response.json()["message"]
+    else:
+        assert response.json()["code"] == "provider_auth_rejected"
+        assert "API key" in response.json()["message"]
     assert key not in response.content.decode()
     logger.warning.assert_called_once()
     event, fields = logger.warning.call_args
     assert event == ("fetch_models_error",)
     assert fields["error_type"] == "HTTPError"
-    assert fields["status_code"] == 404
+    assert fields["status_code"] == upstream_status
+    assert key not in str(logger.mock_calls)
+
+
+def _list_gemini_models_answered_400(org, client, key, content):
+    """List a stored Gemini key's models where Google answers 400 with ``content``."""
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=org,
+        provider_name="gemini",
+        display_name="Gemini",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": key}),
+        api_format="gemini",
+    )
+    upstream = http_requests.Response()
+    upstream.status_code = 400
+    upstream._content = content
+    error = http_requests.HTTPError(
+        "400 Client Error: Bad Request for url: "
+        f"https://generativelanguage.googleapis.com/v1beta/models?key={key}",
+        response=upstream,
+    )
+
+    with (
+        patch(
+            "agentcc.views.provider_credential.AgentccProviderCredentialViewSet"
+            "._fetch_models_from_provider",
+            side_effect=error,
+        ),
+        patch("agentcc.views.provider_credential.logger") as logger,
+    ):
+        response = client.post(
+            "/agentcc/provider-credentials/fetch_models/",
+            {"provider_name": "gemini"},
+            format="json",
+        )
+    return response, logger
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_a_gemini_invalid_key_answer_is_a_key_rejection(
+    secondary_org_context, secondary_org_client
+):
+    # Google answers an invalid key with 400 and the reason API_KEY_INVALID,
+    # not with 401 or 403.
+    org_b, _ = secondary_org_context
+    key = "synthetic-gemini-key-0006"
+    content = json.dumps(
+        {
+            "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                        "reason": "API_KEY_INVALID",
+                        "domain": "googleapis.com",
+                    }
+                ],
+            }
+        }
+    ).encode()
+
+    response, logger = _list_gemini_models_answered_400(
+        org_b, secondary_org_client, key, content
+    )
+
+    assert response.status_code == 502, response.json()
+    assert response.json()["code"] == "provider_auth_rejected"
+    assert "API key" in response.json()["message"]
+    assert "not valid" not in response.content.decode()
+    assert key not in response.content.decode()
+    logger.warning.assert_called_once()
+    event, fields = logger.warning.call_args
+    assert event == ("fetch_models_error",)
+    assert fields["status_code"] == 400
+    assert key not in str(logger.mock_calls)
+    assert "not valid" not in str(logger.mock_calls)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(
+            json.dumps(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "User location is not supported for the API use.",
+                        "status": "FAILED_PRECONDITION",
+                    }
+                }
+            ).encode(),
+            id="no-reason",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "Invalid value for page size.",
+                        "status": "INVALID_ARGUMENT",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                "reason": "INVALID_ARGUMENT",
+                            }
+                        ],
+                    }
+                }
+            ).encode(),
+            id="another-reason",
+        ),
+        pytest.param(b"<html>Bad Request</html>", id="not-json"),
+    ],
+)
+def test_another_gemini_400_is_not_a_key_rejection(
+    secondary_org_context, secondary_org_client, content
+):
+    org_b, _ = secondary_org_context
+    key = "synthetic-gemini-key-0007"
+
+    response, logger = _list_gemini_models_answered_400(
+        org_b, secondary_org_client, key, content
+    )
+
+    assert response.status_code == 502, response.json()
+    assert response.json()["code"] != "provider_auth_rejected"
+    assert "base URL" in response.json()["message"]
+    assert key not in response.content.decode()
     assert key not in str(logger.mock_calls)
 
 
@@ -3673,6 +3936,7 @@ def test_a_rejected_org_config_carries_no_chained_contract_error():
     )
     with (
         patch("agentcc.services.config_push._load_guardrail_policies", return_value=[]),
+        patch("agentcc.services.config_push._load_routing_policies", return_value=[]),
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
         pytest.raises(OrgConfigRejected) as rejected,
     ):

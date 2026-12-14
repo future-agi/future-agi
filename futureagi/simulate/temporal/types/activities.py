@@ -396,6 +396,9 @@ class MonitorCallOutput:
     duration_seconds: int | None = None
     end_reason: str | None = None
     error: str | None = None
+    # The provider answered the poll of the initiated call for good (wrong call,
+    # redirect, 4xx). The activity stored the last verified duration first.
+    unreadable: bool = False
 
 
 @dataclass
@@ -427,6 +430,9 @@ class UpdateCallStatusInput:
     call_id: str
     status: str  # PENDING, REGISTERED, ONGOING, COMPLETED, FAILED, CANCELLED
     test_execution_id: str | None = None  # If provided, marks TestExecution as RUNNING
+    result_storage_error: str | None = None
+    # The workflow's monitored duration; written whenever set, zero included.
+    duration_seconds: int | None = None
 
 
 @dataclass
@@ -688,6 +694,10 @@ class FetchClientCallInput:
     system_assistant_id: str | None = None
     system_phone_number: str | None = None
     system_phone_number_id: str | None = None
+    # The initiated provider call id the workflow verified for this run.
+    expected_provider_call_id: str | None = None
+    # SIP outbound: the customer leg is the initiated call itself, read by its id.
+    read_initiated_call: bool = False
 
 
 @dataclass
@@ -848,6 +858,7 @@ class FetchAndPersistCallResultInput:
     end_reason: str | None = None
     provider_data: dict[str, Any] = field(default_factory=dict)
     provider_config: dict[str, Any] = field(default_factory=dict)
+    allow_missing_provider_data: bool = False  # Only for failure/cancellation cleanup.
 
 
 @dataclass
@@ -864,6 +875,9 @@ class FetchAndPersistCallResultOutput:
     has_agent_message: bool = False
     has_customer_message: bool = False
     error: str | None = None
+    # The requested provider call id, set only when this attempt read that call
+    # by its id and stored it. Anything else leaves it unset.
+    verified_provider_call_id: str | None = None
 
 
 @dataclass
@@ -934,6 +948,9 @@ class CalculateConversationMetricsInput:
     # is the customer's provider and transcript reads dispatch to its engine.
     # None for inbound/bridge calls, where the system provider owns the data.
     client_provider: str | None = None
+    # Set for a verified Vapi result: metrics are computed only from a stored
+    # payload whose id is this call id.
+    expected_provider_call_id: str | None = None
 
 
 # =============================================================================

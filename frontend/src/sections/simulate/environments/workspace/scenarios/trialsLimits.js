@@ -8,7 +8,7 @@ export const TRIALS_COPY = {
   notWhole: `Use a whole number from ${MIN_TRIALS} to ${MAX_TRIALS}`,
   tooMany: `Up to ${MAX_TRIALS} repeats`,
   tooManyRuns: (scenarios, trials, maxRuns) =>
-    `Up to ${maxRuns} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
+    `A run allows up to ${maxRuns.toLocaleString("en-US")} calls; ${scenarios} × ${trials} is ${(scenarios * trials).toLocaleString("en-US")}. Select fewer scenarios or lower the repeats.`,
 };
 
 export const useMaxRuns = () =>
@@ -27,3 +27,7 @@ export const trialsProblem = (text, scenarioCount = 0, maxRuns = undefined) => {
   if (value > MAX_TRIALS) return TRIALS_COPY.tooMany;
   return runsProblem(scenarioCount, value, maxRuns);
 };
+
+// A flaky scenario runs again with more trials, so each settles as passed or failed.
+export const flakyTrialsOf = (runTrials) =>
+  Math.min(MAX_TRIALS, Math.max(5, (runTrials || 1) + 2));

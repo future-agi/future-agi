@@ -34,10 +34,14 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
-from saml2_auth import microsoft_oauth, views
+from saml2_auth import microsoft_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
+from saml2_auth.tests.oauth_helpers import start_oauth_login
 
 CLIENT_ID = "synthetic-microsoft-client"
+# Every sign-in in these tests sends this nonce, so tokens can be issued
+# before the sign-in starts. test_oauth_callback_state.py uses real ones.
+NONCE = "synthetic-microsoft-nonce-marker"
 CODE = "synthetic-microsoft-code-marker"
 ACCESS_TOKEN = "synthetic-microsoft-access-token-marker"
 PROFILE = "synthetic-microsoft-profile-marker"
@@ -132,6 +136,7 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             "preferred_username": EMAIL,
             "name": PROFILE,
             "ver": "2.0",
+            "nonce": NONCE,
             "iat": now,
             "nbf": now,
             "exp": now + 300,
@@ -235,6 +240,7 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
     monkeypatch.setattr(views, "MICROSOFT_OAUTH_URL", base)
     monkeypatch.setattr(views, "MICROSOFT_CLIENT_ID", CLIENT_ID)
     monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", base)
+    monkeypatch.setattr(oauth_state, "new_nonce", lambda: NONCE)
     cache.clear()
     issue()
     state["issue"] = issue
@@ -257,8 +263,13 @@ def existing_user(db):
 
 
 def _callback():
+    # The sign-in starts in the same client, so its cookie and state match.
     client = APIClient()
-    response = client.get(reverse("microsoft-callback"), {"code": CODE})
+    query = start_oauth_login(client, "microsoft")
+    assert query["nonce"] == NONCE
+    response = client.get(
+        reverse("microsoft-callback"), {"code": CODE, "state": query["state"]}
+    )
     return client, response
 
 
@@ -781,6 +792,10 @@ INVALID_TOKENS = {
     "missing-tid": {"omit": ("tid",)},
     "missing-oid": {"omit": ("oid",)},
     "malformed-tid": {"claims": {"tid": "common", "iss": _issuer("common")}},
+    # Pins the nonce check: the token must carry this sign-in's nonce.
+    "wrong-nonce": {"claims": {"nonce": "synthetic-other-nonce"}},
+    "missing-nonce": {"omit": ("nonce",)},
+    "non-string-nonce": {"claims": {"nonce": 12345}},
 }
 
 
@@ -923,7 +938,7 @@ def test_unknown_signing_key_is_refused_after_one_key_fetch(
     # once, and a cold cache fetches once and does not fetch again.
     if cache_state == "warm":
         microsoft_oauth.verify_microsoft_id_token(
-            identity_server["id_token"], CLIENT_ID
+            identity_server["id_token"], CLIENT_ID, expected_nonce=NONCE
         )
     else:
         cache.clear()
@@ -1024,12 +1039,15 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
         identity_server["profile_status"] = 500
     callback = reverse("microsoft-callback")
     client = APIClient()
+    # Started before the capture, so only the callback's request is logged.
+    state = start_oauth_login(client, "microsoft")["state"]
     before = AuthToken.objects.count()
     with capture_security_logging() as logs:
         response = client.get(
             callback,
             {
                 "code": CODE,
+                "state": state,
                 "id_token": identity_server["id_token"],
                 "access_token": ACCESS_TOKEN,
                 "customToken": "synthetic-custom-token-marker",
@@ -1070,6 +1088,8 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             OBJECT_ID,
             "synthetic-custom-token-marker",
             "synthetic-uppercase-token-marker",
+            state,
+            NONCE,
         ):
             assert marker not in rendered
 
@@ -1084,4 +1104,6 @@ def test_microsoft_production_keys_endpoint(settings):
 @pytest.mark.parametrize("id_token", [None, ""])
 def test_verifier_refuses_a_missing_token(id_token):
     with pytest.raises(jwt.InvalidTokenError):
-        microsoft_oauth.verify_microsoft_id_token(id_token, CLIENT_ID)
+        microsoft_oauth.verify_microsoft_id_token(
+            id_token, CLIENT_ID, expected_nonce=NONCE
+        )

@@ -185,6 +185,34 @@ class TestProductEvents:
 
 
 class TestPostHog:
+    @pytest.mark.parametrize(
+        ("self_hosted", "do_not_track", "analytics", "expected"),
+        [
+            (True, "1", "on", False),
+            (True, "0", "off", False),
+            (True, "0", "on", True),
+            (False, "1", "on", True),
+        ],
+    )
+    def test_opt_out_only_disables_self_hosted_tracker(
+        self,
+        monkeypatch,
+        self_hosted,
+        do_not_track,
+        analytics,
+        expected,
+    ):
+        from analytics.posthog_util import posthog_tracker
+        from tfc.deployment_telemetry import config
+
+        monkeypatch.setattr(posthog_tracker, "client", object())
+        monkeypatch.setattr(config, "is_self_hosted_deployment", lambda: self_hosted)
+        monkeypatch.setenv("DO_NOT_TRACK", do_not_track)
+        monkeypatch.setenv("FUTURE_AGI_ANALYTICS", analytics)
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+
+        assert posthog_tracker.is_enabled is expected
+
     def test_no_key_no_client_no_request_no_noise(
         self, monkeypatch, outbound_calls, fresh_token_notice
     ):
@@ -215,8 +243,68 @@ class TestPostHog:
             tracker = PostHogTracker()
             tracker.capture("user-1", "api_request")
 
-        client.assert_called_once_with("phc_test", host="https://eu.i.posthog.com")
+        client.assert_called_once()
+        assert client.call_args.args == ("phc_test",)
+        kwargs = client.call_args.kwargs
+        assert set(kwargs) == {"host", "on_error"}
+        assert kwargs["host"] == "https://eu.i.posthog.com"
+        assert callable(kwargs["on_error"])
         client.return_value.capture.assert_called_once()
+
+    def test_the_installed_client_accepts_on_error(self):
+        """The tracker is built at import, so an unknown keyword would fail
+        worker startup; the other tests replace the client with a mock."""
+        import inspect
+
+        from posthog import Posthog
+
+        assert "on_error" in inspect.signature(Posthog).parameters
+
+    def test_dropped_batch_logs_a_warning_without_its_contents(self):
+        from analytics.posthog_util import _log_upload_failure
+
+        batch = [
+            {
+                "event": "synthetic_event_marker",
+                "distinct_id": "synthetic-distinct-marker",
+                "properties": {"email": "synthetic@example.invalid"},
+            },
+            {"event": "synthetic_event_marker", "api_key": "phc_test"},
+        ]
+        error = ConnectionError("synthetic upload failure detail")
+        with capture_logs() as records:
+            _log_upload_failure(error, batch)
+
+        assert records == [
+            {
+                "event": "posthog_upload_failed",
+                "log_level": "warning",
+                "error_class": "ConnectionError",
+                "batch_size": 2,
+            }
+        ]
+        logged = repr(records)
+        for marker in (
+            "synthetic_event_marker",
+            "synthetic-distinct-marker",
+            "synthetic@example.invalid",
+            "phc_test",
+            "synthetic upload failure detail",
+        ):
+            assert marker not in logged
+
+    def test_dropped_batch_callback_never_raises(self):
+        from analytics.posthog_util import _log_upload_failure
+
+        with capture_logs() as records:
+            _log_upload_failure(RuntimeError("x"), None)
+            _log_upload_failure(RuntimeError("x"), object())
+
+        assert [r["batch_size"] for r in records] == [0, None]
+        with patch("analytics.posthog_util.logger") as broken_logger:
+            broken_logger.warning.side_effect = RuntimeError("x")
+            _log_upload_failure(RuntimeError("x"), [])
+        broken_logger.warning.assert_called_once()
 
     def test_identify_user_keys_the_person_by_user_id_not_email(self, monkeypatch):
         """The frontend calls posthog.identify(user.id); the backend must use

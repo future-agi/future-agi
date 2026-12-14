@@ -242,3 +242,117 @@ describe("usePanelBuild rejected values", () => {
     ]);
   });
 });
+
+describe("usePanelBuild key gate", () => {
+  beforeEach(() => {
+    mutatePreflight.mockReset();
+  });
+
+  const keyReport = ({
+    ready = false,
+    checks = [],
+    requirements = [],
+    probe = [],
+  }) => ({
+    ready_to_submit: ready,
+    checks: [{ id: "source", status: "passed" }, ...checks],
+    credentials: { requirements, probe, credential_choices: [] },
+  });
+  const openai = (flags) => ({
+    provider: "openai",
+    label: "OpenAI",
+    aliases: ["OPENAI_API_KEY"],
+    ok: false,
+    ...flags,
+  });
+  const gateOf = (data) => {
+    preflightState.data = data;
+    return renderHook(() => usePanelBuild()).result.current;
+  };
+
+  it("keeps the build off while a required key is missing", () => {
+    const build = gateOf(
+      keyReport({
+        checks: [
+          {
+            id: "credentials_present",
+            status: "failed",
+            missing: ["OPENAI_API_KEY"],
+          },
+        ],
+        requirements: [
+          {
+            environment_name: "OPENAI_API_KEY",
+            required: true,
+            status: "missing",
+          },
+        ],
+      }),
+    );
+
+    expect(build.canCommit).toBe(false);
+    expect(build.keys.reason).toBe(
+      "Add the required keys to connect and build: OPENAI_API_KEY",
+    );
+  });
+
+  it("keeps the build off when the provider rejected a key", () => {
+    const build = gateOf(
+      keyReport({
+        checks: [
+          {
+            id: "credentials_valid",
+            status: "failed",
+            missing: ["OPENAI_API_KEY"],
+          },
+        ],
+        probe: [openai({ rejected: true })],
+      }),
+    );
+
+    expect(build.canCommit).toBe(false);
+    expect(build.keys.reason).toBe(
+      "OpenAI rejected OPENAI_API_KEY. Paste a new value.",
+    );
+  });
+
+  it("lets the build go ahead when a key could not be checked", () => {
+    const build = gateOf(
+      keyReport({
+        checks: [{ id: "credentials_valid", status: "failed", missing: [] }],
+        probe: [openai({ retryable: true })],
+      }),
+    );
+
+    expect(build.canCommit).toBe(true);
+    expect(build.readyToSubmit).toBe(false);
+    expect(build.keys.unchecked).toEqual(["OPENAI_API_KEY"]);
+  });
+
+  it("lets the build go ahead when every key is valid", () => {
+    const build = gateOf(
+      keyReport({ ready: true, probe: [openai({ ok: true })] }),
+    );
+
+    expect(build.canCommit).toBe(true);
+    expect(build.readyToSubmit).toBe(true);
+  });
+
+  it("keeps the build off when a key is missing and another was not checked", () => {
+    const build = gateOf(
+      keyReport({
+        checks: [
+          {
+            id: "credentials_present",
+            status: "failed",
+            missing: ["DEEPGRAM_API_KEY"],
+          },
+          { id: "credentials_valid", status: "failed", missing: [] },
+        ],
+        probe: [openai({ retryable: true })],
+      }),
+    );
+
+    expect(build.canCommit).toBe(false);
+  });
+});

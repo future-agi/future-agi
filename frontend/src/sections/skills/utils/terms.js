@@ -125,13 +125,13 @@ export function releaseRuleSentences(rules = {}) {
   const label = typeof rules.label === 'string' && rules.label.trim() ? rules.label.trim() : null;
   if (protectedLabels) {
     if (label && protectedLabels.includes(label)) {
-      sentences.push(`${labelDisplayName(label)} is a protected label: only workspace admins can move it, and automation can't.`);
+      sentences.push(`${labelDisplayName(label)} is a protected label: only workspace or organization admins can move it, and automation can't.`);
     } else if (label) {
       sentences.push(`${labelDisplayName(label)} isn't a protected label: anyone who can edit can move it.`);
     } else if (protectedLabels.length === 1) {
-      sentences.push(`${labelDisplayName(protectedLabels[0])} is a protected label: only workspace admins can move it, and automation can't.`);
+      sentences.push(`${labelDisplayName(protectedLabels[0])} is a protected label: only workspace or organization admins can move it, and automation can't.`);
     } else if (protectedLabels.length > 1) {
-      sentences.push(`Protected labels (only workspace admins can move them, and automation can't): ${protectedLabels.join(', ')}.`);
+      sentences.push(`Protected labels (only workspace or organization admins can move them, and automation can't): ${protectedLabels.join(', ')}.`);
     } else {
       sentences.push('No labels are protected.');
     }

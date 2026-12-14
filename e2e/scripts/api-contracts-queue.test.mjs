@@ -149,18 +149,25 @@ test('private checkout requires a unique internal PR head for every merge in the
     merge_group: { head_sha, base_sha, base_ref: 'refs/heads/dev' },
     repository: { full_name: repo },
   } });
-  const pr = (sha, fullName = repo) => ({ head: { sha, repo: { full_name: fullName } }, base: { ref: 'dev', repo: { full_name: repo } } });
+  const pr = (sha, fullName = repo) => ({
+    headRefOid: sha, headRepository: { nameWithOwner: fullName },
+    baseRefName: 'dev', baseRepository: { nameWithOwner: repo },
+  });
   const chain = {
     'member-3': ['member-2', 'pr3'],
     'member-2': ['member-1', 'pr2'],
     'member-1': [landedBase, 'pr1'],
   };
   const validPulls = { pr1: [pr('pr1')], pr2: [pr('pr2')], pr3: [pr('pr3')] };
-  async function verify({ links = chain, pulls = validPulls, head_sha, base_sha } = {}) {
+  // A pulls entry of null stands for a sha that is not a commit; totals
+  // override the reported totalCount to stand for a truncated page.
+  async function verify({ links = chain, pulls = validPulls, totals = {}, failGraphql = false, head_sha, base_sha } = {}) {
     const routes = [];
+    const batches = [];
     await run({
       // Only these literal routes exist on the fake, so a call the real client would
       // send elsewhere (a wrong method or route) fails here as it would 404 in the queue.
+      // There is no paginate: the per-member REST PR lookup is gone.
       async request(route, params) {
         routes.push(route);
         assert.equal(params.owner, 'org');
@@ -176,33 +183,76 @@ test('private checkout requires a unique internal PR head for every merge in the
         }
         throw new Error(`unexpected route ${route}`);
       },
-      async paginate(route, { commit_sha: sha, owner, repo: name }) {
-        assert.equal(route, 'GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls');
+      async graphql(query, { owner, name, ...shas }) {
         assert.deepEqual([owner, name], ['org', 'repo']);
-        return pulls[sha] || [];
+        if (failGraphql) throw new Error('GraphQL request failed');
+        const keys = Object.keys(shas);
+        batches.push(keys.length);
+        assert.ok(keys.length >= 1 && keys.length <= 50);
+        assert.match(query, /repository\(owner: \$owner, name: \$name\)/);
+        const repository = {};
+        keys.forEach((key, index) => {
+          assert.equal(key, `s${index}`);
+          // Each sha is a typed variable; none is written into the query text.
+          assert.ok(query.includes(`$${key}: GitObjectID!`));
+          assert.ok(query.includes(`m${index}: object(oid: $${key})`));
+          assert.ok(!query.includes(shas[key]));
+          const nodes = pulls[shas[key]];
+          repository[`m${index}`] = nodes === null ? null : {
+            associatedPullRequests: { totalCount: totals[shas[key]] ?? (nodes || []).length, nodes: nodes || [] },
+          };
+        });
+        return { repository };
       },
     }, ctx(head_sha, base_sha));
     assert.equal(routes[0], 'GET /repos/{owner}/{repo}/compare/{basehead}');
+    return batches;
   }
 
   // The merge_group base is the entry ahead, so all earlier members are checked.
-  await verify();
+  assert.deepEqual(await verify(), [3]);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1', 'fork/repo')] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('stale')] } }), /unique same-repository PR/);
-  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), head: { sha: 'pr1', repo: null } }] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), headRepository: null }] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1'), pr('pr1')] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), baseRefName: 'main' }] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), baseRepository: { nameWithOwner: 'fork/repo' } }] } }), /unique same-repository PR/);
   await assert.rejects(verify({ base_sha: 'not-on-chain' }), /not on the landed first-parent chain/);
   await assert.rejects(verify({ links: { ...chain, 'member-1': ['root', 'pr1'], root: [] } }), /Cannot identify merge group member/);
+  // A sha that is not a commit, a truncated PR list, or a failed query fails closed.
+  await assert.rejects(verify({ pulls: { ...validPulls, pr2: null } }), /Cannot list the PRs for pr2/);
+  await assert.rejects(verify({ totals: { pr2: 101 } }), /Cannot list the PRs for pr2/);
+  await assert.rejects(verify({ failGraphql: true }), /GraphQL request failed/);
 
-  const longChain = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [
+  const longChain = length => Object.fromEntries(Array.from({ length }, (_, index) => [
     `member-${index}`,
     [index === 0 ? landedBase : `member-${index - 1}`, `pr${index}`],
   ]));
-  const longPulls = Object.fromEntries(Object.keys(longChain).map((_, index) => [`pr${index}`, [pr(`pr${index}`)]]));
-  await assert.rejects(verify({ links: longChain, pulls: longPulls, head_sha: 'member-20', base_sha: 'member-19' }), /exceeds 20 members/);
+  const longPulls = length => Object.fromEntries(Array.from({ length }, (_, index) => [`pr${index}`, [pr(`pr${index}`)]]));
+  // A deep queue (66 entries were seen) passes, in one query per 50 members.
+  assert.deepEqual(
+    await verify({ links: longChain(66), pulls: longPulls(66), head_sha: 'member-65', base_sha: 'member-64' }),
+    [50, 16],
+  );
+  assert.deepEqual(
+    await verify({ links: longChain(100), pulls: longPulls(100), head_sha: 'member-99', base_sha: 'member-98' }),
+    [50, 50],
+  );
+  // A bad member in the second batch still fails the group.
+  await assert.rejects(
+    verify({ links: longChain(66), pulls: { ...longPulls(66), pr3: [] }, head_sha: 'member-65', base_sha: 'member-64' }),
+    /unique same-repository PR for pr3/,
+  );
+  await assert.rejects(
+    verify({ links: longChain(101), pulls: longPulls(101), head_sha: 'member-100', base_sha: 'member-99' }),
+    /exceeds 100 members/,
+  );
 
-  await verify({ links: { only: [landedBase, 'pr-only'] }, pulls: { 'pr-only': [pr('pr-only')] }, head_sha: 'only', base_sha: landedBase });
+  assert.deepEqual(
+    await verify({ links: { only: [landedBase, 'pr-only'] }, pulls: { 'pr-only': [pr('pr-only')] }, head_sha: 'only', base_sha: landedBase }),
+    [1],
+  );
 });
 
 test('the final check accepts only successful work or an intentional skip', () => {

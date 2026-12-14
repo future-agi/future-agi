@@ -87,6 +87,7 @@ const renderAt = (url) => {
                 element={<Tab name="environments" />}
               />
               <Route path="epochs" element={<Tab name="epochs" />} />
+              <Route path="constraints" element={<Tab name="constraints" />} />
               <Route path="connections" element={<Tab name="connections" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
@@ -101,11 +102,20 @@ const renderAt = (url) => {
 
 // The agent detail, its paginated versions list (newest first, `pageSize`
 // per page) and each version's own detail.
-const serve = (detail, { pageSize = 10 } = {}) => {
+const serve = (detail, { pageSize = 10, epochsAllowed = false } = {}) => {
   const all = [...(detail.versions ?? [])].sort(
     (a, b) => b.version_number - a.version_number,
   );
   axios.get.mockImplementation((url, config) => {
+    if (url.includes("/api/capabilities")) {
+      return Promise.resolve({
+        data: {
+          features: {
+            fix_my_agent: { allowed: epochsAllowed },
+          },
+        },
+      });
+    }
     if (!url.includes(detail.id)) {
       return Promise.reject(new Error(`unexpected ${url}`));
     }
@@ -176,7 +186,7 @@ describe("AgentDetailLayout", () => {
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).toHaveTextContent(HOSTED.assistant_id);
     expect(subline).toHaveTextContent(/Connected \d+d ago/);
-    expect(subline).toHaveTextContent("No environment yet");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it.each([
@@ -361,12 +371,15 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
   });
 
-  it("shows GitHub and the environment count for a code agent", async () => {
+  it("shows the GitHub badge without repeating GitHub or an environment count in the subline for a code agent", async () => {
     serve(CODE);
     renderAt(`${base(CODE)}/overview`);
-    const subline = await screen.findByTestId("agent-detail-subline");
-    expect(subline).toHaveTextContent("GitHub");
-    expect(subline).toHaveTextContent("1 environment");
+    expect(await screen.findByTestId("agent-source-badge")).toHaveTextContent(
+      "GitHub",
+    );
+    const subline = screen.getByTestId("agent-detail-subline");
+    expect(subline).not.toHaveTextContent("GitHub");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it("keeps the header and tabs in place while the agent loads", async () => {
@@ -383,7 +396,8 @@ describe("AgentDetailLayout", () => {
   it("goes back to Connected agents", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByText(HOSTED.agent_name);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(currentLocation.pathname).toBe("/dashboard/agents/connected");
   });
 
@@ -400,14 +414,15 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows Connections and keeps Constraints and Improvements hidden", async () => {
+  it("shows Connections and hides Epochs and Constraints when fix_my_agent is not allowed", async () => {
+    epochsAllowed = false;
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
     expect(
       screen.getByRole("tab", { name: "Connections" }),
     ).toBeInTheDocument();
-    ["Constraints", "Improvements"].forEach((name) => {
+    ["Epochs", "Constraints", "Improvements"].forEach((name) => {
       expect(
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
@@ -430,14 +445,12 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.search).toBe("?v=v1-id");
   });
 
-  it("hides the Epochs tab when fix_my_agent is not allowed", async () => {
-    epochsAllowed = false;
-    serve(HOSTED);
-    renderAt(`${base(HOSTED)}/overview`);
-    await screen.findByRole("tab", { name: "Overview" });
-    expect(
-      screen.queryByRole("tab", { name: "Epochs" }),
-    ).not.toBeInTheDocument();
+  it("shows the Constraints tab when fix_my_agent is allowed and navigates to it", async () => {
+    serve(CODE);
+    renderAt(`${base(CODE)}/overview`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Constraints" }));
+    await screen.findByTestId("tab-constraints");
+    expect(currentLocation.pathname).toBe(`${base(CODE)}/constraints`);
   });
 
   it("opens Environments on a hosted agent", async () => {
@@ -546,11 +559,47 @@ describe("AgentDetailLayout", () => {
     expect(screen.queryByText("Server error")).toBeNull();
   });
 
-  it("shows the server's message when the agent can't be loaded", async () => {
+  it("shows the server's message when the agent can't be loaded and refetches capabilities on Retry", async () => {
     axios.get.mockRejectedValue({ message: "Agent definition not found" });
-    renderAt(`${base(HOSTED)}/overview`);
+    const client = renderAt(`${base(HOSTED)}/overview`);
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
     expect(
       await screen.findByText("Agent definition not found"),
     ).toBeInTheDocument();
+
+    const callsBefore = axios.get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["capabilities"],
+    });
+  });
+
+  it("shows Synced in the header when a GitHub agent has an imported version and source_checked_at is null", async () => {
+    serve({
+      ...CODE,
+      source: "github",
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt(`${base(CODE)}/overview`);
+    expect(await screen.findByText(/Synced /)).toBeInTheDocument();
+    expect(screen.queryByText("Not synced yet")).toBeNull();
+  });
+
+  it("shows Not synced yet in the header before a GitHub agent has an active version", async () => {
+    serve({
+      ...CODE,
+      id: "code-reading-only",
+      source: "github",
+      active_version: null,
+      versions: [],
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt("/dashboard/agents/connected/code-reading-only/overview");
+    expect(await screen.findByText("Not synced yet")).toBeInTheDocument();
   });
 });

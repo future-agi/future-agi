@@ -16,6 +16,7 @@ import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 import { downloadText } from "./downloadText";
 import ShipCandidateDrawer from "./ShipCandidateDrawer";
 import {
+  candidateNumber,
   gradingNote,
   isReadyToShip,
   isShipped,
@@ -24,10 +25,12 @@ import {
   winnerOf,
 } from "./fixRunView";
 
-const shipHint = (fix, winner) =>
-  !isVerifyChange(fix) && fix.agent?.kind === "github"
-    ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository`
-    : `Makes Candidate ${winner.attempt}'s version the environment's default`;
+const shipHint = (fix, winner) => {
+  const num = candidateNumber(winner, fix.candidates);
+  return !isVerifyChange(fix) && fix.agent?.kind === "github"
+    ? `Opens a pull request with Candidate ${num}'s change on the agent's repository`
+    : `Makes Candidate ${num}'s version the environment's default`;
+};
 
 // Ship: only the fix's winner, only once the fix is ready, and only after the
 // user confirms what it will do. An uploaded agent's winner becomes the

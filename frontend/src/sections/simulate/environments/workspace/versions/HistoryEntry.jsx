@@ -55,7 +55,12 @@ export default function HistoryEntry({
   const [confirming, setConfirming] = useState(null);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { history, menu: MENU } = VERSIONS_COPY;
-  const title = `${VERSIONS_COPY.pieces[piece]} ${named(version)}`;
+  // A draft has no number yet; it reads as the changes it holds.
+  const unsaved =
+    !version.label && ["draft", "candidate"].includes(version.status);
+  const title = `${VERSIONS_COPY.pieces[piece]} ${
+    unsaved ? history.unsaved : named(version)
+  }`;
   const meta = [
     originLine,
     version.createdBy && VERSIONS_COPY.by(version.createdBy),
