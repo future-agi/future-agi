@@ -690,3 +690,78 @@ def test_environment_observability_route_cannot_steal_another_environments_proje
     assert (body["code"], body["message"]) == ("managed_by_environment", TAKEN)
     other.refresh_from_db()
     assert other.production_project_id is None
+
+
+def _set_snapshot_flag(version, enabled):
+    snapshot = dict(version.configuration_snapshot or {})
+    snapshot["observability_enabled"] = enabled
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(
+        configuration_snapshot=snapshot
+    )
+
+
+def _snapshots(agent):
+    """Each version's stored snapshot, by version number."""
+    return {
+        number: snapshot or {}
+        for number, snapshot in AgentVersion.no_workspace_objects.filter(
+            agent_definition=agent
+        ).values_list("version_number", "configuration_snapshot")
+    }
+
+
+def _environment_obs(auth_client, job, body):
+    return auth_client.put(
+        f"/simulate/api/harness-environments/{job.id}/observability/",
+        body,
+        format="json",
+    )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_environment_observability_route_switches_the_real_poller_and_mirrors_active_and_latest_snapshots(
+    auth_client, agent, checked, enabled
+):
+    # The real switch, not a stub: the agent's poller starts the other way round.
+    project = _observe_project(agent, f"env-obs-{enabled}")
+    poller = _linked_to(agent, project, enabled=not enabled)
+    middle = agent.create_version("Middle", "Second version")
+    latest = agent.create_version("Latest", "Third version")
+    for version in (checked, middle, latest):
+        _set_snapshot_flag(version, not enabled)
+    job = _environment_job_for(agent, checked)
+
+    response = _environment_obs(auth_client, job, {"observability_enabled": enabled})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert str(response.json()["agent"]["observability_provider"]) == str(poller.pk)
+    poller.refresh_from_db()
+    assert (poller.enabled, poller.deleted) == (enabled, False)
+    agent.refresh_from_db()
+    assert agent.observability_provider_id == poller.pk
+    assert agent.production_project_id == project.id
+    snapshots = _snapshots(agent)
+    # Only the active and the latest version mirror the switch.
+    assert snapshots[checked.version_number]["observability_enabled"] is enabled
+    assert snapshots[latest.version_number]["observability_enabled"] is enabled
+    assert snapshots[middle.version_number]["observability_enabled"] is (not enabled)
+    # The rest of the active snapshot, its provider binding included, is kept.
+    assert MARKER in snapshots[checked.version_number]
+
+
+def test_environment_observability_route_turning_off_an_unlinked_agent_makes_nothing(
+    auth_client, agent, checked
+):
+    _set_snapshot_flag(checked, True)
+    job = _environment_job_for(agent, checked)
+
+    response = _environment_obs(auth_client, job, {"observability_enabled": False})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    agent.refresh_from_db()
+    assert agent.observability_provider_id is None
+    assert agent.production_project_id is None
+    assert not ObservabilityProvider.objects.filter(
+        organization=agent.organization
+    ).exists()
+    assert _snapshots(agent)[checked.version_number]["observability_enabled"] is False

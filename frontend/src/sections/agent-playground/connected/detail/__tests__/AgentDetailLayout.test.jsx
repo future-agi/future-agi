@@ -263,6 +263,27 @@ describe("AgentDetailLayout", () => {
     );
   });
 
+  it("disables re-entering voice credentials for an agent an environment manages", async () => {
+    axios.put.mockReset();
+    serve({ ...HOSTED, connected: true, managed_by_environment: true });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    const item = await screen.findByRole("menuitem", {
+      name: /Re-enter voice credentials/,
+    });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent(
+      "An environment manages this agent; change it from there.",
+    );
+    fireEvent.click(item);
+    expect(
+      screen.queryByRole("button", { name: "Save credentials" }),
+    ).not.toBeInTheDocument();
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
   it("keeps Sync from a viewer", async () => {
     auth.role = "workspace_viewer";
     serve(HOSTED);

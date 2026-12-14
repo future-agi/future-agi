@@ -431,6 +431,33 @@ describe("AgentConnectionsTab", () => {
     );
   });
 
+  it("locks the endpoint URL edit for an endpoint agent an environment manages", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-managed",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: null,
+      assistant_id: null,
+      contact_number: null,
+      websocket_url: "https://orders.example.com/v1/chat",
+      managed_by_environment: true,
+    };
+    serveAgent(endpointAgent);
+
+    renderTab(endpointAgent.id);
+
+    const edit = await screen.findByTestId("connections-endpoint-edit");
+    expect(edit).toBeDisabled();
+    expect(
+      screen.getByTestId("connections-managed-banner"),
+    ).toBeInTheDocument();
+    fireEvent.click(edit);
+    expect(screen.queryByTestId("connections-endpoint-input")).toBeNull();
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
   it("allows deleting an unblocked agent after confirmation", async () => {
     serveAgent({
       ...HOSTED_AGENT_DETAIL,
