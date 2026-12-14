@@ -52,10 +52,10 @@ from simulate.services.harness_versioning.ready_splits import (
 from simulate.services.harness_versioning.versions import (
     DefaultPair,
     _conflict,
-    _pair_name,
     actors_enabled,
     default_pair,
     lock_environment,
+    pair_default_since,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1248,21 +1248,7 @@ def lock_drift(
         and current.suite.id == lock.suite_version_id
     ):
         return LockDrift(stale=False, changed_at=None)
-    metadata = (environment.payload or {}).get("metadata") or {}
-    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
-    entry = (
-        pairs.get(_pair_name(current.environment, current.suite))
-        if isinstance(pairs, dict)
-        else None
-    )
-    changed: datetime | None = None
-    if isinstance(entry, dict) and entry.get("at"):
-        try:
-            changed = datetime.fromisoformat(str(entry["at"]))
-        except ValueError:
-            changed = None
-    if changed is None or changed.tzinfo is None:
-        changed = environment.content_updated_at
+    changed = pair_default_since(environment, current) or environment.content_updated_at
     if changed is None or changed <= lock.locked_at:
         return LockDrift(stale=True, changed_at=None)
     return LockDrift(stale=True, changed_at=changed.isoformat())
