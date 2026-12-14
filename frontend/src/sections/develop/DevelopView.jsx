@@ -7,6 +7,7 @@ import { useCallback, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import SelectionBar from "src/components/selection-bar";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useNavigate } from "react-router";
@@ -332,30 +333,21 @@ const DevelopView = () => {
         }}
       >
         {/* Top Controls */}
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 1.5,
-          }}
-        >
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-            <FormSearchField
-              size="small"
-              placeholder="Search"
-              sx={{
-                minWidth: "250px",
-                "& .MuiOutlinedInput-root": { height: "30px" },
-              }}
-              searchQuery={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setPage(0);
-              }}
-            />
-          </Box>
-
+        <ListToolbar sx={{ pt: 0, pb: 0 }}>
+          <FormSearchField
+            size="small"
+            placeholder="Search"
+            sx={{
+              minWidth: "250px",
+              "& .MuiOutlinedInput-root": { height: "30px" },
+            }}
+            searchQuery={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(0);
+            }}
+          />
+          <Box sx={{ flex: 1 }} />
           <Box>
             {selectedItems.length > 0 ? (
               <BulkActionsBar
@@ -385,7 +377,7 @@ const DevelopView = () => {
               </Button>
             )}
           </Box>
-        </Box>
+        </ListToolbar>
 
         {/* Table */}
         <DataTable
