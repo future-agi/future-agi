@@ -152,7 +152,7 @@ def _contract(
             "reading this agent's tools from its code now; this panel will update "
             "automatically once it finishes",
         )
-    if not contract.get("tools"):
+    if not allow_empty_tools and not contract.get("tools"):
         raise _error(
             "agent_tools_unavailable",
             "this agent's code reading found no tools",
