@@ -205,20 +205,19 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
         [
             {
                 "request_id": "ingest-unpriced-speech",
-                "org_id": str(organization.id),
                 "model": "acme/unpriced-tts",
                 "provider": "openai",
                 "cost": 0,
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                     "input_characters": "1000",
                 },
             },
             {
                 "request_id": "ingest-unpriced-chat",
-                "org_id": str(organization.id),
                 "model": "acme/unpriced-chat",
                 "provider": "openai",
                 "prompt_tokens": 1000,
@@ -228,6 +227,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                 },
             },
