@@ -7,8 +7,10 @@ try:
     from tracer.services.eval_quality import pg_scored_q
 except ImportError:
     from django.db.models import Q
+
     def pg_scored_q(*_a, **_kw):
         return Q()
+
 
 SPEND_REASON = "weekly spend limit reached"
 MAX_UPSTREAM_ATTEMPTS = 3  # Same bounded activity attempts as the workflow.

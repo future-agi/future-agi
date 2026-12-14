@@ -160,7 +160,9 @@ class EndedReasonSource:
     ASSISTANT = "assistant"
 
 
-def call_metadata_for_answer(metadata: Any = None, *args: Any, **kwargs: Any) -> dict[str, Any]:
+def call_metadata_for_answer(
+    metadata: Any = None, *args: Any, **kwargs: Any
+) -> dict[str, Any]:
     try:
         from simulate.utils.ended_reason import call_metadata_for_answer as _fn
 

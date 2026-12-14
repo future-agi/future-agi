@@ -18,6 +18,7 @@ import structlog
 from django.db import connection, transaction
 
 from tracer.services.clickhouse.v2 import trace_writer
+
 try:
     from tracer.services.clickhouse.v2 import collector_tombstones
 except ImportError:

@@ -1000,6 +1000,7 @@ def _always_refused(
     try:
         from webhooks.core.ipclass import embedded_ipv4
     except ImportError:
+
         def embedded_ipv4(addr):
             out = []
             if addr.version == 6:

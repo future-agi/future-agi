@@ -371,7 +371,11 @@ def run_paths(run, *, project_ids, deadline=None):
         scored += 1
         if not item.trace_id:
             continue
-        rec = (item.metadata or {}).get("recorded_trace") if isinstance(item.metadata, dict) else None
+        rec = (
+            (item.metadata or {}).get("recorded_trace")
+            if isinstance(item.metadata, dict)
+            else None
+        )
         rec_spans = (
             rec.get("spans")
             if isinstance(rec, dict)

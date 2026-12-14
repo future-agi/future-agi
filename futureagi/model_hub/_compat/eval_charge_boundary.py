@@ -10,6 +10,7 @@ try:
         track_paid_dispatch,
     )
 except ImportError:
+
     def mark_paid_dispatch(*_args, **_kwargs) -> None:
         return None
 

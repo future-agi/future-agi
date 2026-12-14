@@ -17866,7 +17866,6 @@ class ComparePreviewRunEvalView(APIView):
                 else None
             )
 
-
             # Fetch all relevant columns in one query
             all_columns = _request_column_queryset(request).filter(
                 dataset_id__in=dataset_ids,

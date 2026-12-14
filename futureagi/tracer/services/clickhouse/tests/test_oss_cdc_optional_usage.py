@@ -283,7 +283,11 @@ def test_config_rejects_non_bool_selection(monkeypatch, value):
 @pytest.mark.parametrize("include_usage_schema", [False, True])
 def test_closed_table_and_migration_selectors_and_definitions(include_usage_schema):
     expected = selected_tables(include_usage_schema)
-    migrations = (CDC001, CDC002, CDC003, CDC004) if include_usage_schema else (CDC001, CDC003, CDC004)
+    migrations = (
+        (CDC001, CDC002, CDC003, CDC004)
+        if include_usage_schema
+        else (CDC001, CDC003, CDC004)
+    )
     assert core.landing_tables(include_usage_schema=include_usage_schema) == expected
     assert core.migration_names(include_usage_schema=include_usage_schema) == migrations
     declarations, native = core._definitions(

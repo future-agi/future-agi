@@ -170,6 +170,8 @@ def _validate_voice_prompt_references(entries, organization, workspace):
                 http.get("agent_definition_id"),
                 http.get("scenario_id"),
             )
+
+
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -423,9 +425,8 @@ def _request_prompt_versions(request):
     workspace (including legacy workspace-less templates in the same org)."""
     from model_hub.utils.workspace_scope import workspace_scope_q
 
-    organization = (
-        getattr(request, "organization", None)
-        or getattr(getattr(request, "user", None), "organization", None)
+    organization = getattr(request, "organization", None) or getattr(
+        getattr(request, "user", None), "organization", None
     )
     if organization is None:
         return PromptVersion.objects.none()
@@ -3994,9 +3995,11 @@ class AddExperimentEvalView(APIView):
             workspace = request_workspace(request)
             # Resolve the requested version against the accessible template before
             # any template/metric write, just as experiment creation does.
-            if not _accessible_eval_templates(organization, workspace).filter(
-                id=template_id
-            ).exists():
+            if (
+                not _accessible_eval_templates(organization, workspace)
+                .filter(id=template_id)
+                .exists()
+            ):
                 raise _EvalTemplateOutOfScope("Eval template not found.")
             try:
                 selected_template, pin = resolve_eval_entries(

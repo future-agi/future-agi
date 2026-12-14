@@ -140,6 +140,8 @@ from model_hub.services.bulk_selection import (
 from model_hub.utils.annotation_queue_helpers import (
     QUEUE_SOURCE_UNAVAILABLE,
     CollectorSourceCache,
+    SourceRecordingGate,
+    SourceRecordingsUnavailable,
     annotation_answer_unchanged,
     assign_items_to_all_annotators,
     auto_assign_items,
@@ -159,8 +161,6 @@ from model_hub.utils.annotation_queue_helpers import (
     queue_item_source_is_available,
     queue_notes_in_their_own_organization,
     queue_scores_in_their_own_organization,
-    SourceRecordingGate,
-    SourceRecordingsUnavailable,
     resolve_source_content,
     resolve_source_object,
     resolve_source_objects_bulk,
@@ -204,7 +204,7 @@ except ImportError:
 try:
     from tfc.utils.tenant_scope import scope_to_caller
 except ImportError:
-    from model_hub._compat.tenant_scope import scope_to_caller
+    pass
 from tracer.models.observation_span import EvalLogger  # noqa: I001
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
@@ -2862,11 +2862,12 @@ def _infer_attribute_field_data_type(
             continue
         value = _nested_get(
             resolve_source_content(
-            item,
-            ch_cache=ch_cache,
-            recording_gate=recording_gate or SourceRecordingGate(unavailable="withhold"),
-            request=request,
-        ),
+                item,
+                ch_cache=ch_cache,
+                recording_gate=recording_gate
+                or SourceRecordingGate(unavailable="withhold"),
+                request=request,
+            ),
             path,
         )
         if value not in (None, ""):
@@ -4567,9 +4568,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 recording_gate=recording_gate,
                 request=request,
             )
-            scores = recording_gate.served_scores(
-                item, scores_by_item.get(item.id, [])
-            )
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
             annotations_metadata = {}
             for score in scores:
                 label_id = str(score.label_id)
@@ -6246,7 +6245,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 if isinstance(item_data.get("metadata"), dict)
                 else {}
             )
-            candidates.append((source_type, fk_field, key, source_obj, str(source_id), item_meta))
+            candidates.append(
+                (source_type, fk_field, key, source_obj, str(source_id), item_meta)
+            )
 
         # One dup-check per FK even when unpinned IDs span many projects.
         existing_by_fk = {}
@@ -6270,7 +6271,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             or 0
         )
         items_to_create = []
-        for source_type, fk_field, key, source_obj, orig_source_id, item_meta in candidates:
+        for (
+            source_type,
+            fk_field,
+            key,
+            source_obj,
+            orig_source_id,
+            item_meta,
+        ) in candidates:
             if key in existing_by_fk[fk_field]:
                 duplicates += 1
                 continue
@@ -6323,7 +6331,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 {
                     "status": False,
                     "result": result_payload,
-                    "message": errors[0] if len(errors) == 1 else "No items could be added.",
+                    "message": errors[0]
+                    if len(errors) == 1
+                    else "No items could be added.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -9661,16 +9671,21 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         return self._gm.success_response(result)
 
 
-def _enrich_experiment_result_metadata(*, organization, row_obj, orig_source_id, item_meta):
+def _enrich_experiment_result_metadata(
+    *, organization, row_obj, orig_source_id, item_meta
+):
     """Capture experiment input, output, and scores when adding a scored experiment result row."""
     from model_hub.models.dataset_versions import DatasetVersionItem
     from model_hub.models.experiments import ExperimentRunItem
 
     has_explicit = any(
-        k in item_meta for k in ("experiment_id", "run_id", "example_id", "output", "scores", "input")
+        k in item_meta
+        for k in ("experiment_id", "run_id", "example_id", "output", "scores", "input")
     )
     example_id = item_meta.get("example_id") or (
-        orig_source_id if str(orig_source_id) != str(getattr(row_obj, "pk", "")) else None
+        orig_source_id
+        if str(orig_source_id) != str(getattr(row_obj, "pk", ""))
+        else None
     )
     run_id = item_meta.get("run_id")
     if not has_explicit and not example_id:
@@ -9729,7 +9744,12 @@ def _enrich_experiment_result_metadata(*, organization, row_obj, orig_source_id,
             scores = {}
             for ref in run_item.score_refs or []:
                 if isinstance(ref, dict):
-                    key = str(ref.get("metric_id") or ref.get("name") or ref.get("evaluator_version_id") or "score")
+                    key = str(
+                        ref.get("metric_id")
+                        or ref.get("name")
+                        or ref.get("evaluator_version_id")
+                        or "score"
+                    )
                     scores[key] = {
                         "value": ref.get("value"),
                         "status": ref.get("status"),
@@ -9738,6 +9758,9 @@ def _enrich_experiment_result_metadata(*, organization, row_obj, orig_source_id,
             if scores:
                 exp_payload["scores"] = scores
 
-    if not any(exp_payload.get(k) is not None for k in ("output", "scores", "run_id", "experiment_id")):
+    if not any(
+        exp_payload.get(k) is not None
+        for k in ("output", "scores", "run_id", "experiment_id")
+    ):
         return None
     return exp_payload

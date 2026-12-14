@@ -3726,9 +3726,10 @@ def resolve_source_content(
         return _resolve_pairwise_sources(item, resolve_source_content, request=request)
     if ch_cache is None:
         ch_cache = CollectorSourceCache.for_items([item], request=request)
-    if (
-        item.source_type == QueueItemSourceType.CALL_EXECUTION.value
-        and (not item.call_execution_id or not item.call_execution or getattr(item.call_execution, "deleted", False))
+    if item.source_type == QueueItemSourceType.CALL_EXECUTION.value and (
+        not item.call_execution_id
+        or not item.call_execution
+        or getattr(item.call_execution, "deleted", False)
     ):
         return {"type": "call_execution", "deleted": True}
     if not queue_item_source_is_available(item, request=request, ch_cache=ch_cache):
@@ -3797,7 +3798,9 @@ def resolve_source_content(
             meta = item.metadata if isinstance(item.metadata, dict) else {}
             if meta.get("kind") == "experiment_result":
                 data["experiment_result"] = meta
-                data["input"] = meta.get("input") if meta.get("input") is not None else fields
+                data["input"] = (
+                    meta.get("input") if meta.get("input") is not None else fields
+                )
                 data["output"] = meta.get("output")
                 data["scores"] = meta.get("scores", {})
                 if meta.get("output") is not None and "output" not in fields:

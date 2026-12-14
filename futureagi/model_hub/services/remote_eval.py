@@ -14,12 +14,15 @@ from rest_framework.exceptions import ValidationError
 
 from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, SsrfBlocked, classify_ip
 from tfc.utils.ssrf_post import resolve_all, safe_post
+
 try:
     from webhooks.transport import watchdog
 except ImportError:
+
     class _FallbackWatchdog:
         def watch(self, *_args, **_kwargs):
             from contextlib import nullcontext
+
             return nullcontext()
 
         def __getattr__(self, _name):
@@ -27,6 +30,7 @@ except ImportError:
 
     def watchdog():
         return _FallbackWatchdog()
+
 
 MAX_BODY = 1024 * 1024
 MAX_RETRY_WAIT = 30

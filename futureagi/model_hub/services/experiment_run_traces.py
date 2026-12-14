@@ -153,7 +153,11 @@ def list_run_traces(
         found = stored.get(trace_id)
         root = found.root if found is not None else None
         if root is None:
-            rec = (item.metadata or {}).get("recorded_trace") if isinstance(item.metadata, dict) else None
+            rec = (
+                (item.metadata or {}).get("recorded_trace")
+                if isinstance(item.metadata, dict)
+                else None
+            )
             if (
                 isinstance(rec, dict)
                 and str(rec.get("run_id") or "") == run_id
@@ -164,9 +168,12 @@ def list_run_traces(
                         **base,
                         "trace_run_id": run_id,
                         "project_id": rec.get("project_id") or None,
-                        "root_span_name": rec.get("root_span_name") or "native.prompt.trial",
+                        "root_span_name": rec.get("root_span_name")
+                        or "native.prompt.trial",
                         "start_time": _iso(rec.get("start_time")),
-                        "span_count": int(rec.get("span_count") or len(rec.get("spans") or []) or 1),
+                        "span_count": int(
+                            rec.get("span_count") or len(rec.get("spans") or []) or 1
+                        ),
                         "trace_example_id": str(item.example_id),
                         "trace_trial": item.trial_number,
                     }

@@ -18,6 +18,7 @@ from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -27,7 +28,6 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
-from model_hub.models.api_key import ApiKey
 from model_hub.services.dataset_version_save import (
     save_version,
     saved_rows,
@@ -244,7 +244,9 @@ def test_experiment_results_to_annotation_queue_e2e():
         )
 
         # AC1: /datasets/<id>/results/ exposes row_id & legacy_row_id
-        results_resp = client.get(f"/model-hub/datasets/{dataset.id}/results/", {"runs": str(run.id)})
+        results_resp = client.get(
+            f"/model-hub/datasets/{dataset.id}/results/", {"runs": str(run.id)}
+        )
         assert results_resp.status_code == status.HTTP_200_OK, results_resp.data
         rjson = results_resp.json()
         rows_data = rjson.get("rows") or rjson.get("result", {}).get("rows", [])
@@ -371,7 +373,7 @@ def test_experiment_run_traces_and_paths_without_otel():
             Path(__file__).resolve().parents[1] / "views" / "experiment_runner.py"
         ).read_text(encoding="utf-8")
         assert "if span.is_recording():" not in runner_src
-        assert "\"recorded_trace\"" in runner_src
+        assert '"recorded_trace"' in runner_src
 
         # Persist 2 trials with distinct 32-hex trace_id, 16-hex root_span_id, and recorded_trace
         trace_ids = [uuid.uuid4().hex, uuid.uuid4().hex]
@@ -516,9 +518,9 @@ def test_provider_keys_at_rest_command_and_rolling_deploy_parity():
 
         # Simulate old-pod double-wrap: base64(SECRET_KEY[:16] + enc::...)
         salt = settings.SECRET_KEY[:16].encode("utf-8")
-        wrapped_val = base64.b64encode(
-            salt + str(api_key.key).encode("utf-8")
-        ).decode("utf-8")
+        wrapped_val = base64.b64encode(salt + str(api_key.key).encode("utf-8")).decode(
+            "utf-8"
+        )
         ApiKey.objects.filter(pk=api_key.pk).update(key=wrapped_val)
 
         out = io.StringIO()
@@ -542,7 +544,9 @@ def test_provider_keys_at_rest_command_and_rolling_deploy_parity():
         custom_model.refresh_from_db()
         assert not str(api_key.key).startswith("enc::")
         assert all(not str(v).startswith("enc::") for v in api_key.config_json.values())
-        assert all(not str(v).startswith("enc::") for v in custom_model.key_config.values())
+        assert all(
+            not str(v).startswith("enc::") for v in custom_model.key_config.values()
+        )
         assert api_key.actual_key == "sk-legacy-plain-1234"
         assert api_key.decrypt_json() == {
             "api_base": "https://api.example.com",
@@ -557,6 +561,8 @@ def test_temporal_experiment_run_control_and_registry_wiring():
     from tfc.temporal.agent_playground.workflows import GraphExecutionWorkflow
     from tfc.temporal.common.registry import (
         get_all_activities as get_activities,
+    )
+    from tfc.temporal.common.registry import (
         get_all_workflows as get_workflows,
     )
     from tfc.temporal.experiments import run_policy

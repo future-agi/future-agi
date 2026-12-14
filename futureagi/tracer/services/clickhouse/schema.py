@@ -1980,8 +1980,7 @@ POST_DDL_ALTERS: list[str] = [
     # drains.
     "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
     "skipped_reason Nullable(String)",
-    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
-    "attempts Int32 DEFAULT 0",
+    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS attempts Int32 DEFAULT 0",
     # Strip the legacy 365d TTL from the v1 hourly rollup tables. The CREATE
     # strings above no longer declare TTL, but existing prod clusters carry
     # the original TTL on the live tables — these ALTERs remove it.

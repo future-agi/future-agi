@@ -420,7 +420,6 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
             return False
 
         from model_hub._compat.tenant_scope import workspace_scope_q
-
         from model_hub.models.develop_dataset import Dataset
 
         current_status = experiment_dataset.status
@@ -3404,12 +3403,21 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
             )
             if recorded_item is not None and trace_id and root_span_id:
                 from django.utils import timezone as _dj_tz
+
                 from model_hub.models.experiments import ExperimentRunItem as _ERI
 
                 _now_iso = _dj_tz.now().isoformat()
-                _model_label = str(config.get("model") or "llm.call") if not eval_only else "native.prompt.eval"
+                _model_label = (
+                    str(config.get("model") or "llm.call")
+                    if not eval_only
+                    else "native.prompt.eval"
+                )
                 _llm_span_id = uuid.uuid4().hex[:16]
-                _total_tok = (token_usage or {}).get("total_tokens", 0) if isinstance(token_usage, dict) else 0
+                _total_tok = (
+                    (token_usage or {}).get("total_tokens", 0)
+                    if isinstance(token_usage, dict)
+                    else 0
+                )
                 _recorded_trace = {
                     "run_id": str(run.id),
                     "example_id": str(recorded_item.example_id),
@@ -3430,7 +3438,9 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                             "status_code": "ERROR" if error else "OK",
                             "span_attributes": {
                                 "fi.experiment.run_id": str(run.id),
-                                "fi.experiment.example_id": str(recorded_item.example_id),
+                                "fi.experiment.example_id": str(
+                                    recorded_item.example_id
+                                ),
                                 "fi.experiment.trial": trial_number,
                             },
                         },
@@ -3446,7 +3456,9 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                             "status_code": "ERROR" if error else "OK",
                             "span_attributes": {
                                 "fi.experiment.run_id": str(run.id),
-                                "fi.experiment.example_id": str(recorded_item.example_id),
+                                "fi.experiment.example_id": str(
+                                    recorded_item.example_id
+                                ),
                                 "fi.experiment.trial": trial_number,
                                 "llm.model_name": _model_label,
                             },
@@ -3455,7 +3467,9 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                 }
                 _meta = dict(recorded_item.metadata or {})
                 _meta["recorded_trace"] = _recorded_trace
-                _ERI.no_workspace_objects.filter(pk=recorded_item.pk).update(metadata=_meta)
+                _ERI.no_workspace_objects.filter(pk=recorded_item.pk).update(
+                    metadata=_meta
+                )
             if not eval_only:
                 Cell.no_workspace_objects.update_or_create(
                     dataset_id=dataset_id,

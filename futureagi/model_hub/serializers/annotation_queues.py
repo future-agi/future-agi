@@ -10,7 +10,6 @@ from rest_framework.fields import empty
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
-from model_hub.models.choices import QueueItemSourceType
 from model_hub.models.annotation_queues import (
     PROJECT_SCOPED_QUEUE_FKS,
     SOURCE_TYPE_FK_MAP,
@@ -27,7 +26,11 @@ from model_hub.models.annotation_queues import (
     normalize_annotator_roles,
     primary_annotator_role,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.pagination import PageSizeField
 
@@ -38,15 +41,15 @@ except ImportError:
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
     QueueSourceAuthorization,
+    SourceRecordingGate,
     captured_preview_attribution,
     get_fk_field_name,
     queue_item_source_is_available,
     resolve_source_content,
     resolve_source_object,
-    SOURCE_RECORDING_LIST_WALL_MS,
-    SourceRecordingGate,
     resolve_source_preview,
     unavailable_queue_source,
 )
@@ -685,7 +688,9 @@ class QueueItemSerializer(serializers.ModelSerializer):
                     ch_cache = CollectorSourceCache.for_items(
                         [obj], request=request, source_authorization=auth
                     )
-                preview = resolve_source_preview(obj, ch_cache=ch_cache, request=request)
+                preview = resolve_source_preview(
+                    obj, ch_cache=ch_cache, request=request
+                )
         else:
             preview = resolve_source_preview(obj, ch_cache=ch_cache, request=request)
         if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:

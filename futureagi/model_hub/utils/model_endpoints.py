@@ -102,8 +102,10 @@ import threading
 try:
     from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
 except ImportError:
+
     def mark_paid_dispatch(*_args, **_kwargs):
         return None
+
 
 try:
     from tfc.utils.ssrf_guard import (

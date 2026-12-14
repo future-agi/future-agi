@@ -22,13 +22,13 @@ except ImportError:
     PromptOptimizer = _ee_stub("PromptOptimizer")
     get_updated_chat = _ee_stub("get_updated_chat")
     EvalTextLLM = _ee_stub("EvalTextLLM")
+from model_hub._compat import billing_noop as credit_ledger
 from model_hub.models.ai_model import AIModel
 from model_hub.models.conversations import Node
 from model_hub.models.metric import Metric
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.serializers.conversation import NodeSerializer
 from model_hub.serializers.metric import MetricSerializer, MetricSerializerWithAIModel
-from model_hub._compat import billing_noop as credit_ledger
 from model_hub.tasks.agent import create_criteria, create_criteria_text_prompt
 from model_hub.utils.clickhouse import update_eval_record
 from tfc.telemetry import wrap_for_thread

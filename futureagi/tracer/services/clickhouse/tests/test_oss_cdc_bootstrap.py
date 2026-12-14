@@ -1543,7 +1543,9 @@ def test_existing_known_upgrade_allowance_does_not_change_view_inference_inputs(
         )
         for _, column in ADDS:
             assert column not in core._tokens(ddl)
-            assert re.search(rf"\b{re.escape(column)}\b", ddl) is None  # dictionary SELECTs are quoted tokens
+            assert (
+                re.search(rf"\b{re.escape(column)}\b", ddl) is None
+            )  # dictionary SELECTs are quoted tokens
 
 
 def test_existing_driver_result_header_retains_wrappers_without_manual_inference():

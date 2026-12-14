@@ -59,6 +59,7 @@ try:
     from evaluations.usage_step import log_unreadable_step, step_event_id
 except ImportError:
     from model_hub._compat.eval_usage_step import log_unreadable_step, step_event_id
+from model_hub._compat import billing_noop as credit_ledger
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -91,14 +92,13 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
-from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
-from model_hub._compat import billing_noop as credit_ledger
 from model_hub.services.dataset_summary_scope import resolve_dataset_summary_scope
 from model_hub.services.http_evaluation_fence import (
     fence_http_evaluation_write,
     http_evaluation_write,
 )
 from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 from model_hub.utils.eval_cell_status import prior_score_value
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,

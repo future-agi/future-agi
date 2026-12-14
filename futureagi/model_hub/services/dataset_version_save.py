@@ -24,7 +24,9 @@ def _max_snapshot_bytes() -> int:
     )
 
 
-def snapshot_size_warning(*, row_count: int | None = None, byte_size: int | None = None) -> dict:
+def snapshot_size_warning(
+    *, row_count: int | None = None, byte_size: int | None = None
+) -> dict:
     max_rows = _max_snapshot_rows()
     max_bytes = _max_snapshot_bytes()
     exceeds_rows = row_count is not None and int(row_count) > max_rows

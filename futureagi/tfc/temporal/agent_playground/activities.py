@@ -797,9 +797,8 @@ def _finalize_module_execution_sync(
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphExecution, NodeExecution
+        from agent_playground.models import NodeExecution
         from agent_playground.models.choices import (
-            GraphExecutionStatus,
             NodeExecutionStatus,
         )
         from agent_playground.services.engine import (

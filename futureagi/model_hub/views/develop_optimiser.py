@@ -34,6 +34,7 @@ from analytics.utils import (  # noqa: E402
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from model_hub._compat import billing_noop as credit_ledger  # noqa: E402
 from model_hub.models.choices import (  # noqa: E402
     CellStatus,
     DataTypeChoices,
@@ -44,7 +45,6 @@ from model_hub.models.develop_dataset import Cell, Column, Row  # noqa: E402
 from model_hub.models.develop_optimisation import OptimizationDataset  # noqa: E402
 from model_hub.models.run_prompt import RunPrompter  # noqa: E402
 from model_hub.serializers.develop_optimisation import OptimizationDetailSerializer  # noqa: E402
-from model_hub._compat import billing_noop as credit_ledger  # noqa: E402
 from model_hub.utils.workspace_scope import scoped_optimization_queryset  # noqa: E402
 from model_hub.views.eval_runner import EvaluationRunner  # noqa: E402
 from tfc.constants.api_calls import APICallTypeChoices  # noqa: E402

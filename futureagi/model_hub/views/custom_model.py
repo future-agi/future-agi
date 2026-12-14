@@ -417,9 +417,10 @@ class CustomAIModelCreateView(APIView):
             if model_key_missing(model_provider, api_key_params):
                 return self._gm.bad_request(ADD_API_KEY_MESSAGE)
 
-            if (
-                str(model_provider).strip().lower() != "custom"
-                and model_name_provider_mismatch(model_name, model_provider)
+            if str(
+                model_provider
+            ).strip().lower() != "custom" and model_name_provider_mismatch(
+                model_name, model_provider
             ):
                 return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
 

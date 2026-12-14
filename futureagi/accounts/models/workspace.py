@@ -110,6 +110,7 @@ class WorkspaceMembership(BaseModel):
             return self.level
         return Level.STRING_TO_LEVEL.get(self.role, Level.WORKSPACE_VIEWER)
 
+
 _WORKSPACE_ROLE_TEXTS = frozenset(
     {
         OrganizationRoles.WORKSPACE_ADMIN.value,

@@ -67,7 +67,10 @@ def _mock_experiment_temporal_workflows():
     """Prevent API tests from initializing the Rust Temporal runtime/bridge."""
     with (
         patch("tfc.temporal.experiments.start_experiment_workflow"),
-        patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test",
+        ),
         patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow"),
         patch("tfc.temporal.experiments.cancel_experiment_workflow"),
         patch("tfc.temporal.experiments.cancel_all_experiment_workflows"),
@@ -1039,7 +1042,9 @@ class TestExperimentActionWorkspaceIsolation:
         experiment.refresh_from_db()
         assert experiment.column_id is None
 
-    @patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test")
+    @patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"
+    )
     def test_v2_rerun_rejects_other_workspace_experiment(
         self, mock_workflow, auth_client, organization, user, other_workspace
     ):
@@ -1256,7 +1261,9 @@ class TestExperimentActionWorkspaceIsolation:
         assert outside_column.status == StatusType.COMPLETED.value
         assert outside_cell.status == CellStatus.PASS.value
 
-    @patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test")
+    @patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"
+    )
     @patch("model_hub.views.experiments.ExperimentRunner")
     def test_run_evaluations_rejects_other_workspace_metric(
         self,
@@ -2637,7 +2644,10 @@ class TestExperimentReferencedObjectsOrganizationScope:
 
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner") as mock_runner,
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             mock_runner.create_agent_output_columns.side_effect = (
                 _RealRunner.create_agent_output_columns
@@ -2649,7 +2659,10 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _update_v2(self, auth_client, experiment, prompt_entry):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -2661,7 +2674,10 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _send_v2(send, path, payload):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return send(path, payload, format="json")
 
@@ -3441,6 +3457,7 @@ class TestExperimentReferencedObjectsOrganizationScope:
         entry = {"agent_id": str(version.graph_id), "agent_version": str(version.id)}
         if operation == "create":
             from copy import deepcopy
+
             from agent_playground.models import Node, NodeTemplate, Port
             from agent_playground.services.engine.runners import deterministic_text
 
@@ -3454,7 +3471,11 @@ class TestExperimentReferencedObjectsOrganizationScope:
                 defaults={
                     "node_template": tpl,
                     "type": "atomic",
-                    "config": {"input_key": "query", "prefix": "native:", "transform": "upper"},
+                    "config": {
+                        "input_key": "query",
+                        "prefix": "native:",
+                        "transform": "upper",
+                    },
                 },
             )
             for direction, pname in (("input", "query"), ("output", "response")):

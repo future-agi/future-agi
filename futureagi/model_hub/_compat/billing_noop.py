@@ -84,7 +84,9 @@ def is_managed_refusal(exc: BaseException) -> bool:
 
 
 def is_terminal_refusal(exc: BaseException) -> bool:
-    return isinstance(exc, (ManagedRowLimitsUnavailableError, ManagedRowLimitsUnsupportedModelError))
+    return isinstance(
+        exc, (ManagedRowLimitsUnavailableError, ManagedRowLimitsUnsupportedModelError)
+    )
 
 
 def refusal_cell_info(exc: BaseException) -> dict[str, Any]:
