@@ -56,6 +56,14 @@ _CHECK_SHARED = (
     "Also compare the redis_target that trajectory_store_gate --status reports "
     "with the collectors' FI_AUTH_REDIS_ADDR"
 )
+# traj:store:id has no TTL. On a seen Redis whose maxmemory-policy evicts any
+# key (allkeys-*), it can be evicted; a collector then creates a new id and
+# the stored one no longer matches what the collectors last named.
+_EVICTION_HINT = (
+    "If the seen store's Redis runs an allkeys-* maxmemory-policy, its id may "
+    "have been evicted: use noeviction or volatile-* there "
+    "(fi-collector/config/seen-budget.md)"
+)
 _REFUSED = {
     ("seen_store_location_mismatch", "fresh"): (
         "the running collectors keep their seen store on another Redis: "
@@ -63,16 +71,17 @@ _REFUSED = {
     ),
     ("seen_store_location_mismatch", "last"): (
         "the collectors last named another Redis as their seen store: "
-        f"{_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}"
+        f"{_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}. {_EVICTION_HINT}"
     ),
     ("seen_store_has_no_id", "fresh"): (
         "this Redis holds no seen-store id, so it is not the store the running "
         f"collectors use: {_CHECK_SETTING}. If it is theirs and was just "
-        "emptied, they name it again within a minute: run it again then"
+        "emptied, they name it again within a minute: run it again then. "
+        f"{_EVICTION_HINT}"
     ),
     ("seen_store_has_no_id", "last"): (
         "this Redis holds no seen-store id, and the collectors last named "
-        f"another: {_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}"
+        f"another: {_CHECK_SETTING}. {_NAME_WITH_GATE_CLOSED}. {_EVICTION_HINT}"
     ),
     ("seen_store_location_unverified", "none"): (
         "no collector has named its seen store, so nothing shows this separate "
