@@ -1055,10 +1055,6 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): searchAdmission runs the per-org fixed-window quota script (EVAL) on the gateway's own Redis at key agentcc:mcp-search:<sha256(org)>; it sends no key and no key ID. Exact function/count only."
   },
-  "internal/server/redis_eviction_warning.go|warnIfRedisEvicts|Do": {
-    "count": 1,
-    "reason": "Redis INFO memory check via circuit breaker Do"
-  },
   "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; the stored charge holds metadata, model, provider and user id, no credential; read for credential custody at the line tip."
@@ -1070,10 +1066,6 @@
   "internal/server/server.go|NewWithStartupContext|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/server/video_setup.go|*Server.configureVideo|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
   "internal/sessionlease/client.go|NewSingle|NewClient": {
     "count": 1,

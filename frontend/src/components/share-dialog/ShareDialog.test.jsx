@@ -307,19 +307,26 @@ describe("ShareDialog", () => {
   });
 
   it("keeps the people with access list recorded in session replay", async () => {
+    const createdLink = {
+      id: "link-created",
+      token: "synthetic-replay-token",
+      access_type: "restricted",
+      access_list: [{ id: "access-1", email: "viewer@example.com" }],
+    };
     mocks.useCreateSharedLink.mockReturnValue({
       mutate: createMutate,
       isPending: false,
       data: {
         data: {
-          result: {
-            id: "link-created",
-            token: "synthetic-replay-token",
-            access_type: "restricted",
-            access_list: [{ id: "access-1", email: "viewer@example.com" }],
-          },
+          result: createdLink,
         },
       },
+    });
+    mocks.useGetSharedLinkDetail.mockReturnValue({
+      data: createdLink,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
     });
 
     renderDialog();
