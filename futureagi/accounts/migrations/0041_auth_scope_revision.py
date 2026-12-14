@@ -3,6 +3,30 @@ from time import sleep
 from django.db import OperationalError, migrations, models, transaction
 from psycopg.errors import DeadlockDetected, LockNotAvailable
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:accounts_authscoperevision",
+        "postgres:accounts_user",
+        "postgres:accounts_organization",
+        "postgres:accounts_workspace",
+        "postgres:accounts_organization_membership",
+        "postgres:accounts_workspacemembership",
+    ],
+    "mitigation": (
+        "Create the revision table if absent. Install each table's trigger in "
+        "a separate transaction with a 500ms lock timeout. Retry lock timeouts "
+        "and deadlocks twice with a one-second delay. After all trigger locks "
+        "are released, backfill user and organization IDs in one statement, "
+        "preserving existing revisions on conflict. Reruns replace triggers. "
+        "Reversal drops the triggers and functions before dropping the revision table."
+    ),
+    "reviewer": "PENDING",
+    "review": "PENDING",
+    "large_volume_rehearsal": True,
+}
+
 TABLES = {
     "accounts_user": "id",
     "accounts_organization": "id",
