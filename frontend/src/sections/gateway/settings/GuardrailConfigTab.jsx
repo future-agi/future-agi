@@ -717,14 +717,18 @@ const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
+  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const provider = cfg.provider || check.provider || meta.provider;
+  const categories = cfg.categories ?? check.categories;
+  const endpoint = cfg.endpoint ?? check.endpoint;
   const parts = [];
-  if (check.provider) parts.push(check.provider);
-  if (check.categories?.length) parts.push(check.categories.join(", "));
-  if (check.endpoint) {
+  if (provider) parts.push(provider);
+  if (categories?.length) parts.push(categories.join(", "));
+  if (endpoint) {
     try {
-      parts.push(new URL(check.endpoint).hostname);
+      parts.push(new URL(endpoint).hostname);
     } catch {
-      parts.push(check.endpoint);
+      parts.push(endpoint);
     }
   }
   return parts.length > 0 ? parts.join(" \u2022 ") : null;
@@ -757,7 +761,11 @@ function checksArrayToObject(checks) {
     const originalName = check.name;
     if (!originalName) continue;
     const catalogName = RULE_TO_CATALOG[originalName] || originalName;
-    const entry = { ...check, _originalName: originalName };
+    const { provider: _legacyProvider, ...cleanCheck } = check;
+    const entry = { ...cleanCheck, _originalName: originalName };
+    if (_legacyProvider && entry.config && typeof entry.config === "object" && !entry.config.provider) {
+      entry.config = { ...entry.config, provider: _legacyProvider };
+    }
     // The gateway reads a list entry's `threshold`. The card, the check editor
     // and the Rules save read `confidence_threshold`, so carry it over.
     const { threshold } = entry;
@@ -857,34 +865,33 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
 
   const handleSaveCheck = (checkName, data) => {
     const existing = checks[checkName] || {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
 
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
+          ...cleanExisting,
           ...data,
-          config: data.config ?? existing.config,
+          config: data.config ?? cleanExisting.config,
         },
       },
     });
   };
 
-  const handleToggleCheck = (checkName, enabled, meta) => {
+  const handleToggleCheck = (checkName, enabled, _meta) => {
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
     };
-    // For model-based checks, preserve provider field on toggle
-    const providerField = meta?.provider ? { provider: meta.provider } : {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
-          ...providerField,
+          ...cleanExisting,
           enabled,
         },
       },

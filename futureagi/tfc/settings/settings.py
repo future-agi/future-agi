@@ -678,6 +678,7 @@ EMAIL_BACKEND = os.getenv(
         else "django.core.mail.backends.console.EmailBackend"
     ),
 )
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL"
 )  # if you don't already have this in settings
@@ -1081,6 +1082,8 @@ FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Optional verify-only previous internal service secret during rotation.
+INTERNAL_API_SECRET_PREVIOUS = os.getenv("INTERNAL_API_SECRET_PREVIOUS", "")
 
 
 def _voice_switch(name: str, raw: str) -> bool:
@@ -1111,6 +1114,15 @@ def _not_the_shared_secret(
 
     if value.strip() and value.strip() == shared.strip():
         raise ImproperlyConfigured(f"{name} must differ from {forbidden_name}")
+    if (
+        forbidden_name == "INTERNAL_API_SECRET"
+        and value.strip()
+        and INTERNAL_API_SECRET_PREVIOUS.strip()
+        and value.strip() == INTERNAL_API_SECRET_PREVIOUS.strip()
+    ):
+        raise ImproperlyConfigured(
+            f"{name} must differ from INTERNAL_API_SECRET_PREVIOUS"
+        )
     return value
 
 
@@ -1378,6 +1390,17 @@ ALK_HOSTED_AUTHORING_TIMEOUT = _HOSTED_LIFETIMES.authoring_timeout_seconds
 # never shorten fresh authoring; two hours is the hosted default, lowered only to fit a
 # provider limit below it.
 ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
+# Platform-wide concurrent hosted E2B sandbox admission cap across all backend and worker
+# processes (backed by shared Redis ZSET leases). Default 80 leaves headroom on a 100-slot
+# E2B plan; set 0 explicitly to disable platform-side admission limiting.
+_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW = os.getenv(
+    "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", ""
+).strip()
+ALK_HOSTED_SANDBOX_MAX_CONCURRENT = (
+    max(0, int(_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW))
+    if _ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW
+    else 80
+)
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.

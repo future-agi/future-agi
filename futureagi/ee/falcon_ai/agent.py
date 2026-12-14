@@ -75,6 +75,7 @@ class AgentLoop:
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []
+        self._all_tools: list[Any] = []
         self.mode = "general"
         self.total_input_tokens = 0
         self.total_output_tokens = 0
@@ -567,8 +568,9 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                # Resolve only from this turn's allowed active/deferred tools so
-                # calls outside the current mode or override list cannot run.
+                # Resolve tool calls strictly from this turn's allowed active and
+                # deferred tools (the current mode or override list), never from the
+                # global registry, so calls outside the allowlist cannot run.
                 tool = next((t for t in self.tools if t.name == tool_name), None)
                 # Deferred tool loading: if not in active tools, check full list
                 if not tool and hasattr(self, "_all_tools"):
@@ -663,9 +665,13 @@ class AgentLoop:
                     )
                     return refusal.content, refusal.is_error
                 else:
-                    # Suggest similar tools to help the model self-correct
+                    # Suggest similar tools from the current mode to help the
+                    # model self-correct.
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
-                    hint = f"Tool '{exec_info['tool_name']}' not found."
+                    hint = (
+                        f"Tool '{exec_info['tool_name']}' is not available in "
+                        f"'{self.mode}' mode."
+                    )
                     if suggestions:
                         hint += f" Did you mean: {', '.join(suggestions)}?"
                     return hint, True

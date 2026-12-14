@@ -260,7 +260,11 @@ def _get_credentials(model, organization_id, workspace_id=None):
     )
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+
+        raise MissingProviderKeyError(model_manager.credential_provider or "")
     if not model_manager.credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
