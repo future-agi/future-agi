@@ -954,7 +954,10 @@ import type {
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
   KnowledgeBaseListResponseApi,
+  KnowledgeBaseReadinessResponseApi,
   KnowledgeBaseResponseApi,
+  KnowledgeBaseRetryRequestApi,
+  KnowledgeBaseRetryResponseApi,
   LangfuseHealthResponseApi,
   LangfuseIngestionRequestApi,
   LangfuseIngestionResponseApi,
@@ -47519,6 +47522,88 @@ export const modelHubKnowledgeBaseFilesDelete = async (
   );
 };
 
+export type modelHubKnowledgeBaseFilesRetryCreateResponse200 = {
+  data: KnowledgeBaseRetryResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseSuccess =
+  modelHubKnowledgeBaseFilesRetryCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseFilesRetryCreateResponseError = (
+  | modelHubKnowledgeBaseFilesRetryCreateResponse400
+  | modelHubKnowledgeBaseFilesRetryCreateResponse403
+  | modelHubKnowledgeBaseFilesRetryCreateResponse404
+  | modelHubKnowledgeBaseFilesRetryCreateResponse409
+  | modelHubKnowledgeBaseFilesRetryCreateResponse500
+  | modelHubKnowledgeBaseFilesRetryCreateResponse503
+  | modelHubKnowledgeBaseFilesRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse =
+  | modelHubKnowledgeBaseFilesRetryCreateResponseSuccess
+  | modelHubKnowledgeBaseFilesRetryCreateResponseError;
+
+export const getModelHubKnowledgeBaseFilesRetryCreateUrl = () => {
+  return `/model-hub/knowledge-base/files/retry/`;
+};
+
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreate = async (
+  knowledgeBaseRetryRequestApi: KnowledgeBaseRetryRequestApi,
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseFilesRetryCreateResponse> => {
+  return apiMutator<modelHubKnowledgeBaseFilesRetryCreateResponse>(
+    getModelHubKnowledgeBaseFilesRetryCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(knowledgeBaseRetryRequestApi),
+    },
+  );
+};
+
 export type modelHubKnowledgeBaseGetListResponse200 = {
   data: LegacyKnowledgeBaseTableResponseApi;
   status: 200;
@@ -47652,6 +47737,79 @@ export const modelHubKnowledgeBaseListList = async (
 ): Promise<modelHubKnowledgeBaseListListResponse> => {
   return apiMutator<modelHubKnowledgeBaseListListResponse>(
     getModelHubKnowledgeBaseListListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse200 = {
+  data: KnowledgeBaseReadinessResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseSuccess =
+  modelHubKnowledgeBaseReadinessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseReadinessListResponseError = (
+  | modelHubKnowledgeBaseReadinessListResponse400
+  | modelHubKnowledgeBaseReadinessListResponse403
+  | modelHubKnowledgeBaseReadinessListResponse404
+  | modelHubKnowledgeBaseReadinessListResponse409
+  | modelHubKnowledgeBaseReadinessListResponse500
+  | modelHubKnowledgeBaseReadinessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse =
+  | modelHubKnowledgeBaseReadinessListResponseSuccess
+  | modelHubKnowledgeBaseReadinessListResponseError;
+
+export const getModelHubKnowledgeBaseReadinessListUrl = () => {
+  return `/model-hub/knowledge-base/readiness/`;
+};
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const modelHubKnowledgeBaseReadinessList = async (
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseReadinessListResponse> => {
+  return apiMutator<modelHubKnowledgeBaseReadinessListResponse>(
+    getModelHubKnowledgeBaseReadinessListUrl(),
     {
       ...options,
       method: "GET",

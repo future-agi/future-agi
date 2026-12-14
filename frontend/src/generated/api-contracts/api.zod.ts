@@ -28719,6 +28719,28 @@ export const ModelHubKnowledgeBaseFilesDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax = 100;
+
+export const ModelHubKnowledgeBaseFilesRetryCreateBody = zod.object({
+  kb_id: zod.string().uuid(),
+  file_ids: zod
+    .array(zod.string().uuid())
+    .max(modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax)
+    .optional(),
+});
+
+export const ModelHubKnowledgeBaseFilesRetryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    kb_id: zod.string().uuid(),
+    retried_file_ids: zod.array(zod.string().uuid()),
+    detail: zod.string().min(1),
+  }),
+});
+
 export const ModelHubKnowledgeBaseGetListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -28756,6 +28778,17 @@ export const ModelHubKnowledgeBaseListListResponse = zod.object({
         name: zod.string().min(1),
       }),
     ),
+  }),
+});
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const ModelHubKnowledgeBaseReadinessListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ready: zod.boolean(),
+    message: zod.string(),
   }),
 });
 

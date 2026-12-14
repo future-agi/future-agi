@@ -1047,6 +1047,16 @@ urlpatterns = [
         ExistingKnowledgeBaseView.as_view(),  # noqa: F405
         name="knowledge-base-files",
     ),
+    path(
+        "knowledge-base/readiness/",
+        KnowledgeBaseReadinessView.as_view(),  # noqa: F405
+        name="knowledge-base-readiness",
+    ),
+    path(
+        "knowledge-base/files/retry/",
+        KnowledgeBaseRetryIndexingView.as_view(),  # noqa: F405
+        name="knowledge-base-files-retry",
+    ),
     path("eval-playground/", EvalPlayGroundAPIView.as_view(), name="eval-playground"),
     path("eval-sdk-code/", EvalCodeSnippetAPIView.as_view(), name="eval-playground"),
     path(

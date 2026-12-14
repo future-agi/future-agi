@@ -39974,6 +39974,78 @@
             },
             "parameters": []
         },
+        "/model-hub/knowledge-base/files/retry/": {
+            "post": {
+                "operationId": "model-hub_knowledge-base_files_retry_create",
+                "description": "POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/KnowledgeBaseRetryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/KnowledgeBaseRetryResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/knowledge-base/get/": {
             "get": {
                 "operationId": "model-hub_knowledge-base_get_list",
@@ -40081,6 +40153,62 @@
                 "tags": [
                     "model-hub"
                 ]
+            },
+            "parameters": []
+        },
+        "/model-hub/knowledge-base/readiness/": {
+            "get": {
+                "operationId": "model-hub_knowledge-base_readiness_list",
+                "description": "GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/KnowledgeBaseReadinessResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -150433,7 +150561,8 @@
                 },
                 "avg_time": {
                     "title": "Avg time",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prompts": {
                     "type": "array",
@@ -163514,6 +163643,70 @@
                 }
             }
         },
+        "KnowledgeBaseRetryRequest": {
+            "required": [
+                "kb_id"
+            ],
+            "type": "object",
+            "properties": {
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "file_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
+        "KnowledgeBaseRetryResult": {
+            "required": [
+                "kb_id",
+                "retried_file_ids",
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "retried_file_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "KnowledgeBaseRetryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/KnowledgeBaseRetryResult"
+                }
+            }
+        },
         "LegacyKnowledgeBaseTableColumn": {
             "required": [
                 "id",
@@ -163663,6 +163856,39 @@
                 },
                 "result": {
                     "$ref": "#/definitions/LegacyKnowledgeBaseListResult"
+                }
+            }
+        },
+        "KnowledgeBaseReadinessResult": {
+            "required": [
+                "ready",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "ready": {
+                    "title": "Ready",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                }
+            }
+        },
+        "KnowledgeBaseReadinessResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/KnowledgeBaseReadinessResult"
                 }
             }
         },
