@@ -1,6 +1,7 @@
 import copy
 import uuid
 from collections.abc import Mapping
+from typing import Any
 
 import structlog
 from rest_framework import serializers
@@ -546,7 +547,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             }
             # A value saved before its key became sensitive is still plain
             # text in the stored check; a placeholder sent back keeps it.
-            legacy = {}  # {check_name: {key: plain text}}
+            legacy: dict[str, dict[str, str]] = {}  # {check_name: {key: plain text}}
             for check in checks:
                 name = check.get("name")
                 saved_check = saved.get(name)
@@ -558,7 +559,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     continue
                 cfg = check.get("config")
                 saved_cfg = saved_check.get("config")
-                places = [(check, saved_check)]
+                places: list[tuple[dict, Any]] = [(check, saved_check)]
                 if isinstance(cfg, dict):
                     if not same_destination(cfg, saved_cfg):
                         continue

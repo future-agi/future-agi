@@ -1018,7 +1018,7 @@ def mask_guardrail_secrets(guardrails: object) -> object:
     return masked
 
 
-def _decrypted_blob(blob: object) -> dict | None:
+def _decrypted_blob(blob: bytes | memoryview | None) -> dict | None:
     """A policy's decrypted credentials, or None when the blob cannot be read."""
     from integrations.services.credentials import CredentialManager
 

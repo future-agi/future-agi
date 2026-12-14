@@ -7,7 +7,12 @@ be masked.
 
 from __future__ import annotations
 
+import importlib
+from typing import Any
+
 import pytest
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
@@ -67,7 +72,7 @@ def test_mask_leaves_check_names_and_non_credential_fields_alone():
         "rules": [{"name": "secrets-detector", "config": {"password": "p"}}],
     }
 
-    masked = mask_guardrail_secrets(guardrails)
+    masked: Any = mask_guardrail_secrets(guardrails)
 
     assert (
         masked["checks"]["secret-detection"] == guardrails["checks"]["secret-detection"]
@@ -265,10 +270,35 @@ def test_top_level_secret_is_kept_on_a_second_save(user):
     assert policy.checks[0]["client_id"] == ENCRYPTED_SENTINEL
 
     # The second save sends back what a read shows.
-    serializer.update(
-        policy, {"checks": mask_guardrail_secrets({"rules": policy.checks})["rules"]}
-    )
+    shown: Any = mask_guardrail_secrets({"rules": policy.checks})
+    serializer.update(policy, {"checks": shown["rules"]})
     policy.refresh_from_db()
     assert _decrypt_secrets(policy.encrypted_check_configs) == {
         "crowdstrike-aidr": {"client_id": "cid-1", "client_secret": "cs-1"}
     }
+
+
+@pytest.mark.django_db
+def test_data_migration_runs_with_historical_models(user):
+    org = user.organization
+    policy, config = _legacy_pangea_rows(org)
+    migration = importlib.import_module(
+        "agentcc.migrations.0032_encrypt_plaintext_guardrail_credentials"
+    )
+    state = MigrationLoader(connection).project_state(
+        ("prism", "0032_encrypt_plaintext_guardrail_credentials")
+    )
+
+    migration.encrypt_plaintext_guardrail_credentials(state.apps, None)
+
+    policy.refresh_from_db()
+    config.refresh_from_db()
+    assert _decrypt_secrets(policy.encrypted_check_configs) == {
+        "pangea-guard": {"token": PANGEA_TOKEN}
+    }
+    assert policy.checks[0]["config"]["token"] == ENCRYPTED_SENTINEL
+    assert (
+        config.guardrails["checks"]["pangea-guard"]["config"]["token"]
+        == ENCRYPTED_SENTINEL
+    )
+    assert _pushed_check(org, "pangea-guard")["config"]["token"] == PANGEA_TOKEN
