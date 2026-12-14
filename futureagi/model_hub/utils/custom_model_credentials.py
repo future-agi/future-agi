@@ -64,8 +64,8 @@ VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
 VERTEX_SIGN_IN_FAILED = (
-    "Vertex AI could not sign in with the saved service account. Check the key "
-    "in your Vertex AI credentials."
+    "Vertex AI service account token exchange failed. "
+    "Check the saved service account credentials."
 )
 VERTEX_LOCATION_INVALID = (
     "The saved Vertex AI location is not valid. Enter a Google Cloud region "

@@ -390,7 +390,11 @@ class UserAlertMonitor(BaseModel):
         if not written:
             return super().save(**kwargs)
         if self._state.adding:
-            validate_slack_webhook_url(self.slack_webhook_url)
+            if not (
+                isinstance(self.slack_webhook_url, str)
+                and self.slack_webhook_url.startswith(ENCRYPTED_DELIVERY_PREFIX)
+            ):
+                validate_slack_webhook_url(self.slack_webhook_url)
             return super().save(**kwargs)
 
         # Old destinations may remain on a rename, mute or soft delete. Check

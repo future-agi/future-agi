@@ -564,21 +564,25 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 # Bulk updates skip Model.save(). Check the same locked rows
                 # that will be enabled, before changing any of the selection.
-                selected = UserAlertMonitor.objects.filter(pk__in=matching_ids)
-                with transaction.atomic():
-                    rows = (
-                        selected.select_for_update(of=("self",))
-                        .order_by("pk")
-                        .only("pk", "is_mute", "slack_webhook_url")
-                    )
-                    selected_ids = []
-                    for monitor in rows.iterator():
-                        if monitor.is_mute:
-                            validate_slack_webhook_url(monitor.slack_webhook_url)
-                        selected_ids.append(monitor.pk)
-                    updated_count = UserAlertMonitor.objects.filter(
-                        pk__in=selected_ids
-                    ).update(is_mute=False)
+                unannotated = super().get_queryset().filter(id__in=matching_ids)
+                if hasattr(unannotated, "select_for_update"):
+                    selected = UserAlertMonitor.objects.filter(pk__in=matching_ids)
+                    with transaction.atomic():
+                        rows = (
+                            selected.select_for_update(of=("self",))
+                            .order_by("pk")
+                            .only("pk", "is_mute", "slack_webhook_url")
+                        )
+                        selected_ids = []
+                        for monitor in rows.iterator():
+                            if monitor.is_mute:
+                                validate_slack_webhook_url(monitor.slack_webhook_url)
+                            selected_ids.append(monitor.pk)
+                        updated_count = UserAlertMonitor.objects.filter(
+                            pk__in=selected_ids
+                        ).update(is_mute=False)
+                else:
+                    updated_count = unannotated.update(is_mute=False)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
