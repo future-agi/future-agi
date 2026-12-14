@@ -1,8 +1,8 @@
 from decimal import Decimal
 
 import structlog
-from django.db.models import Avg, Count, Max, Min, Sum
-from django.db.models import Q
+from django.db.models import Avg, Count, Q, Sum
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -11,10 +11,16 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models import AgentccRequestLog
 from agentcc.models.session import AgentccSession
 from agentcc.serializers.session import AgentccSessionSerializer
+from tfc.constants.levels import Level
+from tfc.permissions.utils import get_org_membership
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+_ORG_SESSION_WRITE_DENIED = (
+    "Changing organization-level sessions requires the Member role or above."
+)
 
 
 class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -50,9 +56,9 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             for row, session in zip(data, queryset):
                 row["stats"] = self._get_session_stats(session)
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("session_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception:
+            logger.exception("session_list_error")
+            return self._gm.bad_request("Failed to list sessions.")
 
     @staticmethod
     def _empty_stats():
@@ -92,6 +98,16 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "avg_latency_ms": float(aggregates["avg_latency_ms"] or 0),
         }
 
+    def _check_org_session_write_permission(self, request, organization):
+        """Require an active org-level Member+ membership in ``organization``."""
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or organization is None:
+            return self._gm.forbidden_response(_ORG_SESSION_WRITE_DENIED)
+        membership = get_org_membership(user, organization=organization)
+        if membership is not None and membership.level_or_legacy >= Level.MEMBER:
+            return None
+        return self._gm.forbidden_response(_ORG_SESSION_WRITE_DENIED)
+
     def create(self, request, *args, **kwargs):
         try:
             serializer = AgentccSessionSerializer(data=request.data)
@@ -100,14 +116,23 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
-            session = serializer.save(
+            workspace = getattr(request, "workspace", None)
+            if workspace is None:
+                denied = self._check_org_session_write_permission(request, org)
+                if denied is not None:
+                    return denied
+            session = AgentccSession(
+                **serializer.validated_data,
                 organization=org,
-                workspace=getattr(request, "workspace", None),
+                workspace=workspace,
             )
+            if workspace is None:
+                session.disable_auto_workspace_assignment = True
+            session.save()
             return self._gm.success_response(AgentccSessionSerializer(session).data)
-        except Exception as e:
-            logger.exception("session_create_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception:
+            logger.exception("session_create_error")
+            return self._gm.bad_request("Failed to create session.")
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -115,23 +140,35 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data = AgentccSessionSerializer(instance).data
             data["stats"] = self._get_session_stats(instance)
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("session_retrieve_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Http404:
+            return self._gm.not_found("Session not found.")
+        except Exception:
+            logger.exception("session_retrieve_error")
+            return self._gm.bad_request("Failed to retrieve session.")
 
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if instance.workspace_id is None:
+                denied = self._check_org_session_write_permission(
+                    request, instance.organization
+                )
+                if denied is not None:
+                    return denied
             serializer = AgentccSessionSerializer(
                 instance, data=request.data, partial=kwargs.get("partial", False)
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if instance.workspace_id is None:
+                instance.disable_auto_workspace_assignment = True
             session = serializer.save()
             return self._gm.success_response(AgentccSessionSerializer(session).data)
-        except Exception as e:
-            logger.exception("session_update_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Http404:
+            return self._gm.not_found("Session not found.")
+        except Exception:
+            logger.exception("session_update_error")
+            return self._gm.bad_request("Failed to update session.")
 
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
@@ -140,25 +177,43 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if instance.workspace_id is None:
+                denied = self._check_org_session_write_permission(
+                    request, instance.organization
+                )
+                if denied is not None:
+                    return denied
+                instance.disable_auto_workspace_assignment = True
             instance.deleted = True
             instance.deleted_at = timezone.now()
             instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             return self._gm.success_response({"deleted": True})
-        except Exception as e:
-            logger.exception("session_delete_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Http404:
+            return self._gm.not_found("Session not found.")
+        except Exception:
+            logger.exception("session_delete_error")
+            return self._gm.bad_request("Failed to delete session.")
 
     @action(detail=True, methods=["post"])
     def close(self, request, pk=None):
         """Close a session."""
         try:
             instance = self.get_object()
+            if instance.workspace_id is None:
+                denied = self._check_org_session_write_permission(
+                    request, instance.organization
+                )
+                if denied is not None:
+                    return denied
+                instance.disable_auto_workspace_assignment = True
             instance.status = AgentccSession.CLOSED
             instance.save(update_fields=["status", "updated_at"])
             return self._gm.success_response(AgentccSessionSerializer(instance).data)
-        except Exception as e:
-            logger.exception("session_close_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Http404:
+            return self._gm.not_found("Session not found.")
+        except Exception:
+            logger.exception("session_close_error")
+            return self._gm.bad_request("Failed to close session.")
 
     @action(detail=True, methods=["get"])
     def requests(self, request, pk=None):
@@ -171,6 +226,8 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             serializer = AgentccRequestLogSerializer(logs, many=True)
             return self._gm.success_response(serializer.data)
-        except Exception as e:
-            logger.exception("session_requests_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Http404:
+            return self._gm.not_found("Session not found.")
+        except Exception:
+            logger.exception("session_requests_error")
+            return self._gm.bad_request("Failed to retrieve session requests.")
