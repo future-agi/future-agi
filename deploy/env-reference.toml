@@ -605,6 +605,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "E2B API key."
 
     [[part.section.row]]
+    keys = ["E2B_DOMAIN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional E2B API domain for a self-hosted or E2B-compatible deployment. Defaults to `e2b.app` when unset."
+
+    [[part.section.row]]
     keys = ["ALK_E2B_TEMPLATE_REFERENCE", "ALK_E2B_TEMPLATE_BUILD_ID"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -2198,6 +2204,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Extra trusted CSRF origins, comma-separated."
+
+    [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_SAMESITE"]
+    default = "`Lax`"
+    setups = ["S", "D", "H"]
+    text = "SameSite of the HttpOnly `fi_refresh` cookie that holds the UI's refresh token. `None` when the UI and the API are on different sites; it makes the cookie Secure, so the API needs HTTPS."
+
+    [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_DOMAIN"]
+    default = "empty: the API host only"
+    setups = ["S", "D", "H"]
+    text = "Domain of the `fi_refresh` cookie, to share it between API hosts."
+
+    [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_PATH"]
+    default = "empty: `/accounts/` as the browser requested it"
+    setups = ["S", "D", "H"]
+    text = "Path of the `fi_refresh` cookie, when a proxy in front of the API adds or removes a path prefix (`/api/accounts/`)."
 
     [[part.section.row]]
     keys = ["API_SCHEMA_PUBLIC"]

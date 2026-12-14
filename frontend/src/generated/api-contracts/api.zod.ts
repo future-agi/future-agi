@@ -1675,7 +1675,7 @@ export const AccountsTokenCreateResponse = zod.object({
 export const accountsTokenRefreshCreateBodyLocalhostBypassDefault = false;
 
 export const AccountsTokenRefreshCreateBody = zod.object({
-  refresh: zod.string().min(1),
+  refresh: zod.string().optional(),
   recaptcha_response: zod.string().optional(),
   localhost_bypass: zod
     .boolean()
@@ -28510,7 +28510,8 @@ export const ModelHubDevelopsStartEvalsProcessCreateBody = zod.object({
   experiment_id: zod.string().uuid().optional(),
   failed_only: zod
     .boolean()
-    .default(modelHubDevelopsStartEvalsProcessCreateBodyFailedOnlyDefault),
+    .default(modelHubDevelopsStartEvalsProcessCreateBodyFailedOnlyDefault)
+    .describe("Retry only failed cells. Requires experiment_id when true."),
 });
 
 export const ModelHubDevelopsStartEvalsProcessCreateResponse = zod.object({

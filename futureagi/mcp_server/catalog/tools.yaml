@@ -51,7 +51,7 @@ tools:
     access: write
   - name: run_dataset_evals
     group: datasets
-    description: Start the configured evaluations for a dataset.
+    description: Start the configured evaluations for a dataset. To retry only failed cells, set failed_only to true and supply the required experiment_id.
     operation: {method: POST, path: "/model-hub/develops/{dataset_id}/start_evals_process/"}
     access: write
     open_world: true
