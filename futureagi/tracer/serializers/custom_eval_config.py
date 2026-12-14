@@ -14,6 +14,7 @@ from tracer.models.project import Project
 from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.serializers.filters import StrictInputSerializer
 from tracer.services.insights_hub import gate as insights_hub_gate
+from tracer.utils.workspace_scope import project_workspace_scope_q
 
 
 class CustomEvalConfigSerializer(serializers.ModelSerializer):
@@ -77,17 +78,17 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         from model_hub.services.eval_group import (
             filter_eval_templates_for_group_scope,
         )
-        from tracer.views.observation_span import _project_workspace_scope_q
 
         workspace = getattr(request, "workspace", None)
+        workspace_scope = project_workspace_scope_q(request, project_prefix="")
         related["project"].queryset = Project.no_workspace_objects.filter(
-            _project_workspace_scope_q(request, project_prefix="")
+            workspace_scope
         )
         related["eval_template"].queryset = filter_eval_templates_for_group_scope(
             EvalTemplate.no_workspace_objects.all(), organization, workspace
         )
         related["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
-            organization=organization
+            workspace_scope
         )
         return fields
 

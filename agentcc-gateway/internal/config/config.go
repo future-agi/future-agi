@@ -68,13 +68,14 @@ type Config struct {
 // heartbeats use Redis as the primary store with automatic in-memory fallback
 // via a circuit breaker when Redis is unavailable.
 type RedisStateConfig struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Address  string        `yaml:"address" json:"address"`
-	Password string        `yaml:"password" json:"-"`
-	DB       int           `yaml:"db" json:"db"`
-	PoolSize int           `yaml:"pool_size" json:"pool_size"`
-	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	Enabled        bool          `yaml:"enabled" json:"enabled"`
+	Address        string        `yaml:"address" json:"address"`
+	Password       string        `yaml:"password" json:"-"`
+	DB             int           `yaml:"db" json:"db"`
+	PoolSize       int           `yaml:"pool_size" json:"pool_size"`
+	Timeout        time.Duration `yaml:"timeout" json:"timeout"`
+	Prefix         string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -1748,6 +1749,14 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 }
 
 // Validate checks that the config is valid.

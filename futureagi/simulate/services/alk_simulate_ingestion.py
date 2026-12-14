@@ -204,7 +204,46 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """The call's environment does not keep recordings."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+RECORDINGS_NOT_KEPT_REFUSAL = (
+    "Recordings are not kept for this environment's artifact level"
+)
+
+
+def _recordings_allowed_for_upload(run_test_id) -> bool:
+    """Whether ALK ingestion may store audio or recording URLs for ``run_test_id``.
+
+    Reads every harness job owning the run test, soft-deleted ones included,
+    and allows storage only when either no harness job owns the run test or
+    every owning job's artifact level explicitly admits recording artifacts.
+    An unrecognized or empty level on a harness job is treated as not keeping
+    recordings.
+    """
+    if not run_test_id:
+        return True
+    from simulate.services.harness_evals import _run_test_owners
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    levels = list(
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    if not levels:
+        return True
+    for level in levels:
+        allowed = _ALLOWED_ARTIFACTS.get(str(level or ""))
+        if allowed is None or set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS):
+            return False
+    return True
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -392,6 +431,15 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        run_test_id = (
+            TestExecution.objects.filter(id=call_execution.test_execution_id)
+            .values_list("run_test_id", flat=True)
+            .first()
+            if call_execution.test_execution_id
+            else None
+        )
+        if not _recordings_allowed_for_upload(run_test_id):
+            raise ALKSimulateRecordingsNotKeptError(RECORDINGS_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -1762,13 +1810,19 @@ def _apply_payload(
             setattr(call_execution, field, value)
 
     recording_url = payload.get("recording_url")
-    if recording_url:
-        call_execution.recording_url = recording_url
-        call_execution.recording_available = True
-
     stereo = payload.get("stereo_recording_url")
-    if stereo:
-        call_execution.stereo_recording_url = stereo
+    if recording_url or stereo:
+        run_test_id = (
+            call_execution.test_execution.run_test_id
+            if call_execution.test_execution_id
+            else None
+        )
+        if _recordings_allowed_for_upload(run_test_id):
+            if recording_url:
+                call_execution.recording_url = recording_url
+                call_execution.recording_available = True
+            if stereo:
+                call_execution.stereo_recording_url = stereo
 
     costs = payload.get("costs") or {}
     for field in _COST_FIELDS:

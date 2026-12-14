@@ -77,8 +77,8 @@ env:
   # Measured at 6 legs on three queue runs (27 Nov 2026): Distributed suite
   # steps took 700 to 1,170 s and set the queue's wall time; Standalone legs
   # finished 5 to 10 minutes earlier, so Standalone stays at 6.
-  E2E_SHARDS: "8"
-  E2E_STANDALONE_SHARDS: "6"
+  E2E_SHARDS: "14"
+  E2E_STANDALONE_SHARDS: "10"
   SKILL_PAIR_UV_VERSION: "0.11.33"
   CACHE_REPO: ghcr.io/future-agi/future-agi/e2e-cache
   # The release builds' layer cache, read only (the slim backend's).
