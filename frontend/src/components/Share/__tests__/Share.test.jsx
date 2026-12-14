@@ -5,13 +5,7 @@ import Share from "../Share";
 describe("Share", () => {
   it("does not present the confirmation button as a primary save action", () => {
     const onClose = vi.fn();
-    render(
-      <Share
-        open
-        body="Anyone with the link will be able to view the data."
-        onClose={onClose}
-      />,
-    );
+    render(<Share open body="Share this link." onClose={onClose} />);
 
     const confirmButton = screen.getByLabelText("close-share-project");
     expect(confirmButton).toHaveTextContent("Close");
@@ -22,14 +16,26 @@ describe("Share", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("tells the user the link has no access control", () => {
+  it("says the copied link still requires workspace access", () => {
     render(<Share open body="Share this link." onClose={vi.fn()} />);
 
     expect(
       screen.getByText(
-        "Note: This creates a direct link without access control.",
+        "This copies the page link. Only people with access to this workspace can open it.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/without access control/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers a single close action instead of duplicate Cancel and Close buttons", () => {
+    render(<Share open body="Share this link." onClose={vi.fn()} />);
+
+    expect(
+      screen.queryByLabelText("Cancel-share-project"),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText(/-share-project$/)).toHaveLength(1);
   });
 
   it("still just closes the dialog when the confirmation button is clicked", async () => {

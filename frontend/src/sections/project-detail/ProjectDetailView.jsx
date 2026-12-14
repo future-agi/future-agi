@@ -356,7 +356,7 @@ const ProjectDetailView = () => {
         open={isShareOpen}
         onClose={() => setShareOpen(false)}
         title="Share as link"
-        body="Share this link to give others access to the selected runs. Anyone with the link will be able to view the data."
+        body="Share this link with teammates to show them the selected runs."
       />
     </Box>
   );
