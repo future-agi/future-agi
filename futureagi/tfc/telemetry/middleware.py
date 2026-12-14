@@ -38,6 +38,7 @@ from django.http import HttpRequest, HttpResponse
 
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
+from tfc.utils.redaction import redact_truncated_credential_urls
 
 from .context import set_request_context, set_user_context
 
@@ -216,8 +217,21 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
         return None
 
 
-def _mask_sensitive(data: dict, depth: int = 0) -> dict:
-    """Recursively mask sensitive fields in a dictionary."""
+def _mask_sensitive(data: Any, depth: int = 0) -> Any:
+    """Recursively mask sensitive fields and credential URLs in captured bodies."""
+    if isinstance(data, str):
+        # _safe_json records at most DEFAULT_MAX_BODY_SIZE characters, so
+        # nothing past that is ever kept; cutting first bounds the regex work.
+        return redact_truncated_credential_urls(data, DEFAULT_MAX_BODY_SIZE)
+
+    if isinstance(data, list):
+        if depth > 3:
+            return ["[TRUNCATED]"]
+        return [_mask_sensitive(v, depth + 1) for v in data[:10]]
+
+    if not isinstance(data, dict):
+        return data
+
     if depth > 3:
         return {"__truncated__": True}
 
@@ -241,13 +255,8 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
             s in key_lower for s in sensitive
         ):
             masked[key] = "[REDACTED]"
-        elif isinstance(value, dict):
+        elif isinstance(value, (dict, list, str)):
             masked[key] = _mask_sensitive(value, depth + 1)
-        elif isinstance(value, list) and value and isinstance(value[0], dict):
-            masked[key] = [
-                _mask_sensitive(v, depth + 1) if isinstance(v, dict) else v
-                for v in value[:10]
-            ]
         else:
             masked[key] = value
 
@@ -398,7 +407,7 @@ class OTelContextMiddleware:
         if "application/json" in content_type:
             body = _parse_json_body(request.body, self.max_body_size)
             if body:
-                body = _mask_sensitive(body) if isinstance(body, dict) else body
+                body = _mask_sensitive(body)
                 span.set_attribute("http.request.body", _safe_json(body))
 
         elif (
