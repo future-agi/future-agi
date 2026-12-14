@@ -9,7 +9,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from django.db import close_old_connections
 from temporalio import activity
@@ -174,8 +174,8 @@ def _setup_experiment_sync(experiment_id: str) -> dict:
         runner = ExperimentRunner(uuid.UUID(experiment_id))
         runner.load_experiment()
 
-        experiment = runner.experiment
-        dataset = runner.dataset
+        experiment: Any = runner.experiment
+        dataset: Any = runner.dataset
         if experiment is None or dataset is None:
             raise RuntimeError(f"Failed to load experiment {experiment_id}")
 
