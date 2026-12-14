@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from operator import itemgetter
 
 import pytest
 from django.utils import timezone
@@ -2313,33 +2314,54 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     assert foreign.json()["error"] == "lock_not_found"
 
 
-def test_workspace_runs_cost_a_fixed_number_of_queries_per_locked_environment(
+def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments(
     signed_in_client, user, workspace, lock, storage
 ):
-    """Each locked environment adds the same handful of queries to every page; a never-locked
-    one adds none. Batching across environments would change these numbers on purpose."""
+    """Every environment's runs are read together (TH-15322): one locked environment and
+    five, each with runs and an untagged attempt, cost the same queries, and a never-locked
+    one adds none. Each environment's rows stay the ones its own runs list shows."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
     from simulate.tests.test_harness_locked_versions import _environment
 
+    def with_attempts(locked):
+        env = locked.environment
+        key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+        run = _training_run(env, key, f"run-{env.id.hex[:6]}")
+        _make_session(locked, api_key=key, training_run=run, round_num=1)
+        _make_session(locked, api_key=key, reward=0.0)
+
     def queries():
         # Warm once: the first read after a change fills per-process caches.
         assert signed_in_client.get(WORKSPACE_RUNS).status_code == 200
         with CaptureQueriesContext(connection) as captured:
-            assert signed_in_client.get(WORKSPACE_RUNS).status_code == 200
+            body = signed_in_client.get(WORKSPACE_RUNS)
+        assert body.status_code == 200
         return len(captured.captured_queries)
 
+    with_attempts(lock)
     one = queries()
-    _locked_environment(user, workspace, storage, "second")
-    two = queries()
-    _locked_environment(user, workspace, storage, "third")
-    three = queries()
-    per_environment = two - one
-    assert three - two == per_environment
-    assert 0 < per_environment <= 10
+    for name in ("second", "third", "fourth", "fifth"):
+        with_attempts(_locked_environment(user, workspace, storage, name))
+    five = queries()
+    assert five == one
     _environment(user, workspace, storage, "never-locked")
-    assert queries() == three
+    assert queries() == one
+
+    # Same rows as each environment's own runs list.
+    rows = signed_in_client.get(f"{WORKSPACE_RUNS}?page_size=200").json()["results"]
+    by_env: dict[str, list] = {}
+    for row in rows:
+        if row["run"] is not None:
+            by_env.setdefault(row["environment_id"], []).append(row["run"])
+    assert len(by_env) == 5
+    by_ref = itemgetter("run_ref")
+    for environment_id, runs in by_env.items():
+        own = signed_in_client.get(
+            _ui_url(environment_id, "runs/?page_size=200")
+        ).json()["results"]
+        assert sorted(runs, key=by_ref) == sorted(own, key=by_ref)
 
 
 def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
