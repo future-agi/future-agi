@@ -727,7 +727,15 @@ func markStreamBlocked(rc *models.RequestContext, message string) *models.APIErr
 }
 
 func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
-	first, _, err := awaitCanonicalStreamStart(ctx, chunks, errCh)
+	first, rest, err := awaitCanonicalStreamStart(ctx, chunks, errCh)
+	// An empty acknowledgement carries no output, so a failure the provider
+	// queued behind it is the attempt's outcome: the routed start can still
+	// fail over before headers are committed.
+	if err == nil && first != nil && first.Acknowledgement && len(first.Choices) == 0 && first.Usage == nil {
+		if queued := pendingStreamOutcome(rest); queued != nil {
+			return nil, queued
+		}
+	}
 	return first, err
 }
 

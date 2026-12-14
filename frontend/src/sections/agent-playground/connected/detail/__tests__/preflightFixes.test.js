@@ -75,6 +75,13 @@ describe("checkFix", () => {
     });
   });
 
+  it("says an unchecked version has no checked settings", () => {
+    expect(checkFix(blocked, ctx({ check: null }))).toEqual({
+      text: "v2 has no checked settings to build from, so it can't be built. Make a new version.",
+      action: FIX.NEW_VERSION,
+    });
+  });
+
   it("only points below when the keys form is shown", () => {
     const failure = {
       code: "credentials_missing",

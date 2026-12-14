@@ -872,7 +872,9 @@ def _level_setup(level):
 
 
 @ADMIN_AND_OWNER
-def test_organization_member_list_stays_in_the_keys_workspace(level):
+def test_organization_member_list_refuses_a_bound_key(level):
+    # The organization-wide member list refuses a workspace-bound key
+    # (RefusesWorkspaceBoundKey); the signed-in admin still sees every member.
     organization, key, only_other, other = _level_setup(level)
     shared = _in_both_workspaces(organization, key, other)
     url = "/accounts/organization/members/"
@@ -880,13 +882,7 @@ def test_organization_member_list_stays_in_the_keys_workspace(level):
     bound = _key_client(key).get(url)
     session = _session_client(key.user).get(url)
 
-    assert bound.status_code == status.HTTP_200_OK, bound.data
-    rows = {row["email"]: row for row in bound.data["result"]["results"]}
-    assert shared.email in rows
-    assert only_other.email not in rows
-    assert [w["workspace_id"] for w in rows[shared.email]["workspaces"]] == [
-        str(key.workspace_id)
-    ]
+    assert bound.status_code == status.HTTP_403_FORBIDDEN, bound.data
     assert session.status_code == status.HTTP_200_OK, session.data
     session_rows = {row["email"]: row for row in session.data["result"]["results"]}
     assert {shared.email, only_other.email} <= set(session_rows)
@@ -956,31 +952,20 @@ def test_workspace_members_view_follows_the_session_callers_level(
     assert response.status_code == expected, response.data
 
 
-def test_organization_member_list_filters_invites_for_a_bound_key():
+def test_organization_member_list_refuses_a_bound_key_with_invites():
     organization, key, _, other = _level_setup(Level.ADMIN)
-
-    def invite(email: str, level: int, workspace: Workspace) -> OrganizationInvite:
-        access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
-        return OrganizationInvite.objects.create(
-            organization=organization,
-            target_email=email,
-            level=level,
-            workspace_access=access,
-        )
-
-    invite("other-only@example.invalid", Level.MEMBER, other)
-    invite("own-workspace@example.invalid", Level.MEMBER, key.workspace)
-    invite("admin-level@example.invalid", Level.ADMIN, other)
+    OrganizationInvite.objects.create(
+        organization=organization,
+        target_email="other-only@example.invalid",
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(other.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
 
     response = _key_client(key).get("/accounts/organization/members/")
 
-    assert response.status_code == status.HTTP_200_OK, response.data
-    invites = {
-        row["email"]
-        for row in response.data["result"]["results"]
-        if row["type"] == "invite"
-    }
-    assert invites == {"own-workspace@example.invalid", "admin-level@example.invalid"}
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
 
 
 def test_team_list_for_a_bound_key_includes_only_active_organization_admins():

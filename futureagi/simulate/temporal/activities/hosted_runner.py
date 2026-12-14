@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from typing import Any
 
 import structlog
@@ -35,9 +36,12 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.types.hosted_runner import (
+    AcquireRunnerSlotInput,
+    AcquireRunnerSlotOutput,
     BuildRunnerJobInput,
     BuildRunnerJobOutput,
     FinalizeRunnerInput,
+    ReleaseRunnerSlotInput,
     RunHostedJobInput,
     RunHostedJobOutput,
 )
@@ -151,10 +155,19 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     # _resolve_voice_secret_env repeat the check for their own callers.
     _refuse_denied_secret_env_sources(job)
     _sink_env_bindings(job)
-    # Wait for child capacity before creating scratch state or leasing a scarce
-    # DID. Heartbeats keep the Temporal activity alive while all local child
-    # slots are occupied.
-    await _acquire_child_slot()
+    # Patched workflows admit via the global/per-org slot ledger before dispatch
+    # and pass requeue_on_busy=True so a busy worker yields immediately instead
+    # of burning this activity's start_to_close budget while another worker sits
+    # idle. Legacy unpatched histories keep the local blocking wait.
+    if input.requeue_on_busy:
+        if not await _try_acquire_child_slot():
+            return RunHostedJobOutput(
+                phase="worker_busy",
+                return_code=0,
+                detail="worker_at_child_capacity",
+            )
+    else:
+        await _acquire_child_slot()
 
     # SIP is the only mode that touches the DID pool (mirrors the native
     # _needs_phone gate). Lease before spawning, inject the slot into the job,
@@ -162,6 +175,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     did_slot = None
     work_dir: str | None = None
     proc: asyncio.subprocess.Process | None = None
+    last_slot_renew = time.monotonic()
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
         # Keep it INSIDE the try so the finally still releases the child slot
@@ -261,6 +275,15 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                 if parsed is not None:
                     last = parsed
                     activity.heartbeat(parsed.get("phase"))
+                    if input.org_id and time.monotonic() - last_slot_renew >= 30.0:
+                        from simulate.services.hosted_runner_slots import (
+                            renew_runner_slot,
+                        )
+
+                        await asyncio.to_thread(
+                            renew_runner_slot, input.job_id, input.org_id
+                        )
+                        last_slot_renew = time.monotonic()
                 else:
                     # Surface the SDK child's engine logs + tracebacks (stderr is
                     # merged into stdout). These were previously dropped, hiding
@@ -293,6 +316,11 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                 os.rmdir(run_root)
         if did_slot is not None:
             await _release_did_slot(did_slot)
+        if input.org_id:
+            from simulate.services.hosted_runner_slots import release_runner_slot
+
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
         _child_semaphore.release()
 
     return RunHostedJobOutput(
@@ -302,6 +330,14 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         submission_status=last.get("submission_status"),
         detail=last.get("detail"),
     )
+
+
+async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
+    try:
+        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        return True
+    except TimeoutError:
+        return False
 
 
 async def _acquire_child_slot() -> None:
@@ -314,6 +350,31 @@ async def _acquire_child_slot() -> None:
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
+
+
+@activity.defn(name="acquire_hosted_runner_slot")
+async def acquire_hosted_runner_slot(
+    input: AcquireRunnerSlotInput,
+) -> AcquireRunnerSlotOutput:
+    from simulate.services.hosted_runner_slots import try_acquire_runner_slot
+
+    admitted, reason = await asyncio.to_thread(
+        try_acquire_runner_slot, input.job_id, input.org_id
+    )
+    if admitted:
+        await _run_db(_record_status_reason, input.test_execution_id, None)
+    else:
+        await _run_db(
+            _record_status_reason, input.test_execution_id, "waiting_for_capacity"
+        )
+    return AcquireRunnerSlotOutput(admitted=admitted, reason=reason)
+
+
+@activity.defn(name="release_hosted_runner_slot")
+async def release_hosted_runner_slot(input: ReleaseRunnerSlotInput) -> None:
+    from simulate.services.hosted_runner_slots import release_runner_slot
+
+    await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
 
 
 STATUS_REASON_KEY = "status_reason"

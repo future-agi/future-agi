@@ -88,15 +88,19 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 
 	// 2. Provider locking — bypasses all routing if set.
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
+	if h.providerLockResolver != nil && h.providerLockResolver.IsEnabled() {
+		if asked := strings.TrimSpace(h.providerLockResolver.ExtractLock(rc, r.Header)); asked != "" {
 			// Recorded before it is judged: a refused lock's request-log row
 			// names the provider it asked for (routeRefused).
-			rc.SetMetadata("provider_lock_target", lockTarget)
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				return nil, RouteResult{}, models.ErrForbidden(err.Error())
-			}
+			rc.SetMetadata("provider_lock_target", asked)
+		}
+	}
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		return nil, RouteResult{}, lockErr
+	}
+	{
+		if lockTarget != "" {
 			p, ok := h.registry.GetProvider(lockTarget)
 			if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
 				return nil, RouteResult{}, models.ErrNotFound("provider_not_found",
@@ -267,4 +271,38 @@ func applyLicenseInternalGroup(ctx context.Context, rc *models.RequestContext) {
 		rc.Metadata["key_access_groups"] = "internal"
 		rc.Metadata["key_type"] = "internal"
 	}
+}
+
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations. A lock asked for
+// while locking is off, or one naming no provider, is refused rather than
+// ignored; an organization's own lists apply only when its lock is enabled
+// and can only narrow the operator policy (ValidateForOrg).
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
 }

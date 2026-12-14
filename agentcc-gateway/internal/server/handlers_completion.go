@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -628,9 +629,12 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	failUpstream := func(err error) {
 		lease.Complete(ctx, err)
 		h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-		apiErr, isAPI := err.(*models.APIError)
-		if !isAPI {
-			apiErr = models.ErrInternal(err.Error())
+		// The client gets the provider's own APIError, unwrapped, or the
+		// failure's fixed category: never the wrapped text, which can name a
+		// dial address or URL.
+		apiErr := streamOutcome{err: err, fromProvider: true}.apiError(ctx)
+		if apiErr == nil {
+			apiErr = models.ErrUpstreamProvider(0, "stream read: "+common.TransportCause(err))
 		}
 		// Recorded before the post-plugins run, so the request log sees the
 		// upstream's failure rather than a 200.
@@ -750,6 +754,25 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
+				// Output the provider queued before its terminal error is
+				// still relayed and metered, without blocking on a provider
+				// that leaves chunks open.
+			drainQueued:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainQueued
+						}
+						observeTTFT(chunk, time.Now())
+						if writeErr := consumeChunk(chunk); writeErr != nil {
+							finalizeStream(false)
+							return
+						}
+					default:
+						break drainQueued
+					}
+				}
 				failUpstream(err)
 				return
 			}

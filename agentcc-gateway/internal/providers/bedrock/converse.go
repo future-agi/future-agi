@@ -205,7 +205,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	if len(req.Tools) > 0 {
 		tc := &converseToolConfig{}
 		for _, t := range req.Tools {
-			if t.Type != "function" {
+			if !t.IsFunction() {
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{
@@ -462,7 +462,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -524,7 +524,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -546,7 +546,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 				}
 				return
 			}

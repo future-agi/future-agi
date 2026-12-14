@@ -92,6 +92,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -185,6 +186,15 @@ func main() {
 				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
 			}
 		}
+	}
+	// One durability probe of the shared Redis state store, naming each
+	// dependent store; warn-only unless redis.require_durable or
+	// --require-durable-state-store is set.
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	redisDurability, durabilityErr := probeSharedRedisDurability(context.Background(), cfg, redisClient, requireDurable)
+	if durabilityErr != nil {
+		slog.Error("shared redis state initialization failed", "error", durabilityErr)
+		os.Exit(1)
 	}
 	// The request-log spool keeps the batches the control plane could not take
 	// (logspool): in the gateway's Redis, sealed with the spool key.
@@ -482,6 +492,9 @@ func main() {
 			}
 		}
 		slog.Info("prometheus metrics enabled")
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
+		}
 	}
 
 	// Create OTel plugin.
@@ -506,6 +519,9 @@ func main() {
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,

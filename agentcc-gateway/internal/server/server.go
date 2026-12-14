@@ -89,6 +89,9 @@ type Server struct {
 	realtimeTracker  *realtime.SessionTracker
 	earlyHTTP        *EarlyHTTPListener
 	ready            atomic.Bool
+	// stateStoreDurability is the start-up Redis durability probe's report
+	// for /readyz (SetStateStoreDurability); nil when none ran.
+	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
 	hosted                 bool
@@ -227,7 +230,6 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		// submitter never reads, so no replica of an earlier version claims
 		// these batches during a rolling update.
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
-		warnIfRedisEvicts(redisClient, "batch")
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
 	return batch.NewProcessor(handler, opts...)
@@ -1354,6 +1356,18 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// SetStateStoreDurability records the startup Redis durability probe result so
+// GET /readyz can include it without querying Redis on each readiness poll.
+func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
+	if report == nil {
+		s.stateStoreDurability.Store(nil)
+		return
+	}
+	cp := *report
+	cp.Stores = append([]string(nil), report.Stores...)
+	s.stateStoreDurability.Store(&cp)
+}
+
 // MarkInitialSyncDone signals that the initial control-plane key and org sync
 // has completed so shared async workers may claim queued jobs safely.
 func (s *Server) MarkInitialSyncDone() {
@@ -1420,6 +1434,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
+		// The start-up durability probe of the shared Redis state store
+		// (SetStateStoreDurability); reported, never gated on.
+		if report := s.stateStoreDurability.Load(); report != nil {
+			body["state_store"] = report
+		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
 	default:
@@ -1446,6 +1465,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		// The start-up durability probe of the shared Redis state store
+		// (SetStateStoreDurability); reported, never gated on.
+		if report := s.stateStoreDurability.Load(); report != nil {
+			body["state_store"] = report
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)

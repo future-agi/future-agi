@@ -111,6 +111,9 @@ func TestAnthropicCountRouteIdenticalToMessages(t *testing.T) {
 			if tc.fallback {
 				cfg.Routing.ModelFallbacks = map[string][]string{tc.model: {"beta/route-model"}}
 			}
+			// A lock is honoured only where provider locking is on; asked for
+			// while it is off, it is refused (requestedProviderLock).
+			cfg.Routing.ProviderLock.Enabled = tc.lock != ""
 			registry, err := providers.NewRegistry(cfg)
 			if err != nil {
 				t.Fatal(err)

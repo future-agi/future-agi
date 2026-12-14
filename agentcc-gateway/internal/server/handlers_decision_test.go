@@ -1029,10 +1029,57 @@ func signLicenceToken(t *testing.T, key *rsa.PrivateKey, services, scopeModels [
 	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
+func TestDecisionProviderLockUsesOrganizationRouting(t *testing.T) {
+	// Globally disabled lock cannot be re-enabled by organization routing config.
+	gDisabled := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: false, AllowedProviders: []string{"openai"}}
+		},
+	})
+	headers := []string{"x-agentcc-provider-lock", "typesafe"}
+	org := defaultOrgA()
+	org.Routing = &tenant.RoutingConfig{
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"typesafe"}},
+	}
+	gDisabled.tenants.Set("org-a", org)
+	expectError(t, gDisabled.post(t, keyByok, decisionSysBody, headers...), http.StatusBadRequest, "provider_lock_disabled")
+	expectNoCalls(t, gDisabled)
+
+	// Globally enabled lock allows org allowlist/denylist to narrow, never widen.
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"openai", "typesafe"}}
+		},
+	})
+	g.tenants.Set("org-a", org)
+	if rr := g.post(t, keyByok, decisionSysBody, headers...); rr.Code != http.StatusOK {
+		t.Fatalf("organization narrowed lock returned %d", rr.Code)
+	}
+	if n := g.upstream.calls(); n != 1 {
+		t.Fatalf("got %d upstream calls, want 1", n)
+	}
+
+	orgDeny := defaultOrgA()
+	orgDeny.Routing = &tenant.RoutingConfig{
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"typesafe"}},
+	}
+	g.tenants.Set("org-a", orgDeny)
+	if rr := g.post(t, keyByok, decisionSysBody, headers...); rr.Code != http.StatusForbidden {
+		t.Fatalf("organization denied lock returned %d, want 403", rr.Code)
+	}
+	if n := g.upstream.calls(); n != 1 {
+		t.Fatalf("got %d upstream calls after org deny, want 1", n)
+	}
+}
+
 // A provider lock filters the org's own providers. One naming any other
 // provider, from the header or from metadata, is refused before any call.
 func TestDecisionProviderLock(t *testing.T) {
-	g := newDecisionGateway(t, decisionGatewayOptions{})
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock.Enabled = true
+		},
+	})
 	for _, headers := range [][]string{
 		{"x-agentcc-provider-lock", "mirror-sink"},
 		{"x-agentcc-provider-lock", "anthropic"},

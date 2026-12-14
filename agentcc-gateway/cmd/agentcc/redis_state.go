@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -37,4 +39,29 @@ func connectRedisState(cfg *config.Config, connect func(redisstate.Config) (*red
 		return nil, nil
 	}
 	return rc, nil
+}
+
+// probeSharedRedisDurability runs the one start-up durability probe of the
+// shared Redis state store (budgets, credits, rate limits, run charges,
+// batches and, with video on, video jobs), logs its classification once
+// naming each dependent store, and returns the report for the metrics and
+// /readyz. It returns an error only when requireDurable is set
+// (redis.require_durable, AGENTCC_REDIS_REQUIRE_DURABLE or
+// --require-durable-state-store) and the store is not durable: no Redis at
+// all, a client that did not connect at start (reported as unknown), or one
+// without noeviction and AOF. The error never names the address.
+func probeSharedRedisDurability(ctx context.Context, cfg *config.Config, rc *redisstate.Client, requireDurable bool) (*redisstate.DurabilityReport, error) {
+	stores := redisstate.DependentStores(cfg.Video.Enabled)
+	if rc == nil {
+		if requireDurable {
+			return nil, errors.New("durable Redis state store required, but no shared Redis is connected (redis.enabled is false or its start-up check failed)")
+		}
+		return nil, nil
+	}
+	report := redisstate.ProbeDurability(ctx, rc, stores)
+	redisstate.LogDurability(report)
+	if err := redisstate.EnforceDurability(report, requireDurable); err != nil {
+		return nil, err
+	}
+	return &report, nil
 }

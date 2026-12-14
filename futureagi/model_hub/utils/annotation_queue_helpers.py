@@ -1,4 +1,5 @@
 import math
+import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -240,14 +241,11 @@ def source_project(source_obj, organization=None):
     if project is not None:
         return project
     project_id = getattr(source_obj, "project_id", None)
-    if not project_id:
+    if not project_id or organization is None:
         return None
     from tracer.models.project import Project
 
-    qs = Project.objects.filter(id=project_id)
-    if organization is not None:
-        qs = qs.filter(organization=organization)
-    return qs.first()
+    return Project.objects.filter(id=project_id, organization=organization).first()
 
 
 _TRACER_SOURCE_TYPES = frozenset(
@@ -273,6 +271,108 @@ def tracer_project_id_for_source(source_type, source_obj):
         return project_id
     project = getattr(source_obj, "project", None)
     return getattr(project, "id", None) if project is not None else None
+
+
+def _valid_uuid_str(value) -> str | None:
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def span_source_trace_id(source_type, source_obj) -> str | None:
+    """Valid-UUID ``trace_id`` of an ``observation_span`` source, else ``None``.
+
+    Stamped as a denormalized locator on span ``Score`` rows so span scores
+    roll up to their trace in reads (including CH-only spans with no PG row)."""
+    if source_type != QueueItemSourceType.OBSERVATION_SPAN.value or source_obj is None:
+        return None
+    return _valid_uuid_str(getattr(source_obj, "trace_id", None))
+
+
+def span_locators_for_queue_item(
+    item, *, source_obj=None, organization=None, workspace=None
+) -> tuple[str | None, Any]:
+    """Resolve ``(trace_id, tracer_project_id)`` for a ``QueueItem``.
+
+    For ``observation_span`` items, prefers an already-resolved ``source_obj``
+    and cached ``source_preview`` / ``metadata`` fields (zero extra queries),
+    falling back to source resolution and a tenant-scoped Postgres lookup for
+    legacy items."""
+    if item is None:
+        return None, None
+    tracer_project_id = getattr(
+        item, "project_id", None
+    ) or tracer_project_id_for_source(item.source_type, source_obj)
+    if item.source_type != QueueItemSourceType.OBSERVATION_SPAN.value:
+        return None, tracer_project_id
+    if not item.observation_span_id:
+        return None, tracer_project_id
+
+    trace_id = span_source_trace_id(item.source_type, source_obj)
+    if not trace_id:
+        for container in (
+            getattr(item, "source_preview", None),
+            getattr(item, "metadata", None),
+        ):
+            if isinstance(container, dict):
+                cached = _valid_uuid_str(container.get("trace_id"))
+                if cached:
+                    trace_id = cached
+                    break
+
+    if trace_id and tracer_project_id:
+        return trace_id, tracer_project_id
+
+    org = organization or getattr(item, "organization", None)
+    ws = workspace or getattr(item, "workspace", None)
+    resolved = resolve_source_object(
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        item.observation_span_id,
+        organization=org,
+        workspace=ws,
+        project_id=tracer_project_id,
+    )
+    if resolved is not None:
+        trace_id = trace_id or span_source_trace_id(item.source_type, resolved)
+        tracer_project_id = tracer_project_id or tracer_project_id_for_source(
+            item.source_type, resolved
+        )
+        if trace_id and tracer_project_id:
+            return trace_id, tracer_project_id
+
+    org_id = getattr(org, "pk", None) or getattr(item, "organization_id", None)
+    if org_id is not None and (not trace_id or not tracer_project_id):
+        from tracer.models.observation_span import ObservationSpan
+
+        row = (
+            ObservationSpan.no_workspace_objects.filter(
+                pk=item.observation_span_id,
+                project__organization_id=org_id,
+            )
+            .values_list("trace_id", "project_id")
+            .first()
+        )
+        if row is not None:
+            pg_trace_id, pg_project_id = row
+            trace_id = trace_id or _valid_uuid_str(pg_trace_id)
+            tracer_project_id = tracer_project_id or pg_project_id
+    return trace_id, tracer_project_id
+
+
+def span_trace_id_for_queue_item(
+    item, *, source_obj=None, organization=None, workspace=None
+) -> str | None:
+    """Resolve the denormalized ``trace_id`` for an ``observation_span`` QueueItem."""
+    trace_id, _ = span_locators_for_queue_item(
+        item,
+        source_obj=source_obj,
+        organization=organization,
+        workspace=workspace,
+    )
+    return trace_id
 
 
 def _resolve_default_queue_scope(source_type, source_obj, organization=None):
@@ -488,6 +588,19 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
             # from another copy's. Other default queues have no project.
             "project_id": queue.project_id,
             "status": QueueItemStatus.PENDING.value,
+            **(
+                {"source_preview": preview_payload}
+                if (
+                    source_type == QueueItemSourceType.OBSERVATION_SPAN.value
+                    and (
+                        preview_payload := preview_payload_for_source(
+                            source_type, source_obj
+                        )
+                    )
+                    is not None
+                )
+                else {}
+            ),
         },
     )
     return item
@@ -1653,10 +1766,12 @@ def _trace_preview_payload(root_span):
 
 def _span_preview_payload(ch_span):
     """Grid payload for an observation span."""
+    trace_id = _valid_uuid_str(getattr(ch_span, "trace_id", None))
     return {
         "type": "observation_span",
         "name": ch_span.name or "",
         "observation_type": ch_span.observation_type or "",
+        **({"trace_id": trace_id} if trace_id else {}),
         "input_preview": _truncate(str(ch_span.input or ""), 200),
         "output_preview": _truncate(str(ch_span.output or ""), 200),
         # CH has no response_time column; latency is the only signal.

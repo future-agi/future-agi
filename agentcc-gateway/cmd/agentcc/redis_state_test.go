@@ -6,11 +6,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -137,5 +140,55 @@ func TestAHostedGatewayGetsTheFailedCheckBack(t *testing.T) {
 	}
 	if strings.Contains(log, memoryWarning) {
 		t.Fatalf("a hosted gateway was told it runs in memory:\n%s", log)
+	}
+}
+
+// The start-up durability probe fails closed only under require_durable: no
+// shared Redis is refused then, and a store that evicts or keeps only RDB
+// snapshots is refused then too, while without the flag each only warns.
+func TestProbeSharedRedisDurability_RequireDurableFlag(t *testing.T) {
+	ctx := context.Background()
+	cfgOff := &config.Config{}
+	report, err := probeSharedRedisDurability(ctx, cfgOff, nil, false)
+	if err != nil || report != nil {
+		t.Fatalf("no redis with flag off = (%v, %v), want (nil, nil)", report, err)
+	}
+	if _, err := probeSharedRedisDurability(ctx, cfgOff, nil, true); err == nil {
+		t.Fatal("no redis with requireDurable=true must refuse to start")
+	}
+
+	probe := func(t *testing.T, addr string, requireDurable bool) (*redisstate.DurabilityReport, error) {
+		t.Helper()
+		cfg := &config.Config{Redis: config.RedisStateConfig{Enabled: true, Address: addr, Timeout: 3 * time.Second}}
+		rc, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: 3 * time.Second})
+		if err != nil {
+			t.Fatalf("connect %s: %v", addr, err)
+		}
+		defer rc.Close()
+		return probeSharedRedisDurability(ctx, cfg, rc, requireDurable)
+	}
+	if addr := os.Getenv("TEST_REDIS_LRU_ADDR"); addr != "" {
+		st, err := probe(t, addr, false)
+		if err != nil || st == nil || st.Status != redisstate.DurabilityUnsafeEviction {
+			t.Fatalf("unsafe redis, flag off = (%+v, %v)", st, err)
+		}
+		if _, err := probe(t, addr, true); err == nil {
+			t.Fatal("unsafe redis with requireDurable=true must refuse to start")
+		}
+	}
+	if addr := os.Getenv("TEST_REDIS_RDB_ONLY_ADDR"); addr != "" {
+		st, err := probe(t, addr, false)
+		if err != nil || st == nil || st.Status != redisstate.DurabilitySnapshotOnly || st.Durable {
+			t.Fatalf("snapshot_only redis, flag off = (%+v, %v)", st, err)
+		}
+		if _, err := probe(t, addr, true); err == nil {
+			t.Fatal("snapshot_only redis with requireDurable=true must refuse to start")
+		}
+	}
+	if addr := os.Getenv("TEST_REDIS_DURABLE_ADDR"); addr != "" {
+		st, err := probe(t, addr, true)
+		if err != nil || st == nil || st.Status != redisstate.DurabilityDurable || !st.Durable {
+			t.Fatalf("durable redis with requireDurable=true = (%+v, %v)", st, err)
+		}
 	}
 }

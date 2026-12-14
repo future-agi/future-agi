@@ -729,6 +729,41 @@ def assert_local_error(pipeline, logger_name, marker, **expected):
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])
+def test_provider_event_groups(monkeypatch, pipeline):
+    name = "tracer.utils.observability_provider"
+    marker = uuid4().hex
+    fetch = "provider_log_fetch_failed"
+    rejected = "provider_manual_run_rejected"
+    with provider_capture(monkeypatch, pipeline) as wire:
+        logger = structlog.get_logger(name)
+        for event, status in ((fetch, 502), (rejected, 400), (fetch, 503)):
+            logger.error(event, status_code=status, provider_id=marker, detail=marker)
+        logger.error(marker, status_code=marker, count=2)
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = ["explicit-group"]
+            logger.error(fetch)
+
+    first, other, repeat, unknown, explicit = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == name
+    ]
+    for item, title, code in (
+        (first, fetch, 502),
+        (other, rejected, 400),
+        (repeat, fetch, 503),
+    ):
+        assert item["logentry"] == {"message": title}
+        assert item["fingerprint"] == ["structured-log", title]
+        assert item["extra"] == {"status_code": code}
+    assert unknown["logentry"] == {"message": "Structured log"}
+    assert unknown["extra"] == {"count": 2}
+    assert "fingerprint" not in unknown
+    assert explicit["fingerprint"] == ["explicit-group"]
+    assert all(marker.encode() not in packet for packet in wire.raw)
+
+
+@pytest.mark.parametrize("pipeline", ["django", "local", "production"])
 @override_settings(USAGE_EVENTS_ENABLED=False)
 def test_structured_provider_log(monkeypatch, pipeline):
     marker, unknown_name = uuid4().hex, uuid4().hex

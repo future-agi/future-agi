@@ -117,7 +117,8 @@ def resolve_org_role(user, organization):
     """Return the user's role in the given organization via membership lookup.
 
     Falls back to user.organization_role only for truly legacy accounts
-    (users with no membership records at all for this org).
+    (users with no membership records at all for this org, soft-deleted
+    rows included).
     """
     mem = OrganizationMembership.no_workspace_objects.filter(
         user=user, organization=organization, is_active=True
@@ -128,7 +129,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership.no_workspace_objects.filter(
+        has_any_membership = OrganizationMembership._base_manager.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:

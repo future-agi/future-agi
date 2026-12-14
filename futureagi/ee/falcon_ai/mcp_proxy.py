@@ -58,6 +58,12 @@ class AttemptRefused(Exception):
     """Raised by a before_send hook when an attempt may no longer be sent."""
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class ConnectorAddressRefused(ValueError):
     """A connector address this deployment does not call."""
 
@@ -420,7 +426,8 @@ class MCPConnectorProxy:
 
     @staticmethod
     def _session_cache_key(connector):
-        """Cache key for a connector's session: id, URL, and credential fingerprint."""
+        """Cache key for a connector's session: id, URL, transport and credential
+        fingerprint, so a changed URL, transport or credential opens a new session."""
         connector_id = getattr(connector, "id", None)
         if connector_id is None:
             connector_id = getattr(connector, "pk", None)
@@ -429,8 +436,16 @@ class MCPConnectorProxy:
         return (
             str(connector_id),
             connector.server_url,
+            str(getattr(connector, "transport", "") or ""),
             MCPConnectorProxy._credential_fingerprint(connector),
         )
+
+    def _drop_other_sessions(self, cache_key):
+        """Drop entries kept for this connector under an older URL,
+        transport or credential."""
+        for key in list(self._session_cache):
+            if key[0] == cache_key[0] and key != cache_key:
+                self._session_cache.pop(key, None)
 
     def _session_key(self, connector):
         """A session belongs to one connector at one address with one credential."""
@@ -444,15 +459,14 @@ class MCPConnectorProxy:
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
+        self._drop_other_sessions(cache_key)
         return None, None
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse and drop stale credential entries."""
         cache_key = self._session_cache_key(connector)
         if session_id and cache_key is not None:
-            for key in list(self._session_cache):
-                if key[0] == cache_key[0] and key != cache_key:
-                    self._session_cache.pop(key, None)
+            self._drop_other_sessions(cache_key)
             self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
@@ -677,6 +691,12 @@ class MCPConnectorProxy:
         except TokenRefreshTimeout:
             logger.warning("mcp_token_refresh_timeout", connector=connector.name)
             return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
+        except AttemptRefused as refused:
+            from channels.db import database_sync_to_async
+
+            message = str(refused)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             from channels.db import database_sync_to_async
 
@@ -718,6 +738,10 @@ class MCPConnectorProxy:
             tools = _result_carrying(data, "tools")["tools"]
             self._save_discovery(connector, tools)
             return {"success": True, "tools": tools, "count": len(tools)}
+        except AttemptRefused as refused:
+            message = str(refused)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             self._save_error(connector, AUTH_REQUIRED)
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
@@ -922,6 +946,8 @@ class MCPConnectorProxy:
             )
             _result_carrying(data, "tools")
             return {"success": True, "status_code": 200}
+        except AttemptRefused as refused:
+            return {"success": False, "error": str(refused)}
         except FalconCredentialError:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
@@ -958,12 +984,14 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
-            # A header name the outbound client will not send carries no
-            # credential, so the stored secret is not decrypted for it.
+            # A header name the outbound client will not send cannot carry the
+            # credential: the call is refused before the stored secret is
+            # decrypted, never sent without it.
             if connector.auth_type == "api_key" and not outbound.header_name_allowed(
                 connector.auth_header_name
             ):
-                return headers
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
+                raise AttemptRefused(HEADER_RESAVE_REQUIRED)
             value = (
                 decrypt_token(connector.auth_header_value)
                 if decrypt_token is not _DEFAULT_DECRYPT_TOKEN

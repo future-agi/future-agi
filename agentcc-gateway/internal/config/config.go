@@ -453,6 +453,9 @@ type RedisStateConfig struct {
 	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
 	Prefix   string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
 	FileTTL  time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
+	// RequireDurable fails start-up unless the shared Redis reports
+	// maxmemory-policy noeviction with AOF on (redisstate.EnforceDurability).
+	RequireDurable bool `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -922,6 +925,39 @@ type CapOverrideConfig struct {
 type AuthConfig struct {
 	Enabled bool            `yaml:"enabled" json:"enabled"`
 	Keys    []AuthKeyConfig `yaml:"keys" json:"keys"`
+
+	// KeySyncNewKeyGraceSeconds keeps a key this gateway added shortly
+	// before a key sync started through a response that says the control
+	// plane holds no keys, so a key the control plane has not stored yet is
+	// not dropped at once. nil means DefaultKeySyncNewKeyGraceSeconds; the
+	// value must be from 0 to MaxKeySyncNewKeyGraceSeconds. Set only from the
+	// environment, by EnvKeySyncNewKeyGraceSeconds.
+	KeySyncNewKeyGraceSeconds *int `yaml:"-" json:"-"`
+
+	// envErrors are auth settings in the environment that do not parse;
+	// Validate refuses them.
+	envErrors []string
+}
+
+// Bounds of AuthConfig.KeySyncNewKeyGraceSeconds and the environment
+// variable that sets it.
+const (
+	EnvKeySyncNewKeyGraceSeconds     = "KEY_SYNC_NEW_KEY_GRACE_SECONDS"
+	DefaultKeySyncNewKeyGraceSeconds = 5
+	MaxKeySyncNewKeyGraceSeconds     = 300
+)
+
+// validateKeySyncGrace refuses a new-key grace that does not parse or is out
+// of bounds, rather than running with a grace nobody chose.
+func (a AuthConfig) validateKeySyncGrace() error {
+	if len(a.envErrors) > 0 {
+		return fmt.Errorf("%s", strings.Join(a.envErrors, "; "))
+	}
+	if g := a.KeySyncNewKeyGraceSeconds; g != nil && (*g < 0 || *g > MaxKeySyncNewKeyGraceSeconds) {
+		return fmt.Errorf("%s must be from 0 to %d, got %d",
+			EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, *g)
+	}
+	return nil
 }
 
 type LicenseAuthConfig struct {
@@ -2510,6 +2546,17 @@ func loadFromEnv(cfg *Config) {
 			})
 		}
 	}
+	// A grace that does not parse fails startup rather than being ignored:
+	// ignoring it would run with a grace the operator did not choose.
+	if v := os.Getenv(EnvKeySyncNewKeyGraceSeconds); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Auth.KeySyncNewKeyGraceSeconds = &n
+		} else {
+			cfg.Auth.envErrors = append(cfg.Auth.envErrors, fmt.Sprintf(
+				"%s must be a whole number of seconds from 0 to %d, got %q",
+				EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, v))
+		}
+	}
 
 	// Redis state env overrides.
 	if v := os.Getenv("AGENTCC_REDIS_ADDRESS"); v != "" {
@@ -2521,6 +2568,14 @@ func loadFromEnv(cfg *Config) {
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 
 	loadCatalogueFamiliesEnv(cfg)
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
@@ -2743,6 +2798,10 @@ func (c *Config) Validate() error {
 		if !isHTTPURL(u) || err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(u, "#") || strings.HasSuffix(u, "/") || strings.TrimSpace(u) != u {
 			return fmt.Errorf("server.connector_trigger_public_url must be an absolute http(s) URL with no credentials, query, fragment or trailing slash")
 		}
+	}
+
+	if err := c.Auth.validateKeySyncGrace(); err != nil {
+		return err
 	}
 
 	validLevels := map[string]bool{"debug": true, "info": true, "warn": true, "error": true}

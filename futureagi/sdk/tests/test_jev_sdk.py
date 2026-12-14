@@ -30,8 +30,18 @@ def jev_gateway(monkeypatch):
 @pytest.fixture
 def jev_template(auth_client, user):
     """A saved Jev Pass/Fail template, and the org's TypeSafe key."""
+    from ee.usage.models.usage import Pricing, RateLimit
+    from ee.usage.utils.usage_entries import create_usage_entries
     from model_hub.models.api_key import ApiKey
     from model_hub.models.evals_metric import EvalTemplate
+
+    # Standalone runs read global usage seed rows (organization=None); re-seed
+    # them if an earlier test in the same worker emptied or corrupted them.
+    if (
+        not Pricing.objects.filter(organization=None).exists()
+        or not RateLimit.objects.filter(organization=None).exists()
+    ):
+        create_usage_entries()
 
     with patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False):
         created = auth_client.post(
@@ -434,3 +444,32 @@ def test_a_standalone_run_refused_for_two_models_emits_no_usage_event(
     log = APICallLog.objects.get(source="standalone_v2", source_id=jev_template.id)
     assert log.status == APICallStatusChoices.ERROR.value
     assert float(log.deducted_cost) == 0
+
+
+@pytest.fixture
+def _cleared_usage_seeds(db, user):
+    from ee.usage.models.usage import Pricing, RateLimit
+    from tfc.middleware.workspace_context import set_workspace_context
+
+    set_workspace_context(organization=user.organization)
+    Pricing.objects.all().delete()
+    RateLimit.objects.all().delete()
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+def test_standalone_run_succeeds_when_usage_seed_tables_were_cleared(
+    _cleared_usage_seeds, auth_client, jev_template
+):
+    from ee.usage.models.usage import Pricing
+
+    assert Pricing.objects.filter(
+        api_call_type__name="turing_large_evaluator", organization=None
+    ).exists()
+    response, post, emit = _run(
+        auth_client, jev_template, "jev-2.0.0", httpx.Response(200, json=JEV_OK)
+    )
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "JEV_MODEL_UNKNOWN"
+    post.assert_not_called()
+    emit.assert_not_called()

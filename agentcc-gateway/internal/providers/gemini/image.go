@@ -163,7 +163,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		if common.TimedOut(ctx, err) {
 			return models.ErrGatewayTimeout("gemini: image request timed out")
 		}
-		return models.ErrUpstreamProvider(0, "gemini: image request failed: "+withoutURL(err))
+		return models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 

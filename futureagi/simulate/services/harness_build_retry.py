@@ -538,6 +538,11 @@ def retry_failed_build(
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
     # A version read as a browser agent would fail its sandbox the same way again.
     browser_gate(
         version_runtime(job.agent_version_id) if job.agent_version_id else None

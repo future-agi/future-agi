@@ -217,15 +217,8 @@ class TestToolReplies:
                 return httpx.Response(400)
             return httpx.Response(200, json=_found(request_body))
 
-        from ee.falcon_ai.credentials import encrypt_falcon_token
-
         server.handler = reply
-        connector = _connector()
-        # Even a saved custom header cannot change the negotiated encoding.
-        connector.auth_type = "api_key"
-        connector.auth_header_name = "aCcEpT-EnCoDiNg"
-        connector.auth_header_value = encrypt_falcon_token("synthetic")
-        result = _call(mode, connector)
+        result = _call(mode, _connector())
 
         assert result == {"content": "found", "is_error": False}
         assert [r["method"] for r in server.requests] == [
@@ -236,6 +229,19 @@ class TestToolReplies:
         ]
         assert init_body.pulled == 0
         assert notice_body.pulled == 0
+
+    def test_disallowed_accept_encoding_header_is_refused_before_sending(
+        self, server, mode
+    ):
+        connector = _connector()
+        connector.auth_type = "api_key"
+        connector.auth_header_name = "aCcEpT-EnCoDiNg"
+        connector.auth_header_value = "synthetic"
+        result = _call(mode, connector)
+
+        assert result["is_error"] is True
+        assert "re-save" in result["content"].lower()
+        assert server.requests == []
 
 
 def test_connection_check_reports_an_oversized_reply(server):

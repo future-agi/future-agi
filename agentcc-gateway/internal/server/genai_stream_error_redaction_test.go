@@ -144,7 +144,9 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 		readFailure bool
 	}{
 		{"translated/open", redactionTranslatedModel, false, false},
-		{"translated/mid-stream", redactionTranslatedModel, true, false},
+		// A translated stream's mid-stream read failure is told by its fixed
+		// category (common.TransportCause), naming neither key nor host.
+		{"translated/mid-stream", redactionTranslatedModel, true, true},
 		{"native/open", redactionGenAINativeModel, false, false},
 		{"native/mid-stream", redactionGenAINativeModel, true, true},
 	} {
@@ -158,7 +160,11 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 				if strings.Contains(raw, redactionTestKey) {
 					t.Errorf("error chunk holds the provider's API key: %s", raw)
 				}
-				if !strings.Contains(raw, `"message":"`+kindOnly+`"`) {
+				if tc.model == redactionTranslatedModel {
+					if !strings.Contains(raw, `"message":"stream read: `) {
+						t.Errorf("stream = %s, want a stream read error chunk", raw)
+					}
+				} else if !strings.Contains(raw, `"message":"`+kindOnly+`"`) {
 					t.Errorf("stream = %s, want an error chunk with the message %q", raw, kindOnly)
 				}
 				if strings.Contains(raw, redactionUpstreamHost) {

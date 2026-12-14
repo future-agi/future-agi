@@ -219,13 +219,31 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 		b.add(m)
 		switch kind {
 		case "mcp_call":
-			// The MCP server's output is read as the call's result.
+			// The MCP server's output, and its error, are read as the call's
+			// result. A structured output is read by its text fields
+			// (pickText), as other tool outputs are; an error the server
+			// returned is text the next turn sends upstream too.
 			tm := &message{role: "tool", toolCallID: id}
-			out, err := stringField(o, at, "output")
-			if err != nil {
-				return err
+			if raw := o["output"]; !absent(raw) && first(raw) != '"' {
+				d.pickText(tm, raw, at.to("output"))
+			} else {
+				out, err := stringField(o, at, "output")
+				if err != nil {
+					return err
+				}
+				tm.addText(text{at: at.to("output"), value: out})
 			}
-			tm.addText(text{at: at.to("output"), value: out})
+			if raw := o["error"]; !absent(raw) {
+				if first(raw) == '"' {
+					msg, err := stringField(o, at, "error")
+					if err != nil {
+						return err
+					}
+					tm.addText(text{at: at.to("error"), value: msg})
+				} else {
+					d.pickText(tm, raw, at.to("error"))
+				}
+			}
 			b.add(tm)
 		case "code_interpreter_call":
 			// Its outputs are read as the call's result: the logs (an image
