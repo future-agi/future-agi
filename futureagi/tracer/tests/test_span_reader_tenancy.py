@@ -30,6 +30,7 @@ from tracer.services.clickhouse.v2.span_reader import (
     CHSpanReader,
     UnscopedSpanReadError,
     _active_select_sql,
+    _dedup_sql,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
 from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
@@ -136,8 +137,11 @@ def _dev_sql():
     return {
         "get": (
             lambda r: r.get("span-1", project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE id = %(span_id)s AND project_id = %(pid)s LIMIT 1",
+            _dedup_sql(
+                "id = %(span_id)s AND project_id = %(pid)s",
+                "LIMIT 1",
+                include_heavy=True,
+            ),
             {"span_id": "span-1", "pid": OWN},
         ),
         "list_by_trace": (
