@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
+import { fetchRoute } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
@@ -135,7 +136,7 @@ async function stubRunApi(page: Page, executionId: string) {
   const seen = { launchPosts: 0 };
   // The real capabilities, with only fix_my_agent switched on.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const json = await response.json();
     json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
     await route.fulfill({ response, json });
