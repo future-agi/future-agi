@@ -6,9 +6,12 @@ traces into the FutureAGI database.
 """
 
 from datetime import datetime
+from typing import cast
 
 import structlog
-from django.db import transaction
+from django.conf import settings
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
@@ -20,8 +23,61 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.utils import pii_scrubber
+from tracer.utils.create_otel_span import (
+    drops_end_user,
+    log_end_user_dropped,
+    log_span_id_collision,
+    redact_end_user_id,
+    redact_span_id,
+    rejected_id_groups,
+)
+from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
+from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
+
+# The batch ingest path's message for the same failure (scrub_pii_in_span_batch).
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+# The trace fields and the observation fields that carry content or free text.
+# Every column and span attribute the upsert derives from them (input.value,
+# raw.input, query, flattened messages, metadata, tag.tags, llm.model_name, the
+# provider guessed from the model, llm.invocation_parameters, the root span's
+# name) is built after redaction, so it only ever holds redacted values.
+_TRACE_PII_FIELDS = ("input", "output", "metadata", "name", "tags")
+_OBSERVATION_PII_FIELDS = (
+    "input",
+    "output",
+    "metadata",
+    "name",
+    "model",
+    "modelParameters",
+)
+# The columns each text field above is stored in. A token can be longer than the
+# value it replaces, so redacted text is cut to the shortest of them, before any
+# copy of it is made.
+_FIELD_COLUMNS: dict[str, tuple[tuple[type[models.Model], str], ...]] = {
+    "name": ((Trace, "name"), (ObservationSpan, "name")),
+    "model": ((ObservationSpan, "model"),),
+}
+# A score's free-text fields, stored on its eval log. ``value`` is listed for a
+# client that sends text there: a string is redacted, a number passes unchanged.
+_SCORE_PII_FIELDS = ("comment", "stringValue", "value")
+# Set by ``redact_langfuse_traces`` on a trace that keeps no end user
+# (``drops_end_user``). The trace keeps its redacted userId, which its spans'
+# user.id attribute is filled from, but ``upsert_langfuse_trace`` derives no end
+# user from it. A value sent under this key is removed.
+_END_USER_DROPPED = "_fi_end_user_dropped"
+# Set by ``redact_langfuse_traces`` in keyed mode when redaction changed one or
+# more observation ids: maps ``redacted_id -> pre_redaction_id`` in memory only
+# so ``upsert_langfuse_trace`` can migrate rows stored before redaction was
+# enabled and tell the connector transformer not to attest local tokens as
+# upstream Langfuse observation URLs. Never persisted or trusted from callers.
+_LEGACY_OBS_IDS = "_fi_legacy_obs_ids"
+_INTERNAL_TRACE_MARKS = frozenset({_END_USER_DROPPED, _LEGACY_OBS_IDS})
 
 
 def parse_langfuse_timestamp(ts):
@@ -42,6 +98,443 @@ def parse_langfuse_timestamp(ts):
         return None
 
 
+def langfuse_pii_redaction_enabled(project) -> bool:
+    """Whether traces ingested into *project* are redacted before they are stored.
+
+    Uses the lookup the batch ingest path uses: the project's name, trace type,
+    organization and workspace. The project's own flag also turns it on, and a
+    lookup that fails, including its cache, redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True  # the flag cannot be read: redact
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    name = str(project.name)
+    try:
+        settings = get_pii_settings_for_projects(
+            {(name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning(
+            "langfuse_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return bool(settings.get(name, True))
+
+
+def _cut_to_columns(field: str, value: object, scrubbed: object) -> object:
+    """*scrubbed*, the redacted *value* of *field*, cut to the shortest column it
+    is stored in (``_FIELD_COLUMNS``) when redaction changed the text."""
+    if not isinstance(scrubbed, str) or scrubbed == value:
+        return scrubbed
+    limits: list[int] = []
+    for model, name in _FIELD_COLUMNS.get(field, ()):
+        # Each column named there is a concrete text field.
+        column = cast(models.Field, model._meta.get_field(name))
+        limit: int | None = column.max_length
+        if limit is not None:
+            limits.append(limit)
+    return scrubbed[: min(limits)] if limits else scrubbed
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict) and redacted text cut
+    to its columns (``_cut_to_columns``)."""
+    redacted = dict(body)
+    for field in fields:
+        value: object = redacted.get(field)
+        if value is not None:
+            scrubbed: object = scrub_pii_in_value(value, strict=True)
+            redacted[field] = _cut_to_columns(field, value, scrubbed)
+    return redacted
+
+
+class LangfuseIdCollisionError(PIIScrubError):
+    """An observation id cannot be upserted or referenced unambiguously."""
+
+
+def _root_span_id(external_id: str) -> str:
+    # Keep the synthetic root stable and within the span PK's length limit.
+    return f"root-{external_id[:245]}"
+
+
+def _observation_refs(trace):
+    for collection, fields in (
+        ("observations", ("id", "parentObservationId")),
+        ("scores", ("observationId",)),
+    ):
+        for item in trace.get(collection) or []:
+            if isinstance(item, dict):
+                for field in fields:
+                    if item.get(field) is not None:
+                        yield item, field
+
+
+def _unmarked(trace: dict) -> dict:
+    """*trace*, or a copy of it without internal redaction-mark keys."""
+    if not any(mark in trace for mark in _INTERNAL_TRACE_MARKS):
+        return trace
+    return {
+        key: value for key, value in trace.items() if key not in _INTERNAL_TRACE_MARKS
+    }
+
+
+def redact_langfuse_traces(
+    assembled_traces: list[dict],
+    project_pk: object,
+    *,
+    redact: bool = True,
+    refused: set | None = None,
+) -> list[dict]:
+    """Copies of *assembled_traces* with PII redacted, made before any is stored.
+
+    Each trace's input, output, metadata, name and tags, each observation's
+    input, output, metadata, name, model and modelParameters, and each score's
+    comment, stringValue and a string value, go through the batch ingest path's
+    scrubber (strict), whole; a redacted name or model is cut to its columns. The
+    provider is guessed from the redacted model. A trace's ``userId``, which the
+    end user and its id are derived from, gets the token the OTLP paths give an
+    end user id of project *project_pk* (``redact_end_user_id``). A trace whose
+    ``userId`` redaction changed without a signer keeps no end user
+    (``drops_end_user``): its copy is marked so the upsert derives none.
+
+    Without a signer, even the first observation is refused if redaction
+    changes its id or a reference. Literal tokens are reserved in either mode.
+    Check the request before any write; put affected trace ids in *refused*
+    or raise LangfuseIdCollisionError. Sync checks one trace at a time.
+    """
+    if redact and not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+    try:
+        redacted: list[dict] = []
+        groups = []
+        for trace in assembled_traces:
+            if not redact:
+                groups.append(
+                    [(str(i[k]), str(i[k])) for i, k in _observation_refs(trace)]
+                )
+                redacted.append(_unmarked(trace))
+                continue
+            scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
+            for mark in _INTERNAL_TRACE_MARKS:
+                scrubbed.pop(mark, None)
+            user_id = scrubbed.get("userId")
+            if user_id is not None:
+                scrubbed["userId"] = redact_end_user_id(user_id, project_pk)
+                if drops_end_user([(user_id, scrubbed["userId"])]):
+                    scrubbed[_END_USER_DROPPED] = True
+            scrubbed["observations"] = [
+                (
+                    _redacted_fields(obs, _OBSERVATION_PII_FIELDS)
+                    if isinstance(obs, dict)
+                    else obs
+                )
+                for obs in trace.get("observations") or []
+            ]
+            scrubbed["scores"] = [
+                _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
+                for s in trace.get("scores") or []
+            ]
+            span_ids = {}
+            for item, field in _observation_refs(scrubbed):
+                value = item[field]
+                if value not in span_ids:
+                    span_ids[value] = redact_span_id(value, project_pk)
+                item[field] = span_ids[value]
+            if settings.ID_TOKEN_SECRET:
+                changed_obs_ids = {
+                    str(v): str(k) for k, v in span_ids.items() if str(k) != str(v)
+                }
+                if changed_obs_ids:
+                    scrubbed[_LEGACY_OBS_IDS] = changed_obs_ids
+            groups.append([(str(k), str(v)) for k, v in span_ids.items()])
+            redacted.append(scrubbed)
+        # The synthetic root is also an observation PK built from supplied text.
+        for trace, pairs in zip(assembled_traces, groups, strict=True):
+            if isinstance(trace.get("id"), str):
+                root = _root_span_id(trace["id"])
+                pairs.append((root, root))
+        rejected = rejected_id_groups(groups)
+        for i in sorted(rejected):
+            log_span_id_collision(project_pk)
+            if refused is not None:
+                refused.add(assembled_traces[i]["id"])
+        if rejected and refused is None:
+            raise LangfuseIdCollisionError("Observation ids must remain distinct.")
+        return [t for i, t in enumerate(redacted) if i not in rejected]
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+        # `from None`: the original exception's text can quote the value.
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
+
+
+def _span_ids_in_other_projects(span_ids, project_id):
+    """Return the ids in ``span_ids`` already stored under another project.
+
+    Soft-deleted rows are included: they still hold the primary key.
+    """
+    if not span_ids:
+        return set()
+    return set(
+        ObservationSpan.all_objects.using("default")
+        .filter(id__in=span_ids)
+        .exclude(project_id=project_id)
+        .values_list("id", flat=True)
+    )
+
+
+# Columns a migrated observation row never takes from the row it replaces.
+_MIGRATION_SKIPPED_COLUMNS = frozenset({"id", "updated_at", "deleted", "deleted_at"})
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or value == "" or value == [] or value == {}
+
+
+def _merged_tags(kept: object, legacy: object) -> list:
+    """*kept*'s tags, then each tag of *legacy* it does not hold yet."""
+    merged = list(kept) if isinstance(kept, list) else []
+    for tag in legacy if isinstance(legacy, list) else []:
+        if tag not in merged:
+            merged.append(tag)
+    return merged
+
+
+def _without_raw_lineage(metadata: object) -> object:
+    """*metadata* without the connector's upstream link, which names the
+    pre-redaction observation id, marked as the transformer marks a redacted
+    observation (``redacted_source_identity``). Other metadata is unchanged."""
+    if not isinstance(metadata, dict) or "fi.external.langfuse" not in metadata:
+        return metadata
+    cleaned = {k: v for k, v in metadata.items() if k != "fi.external.langfuse"}
+    cleaned["fi.external.langfuse.status"] = "redacted_source_identity"
+    return cleaned
+
+
+def _carry_legacy_columns(legacy: ObservationSpan, new_id: str, project_id) -> bool:
+    """Make the row *new_id* of *project_id* hold the data of *legacy*.
+
+    A missing row is created as a copy of *legacy* with every column, its
+    ``created_at`` included. A row that already exists keeps its values; each
+    column it left empty or at its default takes *legacy*'s value, the tags of
+    both are merged, and the earlier ``created_at`` is kept. Returns False, and
+    changes nothing, when *new_id* is stored under another project.
+    """
+    rows: models.QuerySet[ObservationSpan] = models.QuerySet(
+        model=ObservationSpan, using="default"
+    )
+    target = rows.filter(id=new_id).first()
+    fields = [
+        f
+        for f in ObservationSpan._meta.concrete_fields
+        if f.attname not in _MIGRATION_SKIPPED_COLUMNS
+    ]
+    columns = [f.attname for f in fields]
+    if target is None:
+        clone = ObservationSpan(
+            id=new_id, **{name: getattr(legacy, name) for name in columns}
+        )
+        clone.metadata = _without_raw_lineage(legacy.metadata)
+        rows.bulk_create([clone])
+        # auto_now_add stamps the insert time; keep the legacy row's.
+        rows.filter(id=new_id).update(created_at=legacy.created_at)
+        return True
+    if str(target.project_id) != str(project_id):
+        return False
+    updates: dict[str, object] = {}
+    for field in fields:
+        name = field.attname
+        kept, old = getattr(target, name), getattr(legacy, name)
+        default = field.get_default() if field.has_default() else None
+        if name == "created_at":
+            if old is not None and (kept is None or old < kept):
+                updates[name] = old
+        elif name == "tags":
+            merged = _merged_tags(kept, old)
+            if merged != (kept or []):
+                updates[name] = merged
+        elif name == "metadata":
+            old = _without_raw_lineage(old)
+            if _is_empty(kept) and not _is_empty(old):
+                updates[name] = old
+        elif (_is_empty(kept) or kept == default) and not (
+            _is_empty(old) or old == default
+        ):
+            # The row left this column empty or at its default; the legacy
+            # row holds a value for it.
+            updates[name] = old
+    if updates:
+        rows.filter(id=new_id).update(**updates)
+    return True
+
+
+def _repoint_related_rows(legacy_id: str, new_id: str) -> None:
+    """Move every row that references observation *legacy_id* to *new_id*.
+
+    A row that would break a unique rule the *new_id* row already fills (for
+    example a second score with the same label, annotator and queue item) is
+    moved soft-deleted, so it is kept and the live row stays the only one. A
+    row whose rule ignores soft deletion is a duplicate of a row *new_id*
+    already has and is removed. Each attempt runs in its own savepoint, so a
+    conflict never aborts the enclosing transaction.
+    """
+    for rel in ObservationSpan._meta.related_objects:
+        attname = getattr(rel.field, "attname", None)
+        if rel.many_to_many or not attname:
+            continue
+        related_model = cast(type[models.Model], rel.related_model)
+        rows: models.QuerySet[models.Model] = models.QuerySet(
+            model=related_model, using="default"
+        )
+        linked = rows.filter(**{attname: legacy_id})
+        try:
+            with transaction.atomic(using="default"):
+                linked.update(**{attname: new_id})
+            continue
+        except IntegrityError:
+            pass
+        names = {f.attname for f in related_model._meta.concrete_fields}
+        soft_delete: dict[str, object] = {}
+        if "deleted" in names:
+            soft_delete["deleted"] = True
+            if "deleted_at" in names:
+                soft_delete["deleted_at"] = timezone.now()
+        for pk in list(linked.values_list("pk", flat=True)):
+            row = rows.filter(pk=pk)
+            attempts: list[dict[str, object]] = [{attname: new_id}]
+            if soft_delete:
+                attempts.append({attname: new_id, **soft_delete})
+            for values in attempts:
+                try:
+                    with transaction.atomic(using="default"):
+                        row.update(**values)
+                    break
+                except IntegrityError:
+                    continue
+            else:
+                row.delete()
+                logger.warning(
+                    "langfuse_legacy_span_link_conflict",
+                    model=related_model._meta.label,
+                    outcome="removed_duplicate",
+                )
+                continue
+            if "deleted" in values:
+                logger.warning(
+                    "langfuse_legacy_span_link_conflict",
+                    model=related_model._meta.label,
+                    outcome="moved_soft_deleted",
+                )
+
+
+def _migrate_legacy_observation_span(
+    legacy_id: str,
+    new_id: str,
+    project_id,
+    trace: Trace,
+) -> bool:
+    """Replace a pre-redaction observation row of *project_id* and *trace* with
+    the row *new_id*, without losing its data.
+
+    The row's columns go to *new_id* (``_carry_legacy_columns``), its children
+    and every row that references it are moved (``_repoint_related_rows``),
+    and only then is the pre-redaction row, which holds the raw id, deleted.
+    Returns whether a row was migrated.
+    """
+    legacy = (
+        ObservationSpan.no_workspace_objects.using("default")
+        .filter(id=legacy_id, project_id=project_id, trace=trace)
+        .first()
+    )
+    if legacy is None:
+        return False
+    if not _carry_legacy_columns(legacy, new_id, project_id):
+        return False
+    ObservationSpan.no_workspace_objects.using("default").filter(
+        project_id=project_id,
+        trace=trace,
+        parent_span_id=legacy_id,
+    ).update(parent_span_id=new_id)
+    _repoint_related_rows(legacy_id, new_id)
+    ObservationSpan.no_workspace_objects.using("default").filter(
+        id=legacy_id, project_id=project_id
+    ).delete()
+    return True
+
+
+def backfill_legacy_observation_ids(
+    project, *, dry_run: bool = False, batch_size: int = 500
+) -> dict[str, int]:
+    """Migrate the observation rows of *project* stored before id redaction
+    was turned on, whose trace is never sent again.
+
+    Covers traces the Langfuse paths wrote (those with their synthetic root
+    span). Each observation id that redaction would now change
+    (``redact_span_id``, keyed mode) is migrated as a replay does
+    (``_migrate_legacy_observation_span``), one trace per transaction. A trace
+    whose ids would collide after redaction is skipped, and so is an id whose
+    redacted form is stored under another project. Running it again changes
+    nothing. Returns counts only, never ids.
+    """
+    counts = {
+        "traces_scanned": 0,
+        "traces_skipped_ambiguous": 0,
+        "spans_skipped_other_project": 0,
+        "spans_to_migrate": 0,
+        "spans_migrated": 0,
+    }
+    if not settings.ID_TOKEN_SECRET:
+        return counts
+    traces = (
+        Trace.no_workspace_objects.using("default")
+        .filter(project_id=project.pk, external_id__isnull=False)
+        .order_by("id")
+    )
+    for trace in traces.iterator(chunk_size=batch_size):
+        root_id = _root_span_id(str(trace.external_id))
+        span_ids = list(
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(project_id=project.pk, trace=trace)
+            .values_list("id", flat=True)
+        )
+        if root_id not in span_ids:
+            continue
+        counts["traces_scanned"] += 1
+        changed: dict[str, str] = {}
+        for span_id in span_ids:
+            if span_id == root_id:
+                continue
+            redacted = str(redact_span_id(span_id, project.pk))
+            if redacted != span_id:
+                changed[span_id] = redacted
+        if not changed:
+            continue
+        if len(set(changed.values())) != len(changed):
+            counts["traces_skipped_ambiguous"] += 1
+            continue
+        in_use = _span_ids_in_other_projects(list(changed.values()), project.pk)
+        counts["spans_skipped_other_project"] += sum(
+            1 for v in changed.values() if v in in_use
+        )
+        changed = {k: v for k, v in changed.items() if v not in in_use}
+        counts["spans_to_migrate"] += len(changed)
+        if dry_run or not changed:
+            continue
+        with transaction.atomic(using="default"):
+            for legacy_id, new_id in changed.items():
+                if _migrate_legacy_observation_span(
+                    legacy_id, new_id, project.pk, trace
+                ):
+                    counts["spans_migrated"] += 1
+    return counts
+
+
 def upsert_langfuse_trace(
     assembled_trace,
     transformer,
@@ -49,6 +542,9 @@ def upsert_langfuse_trace(
     org,
     workspace,
     org_id,
+    *,
+    source_origin: str | None = None,
+    source_project_id: str | None = None,
 ):
     """Upsert a single assembled Langfuse trace with observations and scores.
 
@@ -58,11 +554,52 @@ def upsert_langfuse_trace(
     via ``parent_span_id``.
 
     Returns:
-        Tuple of ``(was_created, spans_count, scores_count)``.
+        Tuple of ``(was_created, spans_count, scores_count)``.  ``was_created``
+        is ``None`` when nothing was written: every span id of the trace is
+        already stored under another project and this project has no trace
+        with its id yet.
     """
+    raw_legacy = assembled_trace.get(_LEGACY_OBS_IDS)
+    legacy_obs_ids: dict[str, str] = (
+        {
+            str(k): str(v)
+            for k, v in raw_legacy.items()
+            if isinstance(k, str) and isinstance(v, str) and k != v
+        }
+        if settings.ID_TOKEN_SECRET and isinstance(raw_legacy, dict)
+        else {}
+    )
     trace_data = transformer.transform_trace(assembled_trace, project_id)
 
+    root_span_id = _root_span_id(trace_data["external_id"])
+    # Same rule as transform_observations: observations without an id are
+    # skipped.
+    raw_obs_ids = [
+        str(obs["id"])
+        for obs in assembled_trace.get("observations") or []
+        if "id" in obs
+    ]
+
     with transaction.atomic():
+        # Span ids come from the client, so writes are scoped to the sending
+        # project.  An id already stored under another project is refused:
+        # that observation (or the synthetic root) is skipped, the stored row
+        # is left as it is, and a warning is logged.  The other observations,
+        # scores and traces of the request are still written.  The ingestion
+        # view acknowledges events before they are persisted and reports no
+        # per-event persistence outcome, so the response is the same as for
+        # any other event and does not reveal whether the id is in use.
+        refused_span_ids = _span_ids_in_other_projects(
+            [*raw_obs_ids, root_span_id], project_id
+        )
+        if refused_span_ids:
+            logger.warning(
+                "langfuse_span_ids_in_use_by_other_project",
+                project_id=str(project_id),
+                span_ids=sorted(refused_span_ids),
+            )
+        write_root_span = root_span_id not in refused_span_ids
+
         # Use filter().first() instead of update_or_create to tolerate
         # duplicate Trace rows.  Vapi sends concurrent batches that can
         # race past update_or_create's internal get(), creating duplicates
@@ -75,13 +612,23 @@ def upsert_langfuse_trace(
             "tags": trace_data.get("tags", []),
         }
         trace = (
-            Trace.no_workspace_objects.filter(
+            Trace.no_workspace_objects.using("default")
+            .filter(
                 project_id=project_id,
                 external_id=trace_data["external_id"],
             )
             .order_by("created_at")
             .first()
         )
+        if (
+            trace is None
+            and not write_root_span
+            and refused_span_ids.issuperset(raw_obs_ids)
+        ):
+            # Nothing of this trace can be stored in this project.  Do not
+            # create a trace without spans: the connector backfill would
+            # fetch it again on every sync.
+            return None, 0, 0
         if trace:
             created = False
             for key, val in defaults.items():
@@ -102,11 +649,15 @@ def upsert_langfuse_trace(
         # ``user_id_type="custom"`` (and ``user_id_hash=""``) — that EXACT hardcode
         # must feed the deterministic id so a net-new Langfuse user matches the
         # historical remap (§11.1). The id is stamped onto every span below; the
-        # curated row goes to CH only.
+        # curated row goes to CH only. A trace that keeps no end user
+        # (``redact_langfuse_traces``) gets none, and its spans are unlinked.
         user_id_str = assembled_trace.get("userId")
+        end_user_dropped = bool(user_id_str) and bool(
+            assembled_trace.get(_END_USER_DROPPED)
+        )
         end_user_id = None
         ch_end_user = None
-        if user_id_str:
+        if user_id_str and not end_user_dropped:
             end_user_id = deterministic_end_user_id(
                 project_id, org_id, user_id_str, "custom"
             )
@@ -136,9 +687,21 @@ def upsert_langfuse_trace(
             )
 
         # Transform observations
-        obs_dicts = transformer.transform_observations(
-            assembled_trace, trace_id, project_id
+        lineage: dict[str, object] = (
+            {"source_origin": source_origin, "source_project_id": source_project_id}
+            if source_origin is not None and source_project_id is not None
+            else {}
         )
+        if lineage and legacy_obs_ids:
+            lineage["redacted_observation_ids"] = frozenset(legacy_obs_ids)
+        obs_dicts = transformer.transform_observations(
+            assembled_trace, trace_id, project_id, **lineage
+        )
+
+        if refused_span_ids:
+            obs_dicts = [
+                obs for obs in obs_dicts if str(obs["id"]) not in refused_span_ids
+            ]
 
         # Fix orphan parent_span_ids: Langfuse OTEL integration sometimes
         # absorbs the root span into the trace record, leaving child spans
@@ -166,16 +729,13 @@ def upsert_langfuse_trace(
             trace.save(update_fields=["name"])
 
         # Create a synthetic root span so the trace renders as a tree.
-        # Use a deterministic ID so re-ingestion is idempotent.
-        # Truncate external_id to stay within CharField(max_length=255).
-        external_id = trace_data["external_id"]
-        root_span_id = f"root-{external_id[:245]}"
-
         # Parent all top-level observations to the root span BEFORE
-        # upserting them, so every child is linked from the start.
-        for obs_data in obs_dicts:
-            if not obs_data.get("parent_span_id"):
-                obs_data["parent_span_id"] = root_span_id
+        # upserting them, so every child is linked from the start.  When the
+        # root id is refused, no root is written and they stay top-level.
+        if write_root_span:
+            for obs_data in obs_dicts:
+                if not obs_data.get("parent_span_id"):
+                    obs_data["parent_span_id"] = root_span_id
 
         # Upsert observation spans first so timing query covers all of them.
         spans_count = 0
@@ -184,11 +744,26 @@ def upsert_langfuse_trace(
             obs_data.pop("trace_id", None)
             obs_data.pop("project_id", None)
 
-            if end_user_id is not None:
+            if end_user_id is not None or end_user_dropped:
                 obs_data["end_user_id"] = end_user_id
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
+            # The lookup is scoped to the project: if a row with this id
+            # appears under another project after the check above, the
+            # insert fails and the transaction rolls back; that row is never
+            # updated.
+            # A row stored before redaction was turned on moves to its
+            # redacted id first, with all its data, so the upsert below only
+            # replaces the columns this payload carries.
+            legacy_id = legacy_obs_ids.get(str(obs_id))
+            if legacy_id is not None and legacy_id != str(obs_id):
+                _migrate_legacy_observation_span(
+                    legacy_id, str(obs_id), project_id, trace
+                )
             ObservationSpan.no_workspace_objects.update_or_create(
                 id=obs_id,
+                project_id=project_id,
                 defaults={
                     "trace": trace,
                     "project_id": project_id,
@@ -215,7 +790,8 @@ def upsert_langfuse_trace(
         # spans are written directly to CH at request time and the lag
         # disappears; only then can this be safely migrated.
         timing = (
-            ObservationSpan.no_workspace_objects.filter(trace=trace)
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(trace=trace)
             .exclude(id=root_span_id)
             .aggregate(earliest=Min("start_time"), latest=Max("end_time"))
         )
@@ -250,13 +826,17 @@ def upsert_langfuse_trace(
                 "metadata": trace_data.get("metadata", {}),
             },
         }
-        if end_user_id is not None:
+        if end_user_id is not None or end_user_dropped:
             root_defaults["end_user_id"] = end_user_id
 
-        ObservationSpan.no_workspace_objects.update_or_create(
-            id=root_span_id,
-            defaults=root_defaults,
-        )
+        if write_root_span:
+            ObservationSpan.no_workspace_objects.update_or_create(
+                id=root_span_id,
+                project_id=project_id,
+                defaults=root_defaults,
+            )
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)
@@ -274,16 +854,38 @@ def upsert_langfuse_trace(
                 # objects.update_or_create call below), so the lookup must
                 # return a Django model instance — CHSpan cannot stand in here.
                 # CH-side lag mechanism: PeerDB CDC replication from PG.
+                # Only spans of this project and trace resolve; an id from
+                # another project or trace is treated as not found.
                 try:
-                    obs_span = ObservationSpan.no_workspace_objects.get(
-                        id=observation_id
+                    obs_span = (
+                        ObservationSpan.no_workspace_objects.using("default")
+                        .filter(
+                            project_id=project_id,
+                            trace__project_id=project_id,
+                            trace__external_id=trace.external_id,
+                        )
+                        .get(id=observation_id)
                     )
                 except ObservationSpan.DoesNotExist:
-                    logger.warning(
-                        "langfuse_score_observation_not_found",
-                        observation_id=observation_id,
+                    legacy_id = legacy_obs_ids.get(str(observation_id))
+                    legacy_span = (
+                        ObservationSpan.no_workspace_objects.using("default")
+                        .filter(
+                            project_id=project_id,
+                            trace__external_id=trace.external_id,
+                            id=legacy_id,
+                        )
+                        .first()
+                        if legacy_id is not None
+                        else None
                     )
-                    continue
+                    if legacy_span is None:
+                        logger.warning(
+                            "langfuse_score_observation_not_found",
+                            observation_id=observation_id,
+                        )
+                        continue
+                    obs_span = legacy_span
             else:
                 # CH25-TODO(read-after-write-inside-atomic; revisit after OTel
                 # direct-to-CH cutover): fallback pick of "earliest span on
@@ -291,7 +893,8 @@ def upsert_langfuse_trace(
                 # aggregate above, plus the EvalLogger FK requirement that
                 # keeps obs_span as a Django ObservationSpan instance.
                 obs_span = (
-                    ObservationSpan.no_workspace_objects.filter(trace=trace)
+                    ObservationSpan.no_workspace_objects.using("default")
+                    .filter(trace=trace, project_id=project_id)
                     .order_by("start_time")
                     .first()
                 )
@@ -303,12 +906,19 @@ def upsert_langfuse_trace(
                     )
                     continue
 
+            # A replay can select an earlier duplicate Trace than the one
+            # holding the scored span. Match the logical trace, but set both
+            # row links only on creation, using the span's actual trace.
+            score_data.pop("trace_id", None)
             EvalLogger.no_workspace_objects.update_or_create(
                 eval_id=langfuse_score_id,
-                defaults={
-                    "trace": trace,
-                    "observation_span": obs_span,
+                trace__project_id=project_id,
+                trace__external_id=trace.external_id,
+                defaults=score_data,
+                create_defaults={
                     **score_data,
+                    "trace_id": obs_span.trace_id,
+                    "observation_span": obs_span,
                 },
             )
             scores_count += 1

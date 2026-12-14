@@ -10,6 +10,8 @@ production side-by-side.
 
 from __future__ import annotations
 
+import re
+
 from django.test import override_settings
 
 from tracer.services.clickhouse.v2.query_builders.span_list import (
@@ -105,6 +107,22 @@ def test_build_content_query_uses_typed_json_overflow_column():
     assert len(params) > 0 or "%(content_span_ids)s" in sql
 
 
+def test_build_content_query_reads_the_span_metadata_as_json_text():
+    # The span list reads the metadata for the simulation call link it may
+    # hold (not served): selected as JSON text under the row key ``metadata``,
+    # and carried by the latest-state collapse, so the outer select reads the
+    # winning row's column.
+    sql, params = _make_builder().build_content_query(span_ids=["sp1", "sp2"])
+
+    assert "toJSONString(metadata) AS metadata" in sql
+    packed = re.search(r"argMax\(tuple\(([^)]*)\), _version\)", sql)
+    assert packed is not None
+    assert "metadata" in [column.strip() for column in packed.group(1).split(",")]
+    assert re.search(r"_physical_winner\.\d+ AS metadata\b", sql)
+    assert "metadata_map" not in sql
+    assert params["candidate_span_ids"] == ("sp1", "sp2")
+
+
 def test_filter_compiler_class_yields_v2_columns():
     # Mirrors the filter compiler test, but exercised via the SpanList path.
     # If the v1 base ever stops respecting the post-rewrite (e.g. emits SQL
@@ -198,9 +216,11 @@ def test_mutable_map_and_json_filter_statements_keep_final_skip_indexes_off():
         assert "use_skip_indexes_if_final = 0" in sql
         assert "use_skip_indexes_if_final = 1" not in sql
         # CH25 resolves one coherent physical winner before the compiler's
-        # aggregates. Immutable coordinates, never mutable Maps, enter FINAL.
-        assert "FROM spans FINAL" in sql
-        assert "optimize_move_to_prewhere_if_final = 0" in sql
+        # aggregates. Immutable coordinates, never mutable Maps, enter the
+        # latest-state collapse.
+        assert "argMax(tuple(" in sql
+        assert ") AS latest_candidate_spans" in sql
+        assert "FINAL" not in sql
 
 
 # ---------------------------------------------------------------------------

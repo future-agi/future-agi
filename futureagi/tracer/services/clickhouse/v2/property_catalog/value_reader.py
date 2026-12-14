@@ -1,124 +1,138 @@
-"""Activated native-value reader for hot span-backed property definitions.
+"""Typed suggestions from the observed value index, without catalog lifecycle gates.
 
-Only definitions whose active ``value_adapter`` is ``span_attribute_value``
-enter this reader.  Every other property continues through its existing native
-adapter.  The reader validates the active definition before touching the value
-table, pins the exact activation revision, resolves duplicate observations
-across projects/revisions by typed fingerprint, and fails closed on every
-conflict or incomplete scan.
+A suggestion that holds a URL is decided when its page is read, and is served
+only where at least one of its source traces keeps its recordings. Its source
+traces are the traces of the page's projects whose spans hold the value under
+the property (``_SOURCE_TRACES_SQL``), at most
+``PROPERTY_CATALOG_URL_SOURCE_TRACES`` distinct ones, the most recent first,
+each decided by the recording evidence read
+(``tracer.services.simulation_recordings.read_trace_evidence``) as every
+trace-wide surface decides its traces. A value whose every source trace read is
+withheld is left out. A value with no source, of a type the source statement
+does not address, or whose verdict is not reached is left out too, and the
+page is reported incomplete (``PropertyCatalogValuePage.complete``). One read
+verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` such values: a page
+holding more ends before the next one. A cursor resumes after the last value
+served; the values examined after it are examined again by the next read. Where
+a read serves nothing, its cursor resumes after the last value examined, so an
+empty page with ``has_more`` moves on, and no cursor marks a value left out.
 """
 
 from __future__ import annotations
 
 import json
-import re
-import uuid
-from collections.abc import Callable
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from time import monotonic
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any
 
+import structlog
+
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.attribute_catalog_codec import (
+    MAX_ARRAY_STRING_VALUE_BYTES,
+    MAX_CANONICAL_VALUE_BYTES,
+    MAX_FOLDED_VALUE_BYTES,
+    MAX_STRING_VALUE_BYTES,
     encode_catalog_scalar,
-)
-from tracer.services.clickhouse.v2.property_catalog.activation_control import (
-    ActivationControlSelector,
-    ActivationControlTarget,
-    ActivationControlUnavailable,
-)
-from tracer.services.clickhouse.v2.property_catalog.codec import (
-    MAX_DEFINITION_JSON_BYTES,
-    MAX_IDENTITY_COMPONENT_BYTES,
-    canonical_json,
-    canonical_json_sha256,
-    like_contains_pattern,
-)
-from tracer.services.clickhouse.v2.property_catalog.connection import (
-    validate_property_catalog_database,
-)
-from tracer.services.clickhouse.v2.property_catalog.cursor import (
-    normalize_property_catalog_scope,
-)
-from tracer.services.clickhouse.v2.property_catalog.database import (
-    is_production_property_catalog_database,
-)
-from tracer.services.clickhouse.v2.property_catalog.reader import (
-    PropertyCatalogActivation,
-    PropertyCatalogUnavailable,
-    _control_target_matches_activation,
-    property_catalog_activation_sql,
-    require_property_catalog_activation_coverage,
-    verify_property_catalog_activation,
-)
-from tracer.services.clickhouse.v2.property_catalog.runtime_limits import RUNTIME_LIMITS
-from tracer.services.clickhouse.v2.property_catalog.value_cursor import (
-    PropertyCatalogValueCursor,
-    decode_property_catalog_value_cursor,
-    encode_property_catalog_value_cursor,
-    normalize_property_catalog_value_query,
-)
-from tracer.utils.attribute_suggestion_contract import (
-    TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES,
 )
 from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_source_binding,
 )
 
+from .codec import like_contains_pattern, stable_property_id
+from .cursor import validate_page_size, validate_scope
+from .reader import ObservedRead, PropertyCatalogUnavailable, observed_table
+from .runtime_limits import RUNTIME_LIMITS
+from .source_adapters import system_property_value_adapter
+from .value_cursor import (
+    decode_property_catalog_value_cursor,
+    encode_property_catalog_value_cursor,
+    normalize_property_catalog_value_query,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.simulation_recordings import (
+        EvidenceExecute,
+        TraceEvidence,
+        TraceKey,
+    )
+
+logger = structlog.get_logger(__name__)
+
 PROPERTY_CATALOG_VALUE_ADAPTER = "span_attribute_value"
 PROPERTY_CATALOG_VALUE_MAX_PAGE_SIZE = RUNTIME_LIMITS.max_page_size
 PROPERTY_CATALOG_VALUE_MAX_SEARCH_BYTES = RUNTIME_LIMITS.max_search_bytes
-PROPERTY_CATALOG_VALUE_MAX_KEY_BYTES = MAX_IDENTITY_COMPONENT_BYTES
-PROPERTY_CATALOG_VALUE_MAX_JSON_BYTES = MAX_DEFINITION_JSON_BYTES
-PROPERTY_CATALOG_VALUE_QUERY_WALL_MS = RUNTIME_LIMITS.query_wall_ms
+_ATTRIBUTE_TYPES = ("string", "number", "boolean", "array", "map", "json")
+_SELECTABLE_ATTRIBUTE_TYPES = frozenset(_ATTRIBUTE_TYPES[:4])
+_ATTRIBUTE_TYPE_RANK = {kind: i + 1 for i, kind in enumerate(_ATTRIBUTE_TYPES)}
 
-_SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
-_ATTRIBUTE_TYPE_RANK = {
-    "string": 1,
-    "number": 2,
-    "boolean": 3,
-    "array": 4,
-    "map": 5,
-    "json": 6,
-}
-_SELECTABLE_ATTRIBUTE_TYPES = frozenset({"string", "number", "boolean", "array"})
-_ALL_ATTRIBUTE_TYPES = frozenset(_ATTRIBUTE_TYPE_RANK)
+# The most values holding a URL one read verifies by their source traces; a
+# page holding more ends before the next one, and its cursor resumes there.
+# Read when a page is read, so a test can set it low.
+PROPERTY_CATALOG_URL_VALUES_PER_READ: int = 16
+# The most distinct source traces read for one value holding a URL.
+PROPERTY_CATALOG_URL_SOURCE_TRACES: int = 16
+# A value's sources are looked for within this of its ``last_seen`` first,
+# then, while it is undecided, over its whole ``[first_seen, last_seen]``
+# widened by this on each side.
+PROPERTY_CATALOG_URL_SOURCE_WINDOW: timedelta = timedelta(hours=1)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-_READ_SETTINGS = RUNTIME_LIMITS.clickhouse_read_settings
+# What a value holding a URL comes to.
+_SERVED = "served"
+_WITHHELD = "withheld"
+_OMITTED = "omitted"
 
-
-class _Result(Protocol):
-    data: list[dict[str, Any]]
-
-
-class PropertyCatalogValueQueryExecutor(Protocol):
-    def execute(
-        self,
-        query: str,
-        params: dict[str, Any],
-        *,
-        timeout_ms: int,
-        settings: dict[str, Any],
-    ) -> _Result: ...
+# The source traces of the values of one statement: for each value, at most
+# ``{traces}`` distinct traces of the listed projects one of whose spans holds
+# it, each once with its most recent such span, within that value's own bounds
+# (microseconds), ordered by value, then most recent first, then by trace.
+# ``{value}`` and ``{held}`` are one fixed pair of ``_source_columns``; every
+# value, key, project and bound is a bound parameter. ``sv_resource_mark`` is
+# set where any stored row of the trace holding the value has a resource path
+# that is a simulation mark or link key (``{resource_mark}``); it only starts
+# the evidence read and is never served.
+_SOURCE_TRACES_SQL = """WITH %(sv_values)s AS sv_wanted,
+    %(sv_lows)s AS sv_low,
+    %(sv_highs)s AS sv_high
+SELECT {value} AS sv_value,
+    toString(project_id) AS sv_project_id,
+    trace_id AS sv_trace_id,
+    max(start_time) AS sv_last,
+    max({resource_mark}) AS sv_resource_mark
+FROM spans
+PREWHERE project_id IN %(sv_projects)s
+    AND start_time >= fromUnixTimestamp64Micro(toInt64(%(sv_from)s), 'UTC')
+    AND start_time <= fromUnixTimestamp64Micro(toInt64(%(sv_to)s), 'UTC')
+WHERE {held}
+    AND has(sv_wanted, sv_value)
+    AND toUnixTimestamp64Micro(start_time)
+        >= arrayElement(sv_low, indexOf(sv_wanted, sv_value))
+    AND toUnixTimestamp64Micro(start_time)
+        <= arrayElement(sv_high, indexOf(sv_wanted, sv_value))
+GROUP BY sv_value, sv_project_id, sv_trace_id
+ORDER BY sv_value, sv_last DESC, sv_project_id, sv_trace_id
+LIMIT {traces} BY sv_value"""
 
 
 class PropertyCatalogValueUnavailable(PropertyCatalogUnavailable):
-    """The active value snapshot cannot safely answer this request."""
+    pass
 
 
 class PropertyCatalogValueNotReady(PropertyCatalogValueUnavailable):
-    """Typed signal permitting the explicit legacy/native routing fallback."""
+    """Only explicit native-adapter dispatch, never a failed observation query."""
 
 
 @dataclass(frozen=True, slots=True)
 class PropertyCatalogValue:
-    value: str | int | Decimal | bool
+    value: Any
     attribute_type: str
     scalar_kind: str
     value_fingerprint: str
-    value_search_text: str
+    value_json: str
     first_seen: datetime
     last_seen: datetime
 
@@ -128,1189 +142,556 @@ class PropertyCatalogValuePage:
     values: tuple[PropertyCatalogValue, ...]
     has_more: bool
     next_cursor: str | None
-    catalog_epoch: int
-    catalog_revision: int
-    activation_fingerprint: str
-    window_start: datetime
-    window_end: datetime
     attribute_types: tuple[str, ...]
     query_count: int
+    # False where a value holding a URL was left out without a verdict (no
+    # source, a type the source statement does not address, or a read or
+    # lookup that failed); a value its verdict withholds leaves it True.
+    complete: bool = True
 
 
-@dataclass(slots=True)
-class _ReadBudget:
-    deadline: float
-    clock: Callable[[], float]
-    query_count: int = 0
-
-    @classmethod
-    def start(cls, clock: Callable[[], float]) -> _ReadBudget:
-        return cls(clock() + PROPERTY_CATALOG_VALUE_QUERY_WALL_MS / 1_000, clock)
-
-    def remaining_ms(self) -> int:
-        remaining = int((self.deadline - self.clock()) * 1_000)
-        if remaining < 1:
-            raise PropertyCatalogValueUnavailable("deadline_exceeded")
-        return min(remaining, PROPERTY_CATALOG_VALUE_QUERY_WALL_MS)
-
-
-def _definition_ctes(database: str) -> str:
-    return f"""
-WITH lineage_versioned AS
-(
-    SELECT
-        *,
-        max(_version) OVER (
-            PARTITION BY organization_id, workspace_id,
-                         catalog_epoch, catalog_revision, build_token
-        ) AS latest_version
-    FROM `{database}`.`property_catalog_activations`
-    PREWHERE organization_id = %(catalog_organization_id)s
-      AND workspace_id = %(catalog_workspace_id)s
-      AND catalog_epoch = %(catalog_epoch)s
-      AND catalog_revision >= %(catalog_lineage_anchor_revision)s
-      AND catalog_revision <= %(catalog_revision)s
-), lineage_states AS
-(
-    SELECT
-        versioned_rows.catalog_epoch,
-        versioned_rows.catalog_revision,
-        versioned_rows.build_token,
-        argMax(versioned_rows.projection_version, versioned_rows._version)
-            AS projection_version,
-        argMax(versioned_rows.lifecycle_mode, versioned_rows._version)
-            AS lifecycle_mode,
-        argMax(versioned_rows.lineage_anchor_revision, versioned_rows._version)
-            AS lineage_anchor_revision,
-        argMax(versioned_rows.status, versioned_rows._version) AS status,
-        argMax(versioned_rows.qualified_at, versioned_rows._version) AS qualified_at,
-        uniqExactIf(
-            tuple(
-                versioned_rows.projection_version,
-                versioned_rows.lifecycle_mode,
-                versioned_rows.lineage_anchor_revision,
-                versioned_rows.status,
-                versioned_rows.qualified_at
-            ),
-            versioned_rows._version = versioned_rows.latest_version
-        ) AS latest_state_variants
-    FROM lineage_versioned AS versioned_rows
-    GROUP BY
-        versioned_rows.catalog_epoch,
-        versioned_rows.catalog_revision,
-        versioned_rows.build_token
-), active_lineage_candidates AS
-(
-    SELECT *
-    FROM lineage_states
-    WHERE latest_state_variants = 1
-      AND status = 'active'
-      AND qualified_at IS NOT NULL
-), active_lineage AS
-(
-    SELECT
-        candidate.catalog_epoch,
-        candidate.catalog_revision,
-        any(candidate.build_token) AS build_token,
-        any(candidate.projection_version) AS projection_version,
-        count() AS active_builds
-    FROM active_lineage_candidates AS candidate
-    GROUP BY candidate.catalog_epoch, candidate.catalog_revision
-    HAVING active_builds = 1
-), visible_rows AS
-(
-    SELECT rows.*
-    FROM `{database}`.`property_definition_catalog` AS rows
-    INNER JOIN active_lineage AS lineage
-        ON rows.catalog_epoch = lineage.catalog_epoch
-       AND rows.catalog_revision = lineage.catalog_revision
-       AND rows.build_token = lineage.build_token
-       AND rows.projection_version = lineage.projection_version
-    PREWHERE rows.organization_id = %(catalog_organization_id)s
-      AND rows.workspace_id = %(catalog_workspace_id)s
-      AND rows.catalog_epoch = %(catalog_epoch)s
-      AND rows.catalog_revision >= %(catalog_lineage_anchor_revision)s
-      AND rows.catalog_revision <= %(catalog_revision)s
-      -- Reject unrelated project bindings before reading definition_json.
-      AND (
-        rows.visibility_scope = 'always'
-        OR rows.visibility_scope = 'workspace_default'
-        OR (
-            rows.visibility_scope = 'project'
-            AND (
-                %(catalog_include_all_projects)s = 1
-                OR toString(rows.visibility_id) IN %(catalog_project_ids)s
-            )
-        )
-      )
-), binding_maxima AS
-(
-    SELECT
-        binding.binding_id,
-        max(tuple(binding.catalog_revision, binding.source_version))
-            AS latest_source_version
-    FROM visible_rows AS binding
-    GROUP BY binding.binding_id
-), latest_binding_rows AS
-(
-    SELECT rows.*
-    FROM visible_rows AS rows
-    INNER JOIN binding_maxima AS maxima USING (binding_id)
-    WHERE tuple(rows.catalog_revision, rows.source_version)
-        = maxima.latest_source_version
-), resolved_bindings AS
-(
-    SELECT
-        binding.binding_id,
-        any(binding.visibility_scope) AS visibility_scope,
-        any(binding.visibility_id) AS visibility_id,
-        any(binding.property_id) AS property_id,
-        any(binding.property_kind) AS property_kind,
-        any(binding.source_adapter) AS source_adapter,
-        any(binding.primary_source) AS primary_source,
-        any(binding.value_adapter) AS value_adapter,
-        any(binding.name) AS name,
-        any(binding.definition_json) AS definition_json,
-        any(binding.definition_sha256) AS definition_sha256,
-        any(binding.is_deleted) AS is_deleted,
-        uniqExact(binding.state_sha256) AS state_variants,
-        uniqExact(tuple(
-            binding.visibility_scope,
-            binding.visibility_id,
-            binding.property_id,
-            binding.property_kind,
-            binding.source_adapter,
-            binding.primary_source,
-            binding.value_adapter,
-            binding.name,
-            binding.definition_sha256,
-            binding.is_deleted,
-            binding.state_sha256
-        )) AS binding_variants
-    FROM latest_binding_rows AS binding
-    GROUP BY binding.binding_id
-), classified_bindings AS
-(
-    SELECT
-        *,
-        state_variants = 1
-            AND binding_variants = 1
-            AND is_deleted = 0 AS binding_is_live,
-        state_variants != 1
-            OR binding_variants != 1 AS binding_is_conflicted
-    FROM resolved_bindings
-), resolved_properties AS
-(
-    SELECT
-        binding.property_id,
-        anyIf(binding.property_kind, binding.binding_is_live) AS property_kind,
-        anyIf(binding.source_adapter, binding.binding_is_live) AS source_adapter,
-        anyIf(binding.primary_source, binding.binding_is_live) AS primary_source,
-        anyIf(binding.value_adapter, binding.binding_is_live) AS value_adapter,
-        anyIf(binding.name, binding.binding_is_live) AS name,
-        anyIf(binding.definition_json, binding.binding_is_live) AS definition_json,
-        anyIf(binding.definition_sha256, binding.binding_is_live)
-            AS definition_sha256,
-        countIf(binding.binding_is_conflicted) AS binding_conflicts,
-        countIf(binding.binding_is_live) AS live_binding_count,
-        countIf(
-            binding.binding_is_live
-            AND binding.visibility_scope = 'project'
-        ) AS project_binding_count,
-        uniqExactIf(tuple(
-            binding.property_kind,
-            binding.source_adapter,
-            binding.primary_source,
-            binding.value_adapter,
-            binding.name,
-            binding.definition_sha256
-        ), binding.binding_is_live) AS definition_variants
-    FROM classified_bindings AS binding
-    GROUP BY binding.property_id
-)
-"""
-
-
-_DEFINITION_PROOF_SUFFIX = """
-SELECT
-    (
-        SELECT count()
-        FROM lineage_states
-        WHERE latest_state_variants != 1
-    ) AS activation_state_conflicts,
-    (
-        SELECT count()
-        FROM
-        (
-            SELECT catalog_epoch, catalog_revision
-            FROM active_lineage_candidates
-            GROUP BY catalog_epoch, catalog_revision
-            HAVING count() != 1
-        )
-    ) AS activation_lineage_conflicts,
-    (
-        SELECT if(count() = 0, 0, uniqExact(projection_version) != 1)
-        FROM active_lineage
-    ) AS activation_projection_conflicts,
-    (
-        SELECT count()
-        FROM active_lineage_candidates
-        WHERE lineage_anchor_revision != %(catalog_lineage_anchor_revision)s
-           OR lineage_anchor_revision > catalog_revision
-           OR (
-               catalog_revision = lineage_anchor_revision
-               AND lifecycle_mode NOT IN ('initial_backfill', 'full_repair')
-           )
-           OR (
-               catalog_revision > lineage_anchor_revision
-               AND lifecycle_mode != 'incremental'
-           )
-    ) AS activation_anchor_conflicts,
-    sum(resolved_property.binding_conflicts) AS binding_conflicts,
-    countIf(
-        resolved_property.live_binding_count > 0
-        AND resolved_property.definition_variants != 1
-    )
-        AS definition_conflicts,
-    countIf(
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    ) AS property_rows,
-    anyIf(
-        toString(resolved_property.property_kind),
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS property_kind,
-    anyIf(
-        toString(resolved_property.source_adapter),
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS source_adapter,
-    anyIf(
-        resolved_property.primary_source,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS primary_source,
-    anyIf(
-        resolved_property.value_adapter,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS value_adapter,
-    anyIf(
-        resolved_property.name,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    ) AS name,
-    anyIf(
-        resolved_property.definition_json,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS definition_json,
-    anyIf(
-        resolved_property.definition_sha256,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS definition_sha256,
-    anyIf(
-        resolved_property.live_binding_count,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS live_binding_count,
-    anyIf(
-        resolved_property.project_binding_count,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS project_binding_count,
-    anyIf(
-        resolved_property.definition_variants,
-        resolved_property.property_id = %(catalog_property_id)s
-        AND resolved_property.live_binding_count > 0
-    )
-        AS property_definition_variants
-FROM resolved_properties AS resolved_property
-"""
-
-
-_VALUE_SOURCE_CTES = """
-, eligible_custom_projects AS
-(
-    SELECT DISTINCT visibility_id AS project_id
-    FROM classified_bindings
-    WHERE property_id = %(catalog_property_id)s
-      AND binding_is_live
-      AND visibility_scope = 'project'
-), source_values AS
-(
-    SELECT
-        attribute_type,
-        value_fingerprint,
-        value_json AS raw_value_json,
-        value_search_text_folded AS raw_value_search_text_folded,
-        first_seen AS raw_first_seen,
-        last_seen AS raw_last_seen
-    FROM __CATALOG_DATABASE__.span_attribute_value_catalog AS value_rows
-    INNER JOIN active_lineage AS lineage
-        ON value_rows.catalog_epoch = lineage.catalog_epoch
-       AND value_rows.catalog_revision = lineage.catalog_revision
-       AND value_rows.build_token = lineage.build_token
-    PREWHERE value_rows.organization_id = %(catalog_organization_id)s
-      AND value_rows.workspace_id = %(catalog_workspace_id)s
-      AND value_rows.catalog_epoch = %(catalog_epoch)s
-      AND value_rows.catalog_revision >= %(catalog_lineage_anchor_revision)s
-      AND value_rows.catalog_revision <= %(catalog_revision)s
-      AND value_rows.source_kind = %(catalog_source_kind)s
-      AND value_rows.attribute_key = %(catalog_attribute_key)s
-      AND (
-        %(catalog_include_all_projects)s = 1
-        OR value_rows.project_id IN %(catalog_project_uuid_ids)s
-      )
-    WHERE (
-        %(catalog_source_kind)s = 'system_attribute'
-        OR value_rows.project_id IN (
-            SELECT project_id FROM eligible_custom_projects
-        )
-      )
-      AND attribute_type IN %(catalog_attribute_types)s
-      -- The cursor tuple is identical for every physical row contributing to
-      -- one grouped value. Excluding prior tuples here is therefore safe and
-      -- prevents later pages from aggregating fingerprints already proved by
-      -- the signed, activation-pinned previous page.
-      AND tuple(
-          toInt8(value_rows.attribute_type),
-          value_rows.value_fingerprint
-      ) > tuple(
-          %(catalog_after_attribute_type_rank)s,
-          %(catalog_after_value_fingerprint)s
-      )
-      -- Apply overlap to each independently emitted observation before
-      -- fingerprint dedupe.  Filtering only after min(first_seen)/max(last_seen)
-      -- would bridge disjoint January and March rows into a false February hit.
-      AND first_seen < fromUnixTimestamp64Micro(%(catalog_window_end_us)s, 'UTC')
-      AND last_seen >= fromUnixTimestamp64Micro(%(catalog_window_start_us)s, 'UTC')
-), grouped_values AS
-(
-    SELECT
-        attribute_type,
-        value_fingerprint,
-        min(raw_value_json) AS value_json,
-        min(raw_value_search_text_folded) AS value_search_text_folded,
-        uniqExact(raw_value_json) AS value_json_variants,
-        uniqExact(raw_value_search_text_folded) AS value_search_folded_variants,
-        min(raw_first_seen) AS first_seen,
-        max(raw_last_seen) AS last_seen
-    FROM source_values
-    GROUP BY attribute_type, value_fingerprint
-), eligible_values AS
-(
-    SELECT
-        -- ClickHouse SELECT aliases are globally visible.  Keep both casts
-        -- bound to the raw Enum8 so the String alias cannot shadow this rank.
-        toString(grouped_value.attribute_type) AS attribute_type,
-        toInt8(grouped_value.attribute_type) AS attribute_type_rank,
-        grouped_value.value_fingerprint,
-        grouped_value.value_json,
-        grouped_value.value_search_text_folded,
-        grouped_value.value_json_variants,
-        grouped_value.value_search_folded_variants,
-        grouped_value.first_seen,
-        grouped_value.last_seen
-    FROM grouped_values AS grouped_value
-    WHERE grouped_value.first_seen
-              < fromUnixTimestamp64Micro(%(catalog_window_end_us)s, 'UTC')
-      AND grouped_value.last_seen
-              >= fromUnixTimestamp64Micro(%(catalog_window_start_us)s, 'UTC')
-)
-"""
-
-
-_VALUE_PAGE_SUFFIX = """
-, value_rows_with_sentinel AS
-(
-    SELECT
-        attribute_type,
-        attribute_type_rank,
-        value_fingerprint,
-        value_json,
-        value_search_text_folded,
-        value_json_variants,
-        value_search_folded_variants,
-        first_seen,
-        last_seen,
-        toUInt8(0) AS catalog_metadata_only
-    FROM eligible_values
-
-    UNION ALL
-
-    SELECT
-        'string' AS attribute_type,
-        toInt8(1) AS attribute_type_rank,
-        repeat('0', 64) AS value_fingerprint,
-        '""' AS value_json,
-        '' AS value_search_text_folded,
-        toUInt64(0) AS value_json_variants,
-        toUInt64(0) AS value_search_folded_variants,
-        fromUnixTimestamp64Micro(%(catalog_window_start_us)s, 'UTC') AS first_seen,
-        fromUnixTimestamp64Micro(%(catalog_window_start_us)s, 'UTC') AS last_seen,
-        toUInt8(1) AS catalog_metadata_only
-), checked_value_rows AS
-(
-    SELECT
-        *,
-        countIf(
-            catalog_metadata_only = 0
-            AND (
-                value_json_variants != 1
-                OR value_search_folded_variants != 1
-            )
-        ) OVER () AS value_conflicts
-    FROM value_rows_with_sentinel
-)
-SELECT
-    attribute_type,
-    attribute_type_rank,
-    value_fingerprint,
-    value_json,
-    value_search_text_folded,
-    value_json_variants,
-    value_search_folded_variants,
-    first_seen,
-    last_seen,
-    catalog_metadata_only,
-    value_conflicts
-FROM checked_value_rows
-WHERE catalog_metadata_only = 1
-   OR (
-       (
-           %(catalog_search)s = ''
-           OR value_search_text_folded LIKE %(catalog_search_pattern)s
-       )
-       AND tuple(attribute_type_rank, value_fingerprint) > tuple(
-           %(catalog_after_attribute_type_rank)s,
-           %(catalog_after_value_fingerprint)s
-       )
-   )
-ORDER BY
-    catalog_metadata_only DESC,
-    attribute_type_rank ASC,
-    value_fingerprint ASC
-LIMIT %(catalog_result_limit)s
-"""
-
-
-def _database(value: str) -> str:
-    return validate_property_catalog_database(value)
-
-
-def _qualify(sql: str, database: str) -> str:
-    return sql.replace(
-        "__CATALOG_DATABASE__.property_catalog_activations",
-        f"`{database}`.`property_catalog_activations`",
-    ).replace(
-        "__CATALOG_DATABASE__.span_attribute_value_catalog",
-        f"`{database}`.`span_attribute_value_catalog`",
-    )
-
-
-def _uuid(value: Any, label: str) -> str:
-    try:
-        return str(uuid.UUID(str(value)))
-    except (TypeError, ValueError, AttributeError) as exc:
-        raise ValueError(f"{label} must be a UUID") from exc
-
-
-def _strict_uint(value: Any, label: str, maximum: int | None = None) -> int:
-    if type(value) is not int or value < 0 or (maximum is not None and value > maximum):
-        raise PropertyCatalogValueUnavailable(f"invalid_{label}")
-    return value
-
-
-def _sha256(value: Any, label: str) -> str:
-    if not isinstance(value, str) or _SHA256_RE.fullmatch(value) is None:
-        raise PropertyCatalogValueUnavailable(f"invalid_{label}")
-    return value
-
-
-def _aware_utc(value: datetime, label: str) -> datetime:
-    if (
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-    ):
-        raise ValueError(f"{label} must be timezone-aware")
-    return value.astimezone(UTC)
-
-
-def _unix_microseconds(value: datetime) -> int:
-    epoch = datetime(1970, 1, 1, tzinfo=UTC)
-    delta = value - epoch
-    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
-
-
-def _datetime_from_unix_microseconds(value: int) -> datetime:
-    try:
-        return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=value)
-    except OverflowError as exc:
-        raise PropertyCatalogValueUnavailable("activation_scope_invalid") from exc
-
-
-def _row_datetime(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise PropertyCatalogValueUnavailable("value_time_invalid") from exc
-    else:
-        raise PropertyCatalogValueUnavailable("value_time_invalid")
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise PropertyCatalogValueUnavailable("value_time_invalid")
-    return parsed.astimezone(UTC)
-
-
-def _reject_json_constant(value: str) -> None:
-    raise ValueError(f"unsupported JSON constant: {value}")
+_Values = tuple[PropertyCatalogValue, ...]
 
 
 class PropertyCatalogValueReader:
-    """Read one immutable typed-value page from the activated catalog."""
-
     def __init__(
         self,
-        executor: PropertyCatalogValueQueryExecutor,
+        executor=None,
         *,
-        catalog_database: str,
-        activation_selector: ActivationControlSelector | None = None,
-        clock: Callable[[], float] = monotonic,
-    ) -> None:
-        self._executor = executor
-        self._database = _database(catalog_database)
-        if is_production_property_catalog_database(self._database) and (
-            activation_selector is None
-        ):
-            raise ValueError("production property catalog requires control selection")
-        self._activation_selector = activation_selector
-        self._clock = clock
-        definition_ctes = _definition_ctes(self._database)
-        self._activation_sql = property_catalog_activation_sql(self._database)
-        self._definition_sql = definition_ctes + _DEFINITION_PROOF_SUFFIX
-        self._value_page_sql = _qualify(
-            definition_ctes + _VALUE_SOURCE_CTES + _VALUE_PAGE_SUFFIX,
-            self._database,
+        catalog_database,
+        deadline=None,
+        organization: Any = None,
+        trace_execute: EvidenceExecute | None = None,
+    ):
+        self.observed = ObservedRead(
+            executor, catalog_database=catalog_database, deadline=deadline
         )
+        # The request's organization, in which the source traces of a value
+        # holding a URL are decided; unknown where none is given.
+        self.organization = organization
+        # Runs the source and evidence statements on the trace store: the
+        # evidence read's own executor unless one is given.
+        self._trace_execute = trace_execute
 
-    def read_page(
-        self,
-        *,
-        scope: dict[str, Any],
-        query: dict[str, Any],
-        page_size: int,
-        window_start: datetime | None = None,
-        window_end: datetime | None = None,
-        cursor_token: str | None = None,
-    ) -> PropertyCatalogValuePage:
-        checked_scope = self._validate_scope(scope)
-        checked_query, decoded = self._validate_query(query)
-        if (
-            type(page_size) is not int
-            or not 1 <= page_size <= PROPERTY_CATALOG_VALUE_MAX_PAGE_SIZE
-        ):
-            raise ValueError(
-                "page_size must be between 1 and "
-                f"{PROPERTY_CATALOG_VALUE_MAX_PAGE_SIZE}"
-            )
-
-        cursor: PropertyCatalogValueCursor | None = None
-        if cursor_token:
-            cursor = decode_property_catalog_value_cursor(
-                cursor_token,
-                scope=checked_scope,
-                query=checked_query,
-                page_size=page_size,
-            )
-            checked_window_start = cursor.window_start
-            checked_window_end = cursor.window_end
-        else:
-            if window_start is None or window_end is None:
-                raise ValueError("window_start and window_end are required")
-            checked_window_start = _aware_utc(window_start, "window_start")
-            checked_window_end = _aware_utc(window_end, "window_end")
-            if checked_window_start >= checked_window_end:
-                raise ValueError("catalog value window must be non-empty")
-
-        budget = _ReadBudget.start(self._clock)
-        activation = self._activation(
-            scope=checked_scope,
-            cursor=cursor,
-            budget=budget,
-        )
-        if cursor and activation.activation_sha256 != cursor.activation_fingerprint:
-            raise PropertyCatalogValueUnavailable("activation_mismatch")
-        source_scope = activation.source_scope
-        if source_scope is None:
-            raise PropertyCatalogValueUnavailable("activation_scope_invalid")
-        retained_span_since_us = activation.retained_span_since_us
-        retained_span_until_us = activation.retained_span_until_us
-        if (
-            type(retained_span_since_us) is not int
-            or type(retained_span_until_us) is not int
-            or retained_span_since_us < 0
-            or retained_span_since_us >= retained_span_until_us
-        ):
-            raise PropertyCatalogValueUnavailable("activation_lineage_scope_invalid")
-        covered_window_start_us = _unix_microseconds(checked_window_start)
-        covered_window_end_us = _unix_microseconds(checked_window_end)
-        if cursor is None:
-            # A first page may request the full retained horizon. Incremental
-            # activations contribute only their new source window, while the
-            # admitted lineage still contains values from the immutable
-            # initial/full-repair anchor. Publish the intersection with that
-            # cumulative lineage window, never just the newest revision.
-            covered_window_start_us = max(
-                covered_window_start_us,
-                retained_span_since_us,
-            )
-            covered_window_end_us = min(
-                covered_window_end_us,
-                retained_span_until_us,
-            )
-            if covered_window_start_us >= covered_window_end_us:
-                raise PropertyCatalogValueUnavailable("activation_scope_incomplete")
-            checked_window_start = _datetime_from_unix_microseconds(
-                covered_window_start_us
-            )
-            checked_window_end = _datetime_from_unix_microseconds(covered_window_end_us)
-        require_property_catalog_activation_coverage(
-            scope=checked_scope,
-            activation=activation,
-            unavailable_type=PropertyCatalogValueUnavailable,
-        )
-        if (
-            covered_window_start_us < retained_span_since_us
-            or covered_window_end_us > retained_span_until_us
-        ):
-            raise PropertyCatalogValueUnavailable("activation_scope_incomplete")
-
-        base_params = self._base_params(
-            scope=checked_scope,
-            query=checked_query,
-            decoded=decoded,
-            activation=activation,
-            window_start=checked_window_start,
-            window_end=checked_window_end,
-        )
-        active_types = self._definition(
-            params=base_params,
-            decoded=decoded,
-            budget=budget,
-        )
-        requested_type = checked_query["attribute_type"]
-        if requested_type and requested_type not in active_types:
-            return self._empty_page(
-                activation=activation,
-                window_start=checked_window_start,
-                window_end=checked_window_end,
-                active_types=active_types,
-                budget=budget,
-            )
-        selected_types = tuple(
-            value
-            for value in active_types
-            if value in _SELECTABLE_ATTRIBUTE_TYPES
-            and (not requested_type or value == requested_type)
-        )
-        if not selected_types:
-            return self._empty_page(
-                activation=activation,
-                window_start=checked_window_start,
-                window_end=checked_window_end,
-                active_types=active_types,
-                budget=budget,
-            )
-        base_params["catalog_attribute_types"] = selected_types
-
-        after = cursor.order if cursor else (0, "")
-        params = {
-            **base_params,
-            "catalog_after_attribute_type_rank": after[0],
-            "catalog_after_value_fingerprint": after[1],
-            "catalog_result_limit": page_size + 2,
-        }
-        rows = self._execute(
-            self._value_page_sql,
-            params,
-            max_result_rows=page_size + 2,
-            budget=budget,
-        )
-        metadata_rows = [row for row in rows if row.get("catalog_metadata_only") == 1]
-        if len(metadata_rows) != 1:
-            raise PropertyCatalogValueUnavailable("value_conflict_proof_missing")
-        if _strict_uint(metadata_rows[0].get("value_conflicts"), "value_conflicts"):
-            raise PropertyCatalogValueUnavailable("value_conflict")
-        rows = [row for row in rows if row.get("catalog_metadata_only") == 0]
-        matches: list[PropertyCatalogValue] = []
-        previous_position = after
-        for row in rows:
-            value = self._decode_value(
-                row,
-                window_start=checked_window_start,
-                window_end=checked_window_end,
-            )
-            position = (
-                _ATTRIBUTE_TYPE_RANK[value.attribute_type],
-                value.value_fingerprint,
-            )
-            if position <= previous_position:
-                raise PropertyCatalogValueUnavailable("value_order_invalid")
-            previous_position = position
-            if checked_query["search"] and checked_query["search"] not in (
-                value.value_search_text.casefold()
-            ):
-                raise PropertyCatalogValueUnavailable("value_search_mismatch")
-            matches.append(value)
-
-        has_more = len(matches) > page_size
-        published = tuple(matches[:page_size])
-        next_cursor = None
-        if has_more and published:
-            last = published[-1]
-            next_cursor = encode_property_catalog_value_cursor(
-                scope=checked_scope,
-                query=checked_query,
-                page_size=page_size,
-                catalog_epoch=activation.catalog_epoch,
-                catalog_revision=activation.catalog_revision,
-                activation_fingerprint=activation.activation_sha256,
-                window_start=checked_window_start,
-                window_end=checked_window_end,
-                order=(
-                    _ATTRIBUTE_TYPE_RANK[last.attribute_type],
-                    last.value_fingerprint,
-                ),
-            )
-        return PropertyCatalogValuePage(
-            values=published,
-            has_more=has_more,
-            next_cursor=next_cursor,
-            catalog_epoch=activation.catalog_epoch,
-            catalog_revision=activation.catalog_revision,
-            activation_fingerprint=activation.activation_sha256,
-            window_start=checked_window_start,
-            window_end=checked_window_end,
-            attribute_types=active_types,
-            query_count=budget.query_count,
-        )
-
-    def _empty_page(
-        self,
-        *,
-        activation: PropertyCatalogActivation,
-        window_start: datetime,
-        window_end: datetime,
-        active_types: tuple[str, ...],
-        budget: _ReadBudget,
-    ) -> PropertyCatalogValuePage:
-        return PropertyCatalogValuePage(
-            values=(),
-            has_more=False,
-            next_cursor=None,
-            catalog_epoch=activation.catalog_epoch,
-            catalog_revision=activation.catalog_revision,
-            activation_fingerprint=activation.activation_sha256,
-            window_start=window_start,
-            window_end=window_end,
-            attribute_types=active_types,
-            query_count=budget.query_count,
-        )
-
-    def _activation(
-        self,
-        *,
-        scope: dict[str, Any],
-        cursor: PropertyCatalogValueCursor | None,
-        budget: _ReadBudget,
-    ) -> PropertyCatalogActivation:
-        target: ActivationControlTarget | None = None
-        if self._activation_selector is not None:
-            try:
-                target = self._activation_selector.select_target(
-                    scope=scope,
-                    timeout_ms=budget.remaining_ms(),
-                )
-                budget.query_count += 1
-            except ActivationControlUnavailable as exc:
-                raise PropertyCatalogValueUnavailable(exc.reason) from exc
-        rows = self._execute(
-            self._activation_sql,
-            {
-                "catalog_organization_id": scope["organization_id"],
-                "catalog_workspace_id": scope["workspace_id"],
-                "catalog_exact_activation": int(
-                    target is not None or cursor is not None
-                ),
-                "catalog_epoch": (
-                    target.catalog_epoch
-                    if target is not None
-                    else cursor.catalog_epoch
-                    if cursor
-                    else 0
-                ),
-                "catalog_revision": (
-                    target.catalog_revision
-                    if target is not None
-                    else cursor.catalog_revision
-                    if cursor
-                    else 0
-                ),
-            },
-            max_result_rows=2,
-            budget=budget,
-        )
-        activation = verify_property_catalog_activation(
-            rows,
-            scope=scope,
-            cursor_present=target is not None or cursor is not None,
-            unavailable_type=PropertyCatalogValueUnavailable,
-        )
-        if target is not None and not _control_target_matches_activation(
-            target,
-            activation,
-        ):
-            raise PropertyCatalogValueUnavailable("control_target_mismatch")
-        return activation
-
-    def _definition(
-        self,
-        *,
-        params: dict[str, Any],
-        decoded: dict[str, str],
-        budget: _ReadBudget,
-    ) -> tuple[str, ...]:
-        rows = self._execute(
-            self._definition_sql,
-            params,
-            max_result_rows=1,
-            budget=budget,
-        )
-        if len(rows) != 1:
-            raise PropertyCatalogValueUnavailable("definition_proof_missing")
-        row = rows[0]
-        if (
-            _strict_uint(
-                row.get("activation_state_conflicts"),
-                "activation_state_conflicts",
-            )
-            or _strict_uint(
-                row.get("activation_lineage_conflicts"),
-                "activation_lineage_conflicts",
-            )
-            or _strict_uint(
-                row.get("activation_projection_conflicts"),
-                "activation_projection_conflicts",
-            )
-            or _strict_uint(
-                row.get("activation_anchor_conflicts"),
-                "activation_anchor_conflicts",
-            )
-            or _strict_uint(row.get("binding_conflicts"), "binding_conflicts")
-            or _strict_uint(row.get("definition_conflicts"), "definition_conflicts")
-        ):
-            raise PropertyCatalogValueUnavailable("definition_conflict")
-        if _strict_uint(row.get("property_rows"), "property_rows") != 1:
-            raise PropertyCatalogValueUnavailable("definition_missing")
-        if (
-            _strict_uint(
-                row.get("property_definition_variants"), "property_definition_variants"
-            )
-            != 1
-        ):
-            raise PropertyCatalogValueUnavailable("definition_conflict")
-        if str(row.get("value_adapter") or "") != PROPERTY_CATALOG_VALUE_ADAPTER:
+    def read_page(self, *, scope, query, page_size, cursor_token=None):
+        scope = self._validate_scope(scope)
+        query = normalize_property_catalog_value_query(query)
+        validate_page_size(page_size)
+        decoded = parse_property_registry_id(query["property_id"])
+        validate_property_source_binding(decoded, query["source"])
+        source_kind = decoded["property_kind"]
+        if source_kind == "custom_attribute":
+            stable_property_id(source_kind, decoded["metric_name"])
+        if source_kind not in {"custom_attribute", "system_attribute"}:
             raise PropertyCatalogValueNotReady("native_value_adapter")
         if (
-            str(row.get("property_kind") or "") != decoded["property_kind"]
-            or str(row.get("name") or "") != decoded["metric_name"]
-            or (
-                decoded["property_kind"] == "system_attribute"
-                and str(row.get("primary_source") or "") != decoded["definition_source"]
+            source_kind == "system_attribute"
+            and system_property_value_adapter(
+                decoded["definition_source"], decoded["metric_name"]
             )
-            or (
-                decoded["property_kind"] == "custom_attribute"
-                and str(row.get("source_adapter") or "") != "span_attribute"
-            )
-            or (
-                decoded["property_kind"] == "system_attribute"
-                and str(row.get("source_adapter") or "") != "system_manifest"
-            )
+            != PROPERTY_CATALOG_VALUE_ADAPTER
         ):
-            raise PropertyCatalogValueUnavailable("definition_identity_mismatch")
-        live_binding_count = _strict_uint(
-            row.get("live_binding_count"), "live_binding_count"
+            raise PropertyCatalogValueNotReady("native_value_adapter")
+        if query["attribute_type"] and query["attribute_type"] not in _ATTRIBUTE_TYPES:
+            raise ValueError("invalid attribute_type")
+        if len(query["search"].encode()) > PROPERTY_CATALOG_VALUE_MAX_SEARCH_BYTES:
+            raise ValueError("search exceeds the property catalog limit")
+        cursor = (
+            decode_property_catalog_value_cursor(
+                cursor_token, scope=scope, query=query, page_size=page_size
+            )
+            if cursor_token
+            else None
         )
-        project_binding_count = _strict_uint(
-            row.get("project_binding_count"), "project_binding_count"
-        )
-        if live_binding_count < 1 or (
-            decoded["property_kind"] == "custom_attribute"
-            and project_binding_count != live_binding_count
-        ):
-            raise PropertyCatalogValueUnavailable("definition_visibility_invalid")
-
-        raw = row.get("definition_json")
-        if not isinstance(raw, str) or not raw:
-            raise PropertyCatalogValueUnavailable("definition_payload_invalid")
-        try:
-            payload = json.loads(raw)
-        except (TypeError, ValueError) as exc:
-            raise PropertyCatalogValueUnavailable("definition_payload_invalid") from exc
-        if not isinstance(payload, dict) or canonical_json(payload) != raw:
-            raise PropertyCatalogValueUnavailable("definition_payload_not_canonical")
-        definition_sha = _sha256(row.get("definition_sha256"), "definition")
-        if canonical_json_sha256(raw) != definition_sha:
-            raise PropertyCatalogValueUnavailable("definition_digest_mismatch")
-        if (
-            payload.get("property_id") != params["catalog_property_id"]
-            or payload.get("property_kind") != decoded["property_kind"]
-            or payload.get("value_adapter") != PROPERTY_CATALOG_VALUE_ADAPTER
-            or payload.get("name") != decoded["metric_name"]
-        ):
-            raise PropertyCatalogValueUnavailable("definition_identity_mismatch")
-        details = payload.get("details")
-        if (
-            not isinstance(details, dict)
-            or details.get("attribute_types_exact") is not True
-        ):
-            raise PropertyCatalogValueUnavailable("attribute_types_not_exact")
-        raw_types = details.get("attribute_types")
-        if not isinstance(raw_types, list) or not raw_types:
-            raise PropertyCatalogValueUnavailable("attribute_types_invalid")
-        if (
-            any(
-                type(value) is not str or value not in _ALL_ATTRIBUTE_TYPES
-                for value in raw_types
-            )
-            or len(set(raw_types)) != len(raw_types)
-            or raw_types != sorted(raw_types)
-        ):
-            raise PropertyCatalogValueUnavailable("attribute_types_invalid")
-        return tuple(raw_types)
-
-    def _decode_value(
-        self,
-        row: dict[str, Any],
-        *,
-        window_start: datetime,
-        window_end: datetime,
-    ) -> PropertyCatalogValue:
-        attribute_type = row.get("attribute_type")
-        if attribute_type not in _SELECTABLE_ATTRIBUTE_TYPES:
-            raise PropertyCatalogValueUnavailable("value_type_invalid")
-        rank = _strict_uint(row.get("attribute_type_rank"), "attribute_type_rank", 6)
-        if rank != _ATTRIBUTE_TYPE_RANK[attribute_type]:
-            raise PropertyCatalogValueUnavailable("value_type_invalid")
-        if _strict_uint(row.get("value_json_variants"), "value_json_variants") != 1:
-            raise PropertyCatalogValueUnavailable("value_conflict")
-        if (
-            _strict_uint(
-                row.get("value_search_folded_variants"),
-                "value_search_folded_variants",
-            )
-            != 1
-        ):
-            raise PropertyCatalogValueUnavailable("value_conflict")
-        raw = row.get("value_json")
-        search_text_folded = row.get("value_search_text_folded")
-        if (
-            not isinstance(raw, str)
-            or not raw
-            or len(raw.encode("utf-8")) > PROPERTY_CATALOG_VALUE_MAX_JSON_BYTES
-            or not isinstance(search_text_folded, str)
-            or len(search_text_folded.encode("utf-8"))
-            > TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES
-        ):
-            raise PropertyCatalogValueUnavailable("value_payload_invalid")
-        try:
-            value = json.loads(
-                raw,
-                parse_float=Decimal,
-                parse_int=int,
-                parse_constant=_reject_json_constant,
-            )
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise PropertyCatalogValueUnavailable("value_payload_invalid") from exc
-        if value is None or isinstance(value, (list, dict)):
-            raise PropertyCatalogValueUnavailable("value_payload_invalid")
-        try:
-            encoded = encode_catalog_scalar(value)
-        except (TypeError, ValueError) as exc:
-            raise PropertyCatalogValueUnavailable("value_payload_invalid") from exc
-        fingerprint = _sha256(row.get("value_fingerprint"), "value_fingerprint")
-        if (
-            encoded.value_json != raw
-            or search_text_folded != encoded.search_text.casefold()
-            or encoded.fingerprint != fingerprint
-            or (attribute_type != "array" and attribute_type != encoded.kind)
-        ):
-            raise PropertyCatalogValueUnavailable("value_payload_mismatch")
-        first_seen = _row_datetime(row.get("first_seen"))
-        last_seen = _row_datetime(row.get("last_seen"))
-        if (
-            first_seen > last_seen
-            or first_seen >= window_end
-            or last_seen < window_start
-        ):
-            raise PropertyCatalogValueUnavailable("value_time_invalid")
-        return PropertyCatalogValue(
-            value=value,
-            attribute_type=attribute_type,
-            scalar_kind=encoded.kind,
-            value_fingerprint=fingerprint,
-            value_search_text=encoded.search_text,
-            first_seen=first_seen,
-            last_seen=last_seen,
-        )
-
-    def _base_params(
-        self,
-        *,
-        scope: dict[str, Any],
-        query: dict[str, Any],
-        decoded: dict[str, str],
-        activation: PropertyCatalogActivation,
-        window_start: datetime,
-        window_end: datetime,
-    ) -> dict[str, Any]:
-        projects = tuple(scope["project_ids"])
-        return {
-            "catalog_organization_id": scope["organization_id"],
-            "catalog_workspace_id": scope["workspace_id"],
-            "catalog_project_ids": projects,
-            # Keep the UUID-typed project key in PREWHERE. Casting the table
-            # column to String prevents pruning on the value table's leading
-            # (workspace, project) sort-key prefix.
-            "catalog_project_uuid_ids": tuple(uuid.UUID(value) for value in projects)
-            or (uuid.UUID(int=0),),
-            # Workspace reads carry the complete authorized PG project set;
-            # using an all-project sentinel would bypass that authorization
-            # and make activation coverage impossible to prove exactly.
-            "catalog_include_all_projects": 0,
-            "catalog_epoch": activation.catalog_epoch,
-            "catalog_revision": activation.catalog_revision,
-            "catalog_lineage_anchor_revision": activation.lineage_anchor_revision,
-            "catalog_property_id": query["property_id"],
-            "catalog_source_kind": decoded["property_kind"],
-            "catalog_attribute_key": decoded["metric_name"],
-            "catalog_window_start_us": _unix_microseconds(window_start),
-            "catalog_window_end_us": _unix_microseconds(window_end),
-            "catalog_search": query["search"],
-            "catalog_search_pattern": like_contains_pattern(query["search"]),
+        if not scope["project_ids"]:
+            return PropertyCatalogValuePage((), False, None, (), 0)
+        params = {
+            **ObservedRead.scope_params(scope),
+            "source_kind": source_kind,
+            "attribute_key": decoded["metric_name"],
         }
-
-    def _execute(
-        self,
-        sql: str,
-        params: dict[str, Any],
-        *,
-        max_result_rows: int,
-        budget: _ReadBudget,
-    ) -> list[dict[str, Any]]:
-        timeout_ms = budget.remaining_ms()
-        budget.query_count += 1
+        predicate = """k.organization_id = %(organization_id)s AND k.workspace_id = %(workspace_id)s
+            AND k.project_id IN %(project_ids)s AND k.source_kind = %(source_kind)s
+            AND k.attribute_key = %(attribute_key)s"""
+        type_sql = f"""
+SELECT DISTINCT toString(k.attribute_type) AS attribute_type
+FROM {observed_table(self.observed.database, "observed_attribute_keys")} AS k
+PREWHERE {predicate}
+ORDER BY attribute_type LIMIT 7
+"""
         try:
-            result = self._executor.execute(
-                sql,
-                params,
-                timeout_ms=timeout_ms,
-                settings={
-                    **_READ_SETTINGS,
-                    "max_result_rows": max_result_rows,
-                    "max_execution_time": timeout_ms / 1_000,
-                },
+            types = tuple(
+                row["attribute_type"]
+                for row in self.observed.execute(type_sql, params, 7)
+            )
+            if len(set(types)) != len(types) or not set(types) <= set(_ATTRIBUTE_TYPES):
+                raise PropertyCatalogValueUnavailable("invalid_observed_types")
+            selected = tuple(
+                t
+                for t in types
+                if t in _SELECTABLE_ATTRIBUTE_TYPES
+                and (not query["attribute_type"] or t == query["attribute_type"])
+            )
+            if not selected:
+                return PropertyCatalogValuePage(
+                    (), False, None, types, self.observed.query_count
+                )
+            after = cursor.order if cursor else (0, "", "")
+            params.update(
+                attribute_types=selected,
+                search=like_contains_pattern(query["search"]),
+                after_rank=after[0],
+                after_fingerprint=after[1],
+                after_json=after[2],
+                limit=page_size + 1,
+            )
+            sql = f"""
+SELECT toString(k.attribute_type) AS attribute_type,
+       indexOf(['string','number','boolean','array','map','json'], toString(k.attribute_type)) AS attribute_type_rank,
+       k.value_fingerprint AS value_fingerprint, k.value_json AS value_json,
+       min(k.value_search_text_folded) AS value_search_text_folded,
+       min(k.first_seen) AS first_seen, max(k.last_seen) AS last_seen
+FROM {observed_table(self.observed.database, "observed_attribute_values")} AS k
+PREWHERE {predicate}
+WHERE k.attribute_type IN %(attribute_types)s
+  AND k.value_search_text_folded LIKE %(search)s
+GROUP BY k.attribute_type, k.value_fingerprint, k.value_json
+HAVING tuple(attribute_type_rank, value_fingerprint, value_json)
+    > tuple(%(after_rank)s, %(after_fingerprint)s, %(after_json)s)
+ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
+"""
+            rows = self.observed.execute(sql, params, page_size + 1)
+            values = tuple(self._decode_value(row) for row in rows)
+            previous = after
+            for value in values:
+                position = (
+                    _ATTRIBUTE_TYPE_RANK[value.attribute_type],
+                    value.value_fingerprint,
+                    value.value_json,
+                )
+                if position <= previous:
+                    raise PropertyCatalogValueUnavailable("value_order_invalid")
+                previous = position
+            has_more = len(values) > page_size
+            values = values[:page_size]
+            values, candidates, capped = _within_url_value_cap(values)
+            has_more = has_more or capped
+            served, complete = self._served_values(
+                values, candidates, scope, source_kind, decoded["metric_name"]
+            )
+            next_cursor = None
+            if has_more:
+                # The cursor resumes after the last value served, so a value
+                # examined but not served is examined again by the next read.
+                # Where this read served nothing, it resumes after the last
+                # value examined (never empty: the first value is always
+                # examined), so every read moves on.
+                last = served[-1] if served else values[-1]
+                next_cursor = encode_property_catalog_value_cursor(
+                    scope=scope,
+                    query=query,
+                    page_size=page_size,
+                    order=(
+                        _ATTRIBUTE_TYPE_RANK[last.attribute_type],
+                        last.value_fingerprint,
+                        _cursor_value_json(last),
+                    ),
+                )
+            return PropertyCatalogValuePage(
+                served,
+                has_more,
+                next_cursor,
+                types,
+                self.observed.query_count,
+                complete,
             )
         except PropertyCatalogValueUnavailable:
             raise
-        except Exception as exc:
-            raise PropertyCatalogValueUnavailable("query_failed") from exc
-        budget.remaining_ms()
-        rows = getattr(result, "data", None)
-        if (
-            not isinstance(rows, list)
-            or len(rows) > max_result_rows
-            or not all(isinstance(row, dict) for row in rows)
-        ):
-            raise PropertyCatalogValueUnavailable("invalid_query_result")
-        return rows
+        except PropertyCatalogUnavailable as exc:
+            raise PropertyCatalogValueUnavailable(exc.reason) from exc
 
-    @staticmethod
-    def _validate_scope(scope: dict[str, Any]) -> dict[str, Any]:
-        normalized = normalize_property_catalog_scope(scope)
-        if not normalized["principal_id"] or not normalized["auth_type"]:
-            raise ValueError("authenticated principal scope is required")
-        normalized["organization_id"] = _uuid(
-            normalized["organization_id"], "organization_id"
-        )
-        normalized["workspace_id"] = _uuid(normalized["workspace_id"], "workspace_id")
-        projects = tuple(
-            _uuid(value, "project_id") for value in normalized["project_ids"]
-        )
-        normalized["project_ids"] = projects
-        return normalized
+    def _served_values(
+        self,
+        values: _Values,
+        candidates: _Values,
+        scope: dict[str, Any],
+        source_kind: str,
+        attribute_key: str,
+    ) -> tuple[_Values, bool]:
+        """The page's values as served, and whether every value holding a URL
+        (``candidates``) reached a verdict.
 
-    @staticmethod
-    def _validate_query(
-        query: dict[str, Any],
-    ) -> tuple[dict[str, Any], dict[str, str]]:
-        normalized = normalize_property_catalog_value_query(query)
-        if not normalized["property_id"]:
-            raise PropertyCatalogValueNotReady("property_id_required")
+        A value holding a URL is served only where one of its source traces
+        keeps its recordings (``_url_value_verdicts``); every other value is
+        served as indexed. Where the catalog deadline ran out before any value
+        of the page was decided, the page is unavailable.
+        """
+        if not candidates:
+            return values, True
+        verdicts = self._url_value_verdicts(
+            candidates, scope, source_kind, attribute_key
+        )
+        outcome = {
+            id(value): verdict
+            for value, verdict in zip(candidates, verdicts, strict=True)
+        }
+        served = tuple(
+            value for value in values if outcome.get(id(value), _SERVED) == _SERVED
+        )
+        if _OMITTED not in verdicts:
+            return served, True
         if (
-            len(normalized["property_id"].encode("utf-8"))
-            > PROPERTY_CATALOG_VALUE_MAX_KEY_BYTES
+            len(candidates) == len(values)
+            and all(verdict == _OMITTED for verdict in verdicts)
+            and self._deadline_spent()
         ):
-            raise ValueError(
-                "property_id exceeds "
-                f"{PROPERTY_CATALOG_VALUE_MAX_KEY_BYTES} UTF-8 bytes"
-            )
-        if (
-            len(normalized["search"].encode("utf-8"))
-            > PROPERTY_CATALOG_VALUE_MAX_SEARCH_BYTES
-        ):
-            raise ValueError(
-                f"search exceeds {PROPERTY_CATALOG_VALUE_MAX_SEARCH_BYTES} UTF-8 bytes"
-            )
-        if (
-            normalized["attribute_type"]
-            and normalized["attribute_type"] not in _ALL_ATTRIBUTE_TYPES
-        ):
-            raise ValueError("unsupported attribute_type")
+            raise PropertyCatalogValueUnavailable("deadline_exceeded")
+        return served, False
+
+    def _deadline_spent(self) -> bool:
         try:
-            decoded = parse_property_registry_id(normalized["property_id"])
-            validate_property_source_binding(decoded, normalized["source"])
-        except ValueError as exc:
-            raise ValueError(str(exc)) from exc
-        if decoded["property_kind"] not in {"custom_attribute", "system_attribute"}:
-            raise PropertyCatalogValueNotReady("native_value_adapter")
-        if (
-            len(decoded["metric_name"].encode("utf-8"))
-            > PROPERTY_CATALOG_VALUE_MAX_KEY_BYTES
+            self.observed.deadline.remaining_ms()
+        except ReadDeadlineExceeded:
+            return True
+        return False
+
+    def _url_value_verdicts(
+        self,
+        candidates: _Values,
+        scope: dict[str, Any],
+        source_kind: str,
+        attribute_key: str,
+    ) -> list[str]:
+        """What each value holding a URL comes to: ``_SERVED`` where one of
+        its source traces keeps its recordings, ``_WITHHELD`` where every
+        source trace read is withheld, and ``_OMITTED`` where it has no
+        source, its type is not addressed by the source statement, or no
+        verdict is reached.
+
+        Sources are looked for within ``PROPERTY_CATALOG_URL_SOURCE_WINDOW``
+        of each value's ``last_seen`` first, then over its whole seen range
+        while it is undecided (``_source_window``). Every verdict is reached
+        in this read, with a memo of its own, so nothing of it is kept for
+        another read. A statement, read or lookup that fails leaves each
+        value it was asked for omitted.
+        """
+        from tracer.services import simulation_recordings as recordings
+
+        verdicts = [_OMITTED] * len(candidates)
+        columns = _source_columns(source_kind, attribute_key)
+        todo = [
+            index
+            for index, value in enumerate(candidates)
+            if columns is not None and value.attribute_type == "string"
+        ]
+        if len(todo) < len(candidates):
+            logger.info(
+                "property_catalog_url_value_unaddressed",
+                values=len(candidates) - len(todo),
+            )
+        if columns is None or not todo:
+            return verdicts
+        execute = self._trace_execute or recordings.evidence_execute
+        memo: dict[Any, Any] = {}
+        limit = max(1, int(PROPERTY_CATALOG_URL_SOURCE_TRACES))
+        for widest in (False, True):
+            if not todo:
+                break
+            try:
+                sources, resource_marked = self._source_traces(
+                    {index: str(candidates[index].value) for index in todo},
+                    {
+                        index: _source_window(candidates[index], widest=widest)
+                        for index in todo
+                    },
+                    columns,
+                    scope,
+                    attribute_key,
+                    limit,
+                    execute,
+                )
+                withheld = self._withheld_traces(
+                    sources,
+                    candidates,
+                    attribute_key,
+                    execute,
+                    memo,
+                    resource_marked,
+                )
+            except Exception as exc:  # noqa: BLE001 - no verdict: values omitted
+                logger.warning(
+                    "property_catalog_url_value_unverified",
+                    values=len(todo),
+                    error_type=type(exc).__name__,
+                )
+                break
+            undecided: list[int] = []
+            for index in todo:
+                keys = sources.get(index, [])
+                value = candidates[index]
+                if any(key not in withheld for key in keys):
+                    verdicts[index] = _SERVED
+                elif (
+                    widest
+                    or len(keys) >= limit
+                    or _micros(value.first_seen) >= _micros(value.last_seen)
+                ):
+                    verdicts[index] = _WITHHELD if keys else _OMITTED
+                else:
+                    undecided.append(index)
+            todo = undecided
+        return verdicts
+
+    def _source_traces(
+        self,
+        values: Mapping[int, str],
+        bounds: Mapping[int, tuple[int, int]],
+        columns: tuple[str, str],
+        scope: dict[str, Any],
+        attribute_key: str,
+        limit: int,
+        execute: EvidenceExecute,
+    ) -> tuple[dict[int, list[TraceKey]], set[TraceKey]]:
+        """The source traces of each value (by its index), at most ``limit``
+        of each, the most recent first, and which of them have a resource path
+        that is a simulation mark or link key: read from the spans of the
+        scope's projects only, each value within its own ``bounds``
+        (``_SOURCE_TRACES_SQL``), in statements whose inlined text stays
+        under the evidence read's statement bound, under the catalog
+        deadline and the evidence read's own settings."""
+        from tracer.services import simulation_recordings as recordings
+
+        value_sql, held_sql = columns
+        statement = _SOURCE_TRACES_SQL.format(
+            value=value_sql,
+            held=held_sql,
+            traces=limit,
+            resource_mark=recordings.recording_resource_path_sql(),
+        )
+        projects = tuple(str(project) for project in scope["project_ids"])
+        fixed = (
+            len(statement.encode())
+            + 4 * len(attribute_key.encode())
+            + sum(2 * len(project.encode()) + 4 for project in projects)
+            + 128
+        )
+        by_value = {text: index for index, text in values.items()}
+        found: dict[int, list[TraceKey]] = {}
+        marked: set[TraceKey] = set()
+        for batch in _source_batches(
+            list(values), values, recordings.EVIDENCE_STATEMENT_BYTES - fixed
         ):
-            raise ValueError("attribute key exceeds 4096 UTF-8 bytes")
-        return normalized, decoded
+            lows = [bounds[index][0] for index in batch]
+            highs = [bounds[index][1] for index in batch]
+            rows = execute(
+                statement,
+                {
+                    "sv_key": attribute_key,
+                    "sv_projects": projects,
+                    "sv_values": [values[index] for index in batch],
+                    "sv_lows": lows,
+                    "sv_highs": highs,
+                    "sv_from": min(lows),
+                    "sv_to": max(highs),
+                },
+                recordings.evidence_statement_settings(limit * len(batch)),
+                int(self.observed.deadline.remaining_ms()),
+            )
+            for row in rows:
+                value = row.get("sv_value")
+                index = by_value.get(value) if isinstance(value, str) else None
+                if index is None:
+                    continue
+                key = recordings.trace_evidence_key(
+                    row["sv_project_id"], row["sv_trace_id"]
+                )
+                keys = found.setdefault(index, [])
+                if key not in keys and len(keys) < limit:
+                    keys.append(key)
+                if key in keys and row.get("sv_resource_mark"):
+                    marked.add(key)
+        return found, marked
+
+    def _withheld_traces(
+        self,
+        sources: Mapping[int, list[TraceKey]],
+        candidates: _Values,
+        attribute_key: str,
+        execute: EvidenceExecute,
+        memo: dict[Any, Any],
+        resource_marked: Collection[TraceKey] = (),
+    ) -> set[TraceKey]:
+        """Which of the source traces the recording gate withholds, decided
+        now in this reader's organization.
+
+        One gate is built for all the (value, source trace) pairs, each read
+        as one row holding the value under its key, beside every physical row
+        of the traces as the evidence read finds them. The read runs where the
+        organization has any simulation call, or is unknown, or a value names
+        a call or a simulation mark (``spans_may_link_a_call``), as on every
+        trace-wide surface, or a source trace is in ``resource_marked`` (a
+        span of it has a resource path that is a simulation mark or link
+        key). A trace over the evidence bounds, set aside by the
+        page budget, whose own read overruns a cap, or with more evidence than
+        the cap is withheld; a read or lookup that fails raises.
+        """
+        from tracer.services import simulation_recordings as recordings
+
+        pairs = [(index, key) for index, keys in sources.items() for key in keys]
+        if not pairs:
+            return set()
+        rows = [{attribute_key: candidates[index].value} for index, _ in pairs]
+        keys = [key for _, key in pairs]
+        traces = list(dict.fromkeys(keys))
+        evidence: TraceEvidence | None = None
+        if any(key in resource_marked for key in traces) or (
+            recordings.spans_may_link_a_call(
+                self.organization, [(row, None) for row in rows], memo
+            )
+        ):
+            evidence = recordings.read_trace_evidence(
+                traces, execute=execute, deadline=self.observed.deadline, memo=memo
+            )
+        gate = recordings.TracePageRecordingGate(
+            self.organization, rows, keys, evidence=evidence, memo=memo
+        )
+        return {key for key in traces if gate.withholds_trace(key)}
+
+    @staticmethod
+    def _decode_value(row):
+        def reject_constant(value):
+            raise ValueError("non-finite catalog value")
+
+        try:
+            raw = row["value_json"]
+            if (
+                not isinstance(raw, str)
+                or len(raw.encode()) > MAX_CANONICAL_VALUE_BYTES
+            ):
+                raise ValueError("invalid value size")
+            value = json.loads(raw, parse_float=Decimal, parse_constant=reject_constant)
+            encoded = encode_catalog_scalar(value)
+            kind = row["attribute_type"]
+            if isinstance(value, str) and len(value.encode()) > (
+                MAX_ARRAY_STRING_VALUE_BYTES
+                if kind == "array"
+                else MAX_STRING_VALUE_BYTES
+            ):
+                raise ValueError("ineligible string value")
+            fingerprint = row["value_fingerprint"]
+            if isinstance(fingerprint, bytes):
+                fingerprint = fingerprint.decode("ascii")
+            if (
+                kind not in _SELECTABLE_ATTRIBUTE_TYPES
+                or (kind != "array" and kind != encoded.kind)
+                or encoded.value_json != raw
+                or encoded.fingerprint != fingerprint
+                or encoded.search_text.casefold() != row["value_search_text_folded"]
+                or len(row["value_search_text_folded"].encode())
+                > MAX_FOLDED_VALUE_BYTES
+                or row["first_seen"] > row["last_seen"]
+            ):
+                raise ValueError("invalid canonical value")
+            return PropertyCatalogValue(
+                value,
+                kind,
+                encoded.kind,
+                encoded.fingerprint,
+                raw,
+                row["first_seen"],
+                row["last_seen"],
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PropertyCatalogValueUnavailable("value_payload_invalid") from exc
+
+    _validate_scope = staticmethod(validate_scope)
 
 
-__all__ = [
-    "PROPERTY_CATALOG_VALUE_ADAPTER",
-    "PropertyCatalogValue",
-    "PropertyCatalogValueNotReady",
-    "PropertyCatalogValuePage",
-    "PropertyCatalogValueReader",
-    "PropertyCatalogValueUnavailable",
-]
+def _holds_a_url(value: Any) -> bool:
+    """Whether a value holds a URL: whether strict mode, the one rule a
+    withheld trace is served by, would change it. Text with no ``://``, no
+    ``%`` and no backslash holds none in any spelling strict mode reads, so it
+    is not decoded."""
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    if not isinstance(value, str) or not any(
+        token in value for token in ("://", "%", "\\")
+    ):
+        return False
+    return bool(strict_mode_value(value) != value)
+
+
+def _cursor_value_json(value: PropertyCatalogValue) -> str:
+    """The text of a value in the position a cursor holds for it. A value
+    holding a URL is held by its fingerprint alone, whether it was served or
+    not, so a cursor reads the same either way and never carries the text of a
+    value that may be withheld; every scalar's JSON sorts before "~", so the
+    cursor still moves past the value. Any other value is held by its JSON."""
+    return "~" if _holds_a_url(value.value) else value.value_json
+
+
+def _within_url_value_cap(values: _Values) -> tuple[_Values, _Values, bool]:
+    """The page's values up to the last one examined, the values among them
+    that hold a URL, and whether the page ends before a further one: one read
+    verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` of them, and the
+    first is always examined, so every page moves on."""
+    cap = max(1, int(PROPERTY_CATALOG_URL_VALUES_PER_READ))
+    candidates: list[PropertyCatalogValue] = []
+    for index, value in enumerate(values):
+        if not _holds_a_url(value.value):
+            continue
+        if len(candidates) == cap:
+            return values[:index], tuple(candidates), True
+        candidates.append(value)
+    return values, tuple(candidates), False
+
+
+def _source_columns(source_kind: str, attribute_key: str) -> tuple[str, str] | None:
+    """The span column a string value is indexed from, as the source
+    statement's value expression and the predicate that a span holds one: a
+    custom attribute from the typed string attributes (by their key index),
+    the system ``model`` from its own column. ``None`` for any other source,
+    whose values are then omitted."""
+    if source_kind == "custom_attribute":
+        return "attrs_string[%(sv_key)s]", "mapContains(attrs_string, %(sv_key)s)"
+    if source_kind == "system_attribute" and attribute_key == "model":
+        return "toString(model)", "model != ''"
+    return None
+
+
+def _micros(moment: datetime) -> int:
+    """``moment`` in microseconds since the epoch; a naive one is read as UTC,
+    as the index stores it."""
+    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    return (aware - _EPOCH) // timedelta(microseconds=1)
+
+
+def _source_window(value: PropertyCatalogValue, *, widest: bool) -> tuple[int, int]:
+    """Where a value's sources are looked for, in microseconds: within
+    ``PROPERTY_CATALOG_URL_SOURCE_WINDOW`` of its ``last_seen``, or, with
+    ``widest``, over its whole seen range widened by as much."""
+    margin = PROPERTY_CATALOG_URL_SOURCE_WINDOW // timedelta(microseconds=1)
+    last = _micros(value.last_seen)
+    first = _micros(value.first_seen) if widest else last
+    return first - margin, last + margin
+
+
+def _source_batches(
+    indexes: Sequence[int], values: Mapping[int, str], room: int
+) -> list[list[int]]:
+    """``indexes`` in statements whose inlined values take at most ``room``
+    bytes of text, in order; a value too large to share one has its own."""
+    batches: list[list[int]] = []
+    current: list[int] = []
+    size = 0
+    for index in indexes:
+        # Each value is inlined once, escaped, beside its two bounds.
+        cost = 2 * len(values[index].encode()) + 64
+        if current and size + cost > room:
+            batches.append(current)
+            current, size = [], 0
+        current.append(index)
+        size += cost
+    if current:
+        batches.append(current)
+    return batches

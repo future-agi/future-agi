@@ -5,7 +5,33 @@
 
 services:
   test-db:
-    image: postgres:16-alpine
+    # Pinned to the multi-arch index: Backend CI's saved database dump is
+    # keyed on this image's ID (.github/actions/backend-test-packages/database/key.sh).
+    # Under the floating tag, a Docker Hub rebuild changed the ID mid-day, and
+    # shards refused the dump the plan handed them and migrated from zero.
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
+    # The metrics pinned-reader tests PREPARE their guard transaction.
+    # The data is thrown away with the container, so nothing waits for disk:
+    # a transactional test's teardown TRUNCATEs every table, and Postgres 16
+    # fsyncs each rebuilt index.
+    command:
+      - postgres
+      - -c
+      - max_prepared_transactions=16
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - maintenance_work_mem=128MB
     environment:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: test_password
@@ -51,6 +77,10 @@ services:
       # The v2 spans table declares `SETTINGS storage_policy = 'tiered'`.
       # Defines the 'tiered' policy with a local cold volume.
       - ./.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro
+      # access_control_improvements pinned to the 25.3 defaults, as the Helm
+      # chart and CI stacks pin it (tracer/sql_workbench/tests/test_clickhouse.py
+      # checks the principals).
+      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
     ports:
       - "18123:8123"
       - "19000:9000"
@@ -70,16 +100,18 @@ services:
       retries: 5
 
   test-minio:
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # Frozen build of the last community MinIO release (upstream images are
+    # gone). It ships mc but not curl, so the healthcheck uses mc.
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
       - "19005:9000"
       - "19006:9001"
-    command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 3s
       retries: 5

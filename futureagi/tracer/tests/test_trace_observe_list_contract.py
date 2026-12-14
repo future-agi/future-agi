@@ -71,6 +71,12 @@ class TestTraceObserveListResponseContract:
     def test_accepts_real_default_column_config(self):
         """config rows must match the asdict(FieldConfig) shape exactly —
         including choices defaulting to (None,) → [null] on the wire."""
+        config = get_default_trace_config()
+        issues_col = next((col for col in config if col["id"] == "issues"), None)
+        assert issues_col is not None
+        assert issues_col["name"] == "Issues"
+        assert issues_col["is_visible"] is True
+
         serializer = TraceObserveListResponseSerializer(data=self._payload([]))
         assert serializer.is_valid(), serializer.errors
 
@@ -203,8 +209,10 @@ class TestTraceObserveListResponseContract:
         assert session_metadata["query_provenance"]["enum"] == [
             "spans_per_session_candidate"
         ]
+        # Exactness is the shared list-page contract; only the name of the
+        # inexact candidate-order source is session-list specific.
+        assert {"query_exact", "ordering_exact"} <= trace_metadata.keys()
         assert "query_provenance" not in trace_metadata
-        assert "ordering_exact" not in trace_metadata
 
         session_table = definitions["TraceSessionListResult"]["properties"]["table"]
         assert session_table["items"]["$ref"].rsplit("/", 1)[-1] == (

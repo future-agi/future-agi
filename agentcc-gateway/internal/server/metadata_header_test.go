@@ -34,9 +34,9 @@ func TestParseMetadataHeader(t *testing.T) {
 			wantCustom: []string{"tenant"},
 		},
 		{
-			name:       "malformed json is ignored",
+			name:       "malformed json is flagged, not recorded",
 			header:     `not json`,
-			wantMeta:   map[string]string{},
+			wantMeta:   map[string]string{metadataErrorKey: "x-agentcc-metadata is not a JSON object"},
 			wantCustom: nil,
 		},
 		{
@@ -48,10 +48,22 @@ func TestParseMetadataHeader(t *testing.T) {
 			wantCustom: []string{"beta", "depth", "tenant"},
 		},
 		{
-			name:       "a non-object body is ignored",
+			name:       "a non-object body is flagged, not recorded",
 			header:     `["a","b"]`,
-			wantMeta:   map[string]string{},
+			wantMeta:   map[string]string{metadataErrorKey: "x-agentcc-metadata is not a JSON object"},
 			wantCustom: nil,
+		},
+		{
+			name:       "null is flagged, not recorded",
+			header:     `null`,
+			wantMeta:   map[string]string{metadataErrorKey: "x-agentcc-metadata is not a JSON object"},
+			wantCustom: nil,
+		},
+		{
+			name:       "a caller cannot set the flag itself",
+			header:     `{"metadata_error":"forged","tenant":"ok"}`,
+			wantMeta:   map[string]string{"tenant": "ok"},
+			wantCustom: []string{"tenant"},
 		},
 	}
 
@@ -277,6 +289,102 @@ func TestIsBlockedMetadataKeyCostFamily(t *testing.T) {
 	}
 }
 
+// The video family is an exact list too: the keys the video lifecycle and the
+// budget and cost plugins hand each other are reserved, and nothing else that
+// merely starts with video_.
+func TestIsBlockedMetadataKeyVideoFamily(t *testing.T) {
+	blocked := []string{
+		"video_id", "video_settlement", "video_cost_usd", "video_global_scopes", "video_wire",
+		"VIDEO_SETTLEMENT", "Video_Cost_USD",
+	}
+	for _, k := range blocked {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the server owns it", k)
+		}
+	}
+
+	allowed := []string{"video_title", "video_campaign", "video_ids", "videos", "video"}
+	for _, k := range allowed {
+		if isBlockedMetadataKey(k) {
+			t.Errorf("%q is a caller dimension and must not be reserved", k)
+		}
+	}
+}
+
+// A caller cannot set a server-owned video key in any case, and the business
+// dimension sent beside it is still stored and recorded as the caller's.
+func TestParseMetadataHeaderDropsServerOwnedVideoKeys(t *testing.T) {
+	for _, key := range []string{"video_id", "video_settlement", "video_cost_usd", "video_global_scopes", "video_wire"} {
+		for _, variant := range []string{key, strings.ToUpper(key), strings.ToUpper(key[:1]) + key[1:]} {
+			t.Run(variant, func(t *testing.T) {
+				header, err := json.Marshal(map[string]string{variant: "direct", "video_title": "launch"})
+				if err != nil {
+					t.Fatalf("marshal header: %v", err)
+				}
+				rc := &models.RequestContext{Metadata: map[string]string{}}
+				parseMetadataHeader(string(header), rc)
+
+				if len(rc.Metadata) != 1 || rc.Metadata["video_title"] != "launch" {
+					t.Errorf("Metadata = %v, want only video_title=launch", rc.Metadata)
+				}
+				if len(rc.CustomMetadataKeys) != 1 || rc.CustomMetadataKeys[0] != "video_title" {
+					t.Errorf("CustomMetadataKeys = %v, want [video_title]", rc.CustomMetadataKeys)
+				}
+			})
+		}
+	}
+}
+
+// The keys that decide which team a request is charged to and what it costs
+// belong to the server: the RBAC plugin's rbac_ family, the access-group alias
+// a request resolved, and the usage the server measures. Neighbouring names
+// stay caller dimensions.
+func TestIsBlockedMetadataKeySpendFamilies(t *testing.T) {
+	blocked := []string{
+		"rbac_team", "rbac_role", "RBAC_TEAM", "Rbac_Role",
+		"model_alias", "MODEL_ALIAS",
+		"audio_seconds", "input_characters", "Audio_Seconds",
+	}
+	for _, k := range blocked {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the server owns it", k)
+		}
+	}
+
+	allowed := []string{"rbac", "team", "role", "model", "model_version", "model_aliases", "audio_language", "input_source"}
+	for _, k := range allowed {
+		if isBlockedMetadataKey(k) {
+			t.Errorf("%q is a caller dimension and must not be reserved", k)
+		}
+	}
+}
+
+// A caller cannot set those keys through either metadata channel, and the
+// business dimension sent beside them is still stored as the caller's.
+func TestCallerMetadataDropsServerOwnedSpendKeys(t *testing.T) {
+	const raw = `{"rbac_team":"finance","rbac_role":"admin","model_alias":"discount-gpt-4o","audio_seconds":"0.1","input_characters":"1","workflow":"billing"}`
+	for _, source := range []string{"header", "body"} {
+		t.Run(source, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			var body json.RawMessage
+			if source == "header" {
+				r.Header.Set("x-agentcc-metadata", raw)
+			} else {
+				body = json.RawMessage(raw)
+			}
+			rc := &models.RequestContext{Metadata: map[string]string{}}
+			applyCallerMetadata(rc, r, body)
+
+			if len(rc.Metadata) != 1 || rc.Metadata["workflow"] != "billing" {
+				t.Errorf("Metadata = %v, want only workflow=billing", rc.Metadata)
+			}
+			if len(rc.CustomMetadataKeys) != 1 || rc.CustomMetadataKeys[0] != "workflow" {
+				t.Errorf("CustomMetadataKeys = %v, want [workflow]", rc.CustomMetadataKeys)
+			}
+		})
+	}
+}
+
 // The Anthropic and Gemini endpoints never unmarshal the body into a canonical
 // struct on their native pass-through path, so extras are read from the raw
 // bytes against each dialect's own field set.
@@ -341,7 +449,7 @@ func TestKnownRequestFieldsCoverEachDialect(t *testing.T) {
 	}
 
 	gem := geminitrans.KnownRequestFields()
-	for _, f := range []string{"contents", "systemInstruction", "generationConfig",
+	for _, f := range []string{"contents", "systemInstruction", "system_instruction", "generationConfig",
 		"tools", "toolConfig", "safetySettings", "cachedContent"} {
 		if _, ok := gem[f]; !ok {
 			t.Errorf("gemini field %q missing from KnownRequestFields", f)
@@ -394,14 +502,48 @@ func TestDialectHandlersCaptureCallerExtrasBeforeThePipeline(t *testing.T) {
 				"reach no span, and this path builds no canonical request to recover them from", file)
 			continue
 		}
-		process := strings.Index(text, "h.engine.Process(")
+		process := pipelineCallIndex(text)
 		if process < 0 {
-			t.Errorf("%s never calls h.engine.Process", file)
+			t.Errorf("%s never calls the pipeline or its inspection wrapper", file)
 			continue
 		}
 		if capture > process {
 			t.Errorf("%s captures caller extras after the pipeline runs; the OTel "+
 				"plugin reads rc.CallerExtras inside it, so they would be exported empty", file)
 		}
+	}
+}
+
+// A request with a malformed header still goes through, so a caller sending
+// one today does not start to fail, but the response says why its dimensions
+// are missing.
+func TestMalformedMetadataHeaderIsReportedToTheCaller(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createTestServer(t, mock.URL)
+
+	for _, tc := range []struct {
+		name, header, want string
+	}{
+		{"not json", `{application: "billing"`, "x-agentcc-metadata is not a JSON object"},
+		{"valid", `{"application":"billing"}`, ""},
+		{"absent", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}`
+			req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+			if tc.header != "" {
+				req.Header.Set("x-agentcc-metadata", tc.header)
+			}
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200. Body: %s", w.Code, w.Body.String())
+			}
+			if got := w.Header().Get("x-agentcc-metadata-error"); got != tc.want {
+				t.Errorf("x-agentcc-metadata-error = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from simulate.utils import recording_visibility
 from tracer.serializers.observation_span import (
     ObservationSpanDetailResponseSerializer,
     SpanReferenceQuerySerializer,
@@ -104,6 +105,12 @@ def test_selector_is_all_or_none(missing):
     del query[missing]
     serializer = SpanReferenceQuerySerializer(data=query)
     assert not serializer.is_valid() and missing in serializer.errors
+
+
+def test_project_id_alone_pins_the_bare_lookup():
+    serializer = SpanReferenceQuerySerializer(data={"project_id": PROJECT})
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data == {"project_id": UUID(PROJECT)}
 
 
 @pytest.mark.parametrize("repeated", selector())
@@ -248,6 +255,16 @@ def public_get(monkeypatch, query, reader, *, allowed=True):
     monkeypatch.setattr(views.Project, "no_workspace_objects", manager)
     service = MagicMock(return_value=reader)
     monkeypatch.setattr(views, "V2AnalyticsQueryService", service)
+    # The other spans of the span's trace, read for their simulation call
+    # links: none here.
+    monkeypatch.setattr(views, "trace_spans_for_run", lambda *_args, **_kwargs: [])
+    # A voice span's provider call id is looked up in Postgres for the
+    # simulation calls it names: none here, as no ORM row exists.
+    monkeypatch.setattr(
+        recording_visibility,
+        "resolve_provider_call_ids",
+        lambda *_args, **_kwargs: {},
+    )
     monkeypatch.setattr(
         views.CustomEvalConfig.no_workspace_objects,
         "filter",
@@ -319,7 +336,7 @@ def test_unauthorized_project_cannot_construct_ch_service(monkeypatch):
 def test_incomplete_public_selector_fails_before_any_authority_or_ch_read(monkeypatch):
     reader = MagicMock()
     response, manager, service = public_get(
-        monkeypatch, {"project_id": PROJECT}, reader
+        monkeypatch, {"project_id": PROJECT, "trace_id": "trace"}, reader
     )
     assert response.status_code == 400
     manager.filter.assert_not_called()
@@ -665,6 +682,12 @@ def detail_engine(request):
         "trace_session_id Nullable(UUID)",
         "metadata Map(String, String)",
         "resource_attrs JSON(max_dynamic_paths=512)",
+        "input_item_hashes Array(String) DEFAULT []",
+        "output_item_hashes Array(String) DEFAULT []",
+        "tool_def_hashes Array(String) DEFAULT []",
+        "item_scope_id String DEFAULT ''",
+        "payload_encoding LowCardinality(String) DEFAULT 'inline'",
+        "payload_envelope String DEFAULT ''",
     ):
         run(f"ALTER TABLE spans ADD COLUMN {definition}")
 

@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
@@ -43,12 +45,26 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
+		slog.Warn("failed to read anthropic request body", "request_id", rc.RequestID,
+			"content_length", r.ContentLength, "error", err)
 		anthropicfmt.WriteError(w, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
 		anthropicfmt.WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request_error",
 			fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize))
+		return
+	}
+
+	// Guardrails inspect, and routing and billing read, a parse of this body
+	// that keeps the last value of a repeated key and matches keys in any case,
+	// while a native provider gets the body as sent. A provider that keeps the
+	// first value, or reads keys in one case only, would act on content that
+	// was never inspected, so such a body is refused before it is read for
+	// anything else, before the model is looked up, and before anything is
+	// sent. The refusal is typed, so a release boundary keeps its message.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		anthropicfmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -69,10 +85,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	rc.Model = model
 	rc.IsStream = isStream
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = h.clientIP(r)
 
 	// Extract headers.
 	setAuthMetadataFromRequest(rc, r)
+	applyCacheHeaders(rc, r)
 	// Caller dimensions, from the x-agentcc-metadata header and the body's own
 	// non-spec fields. Read from the raw bytes: the native pass-through below
 	// never unmarshals this body.
@@ -83,6 +100,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Peek key org_id before resolving org config (same as ChatCompletion).
 	h.peekKeyOrgID(rc)
@@ -111,6 +129,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -124,52 +143,10 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider.
-	var provider providers.Provider
-	var orgModelResolved bool
-
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-		for providerID, provCfg := range orgCfg.Providers {
-			if provCfg == nil || !provCfg.Enabled || !provCfg.HasCredentials() {
-				continue
-			}
-			for _, m := range provCfg.Models {
-				if orgModelMatches(m, model, providerID) {
-					orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg)
-					if err == nil {
-						provider = orgProvider
-						rc.Provider = providerID
-						rc.Metadata["org_provider_model_match"] = model
-						orgModelResolved = true
-						break
-					}
-				}
-			}
-			if orgModelResolved {
-				break
-			}
-		}
-	}
-
-	if !orgModelResolved {
-		var err error
-		provider, err = h.resolveProvider(ctx, rc, model)
-		if err != nil {
-			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-				if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, model); orgP != nil {
-					provider = orgP
-					rc.Provider = providerID
-					rc.Metadata["org_provider"] = "true"
-					err = nil
-				}
-			}
-			if err != nil {
-				writeAnthropicErrorFromError(w, err)
-				return
-			}
-		}
-	}
-	if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, model)
+	if err != nil {
+		writeAnthropicErrorFromError(w, err)
+		return
 	}
 
 	// Build Anthropic-specific headers to forward.
@@ -180,10 +157,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !completeNativeInput("anthropic", body) {
+		rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
+	}
+
 	// Fast path: provider natively speaks Anthropic.
 	if ap, ok := provider.(providers.AnthropicNativeProvider); ok {
-		if rc.Metadata["model_alias"] != "" {
-			body, err = rewriteAnthropicRequestModel(body, rc.Model)
+		if rc.Metadata["model_alias"] != "" || upstreamModel != model {
+			body, err = rewriteRequestModel(body, upstreamModel)
 			if err != nil {
 				anthropicfmt.WriteError(w, http.StatusBadRequest, "invalid_request_error", "Invalid JSON: "+err.Error())
 				return
@@ -193,7 +174,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		// A carrier with empty Messages would hash to the same cache key for
 		// every prompt (BuildCacheKey marshals Messages), and the response
 		// stored against it holds usage only — so a later request would be
-		// served a content-less 200. Request-shaped plugins skip on nil.
+		// served a content-less 200. Request-shaped plugins skip on nil;
+		// guardrails read the text from GuardrailRequest instead.
+		rc.GuardrailRequest = guardrailRequest("anthropic", body)
+		if rc.GuardrailRequest == nil {
+			// No view to inspect: a selected blocking check refuses the call with
+			// this reason, any other call is forwarded as before.
+			rc.GuardrailInputUnsupported = anthropicUninspectableMessage
+		}
 		if isStream {
 			h.handleAnthropicStream(ctx, w, rc, ap, body, anthropicHeaders)
 		} else {
@@ -212,7 +200,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	canonicalReq, drops, err := translator.RequestToCanonical(body)
 	if err != nil {
-		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
+		status, errBody, ct := inspectionErrorFromCanonical(w, translator, &models.APIError{
 			Status:  http.StatusBadRequest,
 			Type:    models.ErrTypeInvalidRequest,
 			Message: err.Error(),
@@ -222,13 +210,16 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		w.Write(errBody)
 		return
 	}
+	canonicalReq.TranslatedFrom = "anthropic"
+	canonicalReq.Model = upstreamModel
+	canonicalReq.Stream = isStream
+	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
+	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
 		rc.Metadata["translation_drops"] = joined
 		w.Header().Set("x-agentcc-translation-drops", joined)
 	}
-	canonicalReq.Model = rc.Model
-	canonicalReq.Stream = isStream
 
 	if isStream {
 		h.handleAnthropicStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
@@ -248,12 +239,22 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
+		slog.Warn("failed to read anthropic token-count request body", "request_id", rc.RequestID,
+			"content_length", r.ContentLength, "error", err)
 		anthropicfmt.WriteError(w, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
 		anthropicfmt.WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request_error",
 			fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize))
+		return
+	}
+
+	// The model is routed and checked from a parse that keeps the last value
+	// of a repeated key, while the provider gets the body as sent, so a body
+	// that repeats a key is refused here too, before anything is sent.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		anthropicfmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -271,7 +272,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	}
 
 	rc.Model = model
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = h.clientIP(r)
 	setAuthMetadataFromRequest(rc, r)
 
 	timeout := h.resolveTimeout(rc, r)
@@ -300,6 +301,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -312,16 +314,22 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	provider, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, model)
+	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, model)
 	if err != nil {
 		writeAnthropicErrorFromError(w, err)
 		return
 	}
 
+	// count_tokens skips the pipeline, but not its access checks.
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		writeAnthropicErrorFromError(w, apiErr)
+		return
+	}
+
 	// Fast path: native Anthropic provider supports count_tokens.
 	if ap, ok := provider.(providers.AnthropicNativeProvider); ok {
-		if rc.Metadata["model_alias"] != "" {
-			body, err = rewriteAnthropicRequestModel(body, rc.Model)
+		if rc.Metadata["model_alias"] != "" || upstreamModel != model {
+			body, err = rewriteRequestModel(body, upstreamModel)
 			if err != nil {
 				anthropicfmt.WriteError(w, http.StatusBadRequest, "invalid_request_error", "Invalid JSON: "+err.Error())
 				return
@@ -339,6 +347,10 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		h.setAgentccHeaders(w, rc)
+		if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
+			writeAnthropicErrorFromError(w, rejection)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		w.Write(respBody)
@@ -353,9 +365,9 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
 }
 
-// rewriteAnthropicRequestModel changes only the routed model while preserving
-// all other native Anthropic request fields for upstream pass-through.
-func rewriteAnthropicRequestModel(body []byte, model string) ([]byte, error) {
+// rewriteRequestModel changes only the routed model while preserving every
+// other field of a JSON request body forwarded upstream as-is.
+func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 	var request map[string]json.RawMessage
 	if err := json.Unmarshal(body, &request); err != nil {
 		return nil, err
@@ -372,20 +384,28 @@ func rewriteAnthropicRequestModel(body []byte, model string) ([]byte, error) {
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var respBody []byte
-	var statusCode int
+	var rejection *models.APIError
 
-	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		respBody, statusCode, callErr = ap.CreateAnthropicMessage(ctx, body, headers)
 		if callErr != nil {
 			return callErr
 		}
-		if statusCode < 400 {
-			applyAnthropicUsage(rc, respBody)
+		recordServedBy(rc, ap)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			return rejection
 		}
+		applyAnthropicUsage(rc, respBody)
+		rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
+		setNativeOutputProjection(rc, "anthropic", respBody)
 		return nil
 	})
 	if err != nil {
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeAnthropicErrorFromError(w, err)
 		return
 	}
@@ -393,15 +413,6 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// A plugin answered it — a cache hit. Its response is canonical.
 	if respBody == nil {
 		h.writeAnthropicShortCircuit(w, rc)
-		return
-	}
-
-	// If upstream returned an error, forward as-is.
-	if statusCode >= 400 {
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(respBody)
 		return
 	}
 
@@ -415,7 +426,8 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // because that is what the cost plugin prices from; it carries usage only, not
 // a translation of the response.
 func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
-	inputTokens, outputTokens := anthropicfmt.ExtractUsage(respBody)
+	u := anthropicfmt.ExtractUsage(respBody)
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if inputTokens > 0 {
 		rc.Metadata["input_tokens"] = strconv.Itoa(inputTokens)
 	}
@@ -434,11 +446,7 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -467,14 +475,32 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 
 func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
 	var stream io.ReadCloser
-	var statusCode int
+	var rejection *models.APIError
 
 	// Post-plugins wait for the close, when the counts are known.
-	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		var statusCode int
 		var callErr error
 		stream, statusCode, callErr = ap.StreamAnthropicMessage(ctx, body, headers)
-		return callErr
+		if callErr != nil {
+			return callErr
+		}
+		recordServedBy(rc, ap)
+		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
+			if stream != nil {
+				stream.Close()
+				stream = nil
+			}
+			return rejection
+		}
+		return nil
 	}); err != nil {
+		if stream != nil {
+			stream.Close()
+		}
+		if rejection != nil {
+			h.setAgentccHeaders(w, rc)
+		}
 		writeAnthropicErrorFromError(w, err)
 		return
 	}
@@ -492,26 +518,14 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 
 	// Without this the stream would be priced at zero and logged as such.
 	var usage anthropicfmt.StreamUsageScanner
+	var streamed streamedChars
 	finalize := func(detach bool) {
-		applyAnthropicStreamUsage(rc, &usage)
+		applyAnthropicStreamUsage(rc, &usage, streamed)
 		pluginCtx := ctx
 		if detach {
 			pluginCtx = context.Background()
 		}
 		h.engine.RunPostPlugins(pluginCtx, rc)
-	}
-
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		h.setAgentccHeaders(w, rc)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusCode)
-		w.Write(errBody)
-		finalize(false)
-		return
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -529,13 +543,52 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 	flusher.Flush()
 
-	// Relay SSE stream from Anthropic to client.
-	buf := make([]byte, 32*1024)
+	reportError := func(err error) {
+		if apiErr := streamEndError(ctx, err); apiErr != nil {
+			writeAnthropicStreamError(w, flusher, rc, apiErr)
+		}
+	}
+
+	// Relay the stream one event at a time, each as it arrived. The boundaries
+	// let the relay act on message_stop and on an error event the upstream sends.
+	events := streaming.NewEventReader(stream)
+	observeUsage := func(ev streaming.Event) {
+		if ev.Name == "message_start" || ev.Name == "message_delta" || ev.Name == "" {
+			usage.Observe(ev.Data())
+		}
+	}
 	for {
-		n, readErr := stream.Read(buf)
-		if n > 0 {
-			usage.Write(buf[:n])
-			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+		ev, readErr := events.Next()
+		observeUsage(ev)
+		if readErr != nil && readErr != io.EOF {
+			// The event the error cut off is not forwarded: run into the error
+			// event, it would hide that event from the client's parser.
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
+			reportError(readErr)
+			break
+		}
+		data := ev.Data()
+		if apiErr := nativeStreamError(ev.Name, data); apiErr != nil {
+			reportError(apiErr)
+			// Collect usage through message_stop; later bytes are only drained.
+			for ev.Name != "message_stop" && readErr == nil && ctx.Err() == nil {
+				ev, readErr = events.Next()
+				observeUsage(ev)
+			}
+			if ev.Name == "message_stop" && readErr == nil {
+				drain(stream)
+			}
+			break
+		}
+		if ev.Name == "content_block_delta" {
+			streamed.addEvent(data)
+		}
+		if ev.Name == "message_stop" && (readErr == nil || json.Valid(data)) {
+			endRelay(ctx, w, flusher, rc, ev, stream, finalize)
+			return
+		}
+		if len(ev.Raw) > 0 {
+			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				// Client gone, tokens still spent — detach from its context.
 				finalize(true)
@@ -543,29 +596,42 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 			flusher.Flush()
 		}
-		if readErr != nil {
-			if readErr != io.EOF {
-				slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", readErr)
-			}
+		if readErr == io.EOF {
 			finalize(false)
 			return
 		}
-
-		select {
-		case <-ctx.Done():
-			finalize(true)
-			return
-		default:
+		if ctx.Err() != nil {
+			reportError(ctx.Err())
+			break
 		}
+	}
+	finalize(ctx.Err() != nil)
+}
+
+// writeAnthropicStreamError reports a failure inside a stream that has already
+// answered 200, and records it, so the request is logged as the failure it was.
+func writeAnthropicStreamError(w http.ResponseWriter, flusher http.Flusher, rc *models.RequestContext, apiErr *models.APIError) {
+	rc.AddError(apiErr)
+	if _, err := w.Write(anthropicfmt.StreamErrorEvent(apiErr)); err == nil {
+		flusher.Flush()
 	}
 }
 
-// applyAnthropicStreamUsage moves collected counts onto rc.
-func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.StreamUsageScanner) {
+// applyAnthropicStreamUsage moves collected counts onto rc. A stream cut
+// before message_delta has only message_start's placeholder output_tokens, so
+// its output is estimated from what was relayed.
+func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.StreamUsageScanner, streamed streamedChars) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	inputTokens, outputTokens, ok := usage.Usage()
+	u, ok := usage.Usage()
+	if (ok || streamed > 0) && !usage.Finished() {
+		u.CompletionTokens = estimatedTokens(int(streamed))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
+		ok = true
+	}
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if !ok {
 		// Leave rc.Response nil so the cost plugin skips it — a gap is honest
 		// where a zero is not.
@@ -583,11 +649,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -605,28 +667,31 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 ) {
 	// Without this the pipeline sees a nil rc.Request.
 	rc.Request = canonicalReq
+	mapping := takeToolNameMapping(canonicalReq)
 
 	var canonicalResp *models.ChatCompletionResponse
-	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		noteRouteDrops(w, rc, provider, canonicalReq)
 		var callErr error
 		canonicalResp, callErr = provider.ChatCompletion(ctx, canonicalReq)
 		if callErr != nil {
 			return callErr
 		}
+		recordServedBy(rc, provider)
 		rc.Response = canonicalResp
 		return nil
 	})
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
-			status, body, ct := translator.ErrorFromCanonical(apiErr)
+			status, body, ct := inspectionErrorFromCanonical(w, translator, apiErr)
 			h.setAgentccHeaders(w, rc)
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(status)
 			w.Write(body)
 			return
 		}
-		status, body, ct := translator.ErrorFromCanonical(&models.APIError{
+		status, body, ct := inspectionErrorFromCanonical(w, translator, &models.APIError{
 			Status:  http.StatusBadGateway,
 			Type:    models.ErrTypeServer,
 			Message: err.Error(),
@@ -643,7 +708,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 		canonicalResp = rc.Response
 	}
 	if canonicalResp == nil {
-		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
+		status, errBody, ct := inspectionErrorFromCanonical(w, translator, &models.APIError{
 			Status:  http.StatusInternalServerError,
 			Type:    models.ErrTypeServer,
 			Message: "no response from provider",
@@ -678,7 +743,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	var respBody []byte
 	var marshalErr error
 
-	if mapping := extractToolNameMapping(canonicalReq); mapping != nil {
+	if mapping != nil {
 		if mr, ok := translator.(MappingRestorer); ok {
 			respBody, marshalErr = mr.ResponseFromCanonicalWithMapping(canonicalResp, mapping)
 		} else {
@@ -689,7 +754,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 
 	if marshalErr != nil {
-		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
+		status, errBody, ct := inspectionErrorFromCanonical(w, translator, &models.APIError{
 			Status:  http.StatusInternalServerError,
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
@@ -719,6 +784,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	canonicalReq *models.ChatCompletionRequest,
 ) {
 	rc.Request = canonicalReq
+	mapping := takeToolNameMapping(canonicalReq)
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	defer streamCancel()
 
@@ -728,19 +794,27 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	// Pre-plugins run before the upstream stream opens; post-plugins wait for
 	// the final chunk, which is where usage arrives.
-	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
 		// Do not commit a 200/SSE response until the upstream has actually
 		// produced a chunk. Vertex can terminate before its first chunk (for
 		// example, an unexpected EOF), which must remain a retryable HTTP error.
+		noteRouteDrops(w, rc, provider, canonicalReq)
 		for attempt := 0; attempt < 2; attempt++ {
 			rawChunkCh, errCh = provider.StreamChatCompletion(streamCtx, canonicalReq)
 			if rawChunkCh == nil {
 				return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 			}
-			chunk, err := waitForFirstStreamChunk(streamCtx, rawChunkCh, errCh)
+			var err error
+			firstChunk, errCh, err = waitForFirstStreamChunkWithErrCh(streamCtx, rawChunkCh, errCh)
 			if err == nil {
-				firstChunk = chunk
+				recordServedBy(rc, provider)
 				return nil
+			}
+			// A stream that never started because the deadline passed is a
+			// timeout: answer 504 now rather than retry or report a bare
+			// context error as a 500.
+			if streamCtx.Err() != nil {
+				return deadlineAsTimeout(streamCtx, err)
 			}
 			var apiErr *models.APIError
 			if attempt == 1 || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadGateway && apiErr.Status != http.StatusGatewayTimeout) {
@@ -748,7 +822,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			}
 			select {
 			case <-streamCtx.Done():
-				return streamCtx.Err()
+				return deadlineAsTimeout(streamCtx, streamCtx.Err())
 			case <-time.After(250 * time.Millisecond):
 			}
 		}
@@ -819,7 +893,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// otherwise the client would see the truncated name in the stream.
 	var eventCh <-chan []byte
 	var translatorErrCh <-chan error
-	if mapping := extractToolNameMapping(canonicalReq); mapping != nil {
+	if mapping != nil {
 		type streamMappingRestorer interface {
 			StreamEventsFromCanonicalWithMapping(ctx context.Context, chunks <-chan models.StreamChunk, mapping map[string]string) (<-chan []byte, <-chan error)
 		}
@@ -846,9 +920,19 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	// Drain events and errors concurrently.
 	// translatorErrCh closes last; eventCh closes before or with it.
+	var providerErr error
+	reportProviderError := func() {
+		if apiErr := (streamOutcome{err: providerErr, fromProvider: true}).apiError(ctx); apiErr != nil {
+			writeAnthropicStreamError(w, flusher, rc, apiErr)
+		}
+		finalize(ctx.Err() != nil)
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			if apiErr := streamEndError(ctx, ctx.Err()); apiErr != nil {
+				writeAnthropicStreamError(w, flusher, rc, apiErr)
+			}
 			finalize(true)
 			return
 
@@ -858,20 +942,34 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				eventCh = nil
 				break
 			}
+			if bytes.HasPrefix(event, []byte("event: message_stop\n")) {
+				// The translator sends message_stop whenever the chunk channel
+				// closes, after a provider error or the deadline too.
+				if providerErr != nil {
+					reportProviderError()
+					return
+				}
+				if apiErr, finished := closedStreamError(ctx, errCh); !finished {
+					if apiErr != nil {
+						writeAnthropicStreamError(w, flusher, rc, apiErr)
+					}
+					finalize(ctx.Err() != nil)
+					return
+				}
+				// message_stop is the terminal Anthropic event. Some upstream
+				// providers leave an auxiliary channel open after their finish
+				// reason, so waiting for every channel keeps the HTTP body open.
+				streamCancel()
+				stop, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
+				endRelay(ctx, w, flusher, rc, stop, nil, finalize)
+				return
+			}
 			if _, writeErr := w.Write(event); writeErr != nil {
 				slog.Warn("error writing translated anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				finalize(true)
 				return
 			}
 			flusher.Flush()
-			if bytes.HasPrefix(event, []byte("event: message_stop\n")) {
-				// message_stop is the terminal Anthropic event. Some upstream
-				// providers leave an auxiliary channel open after their finish
-				// reason, so waiting for every channel keeps the HTTP body open.
-				streamCancel()
-				finalize(false)
-				return
-			}
 
 		case err, ok := <-translatorErrCh:
 			if !ok {
@@ -884,8 +982,19 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", err)
-				// Error event already emitted by the translator; just stop.
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
+				// The translator reports on errs first, then queues its own
+				// error event. Forward what it queued, or the client never
+				// learns why the stream ended.
+				rc.AddError(models.ErrUpstreamProvider(0, "translating the stream: "+err.Error()))
+				if eventCh != nil {
+					for event := range eventCh {
+						if _, writeErr := w.Write(event); writeErr != nil {
+							break
+						}
+					}
+					flusher.Flush()
+				}
 				finalize(false)
 				return
 			}
@@ -896,18 +1005,34 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", err)
-				finalize(false)
-				return
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				// Let the translator emit buffered content before replacing
+				// message_stop with the provider's terminal error.
+				providerErr = err
+				errCh = nil
 			}
 		}
 
 		// Once every channel is drained, we're done.
 		if eventCh == nil && errCh == nil && translatorErrCh == nil {
+			if providerErr != nil {
+				reportProviderError()
+				return
+			}
 			finalize(false)
 			return
 		}
 	}
+}
+
+// deadlineAsTimeout is err, for a stream that could not start before ctx
+// ended, as the gateway timeout it is when ctx reached its deadline. When the
+// client left instead, nobody is reading, and err is returned as it is.
+func deadlineAsTimeout(ctx context.Context, err error) error {
+	if ctx.Err() == nil || errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+	return models.ErrGatewayTimeout("request timed out before the stream started")
 }
 
 // writeAnthropicErrorFromError converts an error to Anthropic error format.
@@ -920,18 +1045,17 @@ func writeAnthropicErrorFromError(w http.ResponseWriter, err error) {
 	anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error", err.Error())
 }
 
-// extractToolNameMapping returns the truncated→original tool name map stashed
-// by the Anthropic translator's RequestToCanonical when it had to shorten a
-// tool name to fit OpenAI's 64-char limit. Returns nil if no mapping is set
-// or the encoded value is malformed (non-fatal — restoration is skipped).
-func extractToolNameMapping(req *models.ChatCompletionRequest) map[string]string {
-	if req == nil || req.Extra == nil {
-		return nil
-	}
+// takeToolNameMapping removes and returns the truncated→original tool name map
+// stashed by the Anthropic translator's RequestToCanonical when it had to
+// shorten a tool name to fit OpenAI's 64-char limit. It must run before the
+// provider call: Extra is forwarded upstream verbatim. Returns nil if no
+// mapping is set or the encoded value is malformed (restoration is skipped).
+func takeToolNameMapping(req *models.ChatCompletionRequest) map[string]string {
 	raw, ok := req.Extra["tool_name_mapping"]
 	if !ok {
 		return nil
 	}
+	delete(req.Extra, "tool_name_mapping")
 	var m map[string]string
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil
@@ -939,27 +1063,57 @@ func extractToolNameMapping(req *models.ChatCompletionRequest) map[string]string
 	return m
 }
 
-// streamUsage is what a finished stream reported about itself.
+// streamUsage is what a finished stream reported about itself, and how much
+// output it carried.
 type streamUsage struct {
-	usage *models.Usage
-	model string
+	usage, provisional *models.Usage
+	model              string
+	chars              streamedChars
+}
+
+func (s *streamUsage) observe(chunk models.StreamChunk) {
+	s.chars.addChunk(chunk)
+	s.observeCounts(chunk)
+	if chunk.Model != "" {
+		s.model = chunk.Model
+	}
+}
+
+func (s *streamUsage) observeCounts(chunk models.StreamChunk) {
+	if chunk.ProvisionalUsage != nil {
+		s.provisional = chunk.ProvisionalUsage
+	}
+	if chunk.Usage != nil {
+		s.usage = chunk.Usage
+	}
+}
+
+func (s *streamUsage) accounted(rc *models.RequestContext) *models.Usage {
+	if s.usage != nil {
+		return s.usage
+	}
+	if s.provisional != nil {
+		u := *s.provisional
+		if u.PromptTokens == 0 {
+			u.PromptTokens = chatPromptTokens(rc.Request)
+		}
+		u.CompletionTokens = estimatedTokens(int(s.chars))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
+		return &u
+	}
+	if s.chars > 0 {
+		return estimatedStreamUsage(rc, chatPromptTokens(rc.Request), s.chars)
+	}
+	return nil
 }
 
 // teeStreamUsage passes chunks through untouched, keeping the last usage and
 // model. The result travels on a channel so reading it after the drain loop is
 // ordered against the goroutine that wrote it.
-func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
-	out := make(chan models.StreamChunk)
+func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk, initial ...models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
+	out := make(chan models.StreamChunk, len(initial))
 	done := make(chan streamUsage, 1)
-
-	record := func(seen *streamUsage, chunk models.StreamChunk) {
-		if chunk.Usage != nil {
-			seen.usage = chunk.Usage
-		}
-		if chunk.Model != "" {
-			seen.model = chunk.Model
-		}
-	}
 
 	go func() {
 		var seen streamUsage
@@ -968,8 +1122,13 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 			close(done)
 			close(out)
 		}()
+		// The first chunk may already have been read to check stream startup.
+		for _, chunk := range initial {
+			seen.observe(chunk)
+			out <- chunk // Buffered for exactly these initial chunks.
+		}
 		for chunk := range in {
-			record(&seen, chunk)
+			seen.observe(chunk)
 			select {
 			case out <- chunk:
 			case <-ctx.Done():
@@ -979,7 +1138,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 				// and the provider stream. Keep draining so the counts still
 				// arrive, just stop forwarding.
 				for c := range in {
-					record(&seen, c)
+					seen.observe(c)
 				}
 				return
 			}
@@ -1008,13 +1167,15 @@ func rewriteStreamModel(ctx context.Context, in <-chan models.StreamChunk, model
 	return out
 }
 
-// applyCanonicalStreamUsage moves a finished stream's usage onto rc. Left nil
-// when the provider sent none, so the cost plugin skips rather than bills zero.
+// applyCanonicalStreamUsage moves a finished stream's usage onto rc. A stream
+// that relayed output without usage is estimated; one that relayed nothing is
+// left nil, so the cost plugin skips rather than bills zero.
 func applyCanonicalStreamUsage(rc *models.RequestContext, usageCh <-chan streamUsage) {
 	seen := <-usageCh
 	if seen.model != "" {
 		rc.ResolvedModel = seen.model
 	}
+	seen.usage = seen.accounted(rc)
 	if seen.usage == nil {
 		return
 	}
@@ -1052,4 +1213,26 @@ func setUsageResponse(rc *models.RequestContext, promptTokens, completionTokens 
 			TotalTokens:      promptTokens + completionTokens,
 		},
 	}
+}
+
+// noteRouteDrops rebuilds the serving attempt's notes after routing and pre-plugins.
+// A fallback must not inherit warnings or a cache marker from a prior attempt.
+func noteRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
+	var drops []string
+	rc.ChatRoute = ""
+	if p, ok := provider.(interface {
+		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+	}); ok {
+		rc.ChatRoute, drops = p.ChatRouteDrops(req)
+	}
+	joined := rc.SetRouteDrops(models.RouteNotes(req, drops))
+	// Async/scheduled requests have no response writer at dispatch time.
+	if w == nil {
+		return
+	}
+	if joined == "" {
+		w.Header().Del("x-agentcc-translation-drops")
+		return
+	}
+	w.Header().Set("x-agentcc-translation-drops", joined)
 }

@@ -16,19 +16,31 @@ const { propertyCatalogOptionsSpy } = vi.hoisted(() => ({
   propertyCatalogOptionsSpy: vi.fn(),
 }));
 
+// The chart stub keeps the props of its latest render, so a test can read the
+// plotted series and call the chart's own event handlers.
+const apexChart = vi.hoisted(() => ({ props: null }));
 vi.mock("react-apexcharts", () => ({
-  default: ({ series, options }) => (
-    <div
-      data-testid="apex-chart"
-      data-traffic-series-name={series?.[1]?.name}
-      data-traffic-axis-series-name={options?.yaxis?.[1]?.seriesName}
-      data-primary-first-y={series?.[0]?.data?.[0]?.y}
-    />
-  ),
+  default: (props) => {
+    apexChart.props = props;
+    const { series, options } = props;
+    return (
+      <div
+        data-testid="apex-chart"
+        data-primary-series-name={series?.[0]?.name}
+        data-traffic-series-name={series?.[1]?.name}
+        data-traffic-axis-series-name={options?.yaxis?.[1]?.seriesName}
+        data-primary-first-y={series?.[0]?.data?.[0]?.y}
+      />
+    );
+  },
 }));
 
+const datePickerProps = vi.hoisted(() => ({ current: null }));
 vi.mock("src/components/custom-datepicker/DatePicker", () => ({
-  default: () => null,
+  default: (props) => {
+    datePickerProps.current = props;
+    return null;
+  },
 }));
 
 vi.mock("src/hooks/useDashboards", () => ({
@@ -110,6 +122,49 @@ const advanceMetricPagination = (sentinel, intersection) => {
   fireEvent.wheel(sentinel.parentElement, { deltaY: 1 });
 };
 
+// Answers every graph request with one complete, exact latency read whose
+// points are the given buckets.
+const serveLatencyBuckets = (buckets) =>
+  axios.post.mockResolvedValue({
+    data: {
+      status: true,
+      result: {
+        metric_name: "latency",
+        data: buckets,
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-09-01T11:00:00Z",
+      },
+    },
+  });
+
+const latencyBucket = (timestamp, value = 12, traffic = 1) => ({
+  timestamp,
+  value,
+  primary_traffic: traffic,
+});
+
+// Points of the line series in the chart's latest render.
+const plottedLatencyPoints = () => apexChart.props.series[0].data;
+
+// Mounts the graph for the latency tests' project, passing any extra props.
+const mountLatencyGraph = (extraProps = {}) =>
+  renderWithQueryClient(
+    <PrimaryGraph observeIdOverride="project-override" {...extraProps} />,
+  );
+
+// Node applies a changed TZ to every later local-time Date operation.
+const switchTimezone = (zone) => vi.stubEnv("TZ", zone);
+
+// India Standard Time is UTC+05:30 all year, so reading a UTC bucket as local
+// time moves it visibly. The offset check fails the test when the switch did
+// not take, rather than letting it pass under UTC.
+const switchToIndiaTime = () => {
+  switchTimezone("Asia/Kolkata");
+  expect(new Date(2026, 8, 1, 10).getTimezoneOffset()).toBe(-330);
+};
+
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => {
@@ -151,7 +206,88 @@ describe("PrimaryGraph", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("plots an offset UTC bucket at its instant and leaves out unreadable buckets in IST", async () => {
+    switchToIndiaTime();
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T10:00:00+00:00"),
+      // Unparsable: left out by the graph.
+      latencyBucket("not-a-timestamp", 999, 999),
+      // Blank: removed by the response contract.
+      latencyBucket("", 999, 999),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const points = plottedLatencyPoints();
+    expect(points).toHaveLength(1);
+    expect(points[0].x).toBe(Date.parse("2026-09-01T10:00:00Z"));
+  });
+
+  it.each([
+    { bucket: "2026-09-01T10:00:00", utcInstant: "2026-09-01T10:00:00Z" },
+    { bucket: "2026-09-01 10:00:00", utcInstant: "2026-09-01T10:00:00Z" },
+    { bucket: "2026-09-01", utcInstant: "2026-09-01T00:00:00Z" },
+  ])(
+    "plots the offset-free bucket $bucket at $utcInstant in IST",
+    async ({ bucket, utcInstant }) => {
+      switchToIndiaTime();
+      serveLatencyBuckets([latencyBucket(bucket)]);
+
+      mountLatencyGraph();
+
+      expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+      expect(plottedLatencyPoints()[0].x).toBe(Date.parse(utcInstant));
+    },
+  );
+
+  it("applies a dragged zoom as UTC bounds that name the same instants in any timezone", async () => {
+    switchToIndiaTime();
+    const from = "2026-09-01T10:00:00.123Z";
+    const to = "2026-09-01T11:00:00.456Z";
+    const applyRange = vi.fn();
+    serveLatencyBuckets([latencyBucket(from)]);
+    mountLatencyGraph({ setDateFilter: applyRange });
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+
+    const selection = { min: Date.parse(from), max: Date.parse(to) };
+    const { zoomed } = apexChart.props.options.chart.events;
+    act(() => zoomed(null, { xaxis: selection }));
+
+    const [applied] = applyRange.mock.lastCall;
+    expect(applied).toEqual({ dateFilter: [from, to], dateOption: "Custom" });
+    // Read back in another timezone, the bounds still name the dragged instants.
+    switchTimezone("UTC");
+    expect(applied.dateFilter.map(Date.parse)).toEqual([
+      selection.min,
+      selection.max,
+    ]);
+  });
+
+  it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
+    axios.post.mockResolvedValue({ data: { result: {
+      metric_name: "cost", query_complete: true, query_status: "complete", query_sampled: false,
+      data: [{ timestamp: "2026-10-20T12:00:00Z", value: 0.625, primary_traffic: 2,
+        cost_coverage: { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 } }],
+    } } });
+    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" defaultMetric="cost" />);
+    const chart = await screen.findByTestId("apex-chart");
+    expect(chart).not.toHaveAttribute("data-primary-first-y");
+    expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
+  });
+
+  it("requests the version split on the active trace graph only after the operator chooses it", async () => {
+    const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
+      filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };
+    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" allowSkillSplit extraFilters={[filter]} />);
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
+    fireEvent.click(screen.getByLabelText("Split by skill version"));
+    await waitFor(() => expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"));
   });
 
   it("uses observeIdOverride as the graph project id", async () => {
@@ -294,6 +430,55 @@ describe("PrimaryGraph", () => {
       }),
       expect.objectContaining({ params: undefined }),
     );
+  });
+
+  it("asks the trace graph for the voice-call population on the Voice screen", async () => {
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" observeType="voice" />,
+    );
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [endpoint, body] = axios.post.mock.calls.at(-1);
+    expect(endpoint).toBe("/tracer/trace/get_graph_methods/");
+    expect(body.observe_type).toBe("voice");
+  });
+
+  it("excludes simulation calls from the Voice chart when the list does", async () => {
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        observeType="voice"
+        removeSimulationCalls
+      />,
+    );
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.observe_type).toBe("voice");
+    expect(body.remove_simulation_calls).toBe(true);
+  });
+
+  it("sends the simulation-call toggle only with the voice population", async () => {
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        removeSimulationCalls
+      />,
+    );
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty(
+      "remove_simulation_calls",
+    );
+  });
+
+  it("sends no population scope for an ordinary trace graph", async () => {
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" />,
+    );
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("observe_type");
   });
 
   it("offers project eval configs and excludes simulation-only system metrics", async () => {
@@ -487,7 +672,10 @@ describe("PrimaryGraph", () => {
       ),
     );
     const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
     const graph = (projectId) => (
       <QueryClientProvider client={queryClient}>
@@ -904,6 +1092,71 @@ describe("PrimaryGraph", () => {
     window.removeEventListener(
       "observe-aggregation-completed",
       exactCompletion,
+    );
+  });
+
+  it("publishes a revalidating snapshot's age while its refresh runs", async () => {
+    // A revisit is served the cached exact snapshot marked refreshing while
+    // the same window is re-read. The header must show how old that snapshot
+    // is, not only a spinner, and move on once the new one lands.
+    vi.useFakeTimers();
+    const exactCompletion = vi.fn();
+    const refreshState = vi.fn();
+    window.addEventListener("observe-aggregation-completed", exactCompletion);
+    window.addEventListener("observe-aggregation-refresh-state", refreshState);
+    const snapshot = (completedAt, refreshing) => ({
+      data: {
+        result: {
+          metric_name: "latency",
+          data: [
+            {
+              timestamp: "2026-08-03T00:00:00Z",
+              value: 12,
+              primary_traffic: 1,
+            },
+          ],
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          query_cached: true,
+          query_refreshing: refreshing,
+          query_refresh_failed: false,
+          query_completed_at: completedAt,
+        },
+      },
+    });
+    axios.post
+      .mockResolvedValueOnce(snapshot("2026-08-03T02:00:00Z", true))
+      .mockResolvedValueOnce(snapshot("2026-08-03T03:30:00Z", false));
+
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" />,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+
+    expect(screen.getByTestId("apex-chart")).toBeInTheDocument();
+    expect(exactCompletion).toHaveBeenCalled();
+    expect(exactCompletion.mock.calls.at(-1)[0].detail).toEqual({
+      observeId: "project-override",
+      queryCompletedAt: "2026-08-03T02:00:00.000Z",
+    });
+    expect(refreshState.mock.calls.at(-1)[0].detail.refreshing).toBe(true);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+
+    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(exactCompletion.mock.calls.at(-1)[0].detail.queryCompletedAt).toBe(
+      "2026-08-03T03:30:00.000Z",
+    );
+    expect(refreshState.mock.calls.at(-1)[0].detail.refreshing).toBe(false);
+    window.removeEventListener(
+      "observe-aggregation-completed",
+      exactCompletion,
+    );
+    window.removeEventListener(
+      "observe-aggregation-refresh-state",
+      refreshState,
     );
   });
 
@@ -1369,6 +1622,61 @@ describe("PrimaryGraph", () => {
     );
   });
 
+  it("opens the custom range picker on the range this graph has applied", async () => {
+    const applied = ["2026-10-09 00:00:00", "2026-10-17 00:00:00"];
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        showDateFilter
+        dateFilter={{ dateOption: "Custom", dateFilter: applied }}
+        setDateFilter={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Custom" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Custom range" }),
+    );
+    expect(datePickerProps.current.open).toBe(true);
+    expect(datePickerProps.current.value).toEqual(applied);
+  });
+
+  it("keeps the Filter button mounted while a filter change reloads the graph", async () => {
+    const statusFilter = {
+      column_id: "status",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ["OK"],
+      },
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const graph = (extraFilters) => (
+      <QueryClientProvider client={queryClient}>
+        <PrimaryGraph
+          observeIdOverride="project-override"
+          extraFilters={extraFilters}
+          showDateFilter
+          onFilterToggle={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(graph([]));
+    const filterButton = await screen.findByRole("button", { name: "Filter" });
+
+    // The filter panel stays anchored to this button while the new filter
+    // set loads; unmounting it sends the open popover to the page corner.
+    axios.post.mockImplementation(() => new Promise(() => {}));
+    view.rerender(graph([statusFilter]));
+
+    expect(
+      await screen.findByRole("status", { name: GRAPH_LOADING_MESSAGE }),
+    ).toBeInTheDocument();
+    expect(filterButton).toBeInTheDocument();
+  });
+
   it("renders a completed exact response without an intermediate empty label", async () => {
     axios.post.mockResolvedValue({
       data: {
@@ -1494,6 +1802,149 @@ describe("PrimaryGraph", () => {
       expect(axios.post.mock.calls.at(-1)[1].req_data_config).toMatchObject({
         id: "eval-uuid-1",
       }),
+    );
+  });
+
+  describe("latency statistic label", () => {
+    const graphResponse = (extra) => ({
+      data: {
+        status: true,
+        result: {
+          metric_name: "latency",
+          data: [
+            {
+              timestamp: "2026-08-03T01:00:00Z",
+              value: 120,
+              primary_traffic: 4,
+            },
+          ],
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          query_completed_at: "2026-08-03T02:00:00Z",
+          ...extra,
+        },
+      },
+    });
+
+    it.each([
+      ["traces", undefined],
+      ["sessions", "/tracer/trace-session/get_session_graph_data/"],
+      ["users", "/tracer/project/get_users_aggregate_graph_data/"],
+    ])(
+      "labels the %s latency series as the mean the server declares",
+      async (trafficLabel, graphEndpoint) => {
+        axios.post.mockResolvedValue(
+          graphResponse({ metric_statistic: "mean" }),
+        );
+        renderWithQueryClient(
+          <PrimaryGraph
+            observeIdOverride="project-override"
+            graphEndpoint={graphEndpoint}
+            trafficLabel={trafficLabel}
+          />,
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+            "data-primary-series-name",
+            "Latency (avg, ms)",
+          ),
+        );
+        expect(screen.getByTestId("graph-metric-statistic")).toHaveTextContent(
+          "(avg)",
+        );
+        // The picker trigger keeps the catalog name of the metric.
+        expect(screen.getByText("Latency")).toBeInTheDocument();
+      },
+    );
+
+    it("draws a retired median statistic under the plain latency label", async () => {
+      // No server publishes "median" any more; a payload that still says so
+      // (a stale tab) is never labelled as an average.
+      axios.post.mockResolvedValue(
+        graphResponse({ metric_statistic: "median" }),
+      );
+      renderWithQueryClient(
+        <PrimaryGraph observeIdOverride="project-override" />,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+          "data-primary-series-name",
+          "Latency (ms)",
+        ),
+      );
+      expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+    });
+
+    it("does not guess a statistic the response does not declare", async () => {
+      axios.post.mockResolvedValue(graphResponse({}));
+      renderWithQueryClient(
+        <PrimaryGraph observeIdOverride="project-override" />,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+          "data-primary-series-name",
+          "Latency (ms)",
+        ),
+      );
+      expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+    });
+
+    it("draws a statistic it does not know under the plain latency label", async () => {
+      // A newer server may name a statistic this tab predates. The graph
+      // still renders; the label falls back to the plain name.
+      axios.post.mockResolvedValue(graphResponse({ metric_statistic: "p95" }));
+      renderWithQueryClient(
+        <PrimaryGraph observeIdOverride="project-override" />,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+          "data-primary-series-name",
+          "Latency (ms)",
+        ),
+      );
+      expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+    });
+
+    it.each([
+      ["tokens", "Tokens", "sum"],
+      // Cost is a mean too; only latency is captioned.
+      ["cost", "Cost", "mean"],
+    ])(
+      "adds no caption to the %s series",
+      async (metricId, label, statistic) => {
+        axios.post.mockResolvedValue(
+          graphResponse({ metric_name: metricId, metric_statistic: statistic }),
+        );
+        renderWithQueryClient(
+          <PrimaryGraph
+            observeIdOverride="project-override"
+            defaultMetric={metricId}
+            staticMetrics={{
+              system: [
+                {
+                  id: metricId,
+                  label,
+                  unit: "",
+                  apiType: "SYSTEM_METRIC",
+                },
+              ],
+            }}
+          />,
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+            "data-primary-series-name",
+            label,
+          ),
+        );
+        expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+      },
     );
   });
 });

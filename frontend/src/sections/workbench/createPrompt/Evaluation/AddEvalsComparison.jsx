@@ -1,4 +1,5 @@
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import React, { useState } from "react";
 import { useParams } from "react-router";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
@@ -77,7 +78,7 @@ const AddEvalsComparisonChild = ({
           onClick={onClose}
           sx={{ position: "absolute", top: "10px", right: "12px" }}
         >
-          <Iconify icon="mingcute:close-line" color="text.primary" />
+          <Iconify icon="solar:close-linear" color="text.primary" />
         </IconButton>
       </Box>
       <ShowComponent condition={!isPending && versions.length === 0}>
@@ -147,7 +148,7 @@ const AddEvalsComparisonChild = ({
         <Button
           variant="contained"
           color="primary"
-          sx={{ width: "200px", height: "38px" }}
+          sx={{ width: "200px" }}
           onClick={() => {
             setSelectedVersions(checkedVersion);
             onClose();
@@ -172,10 +173,9 @@ AddEvalsComparisonChild.propTypes = {
 const AddEvalsComparison = () => {
   const { compareOpen, setCompareOpen } = useWorkbenchEvaluationContext();
   const onClose = () => setCompareOpen(false);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={compareOpen}
       onClose={onClose}
       PaperProps={{
@@ -183,8 +183,7 @@ const AddEvalsComparison = () => {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "570px",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -201,7 +200,7 @@ const AddEvalsComparison = () => {
         title="Add version to compare"
         description="You can select maximum 2 version to compare"
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

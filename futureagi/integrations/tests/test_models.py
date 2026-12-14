@@ -11,13 +11,13 @@ from django.db import IntegrityError, transaction
 
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
+    ORG_SCOPED_PLATFORMS,
+    PLATFORM_CATEGORY,
     ConnectionStatus,
     IntegrationCategory,
     IntegrationConnection,
     IntegrationPlatform,
-    PLATFORM_CATEGORY,
 )
-
 
 # ---------------------------------------------------------------------------
 # Platform category map
@@ -62,9 +62,7 @@ class TestPlatformCategoryMap:
         ],
     )
     def test_data_sync_platforms_have_data_sync_category(self, platform):
-        assert (
-            PLATFORM_CATEGORY[platform.value] == IntegrationCategory.DATA_SYNC
-        )
+        assert PLATFORM_CATEGORY[platform.value] == IntegrationCategory.DATA_SYNC
 
     def test_action_only_platforms_derived_from_map(self):
         """`ACTION_ONLY_PLATFORMS` is derived; it must match the map."""
@@ -75,6 +73,10 @@ class TestPlatformCategoryMap:
         )
         assert ACTION_ONLY_PLATFORMS == expected
 
+    def test_github_is_org_scoped_and_action_only(self):
+        assert ORG_SCOPED_PLATFORMS == frozenset({IntegrationPlatform.GITHUB.value})
+        assert IntegrationPlatform.GITHUB.value in ACTION_ONLY_PLATFORMS
+
 
 # ---------------------------------------------------------------------------
 # Partial unique constraint
@@ -83,16 +85,16 @@ class TestPlatformCategoryMap:
 
 def _make_linear(organization, workspace, **overrides):
     """Helper — minimal IntegrationConnection row for Linear."""
-    defaults = dict(
-        organization=organization,
-        workspace=workspace,
-        platform=IntegrationPlatform.LINEAR.value,
-        display_name="Linear",
-        host_url="https://linear.app",
-        encrypted_credentials=b"fake",
-        external_project_name="Engineering",
-        status=ConnectionStatus.ACTIVE,
-    )
+    defaults = {
+        "organization": organization,
+        "workspace": workspace,
+        "platform": IntegrationPlatform.LINEAR.value,
+        "display_name": "Linear",
+        "host_url": "https://linear.app",
+        "encrypted_credentials": b"fake",
+        "external_project_name": "Engineering",
+        "status": ConnectionStatus.ACTIVE,
+    }
     defaults.update(overrides)
     return IntegrationConnection.no_workspace_objects.create(**defaults)
 
@@ -103,17 +105,13 @@ class TestActionOnlyUniqueConstraint:
     (organization, workspace, platform) WHERE platform in action-only set
     AND deleted=False."""
 
-    def test_second_live_linear_raises_integrity_error(
-        self, organization, workspace
-    ):
+    def test_second_live_linear_raises_integrity_error(self, organization, workspace):
         _make_linear(organization, workspace)
         with pytest.raises(IntegrityError):
             with transaction.atomic():
                 _make_linear(organization, workspace, display_name="dup")
 
-    def test_soft_deleted_row_does_not_block_new_insert(
-        self, organization, workspace
-    ):
+    def test_soft_deleted_row_does_not_block_new_insert(self, organization, workspace):
         first = _make_linear(organization, workspace)
         first.deleted = True
         first.save(update_fields=["deleted"])

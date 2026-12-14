@@ -40,9 +40,7 @@ ANONYMOUS_PERSONA_ID = "00000000-0000-4000-8000-000000001022"
         ),
     ],
 )
-def test_persona_routes_reject_anonymous_before_work(
-    api_client, method, path, body
-):
+def test_persona_routes_reject_anonymous_before_work(api_client, method, path, body):
     request = getattr(api_client, method)
 
     if body is None:
@@ -286,6 +284,9 @@ class TestPersonaCRUD:
         payload = {
             "name": "Created Persona",
             "description": "A persona created via the API",
+            "personality": ["Friendly and cooperative"],
+            "communication_style": ["Direct and concise"],
+            "accent": ["american"],
         }
         payload.update(overrides)
         return payload
@@ -313,9 +314,7 @@ class TestPersonaCRUD:
     def test_create_ignores_unknown_body_field(self, auth_client):
         response = auth_client.post(
             "/simulate/api/personas/",
-            self._create_payload(
-                name="Persona With Extras", legacy_extra="ignore me"
-            ),
+            self._create_payload(name="Persona With Extras", legacy_extra="ignore me"),
             format="json",
         )
 
@@ -336,11 +335,24 @@ class TestPersonaCRUD:
         )
 
         assert response.status_code == status.HTTP_201_CREATED
-        persona = Persona.no_workspace_objects.get(
-            id=response.json()["result"]["id"]
-        )
+        persona = Persona.no_workspace_objects.get(id=response.json()["result"]["id"])
         assert persona.workspace_id == workspace.id
         assert persona.workspace_id != other_workspace.id
+
+    def test_create_without_behavioural_settings_keeps_api_defaults(self, auth_client):
+        # The persona form requires these settings; the API keeps them optional
+        # so existing API and SDK callers that leave them out still work.
+        response = auth_client.post(
+            "/simulate/api/personas/",
+            {
+                "name": "API Persona",
+                "description": "A persona created without behavioural settings",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert Persona.no_workspace_objects.filter(name="API Persona").exists()
 
     def test_retrieve_returns_persona_detail(self, auth_client, source_persona):
         response = auth_client.get(f"/simulate/api/personas/{source_persona.id}/")
@@ -352,9 +364,7 @@ class TestPersonaCRUD:
         assert data["result"]["name"] == source_persona.name
 
     def test_retrieve_persona_not_found_returns_404(self, auth_client):
-        response = auth_client.get(
-            f"/simulate/api/personas/{ANONYMOUS_PERSONA_ID}/"
-        )
+        response = auth_client.get(f"/simulate/api/personas/{ANONYMOUS_PERSONA_ID}/")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -363,9 +373,7 @@ class TestPersonaCRUD:
     ):
         _, hidden_persona = other_workspace_persona
 
-        response = auth_client.get(
-            f"/simulate/api/personas/{hidden_persona.id}/"
-        )
+        response = auth_client.get(f"/simulate/api/personas/{hidden_persona.id}/")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -432,9 +440,7 @@ class TestPersonaCRUD:
         assert hidden_persona.description == "Persona owned by a different workspace"
 
     def test_destroy_soft_deletes_persona(self, auth_client, source_persona):
-        response = auth_client.delete(
-            f"/simulate/api/personas/{source_persona.id}/"
-        )
+        response = auth_client.delete(f"/simulate/api/personas/{source_persona.id}/")
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
         source_persona.refresh_from_db()
@@ -446,9 +452,7 @@ class TestPersonaCRUD:
     ):
         _, hidden_persona = other_workspace_persona
 
-        response = auth_client.delete(
-            f"/simulate/api/personas/{hidden_persona.id}/"
-        )
+        response = auth_client.delete(f"/simulate/api/personas/{hidden_persona.id}/")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         hidden_persona.refresh_from_db()
@@ -538,9 +542,7 @@ class TestPersonaActionRoutes:
         assert "value" in first_choice
         assert "label" in first_choice
 
-    def test_duplicate_viewset_action_success(
-        self, auth_client, source_persona
-    ):
+    def test_duplicate_viewset_action_success(self, auth_client, source_persona):
         response = auth_client.post(
             f"/simulate/api/personas/{source_persona.id}/duplicate/",
             {"name": "Duplicated Persona"},
