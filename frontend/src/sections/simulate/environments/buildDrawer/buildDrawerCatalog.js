@@ -421,7 +421,6 @@ const ALL_CATALOG_ITEMS = [
 // The SDK rows on their own, for pages that list them without the drawer.
 export const FRAMEWORK_ITEMS = FRAMEWORKS;
 
-// chat_endpoint stays out until a backend run path for it is on this branch.
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",
