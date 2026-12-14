@@ -25042,6 +25042,7 @@ export interface AgentDefinitionListResponseApi {
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
+  readonly managed_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi | null;
 }
@@ -38738,6 +38739,18 @@ export const HarnessNudgeAnswerApiAnswer = {
 
 export interface HarnessNudgeAnswerApi {
   answer: HarnessNudgeAnswerApiAnswer;
+}
+
+export interface HarnessEnvironmentObservabilityRequestApi {
+  observability_enabled?: boolean;
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
 }
 
 /**
