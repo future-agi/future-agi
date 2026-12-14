@@ -838,26 +838,311 @@ describe("ForkChart", () => {
     expect(wordsIn(readout)).toBeLessThanOrEqual(24);
   });
 
-  it("draws a daily point at its day's middle, and reads it as that day", () => {
-    const HALF_DAY = 12 * 3600 * 1000;
+  it("draws each day flat across it, stepping on the midnight its after days start", () => {
+    const HOUR = 3600 * 1000;
+    const DAY = 24 * HOUR;
     const model = forkChartModel(explanation().result, { bucket: "day" });
-    expect(model.offset).toBe(HALF_DAY);
+    // One point a day for the readout, at the day's middle.
+    expect(model.offset).toBe(DAY / 2);
     expect(model.points.map((p) => p.x)).toEqual(
-      [23, 24, 25, 26].map((day) => at(day) + HALF_DAY),
+      [23, 24, 25, 26].map((day) => at(day) + DAY / 2),
     );
-    expect(model.from).toBe(at(23) + HALF_DAY);
-    // The fall from Nov 24 to Nov 25 crosses the onset at Nov 24, 22:00.
-    expect(model.points[1].x).toBeLessThan(model.onset);
-    expect(model.points[2].x).toBeGreaterThan(model.onset);
+    // The line holds each day's value from its start to its end.
+    expect(model.path).toEqual(
+      [
+        [23, 92],
+        [24, 91],
+        [25, 64],
+        [26, 61],
+      ].flatMap(([day, y]) => [
+        { x: at(day), y },
+        { x: at(day) + DAY, y },
+      ]),
+    );
+    expect(model.from).toBe(at(23));
+    expect(model.to).toBe(at(26) + DAY);
+    // The change found at Nov 24, 22:00, its after side from then: the after
+    // days start on Nov 25, as Compare names them. The line falls there,
+    // from Nov 24's level to Nov 25's, and the levels start there.
+    expect(model.onset).toBe(at(25));
+    expect(model.path.slice(3, 5)).toEqual([
+      { x: at(25), y: 91 },
+      { x: at(25), y: 64 },
+    ]);
+    expect(model.forkLines.map((line) => [line.from, line.to])).toEqual([
+      [at(25), at(26) + DAY],
+      [at(25), at(26) + DAY],
+    ]);
     // Any time in a day reads that day, named by its start.
-    const early = readoutAt(model, at(25) + 2 * 3600 * 1000, "%");
+    const early = readoutAt(model, at(25) + 2 * HOUR, "%");
     expect(early.when).toBe("Nov 25, 00:00 UTC");
     expect(early.side).toBe("After");
-    expect(readoutAt(model, at(24) + 20 * 3600 * 1000, "%").when).toBe(
-      "Nov 24, 00:00 UTC",
+    const late = readoutAt(model, at(24) + 20 * HOUR, "%");
+    expect(late.when).toBe("Nov 24, 00:00 UTC");
+    expect(late.side).toBe("Before");
+    // Hourly points stay where they are, and so does the onset.
+    const hourly = forkChartModel(explanation().result);
+    expect(hourly.offset).toBe(0);
+    expect(hourly.path).toBe(hourly.points);
+    expect(hourly.onset).toBe(ONSET);
+  });
+
+  it("draws a release late in a day on the next midnight, with the onset, and names that day", () => {
+    const DAY = 24 * 3600 * 1000;
+    // Released a minute before midnight; the change was found at that
+    // midnight, the first day at the new level.
+    const base = explanation().result;
+    const result = {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: "2026-11-25T00:00:00+00:00" },
+      },
+    };
+    const release = { id: "r1", name: "Prompt v2.4", t: at(25) - 60 * 1000 };
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} worse bucket="day" releases={[release]} />
+      </ThemeProvider>,
     );
-    // Hourly points stay where they are.
-    expect(forkChartModel(explanation().result).offset).toBe(0);
+    const { options, series } = state.apex.at(-1);
+    const lines = options.annotations.xaxis.filter((line) => !line.x2);
+    // The onset's line and the release's share the midnight, and the
+    // release is named by the day it holds from, as Compare names the
+    // first day after.
+    expect(lines.map((line) => line.x)).toEqual([at(25), at(25)]);
+    expect(lines[1].label.text).toBe("Prompt v2.4 · from Nov 25");
+    expect(
+      screen.getByRole("img", { name: /Releases: Prompt v2\.4 from Nov 25$/ }),
+    ).toBeInTheDocument();
+    // The line steps on that midnight: Nov 24's level up to it, Nov 25's
+    // from it.
+    const overall = series.find((line) => line.name === "Overall");
+    expect(overall.data.slice(2, 6)).toEqual([
+      { x: at(24), y: 91 },
+      { x: at(25), y: 91 },
+      { x: at(25), y: 64 },
+      { x: at(25) + DAY, y: 64 },
+    ]);
+    // The stock tooltip names the day a drawn point belongs to.
+    const day = (index) =>
+      options.tooltip.x.formatter(at(25), { dataPointIndex: index });
+    expect(day(3)).toBe("Nov 24, 00:00 UTC");
+    expect(day(4)).toBe("Nov 25, 00:00 UTC");
+  });
+
+  it("colours a daily line from the first day at the new level, its step included", () => {
+    // No comparison: the measured line itself takes the change's colour.
+    const result = explanation({ result: { comparisons: {} } }).result;
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} worse bucket="day" />
+      </ThemeProvider>,
+    );
+    const [overall, moved] = state.apex.at(-1).series;
+    const values = (line) => line.data.map((point) => point.y);
+    // Grey to the midnight before Nov 25, then coloured from the fall on.
+    expect(overall.name).toBe("Overall");
+    expect(values(overall)).toEqual([92, 92, 91, 91, null, null, null, null]);
+    expect(moved.name).toBe("After change");
+    expect(values(moved)).toEqual([null, null, null, 91, 64, 64, 61, 61]);
+  });
+
+  it("draws the change from where the run's after days start, not from the onset's own day", () => {
+    const DAY = 24 * 3600 * 1000;
+    // Found early on Nov 25; the run put Nov 25 with the days before, and
+    // its after side, the days Compare names, starts on Nov 26.
+    const base = explanation().result;
+    const [beforeSide, afterSide] = base.change.segments;
+    const result = {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: "2026-11-25T06:00:00+00:00" },
+        segments: [
+          beforeSide,
+          { ...afterSide, start: "2026-11-26T00:00:00+00:00" },
+        ],
+      },
+    };
+    const model = forkChartModel(result, { bucket: "day" });
+    expect(model.onset).toBe(at(26));
+    expect(model.forkLines.map((line) => line.from)).toEqual([at(26), at(26)]);
+    // With no after side's start, the midnight nearest the onset: Nov 25,
+    // the day mostly at the new level.
+    const unsaid = forkChartModel(
+      {
+        ...result,
+        change: {
+          ...result.change,
+          segments: [beforeSide, { mean: afterSide.mean }],
+        },
+      },
+      { bucket: "day" },
+    );
+    expect(unsaid.onset).toBe(at(25));
+    expect(unsaid.to).toBe(at(26) + DAY);
+  });
+
+  it("breaks a daily line over a day the run left out, and draws the compared release where the after days start", () => {
+    const DAY = 24 * 3600 * 1000;
+    // A comparison around a release early on Nov 25: the run leaves that
+    // day out, and its after side starts on Nov 26.
+    const base = explanation().result;
+    const found = "2026-11-25T06:00:00+00:00";
+    const result = {
+      ...base,
+      series: {
+        unit: "%",
+        points: base.series.points.filter(
+          (point) => !point.t.startsWith("2026-11-25"),
+        ),
+      },
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: found },
+        segments: [
+          base.change.segments[0],
+          { ...base.change.segments[1], start: "2026-11-26T00:00:00+00:00" },
+        ],
+      },
+    };
+    const release = { id: "r1", name: "v1.4.2", t: Date.parse(found) };
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} worse bucket="day" releases={[release]} />
+      </ThemeProvider>,
+    );
+    const { options, series } = state.apex.at(-1);
+    // Nov 25 is a gap, two points with no value, so the line does not fall
+    // across it, left of the onset.
+    const overall = series.find((line) => line.name === "Overall");
+    expect(overall.data).toEqual([
+      { x: at(23), y: 92 },
+      { x: at(24), y: 92 },
+      { x: at(24), y: 91 },
+      { x: at(25), y: 91 },
+      { x: at(25), y: null },
+      { x: at(26), y: null },
+      { x: at(26), y: 61 },
+      { x: at(26) + DAY, y: 61 },
+    ]);
+    // The onset and the release share Nov 26's midnight, and the release
+    // names it, as Compare's After days do.
+    const lines = options.annotations.xaxis.filter((line) => !line.x2);
+    expect(lines.map((line) => line.x)).toEqual([at(26), at(26)]);
+    expect(lines[1].label.text).toBe("v1.4.2 · from Nov 26");
+    // The stock tooltip still names each drawn day by its start.
+    const day = (index) =>
+      options.tooltip.x.formatter(at(26), { dataPointIndex: index });
+    expect(day(6)).toBe("Nov 26, 00:00 UTC");
+    expect(day(3)).toBe("Nov 24, 00:00 UTC");
+  });
+
+  it("keeps other releases at their own times on a daily chart, and draws none past its last day", () => {
+    const HOUR = 3600 * 1000;
+    // Days before the onset, early on the last day, and at the last day's
+    // end, the next day's midnight.
+    const before = { id: "r1", name: "v1.3.0", t: at(23) + 6 * HOUR };
+    const lastDay = { id: "r2", name: "v1.5.0", t: at(26) + 6 * HOUR };
+    const after = { id: "r3", name: "v1.6.0", t: at(27) };
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart
+          result={explanation().result}
+          worse
+          bucket="day"
+          releases={[before, lastDay, after]}
+        />
+      </ThemeProvider>,
+    );
+    const { options } = state.apex.at(-1);
+    // The release lines: labelled, and not the rollout's band.
+    const shown = options.annotations.xaxis.filter(
+      (line) => !line.x2 && line.label?.text,
+    );
+    expect(shown.map((line) => [line.x, line.label.text])).toEqual([
+      [before.t, "v1.3.0 · Nov 23"],
+      [lastDay.t, "v1.5.0 · Nov 26"],
+    ]);
+    expect(
+      screen.getByRole("img", {
+        name: /Releases: v1\.3\.0 on Nov 23, v1\.5\.0 on Nov 26$/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts the dot of a release drawn on the onset under its line", () => {
+    const HOUR = 3600 * 1000;
+    const base = explanation().result;
+    // A release `hours` before the after days start (Nov 25), its own change
+    // in the snapshot, not the cause.
+    const draw = (hours) => {
+      const t = at(25) - hours * HOUR;
+      const releaseEvent = {
+        id: `agent:release-42:7c1d2e3f:${hours}`,
+        kind: "agent",
+        at: new Date(t).toISOString(),
+        label: "release-42",
+        ramp: null,
+        origin: "from release markers",
+        ref: "7c1d2e3f-0000-4000-8000-000000000042",
+        diff: null,
+      };
+      const view = render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart
+            result={{ ...base, events: [...base.events, releaseEvent] }}
+            worse
+            bucket="day"
+            releases={[{ id: "m42", name: "release-42", t }]}
+          />
+        </ThemeProvider>,
+      );
+      measure();
+      const { xaxis } = state.apex.at(-1).options.annotations;
+      const line = xaxis.find((one) =>
+        one.label?.text?.startsWith("release-42"),
+      );
+      return { view, t, line };
+    };
+    const dots = () =>
+      screen
+        .getAllByTestId("why-change-marker")
+        .map((dot) => dot.getAttribute("aria-label"));
+    // Three hours before: drawn on Nov 25's midnight with the onset, its dot
+    // joins the cause's there; the cause's keeps its own time.
+    const near = draw(3);
+    expect(near.line.x).toBe(at(25));
+    expect(dots()).toEqual([
+      expect.stringMatching(/^Prompt v2\.4 \+ release-42, Nov 24, 22:10 UTC/),
+    ]);
+    near.view.unmount();
+    // Fourteen hours before: its line and its dot stay at its own time.
+    const far = draw(14);
+    expect(far.line.x).toBe(far.t);
+    expect(dots()).toEqual([
+      expect.stringMatching(/^release-42, Nov 24, 10:00 UTC/),
+      expect.stringMatching(/^Prompt v2\.4, Nov 24, 22:10 UTC/),
+    ]);
+  });
+
+  it("puts a quiet daily chart's last-day dot where the line ends", () => {
+    const DAY = 24 * 3600 * 1000;
+    const model = forkChartModel(noise(), { bucket: "day" });
+    expect(model.lastPoint).toEqual({ x: at(26) + DAY, y: 61 });
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={noise()} bucket="day" />
+      </ThemeProvider>,
+    );
+    const [dot] = state.apex.at(-1).options.annotations.points;
+    expect(dot.x).toBe(at(26) + DAY);
+    expect(dot.label.text).toBe("61%");
+    // Its time is the last day's own.
+    expect(
+      screen.getByRole("img", { name: /Nov 26, 00:00 UTC: 61%$/ }),
+    ).toBeInTheDocument();
   });
 
   it("writes the axis's days as the page does", () => {

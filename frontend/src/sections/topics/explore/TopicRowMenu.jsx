@@ -57,6 +57,17 @@ export default function TopicRowMenu({
         anchorOrigin: { vertical: "bottom", horizontal: "right" },
         transformOrigin: { vertical: "top", horizontal: "right" },
       };
+  // What the menu opens beside. The ⋯ sits in its own cell beside the row's
+  // link, and the value column (the rate and its change) is right next to
+  // it, so a menu beside the ⋯ covers the rates of this row and the rows
+  // around it. On a marked live row with a bar, the menu opens left of the
+  // row's value cell instead, over the free end of the bar column, and every
+  // rate stays in view. Other rows keep it beside the ⋯.
+  const anchorFor = (button) => {
+    if (!marked || !live) return button;
+    const row = button.parentElement?.parentElement;
+    return row?.querySelector(".topic-bar")?.nextElementSibling ?? button;
+  };
   // The surrounding row already opens the topic for read-only members.
   if (!canWrite) return null;
   return (
@@ -68,7 +79,7 @@ export default function TopicRowMenu({
           aria-label={`${topic.name} actions`}
           aria-haspopup="menu"
           aria-expanded={Boolean(anchor)}
-          onClick={(event) => show(event.currentTarget)}
+          onClick={(event) => show(anchorFor(event.currentTarget))}
           sx={{
             opacity: 0,
             "&:focus-visible, &[aria-expanded='true']": { opacity: 1 },

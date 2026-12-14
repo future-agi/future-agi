@@ -1,4 +1,4 @@
-import { alpha, lighten } from "@mui/material/styles";
+import { alpha, darken, lighten } from "@mui/material/styles";
 import { dsPalette } from "src/theme/ds-tokens";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { ERROR_ANSWER, SKIPPED_ANSWER } from "../instantEvalAnswers";
@@ -33,6 +33,22 @@ const eightHues = (palette) => {
 export const EXTENDED_CATEGORY_COLORS = {
   light: eightHues(lightPalette),
   dark: eightHues(darkPalette),
+};
+// Twelve per mode for the Insights hub, whose report bar names a report's
+// largest categories whatever their slot, so a report saved with more than
+// eight categories still needs a hue for the ones past the eighth: the eight
+// above, then a darker step of the four. Darkening keeps each hue as well,
+// and each darker step carries the light ink at 4.5:1.
+const DARKER_STEP = { light: 0.35, dark: 0.5 };
+const twelveHues = (palette) => [
+  ...eightHues(palette),
+  ...CATEGORY_SLOTS.map((i) =>
+    darken(palette.data[i], DARKER_STEP[palette.mode]),
+  ),
+];
+export const HUB_CATEGORY_COLORS = {
+  light: twelveHues(lightPalette),
+  dark: twelveHues(darkPalette),
 };
 // The catch-all answer stays neutral and explicitly named.
 export const CATCH_ALL_COLOR = lightPalette.text.disabled;

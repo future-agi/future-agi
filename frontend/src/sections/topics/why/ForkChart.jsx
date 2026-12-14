@@ -4,11 +4,16 @@ import ReactApexChart from "react-apexcharts";
 import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { chartAxisColors } from "src/theme/data-colors";
 import ChangeMarkers from "./ChangeMarkers";
-import { releaseAnnotations, releasesText } from "./releaseMarkers";
+import {
+  onDailyChart,
+  releaseAnnotations,
+  releasesText,
+} from "./releaseMarkers";
 import {
   COMPARE_AFTER_MS,
   changeOf,
   comparisonFor,
+  dailyOnset,
   eventById,
   formatAmount,
   formatValue,
@@ -28,6 +33,14 @@ import {
 // nothing that moved, the line sits in its normal range instead, named
 // under the chart with the days it was read from, and the last day is a dot
 // with its value.
+//
+// A daily series is drawn as steps: each day flat from its start to its end,
+// so the line moves at the midnight between two days, and a day with no
+// point (the day a comparison around a release leaves out) is a gap. The
+// onset is drawn on the midnight the run's after days start at, the day
+// Compare names, and so is the release the change shows from; the step
+// into the first after day is at their line. Other releases stay at their
+// own times.
 //
 // The two levels are the two groups' averages over the comparison window
 // (from 3 days before the change to 7 days after the onset): the snapshot
@@ -139,10 +152,34 @@ const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
 
 /**
+ * Daily points (`{ x, y }`, `x` the day's middle) as the line draws them:
+ * each day its start and its end at its value, so the line is flat across
+ * the day and moves at midnight. A whole day with no point between two
+ * that have one is drawn as its start and end with no value, a gap, so the
+ * line does not slope across a day nothing was read for. Every day is two
+ * vertices, its start first.
+ */
+function dayPath(points, offset) {
+  const path = [];
+  points.forEach((p) => {
+    const start = p.x - offset;
+    const previous = path[path.length - 1];
+    if (previous) {
+      for (let day = previous.x; day + DAY_MS <= start; day += DAY_MS) {
+        path.push({ x: day, y: null }, { x: day + DAY_MS, y: null });
+      }
+    }
+    path.push({ x: start, y: p.y }, { x: start + DAY_MS, y: p.y });
+  });
+  return path;
+}
+
+/**
  * What the chart draws, from the snapshot, or null with no points:
- * `{ series, points, forkLines, onset, rollout, ramp, band, from, to }`,
- * where `from` and `to` are the first and last points' times, `points` the
- * overall line's `{ x, y }` and `ramp` the change's hourly share. Every
+ * `{ series, points, path, forkLines, onset, rollout, ramp, band, from, to }`,
+ * where `from` and `to` are where the line starts and ends, `points` the
+ * observations' `{ x, y }` (one a bucket, which the readout steps through),
+ * `path` the overall line as drawn and `ramp` the change's hourly share. Every
  * series is `{ name, type: "line" | "rangeArea", role, data }`; `role` names
  * what it is (overall, with, without, withRange, withoutRange, normal). Each
  * fork line is `{ role, name, value, ci, from, to }`, its group's average
@@ -156,17 +193,23 @@ const WEEK_MS = 7 * DAY_MS;
  * the onset, or else the change's time, and null when that is outside the
  * series. `ramp` is read only for an hourly `bucket`. With the normal range
  * drawn, `bandLabel` names its window and `lastPoint` ({ x, y }) is the last
- * observation, shown as a labelled dot; otherwise they are "" and null.
- * A daily point holds its whole UTC day, so it is drawn at the day's middle
- * (`offset`, half a day; 0 for any other bucket): a fall the day after a
- * release then crosses that release's line instead of ending on it. `from`,
- * `to` and every point's `x` are where they are drawn.
+ * observation where the line ends, shown as a labelled dot; otherwise they
+ * are "" and null.
+ * A daily point holds its whole UTC day: its `x` is the day's middle
+ * (`offset`, half a day; 0 for any other bucket), and `path` draws the day
+ * flat from its start to its end (dayPath), so the line steps at the
+ * midnight between two days and runs from the first day's start to the last
+ * day's end, where the last day's dot sits. The onset is drawn on the
+ * midnight the after days start at (dailyOnset), the day Compare names, so
+ * the step into the first after day is on its line. For any other bucket
+ * `path` is `points`, and `from` and `to` are the first and last points.
  */
 export function forkChartModel(
   result,
   { bucket = null, metric = null, marked = false } = {},
 ) {
-  const offset = bucket === "day" ? DAY_MS / 2 : 0;
+  const daily = bucket === "day";
+  const offset = daily ? DAY_MS / 2 : 0;
   const points = (
     Array.isArray(result?.series?.points) ? result.series.points : []
   )
@@ -178,22 +221,29 @@ export function forkChartModel(
     .sort((a, b) => a.x - b.x);
   if (!points.length) return null;
   const last = points[points.length - 1].x;
+  // Each day flat from its start to its end: the line moves at midnight.
+  const path = daily ? dayPath(points, offset) : points;
+  const from = path[0].x;
+  const end = path[path.length - 1].x;
   // Ranges are drawn first, under the lines (ApexCharts' range combos also
   // expect them first).
   const ranges = [];
   const lines = [
-    { name: "Overall", type: "line", role: "overall", data: points },
+    { name: "Overall", type: "line", role: "overall", data: path },
   ];
   const forkLines = [];
   const change = changeOf(result);
-  const onset = change ? timeOf(result.change.onset.t) : null;
+  const found = change ? timeOf(result.change.onset.t) : null;
+  // A daily chart shows the change from the midnight its after days start
+  // at, as the run split the days and Compare names them.
+  const onset = daily && found !== null ? dailyOnset(result) : found;
   const leadId = leadEventId(result);
   const event = eventById(result, leadId);
   const cmp = comparisonFor(result, leadId);
   // The levels end where the comparison ended, not at the series' end.
   const compareEnd =
-    onset === null ? null : Math.min(last, onset + COMPARE_AFTER_MS);
-  if (onset !== null && cmp && last > onset) {
+    onset === null ? null : Math.min(end, onset + COMPARE_AFTER_MS);
+  if (onset !== null && cmp && end > onset) {
     const span = (value) => [
       { x: onset, y: value },
       { x: compareEnd, y: value },
@@ -267,35 +317,38 @@ export function forkChartModel(
     const weekly = normal.method === "same_weekday_4w";
     band = { lo: normal.lo, hi: normal.hi, at: weekly ? last : null };
     bandLabel = weekly ? weekdayRange(last, bucket) : NORMAL;
-    lastPoint = points[points.length - 1];
+    // The dot sits where the line ends: a daily line runs to its last
+    // day's end.
+    lastPoint = { x: end, y: points[points.length - 1].y };
     ranges.push({
       name: normal.method === "same_weekday_4w" ? "Final bucket range" : NORMAL,
       type: "rangeArea",
       role: "normal",
-      data: points.map((p) => ({ x: p.x, y: [normal.lo, normal.hi] })),
+      data: path.map((p) => ({ x: p.x, y: [normal.lo, normal.hi] })),
     });
   }
   // The rollout: from the change's first hour to where it peaked, over the
-  // same compared days as the levels. Its band is drawn only up to the last
-  // point; one that starts after it is not drawn.
-  const ramp = forkLines.length ? rolloutFor(result, leadId, last) : null;
+  // same compared days as the levels. Its band is drawn only up to where
+  // the line ends; one that starts after it is not drawn.
+  const ramp = forkLines.length ? rolloutFor(result, leadId, end) : null;
   const rollout =
-    ramp && ramp.from < last ? { ...ramp, to: Math.min(ramp.to, last) } : null;
-  const breaks = evalBreaks(result, metric, points[0].x, last);
+    ramp && ramp.from < end ? { ...ramp, to: Math.min(ramp.to, end) } : null;
+  const breaks = evalBreaks(result, metric, from, end);
   // A note outside the series is left out, as breaks are.
   const at = marked ? onset ?? timeOf(event?.at) : null;
-  const markedAt = at !== null && at >= points[0].x && at <= last ? at : null;
+  const markedAt = at !== null && at >= from && at <= end ? at : null;
   return {
     series: [...ranges, ...lines],
     points,
+    path,
     forkLines,
     onset,
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
     band,
-    from: points[0].x,
-    to: last,
+    from,
+    to: end,
     breaks,
     markedAt,
     bandLabel,
@@ -433,14 +486,18 @@ function roleColor(theme, role, worse) {
 
 // With no control cohort the answer is a measured shift, not a causal fork.
 // Colour the actual observations from the change onward and retain the
-// previous point as the shared endpoint of the two strokes.
+// previous point as the shared endpoint of the two strokes. On a daily
+// chart the colour starts at a day's start, so each day keeps one colour
+// and the step at that midnight is the change's.
 function observedSeries(model, recoveredAt) {
-  const { points, onset, forkLines, series } = model;
+  const { path: drawn, onset, forkLines, series } = model;
   if (forkLines.length || onset === null || onset > model.to) return series;
-  const index = points.findIndex((p) => p.x >= onset);
+  // A daily path holds each day's start, then its end.
+  const firstFrom = (t) =>
+    drawn.findIndex((p, i) => p.x >= t && (!model.offset || i % 2 === 0));
+  const index = firstFrom(onset);
   if (index < 1) return series;
-  const recovery =
-    recoveredAt == null ? -1 : points.findIndex((p) => p.x >= recoveredAt);
+  const recovery = recoveredAt == null ? -1 : firstFrom(recoveredAt);
   const back = recovery > index;
   // Apex aligns line series by index. Shorter, offset arrays can make
   // the final path close down to the axis. Both strokes must share the
@@ -448,7 +505,7 @@ function observedSeries(model, recoveredAt) {
   return [
     {
       ...series[0],
-      data: points.map((point, i) =>
+      data: drawn.map((point, i) =>
         i < index ? point : { ...point, y: null },
       ),
     },
@@ -456,7 +513,7 @@ function observedSeries(model, recoveredAt) {
       name: "After change",
       role: "movement",
       type: "line",
-      data: points.map((point, i) =>
+      data: drawn.map((point, i) =>
         i >= index - 1 && (!back || i < recovery)
           ? point
           : { ...point, y: null },
@@ -468,13 +525,28 @@ function observedSeries(model, recoveredAt) {
             name: "Recovery",
             role: "recovery",
             type: "line",
-            data: points.map((point, i) =>
+            data: drawn.map((point, i) =>
               i >= recovery - 1 ? point : { ...point, y: null },
             ),
           },
         ]
       : []),
   ];
+}
+
+/**
+ * The time the stock tooltip names for the drawn vertex at `index`: on a
+ * daily chart the start of the day it belongs to (each day is drawn as its
+ * start and its end, and its end sits on the next day's midnight), else
+ * `value` itself.
+ */
+export function drawnTime(model, value, index) {
+  if (!model?.offset) return value;
+  const start =
+    Number.isInteger(index) && index >= 0
+      ? model.path?.[index - (index % 2)]
+      : null;
+  return start ? start.x : value;
 }
 
 // Apex can otherwise give a 0 → 100% series a 200% axis. Use whole
@@ -1037,9 +1109,67 @@ export default function ForkChart({
     model.onset !== null &&
     model.onset > model.from &&
     model.onset < model.to;
-  const shownReleases = (Array.isArray(releases) ? releases : []).filter(
-    (release) => release.t >= model.from && release.t <= model.to,
+  const listed = Array.isArray(releases) ? releases : [];
+  const daily = bucket === "day";
+  const foundOnset = timeOf(result?.change?.onset?.t);
+  // A daily chart draws the release the change shows from on the onset's
+  // midnight, when that is inside the days it plots; every other release
+  // stays at its own time.
+  const dayOnset =
+    daily &&
+    model.onset !== null &&
+    model.onset >= model.from &&
+    model.onset < model.to
+      ? model.onset
+      : null;
+  const drawnReleases = daily
+    ? onDailyChart(listed, dayOnset, foundOnset)
+    : listed;
+  // A daily line ends at its last day's end, the next day's midnight: a
+  // release from then on is after the days it plots.
+  const shownReleases = drawnReleases.filter(
+    (release) =>
+      release.t >= model.from &&
+      (daily ? release.t < model.to : release.t <= model.to),
   );
+  // The marker row puts the cause's dot on the onset the chart draws, and
+  // the dot of a release drawn there on its line too. The cause's dot moves
+  // by itself and keeps its own time.
+  const movedFrom = new Set(
+    listed
+      .filter((release, index) => drawnReleases[index]?.moved)
+      .map((release) => release.t),
+  );
+  const savedEvents = Array.isArray(result?.events) ? result.events : [];
+  const movesDot = (event) =>
+    event?.kind === "agent" &&
+    event.id !== result?.cause_event_id &&
+    movedFrom.has(timeOf(event.at));
+  const onsetMoved =
+    model.onset !== null && foundOnset !== null && model.onset !== foundOnset;
+  const dotsMoved = dayOnset !== null && savedEvents.some(movesDot);
+  const markerResult =
+    onsetMoved || dotsMoved
+      ? {
+          ...result,
+          ...(onsetMoved && {
+            change: {
+              ...result.change,
+              onset: {
+                ...result.change.onset,
+                t: new Date(model.onset).toISOString(),
+              },
+            },
+          }),
+          ...(dotsMoved && {
+            events: savedEvents.map((event) =>
+              movesDot(event)
+                ? { ...event, at: new Date(dayOnset).toISOString() }
+                : event,
+            ),
+          }),
+        }
+      : result;
   const options = {
     chart: {
       type: ranges ? "rangeArea" : "line",
@@ -1105,8 +1235,11 @@ export default function ForkChart({
         ["overall", "movement", "recovery"].includes(s.role) ? [index] : [],
       ),
       intersect: false,
-      // A daily point is drawn at its day's middle; the tooltip names the day.
-      x: { formatter: (value) => tooltipWhen(value - model.offset) },
+      // A daily point is drawn across its day; the tooltip names the day.
+      x: {
+        formatter: (value, context) =>
+          tooltipWhen(drawnTime(model, value, context?.dataPointIndex)),
+      },
       y: { formatter: (value) => formatValue(value, unit) },
     },
     annotations: {
@@ -1230,9 +1363,11 @@ export default function ForkChart({
   // says that range's name, then the last day's time and value.
   let described = chartLabel(model);
   if (model.lastPoint) {
-    const { x: endAt, y: endValue } = model.lastPoint;
-    const endDay = tooltipWhen(endAt - model.offset);
-    const endText = `${endDay}: ${formatValue(endValue, unit)}`;
+    // The dot is at the line's end; its time is the last point's own, a
+    // day by its start.
+    const lastAt = model.points[model.points.length - 1].x - model.offset;
+    const endDay = tooltipWhen(lastAt);
+    const endText = `${endDay}: ${formatValue(model.lastPoint.y, unit)}`;
     described = `${model.bandLabel}. ${endText}`;
   }
   return (
@@ -1279,7 +1414,7 @@ export default function ForkChart({
           <EndLabels lines={endLabels} plot={plot} unit={unit} worse={worse} />
         )}
         <ChangeMarkers
-          result={result}
+          result={markerResult}
           from={model.from}
           to={model.to}
           plot={plot}

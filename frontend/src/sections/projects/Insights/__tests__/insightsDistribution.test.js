@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
+import {
+  decomposeColor,
+  getContrastRatio,
+  getLuminance,
+} from "@mui/material/styles";
 import { dsPalette } from "src/theme/ds-tokens";
 import {
   CATEGORY_COLORS,
   CATEGORY_COLORS_DARK,
   EXTENDED_CATEGORY_COLORS,
+  HUB_CATEGORY_COLORS,
 } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 import {
   CATEGORY_PALETTE,
+  HUB_CATEGORY_PALETTE,
   OTHER_COLOR,
   OTHER_ID,
   REST_ID,
@@ -129,6 +136,56 @@ describe("buildColorOrder", () => {
     });
     expect(colorFor("c4", order)).toBe(CATEGORY_PALETTE.light[4]);
     expect(colorFor("c7", order)).toBe(CATEGORY_PALETTE.light[7]);
+  });
+});
+
+describe("the hub's twelve hues", () => {
+  const order = Array.from({ length: 13 }, (_, i) => `c${i}`);
+
+  it("keeps the eight, then a darker step of the four, and no thirteenth", () => {
+    ["light", "dark"].forEach((mode) => {
+      const hues = HUB_CATEGORY_PALETTE[mode];
+      expect(hues).toEqual(HUB_CATEGORY_COLORS[mode]);
+      expect(hues).toHaveLength(12);
+      expect(hues.slice(0, 8)).toEqual(CATEGORY_PALETTE[mode]);
+      expect(new Set(hues).size).toBe(12);
+      expect(hues).not.toContain(OTHER_COLOR[mode]);
+      hues.forEach((hue, slot) => {
+        expect(colorFor(`c${slot}`, order, mode, { hub: true })).toBe(hue);
+      });
+      expect(colorFor("c12", order, mode, { hub: true })).toBeNull();
+      // Off the hub a ninth slot is still the neutral mark's.
+      expect(colorFor("c8", order, mode)).toBeNull();
+    });
+  });
+
+  it("keeps each darker step on its hue, clear of status, Yes and No", () => {
+    ["light", "dark"].forEach((mode) => {
+      const ds = dsPalette(mode);
+      const four = mode === "dark" ? CATEGORY_COLORS_DARK : CATEGORY_COLORS;
+      const taken = [
+        ds.status.danger.solid,
+        ds.status.danger.fg,
+        ds.status.success.solid,
+        ds.status.warning.solid,
+        ds.dataBrand[0],
+        ds.dataBrand[3],
+      ];
+      HUB_CATEGORY_PALETTE[mode].slice(8).forEach((color, slot) => {
+        expect(hueGap(color, four[slot])).toBeLessThanOrEqual(2);
+        expect(getLuminance(color)).toBeLessThan(getLuminance(four[slot]));
+        taken.forEach((other) =>
+          expect(hueGap(color, other)).toBeGreaterThanOrEqual(25),
+        );
+        // Text on it reads with one of the two inks.
+        expect(
+          Math.max(
+            getContrastRatio(color, ds.text.primary),
+            getContrastRatio(color, ds.background.paper),
+          ),
+        ).toBeGreaterThanOrEqual(4.5);
+      });
+    });
   });
 });
 
@@ -445,21 +502,52 @@ describe("buildSegments folded by size, as the Insights hub draws a run", () => 
     ]);
     const byId = (id) => segments.find((segment) => segment.id === id);
     const login = byId("login");
-    // Past the eight hues (its slot is the ninth): the neutral mark, but
-    // still a category to open.
+    // Past the eighth slot (its slot is the ninth): a darker step of the
+    // first hue, not the grey of "N more" and Other, and a category to open.
     expect(login).toMatchObject({
       name: "Login and password",
       count: 80,
-      color: OTHER_COLOR.light,
+      color: HUB_CATEGORY_PALETTE.light[8],
     });
     expect(login.muted).toBeUndefined();
     expect(login.share).toBeCloseTo(0.08);
+    expect(byId("human").color).toBe(HUB_CATEGORY_PALETTE.light[9]);
     expect(byId("track").color).toBe(CATEGORY_PALETTE.light[0]);
     expect(byId("refund").color).toBe(CATEGORY_PALETTE.light[1]);
     // Slots five to eight keep a hue of their own.
     expect(byId("product").color).toBe(CATEGORY_PALETTE.light[4]);
     expect(byId("promo").color).toBe(CATEGORY_PALETTE.light[6]);
   });
+
+  it.each([
+    ["the report's bar", undefined],
+    ["a rail card", 6],
+  ])(
+    "gives every category %s names a hue of its own, grey left to N more and Other",
+    (_, max) => {
+      ["light", "dark"].forEach((mode) => {
+        const segments = buildSegments(items, {
+          order,
+          mode,
+          max,
+          foldBySize: true,
+        });
+        const named = segments.filter((segment) => !segment.muted);
+        const muted = segments.filter((segment) => segment.muted);
+        const colours = named.map((segment) => segment.color);
+        expect(named.length).toBeGreaterThanOrEqual(4);
+        expect(new Set(colours).size).toBe(named.length);
+        expect(colours).not.toContain(OTHER_COLOR[mode]);
+        colours.forEach((colour) =>
+          expect(HUB_CATEGORY_PALETTE[mode]).toContain(colour),
+        );
+        expect(muted.map((segment) => segment.id)).toEqual([REST_ID, "other"]);
+        muted.forEach((segment) =>
+          expect(segment.color).toBe(OTHER_COLOR[mode]),
+        );
+      });
+    },
+  );
 
   it("folds the smaller ones into N more and keeps Other for what matched nothing", () => {
     const segments = buildSegments(items, { order, foldBySize: true });
@@ -793,3 +881,20 @@ describe("a sub named like its only top", () => {
     ).toEqual(["Refunds", "Billing"]);
   });
 });
+
+// Degrees between two colours' hues, round the colour wheel.
+function hueGap(a, b) {
+  const hue = (color) => {
+    const [r, g, bl] = decomposeColor(color)
+      .values.slice(0, 3)
+      .map((v) => v / 255);
+    const max = Math.max(r, g, bl);
+    const d = max - Math.min(r, g, bl);
+    if (!d) return 0;
+    const h =
+      max === r ? (g - bl) / d : max === g ? (bl - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const gap = Math.abs(hue(a) - hue(b));
+  return Math.min(gap, 360 - gap);
+}

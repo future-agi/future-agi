@@ -20,6 +20,7 @@ import {
   changeIsWorse,
   changeDayWindows,
   chipName,
+  dailyOnset,
   confidenceLine,
   countWords,
   dayRange,
@@ -49,6 +50,7 @@ import {
   stripSources,
   templateIdOf,
   topicMeasureName,
+  verdictCause,
   waterfallModel,
 } from "../whyApi";
 import { forkChartModel, tooltipWhen } from "../ForkChart";
@@ -947,6 +949,76 @@ describe("the change's windows", () => {
     expect(changeDayWindows(null)).toBeNull();
   });
 
+  // The fixture's change with its onset at `t` and its after side from
+  // `start` (none given: the snapshot does not say).
+  const dailyAt = (t, start, end) => {
+    const base = explanation().result;
+    const [beforeSide, afterSide] = base.change.segments;
+    return {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t },
+        segments: [beforeSide, { ...afterSide, start, end }],
+      },
+    };
+  };
+
+  it("draws a daily chart's change on the day Compare names as the first after day", () => {
+    // Daily points: the after side starts on a midnight, the run's own
+    // split, whatever the onset's time.
+    expect(
+      dailyOnset(
+        dailyAt("2026-11-24T22:00:00+00:00", "2026-11-25T00:00:00+00:00"),
+      ),
+    ).toBe(at("2026-11-25T00:00:00Z"));
+    // A comparison around a release early on Nov 25 leaves that day out:
+    // its after side, and the days Compare names after it, start Nov 26.
+    const compared = comparedExplanation();
+    compared.request.window.bucket = "day";
+    compared.result = dailyAt(
+      "2026-11-25T06:00:00+00:00",
+      "2026-11-26T00:00:00+00:00",
+      "2026-12-01T00:00:00+00:00",
+    );
+    expect(dailyOnset(compared.result)).toBe(at("2026-11-26T00:00:00Z"));
+    expect(changeDayWindows(compared).after).toBe("Nov 26–Dec 1");
+    // An after side that starts inside a day starts its days at the next
+    // midnight, unless no point is left after it, as changeDayWindows has
+    // them.
+    expect(
+      dailyOnset(
+        dailyAt("2026-11-24T22:00:00+00:00", "2026-11-24T22:00:00+00:00"),
+      ),
+    ).toBe(at("2026-11-25T00:00:00Z"));
+    expect(
+      dailyOnset(
+        dailyAt(
+          "2026-11-24T22:00:00+00:00",
+          "2026-11-24T22:00:00+00:00",
+          "2026-11-24T23:00:00+00:00",
+        ),
+      ),
+    ).toBe(at("2026-11-24T00:00:00Z"));
+  });
+
+  it("draws a daily chart's change on the midnight nearest it when the snapshot does not say where its after side starts", () => {
+    expect(dailyOnset(dailyAt("2026-11-24T22:00:00+00:00"))).toBe(
+      at("2026-11-25T00:00:00Z"),
+    );
+    // Early in a day: that day, mostly at the new level.
+    expect(dailyOnset(dailyAt("2026-11-25T06:00:00+00:00"))).toBe(
+      at("2026-11-25T00:00:00Z"),
+    );
+    expect(dailyOnset(dailyAt("2026-11-25T00:00:00+00:00"))).toBe(
+      at("2026-11-25T00:00:00Z"),
+    );
+    // Nothing moved, or no time to draw.
+    expect(dailyOnset(noiseOnly().result)).toBeNull();
+    expect(dailyOnset(dailyAt(undefined))).toBeNull();
+    expect(dailyOnset(null)).toBeNull();
+  });
+
   it("puts the levels and both windows in the delta's hover text", () => {
     expect(deltaTip(explanation())).toBe(
       "92% → 61% · Before Nov 18–24 · After Nov 25–Dec 1",
@@ -1020,6 +1092,29 @@ describe("the headline", () => {
     expect(
       countWords(headlineOf(explanation().result).text),
     ).toBeLessThanOrEqual(10);
+  });
+
+  it("names a cause or part cause in the strip's words, for a card", () => {
+    expect(verdictCause(explanation().result)).toEqual({
+      role: "Cause",
+      name: "Prompt v2.4",
+    });
+    const both = verdict("partial", "Prompt v2.4 + Tone v4 · 12 of 31 points");
+    expect(verdictCause(both)).toEqual({
+      role: "Part cause",
+      name: "Prompt v2.4 + Tone v4",
+    });
+    // A headline without its points names the change that leads.
+    const base = explanation().result;
+    const bare = { ...base, verdict: { kind: "cause", headline: " " } };
+    expect(verdictCause(bare)).toEqual({ role: "Cause", name: "Prompt v2.4" });
+  });
+
+  it("names no cause for any other verdict, or with no name", () => {
+    expect(verdictCause(verdict("noise", "Not a real change"))).toBeNull();
+    expect(verdictCause(verdict("unknown", "Not sure yet"))).toBeNull();
+    expect(verdictCause(verdict("cause", "Prompt v2.4"))).toBeNull();
+    expect(verdictCause(null)).toBeNull();
   });
 
   it.each([

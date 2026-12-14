@@ -1,5 +1,8 @@
 import { dsPalette } from "src/theme/ds-tokens";
-import { EXTENDED_CATEGORY_COLORS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
+import {
+  EXTENDED_CATEGORY_COLORS,
+  HUB_CATEGORY_COLORS,
+} from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 
 // Category identities keep their slot across sorting, filters and run paging.
 // The eight slots are Instant eval's extended category hues: its four (blue,
@@ -11,8 +14,12 @@ import { EXTENDED_CATEGORY_COLORS } from "src/sections/projects/LLMTracing/Insta
 // names its own eight (see trendIdentities). With `foldBySize` (the Insights
 // hub) a bar names its largest categories instead, folds the smaller ones
 // into "N more", and keeps Other for unmatched items alone; `foldRest` does
-// the same for the trend.
+// the same for the trend. A category the hub bar names can sit past the
+// eighth slot (a report saved with more than eight), so the hub has twelve
+// slots (HUB_CATEGORY_PALETTE): the same eight, then a darker step of the
+// four. Grey is left to "N more" and Other.
 export const CATEGORY_PALETTE = EXTENDED_CATEGORY_COLORS;
+export const HUB_CATEGORY_PALETTE = HUB_CATEGORY_COLORS;
 export const OTHER_COLOR = {
   light: dsPalette("light").text.disabled,
   dark: dsPalette("dark").text.disabled,
@@ -141,8 +148,13 @@ export function railSegments(
   });
 }
 
-export function colorFor(id, order, mode = "light") {
-  const palette = CATEGORY_PALETTE[mode] || CATEGORY_PALETTE.light;
+/**
+ * The hue of a category's slot, or null past the last hue. `hub` reads the
+ * hub's twelve (see HUB_CATEGORY_PALETTE); its first eight are the same.
+ */
+export function colorFor(id, order, mode = "light", { hub = false } = {}) {
+  const palettes = hub ? HUB_CATEGORY_PALETTE : CATEGORY_PALETTE;
+  const palette = palettes[mode] || palettes.light;
   const slot = order.indexOf(id);
   if (slot < 0 || slot >= palette.length) return null;
   return palette[slot];
@@ -153,8 +165,9 @@ export function colorFor(id, order, mode = "light") {
  * (eight, or fewer so the bar keeps to `max` segments), largest first and
  * equal counts in slot order; the smaller ones as one grey "N more"; then
  * what matched no category as Other, so Other means only that. A category
- * keeps its slot's colour, or the neutral mark past the hues. A remainder of
- * one is drawn as that category, never as "1 more".
+ * keeps its slot's colour from the hub's twelve, so one past the eighth slot
+ * still has a hue of its own; only past the twelfth does it take the neutral
+ * mark. A remainder of one is drawn as that category, never as "1 more".
  */
 function sizeFoldedSegments(items, { order, mode, max }) {
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
@@ -181,7 +194,7 @@ function sizeFoldedSegments(items, { order, mode, max }) {
   if (named.length - keep === 1) keep += 1;
   const segments = named.slice(0, keep).map((item) => ({
     ...item,
-    color: colorFor(item.id, order, mode) || grey,
+    color: colorFor(item.id, order, mode, { hub: true }) || grey,
   }));
   const rest = named.slice(keep);
   const restCount = countOf(rest);
@@ -491,13 +504,17 @@ export function buildAreaSeries(
       fresh: run.taxonomy_mode === "discover",
     };
   });
+  // The hub's twelve with `foldRest`, so a series has the colour the hub's
+  // bar and table give its category.
   const series = order
     .filter((id) => used.has(id))
     .map((id) => ({
       id,
       name: names.get(id),
       color:
-        colorFor(id, order, mode) || OTHER_COLOR[mode] || OTHER_COLOR.light,
+        colorFor(id, order, mode, { hub: foldRest }) ||
+        OTHER_COLOR[mode] ||
+        OTHER_COLOR.light,
     }));
   if (restUsed)
     series.push({

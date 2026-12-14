@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { useQueryClient } from "@tanstack/react-query";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -32,6 +33,7 @@ import {
 import { useWhyInTopics } from "../../why/whyList";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
+import { topicsKeys } from "../api/topicsKeys";
 import { Choice, ScopeFilter } from "../TopicsScope";
 import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
@@ -107,13 +109,53 @@ function openingWindow(projectId) {
     : currentWindow();
 }
 
+// A read's parameters apart from where its window ends. The window's length
+// stays in, so one period never stands in for another.
+function unwindowed(params) {
+  const { start, end, ...rest } = params ?? {};
+  return JSON.stringify(
+    Object.entries({ ...rest, span: Date.parse(end) - Date.parse(start) })
+      .filter(([, value]) => value !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+}
+
+// The newest data the query cache still holds for a read of this scope on
+// any window, or undefined. A return to the page shows it at once while the
+// newer window loads, rather than a skeleton. Filtered reads are never kept
+// (the cache drops them when the page leaves), and nothing read before an
+// edit to the project's topics stands in.
+function cachedRead(client, kind, params) {
+  if (params.filters?.length) return undefined;
+  const want = unwindowed(params);
+  const queries = client.getQueryCache().findAll({
+    queryKey: [...topicsKeys.all, params.project_id, kind],
+  });
+  let newest;
+  for (const query of queries) {
+    const { data, dataUpdatedAt, isInvalidated } = query.state;
+    if (data === undefined || isInvalidated) continue;
+    if (query.queryKey.length !== topicsKeys.all.length + 3) continue;
+    if (unwindowed(query.queryKey.at(-1)) !== want) continue;
+    if (!newest || dataUpdatedAt > newest.at)
+      newest = { at: dataUpdatedAt, data };
+  }
+  return newest?.data;
+}
+
 // The last data a read returned for one scope: `key` names everything the
 // read depends on except its window's end. A newer window that is still
 // loading, or a refresh that failed, keeps it on screen; another scope drops
-// it.
-function useHeld(query, key) {
+// it. With `cached`, a scope this page has not shown yet starts from what the
+// cache holds for it on an earlier window, so the page opens again on the
+// topics it showed before.
+function useHeld(query, key, cached) {
   const held = useRef(null);
   if (query.data !== undefined) held.current = { key, data: query.data };
+  else if (cached && held.current?.key !== key) {
+    const data = cached();
+    if (data !== undefined) held.current = { key, data };
+  }
   return held.current?.key === key ? held.current.data : undefined;
 }
 
@@ -492,6 +534,7 @@ function ReadyDashboard({
   useEffect(() => {
     lastWindow.set(projectId, stamp);
   }, [projectId, stamp]);
+  const client = useQueryClient();
   const section = useRef(null);
   const top = useRef(null);
   const interval = useTopicsRefetchInterval(projectId);
@@ -576,14 +619,12 @@ function ReadyDashboard({
     compare.id,
     cohort ?? "",
   ]);
-  const overview = useLiveRead(
-    "overview",
-    { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 },
-    enabled && grid,
-  );
+  const overviewParams = { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 };
+  const overview = useLiveRead("overview", overviewParams, enabled && grid);
   const source = useHeld(
     overview,
     JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
+    () => cachedRead(client, "overview", overviewParams),
   );
   const showHero = view === "bars" && !split && !topicQuery(query);
   // Basic error counts already rank the attention cards from the overview,
@@ -595,7 +636,9 @@ function ReadyDashboard({
     scope,
     enabled && showHero && !changesOff,
   );
-  const heldChanges = useHeld(changes, sameScope);
+  const heldChanges = useHeld(changes, sameScope, () =>
+    cachedRead(client, "changes", scope),
+  );
   const breakDown = useLiveRead(
     "split",
     {

@@ -13,6 +13,10 @@ import {
   Box,
   Button,
   IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Popover,
   Stack,
   Tooltip,
@@ -25,6 +29,7 @@ import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
 import StatusBadge from "src/components/status-badge";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -34,6 +39,7 @@ import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
+import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
 import { changeWindow, useChangeCount } from "./useChangeCount";
@@ -42,8 +48,8 @@ import {
   LANE_ICON,
   isFinalError,
   questionOf,
-  shortQuestionOf,
   snapshotNotes,
+  verdictCause,
   windowText,
 } from "./whyApi";
 import {
@@ -62,6 +68,7 @@ import {
 import {
   ALL_CHANGES_DAYS,
   cardDelta,
+  cardTitle,
   changeRow,
   countLine,
   eventRoles,
@@ -72,10 +79,12 @@ import {
 } from "./whatChanged";
 
 // /dashboard/insights/:observeId/reports/why, "What changed this week": a
-// project's saved explanations. Each change card shows
-// the change and its line; the changes no explanation names sit under
-// "Not explained"; noise is grey. Its one primary action starts a new
-// explanation.
+// project's saved explanations. Each change card shows the number it
+// explains with its change, its line and its cause; the changes no
+// explanation names sit under "Not explained"; noise is grey. The header
+// has "⋯" (All changes, and Explain a number, which starts a new
+// explanation) and "Add marker", which shows how to record a release. With
+// nothing listed, the empty state's own button starts an explanation.
 //
 // ?state=loading|error|empty previews those states; any other value is
 // ignored.
@@ -115,9 +124,9 @@ function LicenseSettings() {
 }
 
 /**
- * "Explain a number": it starts a new explanation, in the header and in the
- * empty state alike. A Viewer can read explanations but not start one, so
- * for them the button is disabled and says why.
+ * "Explain a number", the empty state's button: it starts a new
+ * explanation. A Viewer can read explanations but not start one, so for
+ * them the button is disabled and says why.
  */
 function SaveButton({ onClick, label = "Explain a number" }) {
   const canRun = useCanStartRuns();
@@ -395,8 +404,17 @@ function Spark({ result, worse, grey }) {
   const pad = 4;
   const xOf = (p) => (p.x * SPARK_WIDTH).toFixed(1);
   const yOf = (p) => (pad + p.y * (SPARK_HEIGHT - 2 * pad)).toFixed(1);
+  // A day with no point has no value: the line breaks there and starts
+  // again after it.
   const path = (points) =>
-    points.map((p, i) => `${i ? "L" : "M"}${xOf(p)},${yOf(p)}`).join(" ");
+    points
+      .map((p, i) => {
+        if (p.y === null) return "";
+        const move = i === 0 || points[i - 1].y === null;
+        return `${move ? "M" : "L"}${xOf(p)},${yOf(p)}`;
+      })
+      .filter(Boolean)
+      .join(" ");
   const from = grey ? null : model.from;
   const changed =
     from !== null && from < model.points.length - 1
@@ -500,9 +518,10 @@ CardDelta.propTypes = {
 };
 
 /**
- * A completed explanation as a card: the family, the question with the
- * change once, the series with the changed stretch coloured (once its
- * snapshot is read), the answer line, and how sure. A noise card is grey.
+ * A completed explanation as a card: the family, the number it explains
+ * with the change once, the series with the changed stretch coloured (once
+ * its snapshot is read), its cause ("Cause Prompt v2.4", else the answer
+ * line), and how sure. A noise card is grey.
  */
 const ExplanationCard = React.memo(function ExplanationCard({
   row,
@@ -515,9 +534,11 @@ const ExplanationCard = React.memo(function ExplanationCard({
   const line = rowLine(row, group);
   const span = windowText(row.window);
   const delta = snapshot ? cardDelta(snapshot) : null;
-  // The question as the explanation's own page asks it, once its snapshot
-  // says which way the number moved; the change itself is the delta beside.
-  const question = shortQuestionOf(snapshot ?? row);
+  // The number by the name its page asks about; the change itself is the
+  // delta beside it. The card is a link, so the title has no tooltip.
+  const title = cardTitle(snapshot ?? row);
+  // Once the snapshot is read, a cause in the strip's words.
+  const cause = snapshot ? verdictCause(snapshot.result) : null;
   return (
     <Box component="li" sx={{ listStyle: "none", minWidth: 0 }}>
       <Box
@@ -594,7 +615,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
           <Typography
             variant="s1"
             component="div"
-            title={question}
+            data-testid="why-card-title"
             sx={{
               flex: "0 1 auto",
               minWidth: 0,
@@ -607,7 +628,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
               color: grey ? "text.secondary" : "text.primary",
             }}
           >
-            {question}
+            {title}
           </Typography>
           {delta && <CardDelta delta={delta} grey={grey} />}
         </Stack>
@@ -619,17 +640,34 @@ const ExplanationCard = React.memo(function ExplanationCard({
           />
         )}
         <Stack gap={0.75} sx={{ mt: "auto", minWidth: 0 }}>
-          {line && (
+          {(cause || line) && (
             <Stack direction="row" alignItems="center" gap={1}>
               <Typography
                 variant="s1"
                 component="span"
                 noWrap
-                title={line}
                 data-testid="why-row-line"
-                sx={{ color: "text.secondary" }}
+                sx={{ color: "text.secondary", minWidth: 0 }}
               >
-                {line}
+                {cause ? (
+                  <>
+                    <Box
+                      component="span"
+                      data-testid="why-row-cause-role"
+                      sx={{ color: "text.tertiary" }}
+                    >
+                      {cause.role}
+                    </Box>{" "}
+                    <Box
+                      component="span"
+                      sx={{ color: "text.primary", fontWeight: 500 }}
+                    >
+                      {cause.name}
+                    </Box>
+                  </>
+                ) : (
+                  line
+                )}
               </Typography>
               <Iconify
                 icon="solar:alt-arrow-right-linear"
@@ -848,86 +886,67 @@ AllChangesRow.propTypes = {
 };
 
 /**
- * "All changes (N)": every change of the last two weeks in a popover, each
- * with its lane, its day and the role the explanation that names it gave
- * it. A named change opens that explanation. Its title names its span
- * ("Last 14 days"), so it is not read as the week or as a card's days, and
- * the days it covers sit under it.
+ * "All changes": every change of the last two weeks in a popover, each with
+ * its lane, its day and the role the explanation that names it gave it. A
+ * named change opens that explanation. Its title names its span ("Last 14
+ * days"), so it is not read as the week or as a card's days, and the days
+ * it covers sit under it. Open while `anchorEl` is set.
  */
-function AllChanges({ changes, range, observeId }) {
-  const [anchor, setAnchor] = useState(null);
+function AllChanges({ changes, range, observeId, anchorEl, onClose }) {
   const titleId = useId();
-  const open = Boolean(anchor);
   const days = windowText(range);
   return (
-    <>
-      <Button
-        variant="text"
-        color="inherit"
-        size="small"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={(event) => setAnchor(event.currentTarget)}
-        data-testid="why-all-changes"
-      >
-        {`All changes (${changes.length})`}
-      </Button>
-      <Popover
-        open={open}
-        anchorEl={anchor}
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{
-          paper: {
-            role: "dialog",
-            "aria-labelledby": titleId,
-            sx: { width: 340, p: 1.5 },
-          },
-        }}
-      >
-        <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 1 }}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography id={titleId} variant="m3" component="div" noWrap>
-              {`All changes · Last ${ALL_CHANGES_DAYS} days`}
+    <Popover
+      open={Boolean(anchorEl)}
+      anchorEl={anchorEl}
+      onClose={onClose}
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      transformOrigin={{ vertical: "top", horizontal: "right" }}
+      slotProps={{
+        paper: {
+          role: "dialog",
+          "aria-labelledby": titleId,
+          sx: { width: 340, p: 1.5 },
+        },
+      }}
+    >
+      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 1 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography id={titleId} variant="m3" component="div" noWrap>
+            {`All changes · Last ${ALL_CHANGES_DAYS} days`}
+          </Typography>
+          {days && (
+            <Typography
+              variant="s3"
+              component="div"
+              data-testid="why-all-changes-days"
+              sx={{
+                color: "text.tertiary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {days}
             </Typography>
-            {days && (
-              <Typography
-                variant="s3"
-                component="div"
-                data-testid="why-all-changes-days"
-                sx={{
-                  color: "text.tertiary",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {days}
-              </Typography>
-            )}
-          </Box>
-          <IconButton
-            size="small"
-            aria-label="Close"
-            onClick={() => setAnchor(null)}
-          >
-            <Iconify icon="solar:close-linear" width={16} />
-          </IconButton>
-        </Stack>
-        <Box
-          component="ul"
-          sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}
-        >
-          {changes.map((change) => (
-            <AllChangesRow
-              key={change.id}
-              change={change}
-              observeId={observeId}
-              onOpen={() => setAnchor(null)}
-            />
-          ))}
+          )}
         </Box>
-      </Popover>
-    </>
+        <IconButton size="small" aria-label="Close" onClick={onClose}>
+          <Iconify icon="solar:close-linear" width={16} />
+        </IconButton>
+      </Stack>
+      <Box
+        component="ul"
+        sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}
+      >
+        {changes.map((change) => (
+          <AllChangesRow
+            key={change.id}
+            change={change}
+            observeId={observeId}
+            onOpen={onClose}
+          />
+        ))}
+      </Box>
+    </Popover>
   );
 }
 
@@ -935,6 +954,104 @@ AllChanges.propTypes = {
   changes: PropTypes.array.isRequired,
   range: PropTypes.object,
   observeId: PropTypes.string,
+  anchorEl: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+};
+
+// The ⋯ button carries a hairline border, so it reads as a button beside
+// the outlined Add marker. The theme sets the rest.
+const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
+
+/**
+ * The header's "⋯": "All changes (N)", once the last two weeks' changes are
+ * read and there are some, which opens them in a popover, then "Explain a
+ * number" when `onExplain` is given, which starts a new explanation. A
+ * Viewer can read explanations but not start one, so for them that item is
+ * disabled and says why. Nothing with neither.
+ */
+function MoreMenu({ changes, range, observeId, onExplain = null }) {
+  const canRun = useCanStartRuns();
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  // All changes opens from the ⋯ button, which outlives the closed menu.
+  const [allAnchor, setAllAnchor] = useState(null);
+  const listed = Array.isArray(changes) && changes.length > 0;
+  if (!listed && !onExplain) return null;
+  return (
+    <>
+      <IconButton
+        size="small"
+        aria-label="More actions"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menuAnchor)}
+        onClick={(event) => setMenuAnchor(event.currentTarget)}
+        data-testid="why-list-more"
+        sx={OUTLINED_ICON}
+      >
+        <Iconify icon="solar:menu-dots-bold" width={16} />
+      </IconButton>
+      <Menu
+        open={Boolean(menuAnchor)}
+        anchorEl={menuAnchor}
+        onClose={() => setMenuAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        {listed && (
+          <MenuItem
+            aria-haspopup="dialog"
+            data-testid="why-all-changes"
+            onClick={() => {
+              setAllAnchor(menuAnchor);
+              setMenuAnchor(null);
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:history-linear" width={16} />
+            </ListItemIcon>
+            {`All changes (${changes.length})`}
+          </MenuItem>
+        )}
+        {onExplain && (
+          <MenuItem
+            disabled={!canRun}
+            data-testid="why-explain"
+            onClick={
+              canRun
+                ? () => {
+                    setMenuAnchor(null);
+                    onExplain();
+                  }
+                : undefined
+            }
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:add-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Explain a number"
+              secondary={canRun ? null : VIEWER_CANT_RUN}
+            />
+          </MenuItem>
+        )}
+      </Menu>
+      {listed && (
+        <AllChanges
+          changes={changes}
+          range={range}
+          observeId={observeId}
+          anchorEl={allAnchor}
+          onClose={() => setAllAnchor(null)}
+        />
+      )}
+    </>
+  );
+}
+
+MoreMenu.propTypes = {
+  changes: PropTypes.array,
+  range: PropTypes.object,
+  observeId: PropTypes.string,
+  onExplain: PropTypes.func,
 };
 
 function NoChanges({ title = NO_CHANGES, action }) {
@@ -988,6 +1105,10 @@ export default function WhyListPage() {
   const flag = useWhyExplainerFlag();
   const { isCloud } = useDeploymentMode();
   const [saving, setSaving] = useState(false);
+  // The release marker drawer: null until first opened, so it is mounted
+  // only once asked for, then kept for its closing slide.
+  const [marking, setMarking] = useState(null);
+  const { currentWorkspaceId } = useWorkspace();
   const canCreate = useCanStartRuns();
   const fromTemplate = searchParams.get("new") === "1";
   // Previews and a flag that is off read nothing.
@@ -1009,7 +1130,6 @@ export default function WhyListPage() {
   const week = changeWindow();
   const line = countLine(weekCount, week);
   const open = () => setSaving(true);
-  const save = <SaveButton onClick={open} />;
   const dialog = (
     <WhySaveDialog
       open={saving || (canCreate && fromTemplate && !refused && !preview)}
@@ -1024,10 +1144,33 @@ export default function WhyListPage() {
       }}
     />
   );
+  const drawer =
+    marking === null ? null : (
+      <ReleaseMarkerDrawer
+        open={marking}
+        onClose={() => setMarking(false)}
+        projectId={observeId}
+        workspaceId={currentWorkspaceId ?? undefined}
+      />
+    );
+  // How to record a release, so the next change in the Agent lane is named.
+  const addMarker = (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      startIcon={<Iconify icon={LANE_ICON.agent} width={16} />}
+      onClick={() => setMarking(true)}
+      data-testid="why-add-marker"
+    >
+      Add marker
+    </Button>
+  );
   const frame = (content, { action = null, withLine = true } = {}) => (
     <Frame observeId={observeId} line={withLine ? line : ""} action={action}>
       {content}
       {dialog}
+      {drawer}
     </Frame>
   );
   const loading = (
@@ -1090,14 +1233,19 @@ export default function WhyListPage() {
     complete && snapshots.list.length > 0
       ? weekChanges.map((event) => changeRow(event, roles, true))
       : [];
-  const all =
-    changes && changes.length > 0 ? (
-      <AllChanges
+  // The header's actions: ⋯ (All changes, then Explain a number unless the
+  // empty state offers it), and Add marker.
+  const actions = ({ explain = true } = {}) => (
+    <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
+      <MoreMenu
         changes={changes}
         range={recent.range}
         observeId={observeId}
+        onExplain={explain ? open : null}
       />
-    ) : null;
+      {addMarker}
+    </Stack>
+  );
 
   const stale = query.isError ? <StaleNote onRetry={retry} /> : null;
   const groups = groupExplanations(query.data, week.start, snapshots.byId);
@@ -1113,7 +1261,7 @@ export default function WhyListPage() {
         {stale}
         {emptyState(quiet ? NO_CHANGES : NOTHING_SAVED)}
       </>,
-      { action: all },
+      { action: actions({ explain: false }) },
     );
   }
 
@@ -1173,13 +1321,6 @@ export default function WhyListPage() {
         </Group>
       ))}
     </>,
-    {
-      action: (
-        <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
-          {all}
-          {save}
-        </Stack>
-      ),
-    },
+    { action: actions() },
   );
 }

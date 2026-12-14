@@ -13,6 +13,7 @@ import {
   UNKNOWN_ROLE,
   allChangesWindow,
   cardDelta,
+  cardTitle,
   changeRow,
   countLine,
   eventRoles,
@@ -439,6 +440,103 @@ describe("eventRoles", () => {
     ).toBeNull();
   });
 
+  it("names a release folded into the named change with its role, in its lane", () => {
+    const base = explanation();
+    // The explainer folded the release into the prompt version it names.
+    const release = {
+      kind: "agent",
+      id: "agent:Prompt v2.4:4be1c0d2:20261124T2159",
+      label: "Prompt v2.4",
+      at: "2026-11-24T21:59:00+00:00",
+    };
+    const [prompt, ...rest] = base.result.events;
+    const roles = eventRoles([
+      explanation({ result: { events: [{ ...prompt, release }, ...rest] } }),
+    ]);
+    expect(roles.get(release.id)).toEqual({
+      state: "cause",
+      word: "Cause",
+      explanationId: "e1",
+      lane: "prompt",
+    });
+    // The week's read finds no prompt version to fold it into, so it lists
+    // the release on its own: it is the cause, not a change nothing named.
+    const listed = {
+      id: release.id,
+      kind: "agent",
+      at: release.at,
+      label: "Prompt v2.4",
+      origin: "from release markers",
+      ref: "4be1c0d2-0000-4000-8000-000000000001",
+    };
+    expect(changeRow(listed, roles, true)).toMatchObject({
+      lane: "prompt",
+      laneLabel: "Prompts",
+      label: "Prompt v2.4",
+      role: "Cause",
+      lead: true,
+      explanationId: "e1",
+    });
+    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    // Read over another window, seen at another minute: the same release.
+    const again = {
+      ...listed,
+      id: "agent:Prompt v2.4:4be1c0d2:20261125T0000",
+      at: "2026-11-25T00:00:00+00:00",
+    };
+    expect(changeRow(again, roles, true)).toMatchObject({ role: "Cause" });
+    // A snapshot that folded nothing names no release.
+    expect(eventRoles([base]).has(release.id)).toBe(false);
+  });
+
+  it("names a release an older snapshot saved beside the named change, as the explainer's page reads it", () => {
+    const base = explanation();
+    // Saved before the explainer folded releases: the release marker is an
+    // event of its own, with the version's name, a minute before it.
+    const release = {
+      id: "agent:Prompt v2.4:4be1c0d2:20261124T2209",
+      kind: "agent",
+      at: "2026-11-24T22:09:00+00:00",
+      label: "Prompt  v2.4",
+      ramp: null,
+      origin: "from release markers",
+      ref: "4be1c0d2-0000-4000-8000-000000000001",
+      diff: null,
+    };
+    const older = explanation({
+      result: { events: [...base.result.events, release] },
+    });
+    const roles = eventRoles([older]);
+    expect(roles.get(release.id)).toEqual({
+      state: "cause",
+      word: "Cause",
+      explanationId: "e1",
+      lane: "prompt",
+    });
+    const listed = { ...release, at: "2026-11-24T22:09:00Z" };
+    expect(changeRow(listed, roles, true)).toMatchObject({
+      lane: "prompt",
+      role: "Cause",
+      lead: true,
+    });
+    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    // Another name, more than a day away, or not from release markers: a
+    // change of its own, which nothing named.
+    const apart = [
+      { ...release, id: "agent:v1.4.2:1:20261124T2209", label: "v1.4.2" },
+      {
+        ...release,
+        id: "agent:Prompt v2.4:1:20261126T0000",
+        at: "2026-11-26T00:00:00+00:00",
+      },
+      { ...release, id: "agent:Prompt v2.4:2:20261124T2209", origin: "" },
+    ];
+    const none = eventRoles([
+      explanation({ result: { events: [...base.result.events, ...apart] } }),
+    ]);
+    apart.forEach((other) => expect(none.has(other.id)).toBe(false));
+  });
+
   it("gives no role from a lane with no change, or not connected", () => {
     const roles = eventRoles([
       saved("e", [
@@ -523,6 +621,36 @@ describe("changeRow", () => {
   });
 });
 
+describe("cardTitle", () => {
+  it("names the number its page asks about, starting with a capital", () => {
+    expect(cardTitle(explanation())).toBe("Task completion");
+    // A list row, before its snapshot is read.
+    expect(
+      cardTitle({
+        metric: { type: "system_metric", id: "error_rate" },
+        label: "error rate",
+      }),
+    ).toBe("Error rate");
+    // A topic's own measure is named by its topic.
+    expect(
+      cardTitle({
+        request: {
+          metric: {
+            type: "topic_measure",
+            id: "resolution_rate",
+            name: "Refund status",
+          },
+        },
+      }),
+    ).toBe("Refund status");
+  });
+
+  it("says This number when nothing names it", () => {
+    expect(cardTitle({ id: "x" })).toBe("This number");
+    expect(cardTitle(null)).toBe("This number");
+  });
+});
+
 describe("cardDelta", () => {
   it("keeps small costs distinct at the same precision as the detail page", () => {
     const item = explanation({
@@ -590,62 +718,99 @@ describe("cardDelta", () => {
 });
 
 describe("sparkModel", () => {
-  it("scales the series into the box and starts the change before the onset", () => {
+  it("scales the series into the box and starts the change where the day before it ends", () => {
     const model = sparkModel(explanation().result);
-    expect(model.points).toHaveLength(4);
+    // Four days, each drawn from its start to its end.
+    expect(model.points).toHaveLength(8);
     expect(model.points[0].y).toBe(0);
-    expect(model.points[3].y).toBe(1);
-    // The onset is Nov 24, 22:00: the stretch starts at the Nov 24 point.
-    expect(model.from).toBe(1);
+    expect(model.points[7].y).toBe(1);
+    // The onset is Nov 24, 22:00: the change shows from Nov 25, so the
+    // stretch starts where Nov 24 ends.
+    expect(model.from).toBe(3);
   });
 
-  it("puts each daily point at its day's middle, and the onset in its day", () => {
+  it("draws each day flat across it, the onset on the midnight its after days start", () => {
     // Four days, Nov 23 to Nov 26: the box runs to the end of Nov 26.
     const model = sparkModel(explanation().result);
-    expect(model.points.map((p) => p.x)).toEqual([0.125, 0.375, 0.625, 0.875]);
-    // Nov 24, 22:00 is 46 of the box's 96 hours: inside Nov 24, after its
-    // point and before Nov 25's.
-    expect(model.onsetX).toBeCloseTo(46 / 96);
-    expect(model.onsetX).toBeGreaterThan(model.points[1].x);
-    expect(model.onsetX).toBeLessThan(model.points[2].x);
+    expect(model.points.map((p) => p.x)).toEqual([
+      0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1,
+    ]);
+    expect(model.points[2].y).toBe(model.points[3].y);
+    // Nov 25 starts 48 of the box's 96 hours in: the step from Nov 24's
+    // level to Nov 25's and the mark meet there.
+    expect(model.onsetX).toBeCloseTo(48 / 96);
+    const [end, start] = model.points.slice(model.from, model.from + 2);
+    expect(end.x).toBeCloseTo(model.onsetX);
+    expect(start.x).toBeCloseTo(model.onsetX);
+    expect(start.y).toBeGreaterThan(end.y);
   });
 
-  // The fixture's four days with the onset at `t`.
-  const onsetAt = (t) => {
+  // The fixture's four days with the onset at `t` and the after side from
+  // `start`, as the run split them; with no `start`, a snapshot that does
+  // not say where its after side starts.
+  const onsetAt = (t, start = null) => {
     const base = explanation().result;
-    const change = { ...base.change, onset: { ...base.change.onset, t } };
+    const [beforeSide, afterSide] = base.change.segments;
+    const after = start ? { ...afterSide, start } : { mean: afterSide.mean };
+    const change = {
+      ...base.change,
+      onset: { ...base.change.onset, t },
+      segments: [beforeSide, after],
+    };
     return sparkModel({ ...base, change });
   };
 
-  it("starts the stretch at the point drawn before an onset early in a day", () => {
-    // Nov 24, 06:00 is before Nov 24's point, drawn at its noon: the stretch
-    // starts at Nov 23's, and the grey line stops before the mark.
-    const model = onsetAt("2026-11-24T06:00:00+00:00");
-    expect(model.from).toBe(0);
-    expect(model.onsetX).toBeCloseTo(30 / 96);
-    expect(model.onsetX).toBeGreaterThan(model.points[0].x);
-    expect(model.onsetX).toBeLessThan(model.points[1].x);
+  it("shows a change from the day the run's after side starts", () => {
+    // Early or late on Nov 24, the first day after it is Nov 25.
+    const inside = ["2026-11-24T06:00:00+00:00", "2026-11-24T22:00:00+00:00"];
+    for (const t of inside) {
+      const model = onsetAt(t, "2026-11-25T00:00:00+00:00");
+      expect(model.from).toBe(3);
+      expect(model.onsetX).toBeCloseTo(48 / 96);
+    }
+    // An after side that starts inside a day starts its days at the next
+    // midnight, as Compare names them.
+    const hourly = onsetAt(
+      "2026-11-24T22:00:00+00:00",
+      "2026-11-24T22:00:00+00:00",
+    );
+    expect(hourly.onsetX).toBeCloseTo(48 / 96);
   });
 
-  it("starts the stretch at the point before a change found at a point's own time", () => {
+  it("shows a change from the midnight nearest it when the snapshot does not say", () => {
+    // Late on Nov 24 or early on Nov 25: Nov 25, the first day mostly at
+    // the new level, where the line steps.
+    const near = ["2026-11-24T22:00:00+00:00", "2026-11-25T06:00:00+00:00"];
+    for (const t of near) {
+      const model = onsetAt(t);
+      expect(model.from).toBe(3);
+      expect(model.onsetX).toBeCloseTo(48 / 96);
+    }
+    // Early on Nov 24: Nov 24, where the day before it ends.
+    const early = onsetAt("2026-11-24T06:00:00+00:00");
+    expect(early.from).toBe(1);
+    expect(early.onsetX).toBeCloseTo(24 / 96);
+  });
+
+  it("starts the stretch where the day before ends for a change found at a day's start", () => {
     // A change point on daily points is the first day at the new level.
-    const model = onsetAt("2026-11-25T00:00:00+00:00");
-    expect(model.from).toBe(1);
+    const model = onsetAt(
+      "2026-11-25T00:00:00+00:00",
+      "2026-11-25T00:00:00+00:00",
+    );
+    expect(model.from).toBe(3);
     expect(model.onsetX).toBeCloseTo(48 / 96);
-    expect(model.onsetX).toBeGreaterThan(model.points[1].x);
-    expect(model.onsetX).toBeLessThan(model.points[2].x);
+    // On the last day, the stretch is that day's step.
+    const last = onsetAt(
+      "2026-11-26T00:00:00+00:00",
+      "2026-11-26T00:00:00+00:00",
+    );
+    expect(last.from).toBe(5);
+    expect(last.onsetX).toBeCloseTo(72 / 96);
   });
 
-  it("marks an onset on the last morning, inside the last stretch", () => {
-    const model = onsetAt("2026-11-26T06:00:00+00:00");
-    expect(model.from).toBe(2);
-    expect(model.onsetX).toBeCloseTo(78 / 96);
-    expect(model.onsetX).toBeGreaterThan(model.points[2].x);
-    expect(model.onsetX).toBeLessThan(model.points[3].x);
-  });
-
-  it("has no stretch or mark for an onset after the last point", () => {
-    // Late on the last day no point is drawn after it: nothing to colour.
+  it("has no stretch or mark for an onset no day starts after", () => {
+    // Late in the last day, or at its end, no day is drawn after it.
     const late = ["2026-11-26T18:00:00+00:00", "2026-11-27T00:00:00+00:00"];
     for (const t of late) {
       const model = onsetAt(t);
@@ -656,6 +821,46 @@ describe("sparkModel", () => {
     const early = onsetAt("2026-11-22T23:00:00+00:00");
     expect(early.from).toBe(0);
     expect(early.onsetX).toBeNull();
+  });
+
+  it("breaks the line over a day with no point, and starts the stretch after it", () => {
+    // A comparison around a release early on Nov 25 leaves that day out;
+    // its after side starts on Nov 26.
+    const base = explanation().result;
+    const model = sparkModel({
+      ...base,
+      series: {
+        unit: "%",
+        points: base.series.points.filter(
+          (point) => !point.t.startsWith("2026-11-25"),
+        ),
+      },
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: "2026-11-25T06:00:00+00:00" },
+        segments: [
+          base.change.segments[0],
+          { ...base.change.segments[1], start: "2026-11-26T00:00:00+00:00" },
+        ],
+      },
+    });
+    // Four days in the box, the one left out with no value.
+    expect(model.points.map((p) => p.x)).toEqual([
+      0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1,
+    ]);
+    expect(model.points.map((p) => p.y === null)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    // The stretch starts on Nov 26, at the mark, not across the gap.
+    expect(model.from).toBe(6);
+    expect(model.onsetX).toBeCloseTo(72 / 96);
   });
 
   it("spans hourly points from the first to the last", () => {
@@ -714,7 +919,8 @@ describe("sparkModel", () => {
         ],
       },
     });
-    expect(model.points.map((p) => p.y)).toEqual([0.5, 0.5]);
+    // Two days, each from its start to its end.
+    expect(model.points.map((p) => p.y)).toEqual([0.5, 0.5, 0.5, 0.5]);
   });
 
   it("needs two points with a time and a value", () => {

@@ -11,12 +11,14 @@ import {
   STATE_WORD,
   changeIsWorse,
   changeOf,
+  dailyOnset,
   eventById,
   fetchExplanation,
   formatAmount,
   formatPair,
   formatValue,
   formatWhen,
+  metricLabel,
   shouldRetry,
   stripSources,
   timeOf,
@@ -264,30 +266,78 @@ const rankOf = (state) => STATE_ORDER.indexOf(state);
 // together.
 const PART_KINDS = new Set(["step", "joint"]);
 
+// A release saved beside the prompt version or model it names, by a
+// snapshot from before the explainer folded releases: a release marker with
+// the change's words for a name, landed at most a day from it. The
+// explainer's page reads it as that change (ChangeMarkers), and so does
+// this page.
+const RELEASE_ORIGIN = "from release markers";
+const NAMED_KINDS = new Set(["prompt", "model"]);
+const wordsOf = (text) => text.trim().split(/\s+/).join(" ").toLowerCase();
+
+function savedBeside(result, change) {
+  const at = timeOf(change?.at);
+  if (!NAMED_KINDS.has(change?.kind) || !isText(change.label) || at === null) {
+    return [];
+  }
+  const label = wordsOf(change.label);
+  return listOf(result?.events).filter((event) => {
+    const when = timeOf(event?.at);
+    return (
+      event?.kind === "agent" &&
+      event.origin === RELEASE_ORIGIN &&
+      isText(event.id) &&
+      event.id !== change.id &&
+      isText(event.label) &&
+      wordsOf(event.label) === label &&
+      when !== null &&
+      Math.abs(when - at) <= DAY_MS
+    );
+  });
+}
+
 /**
- * Every change a snapshot names, `[{ id, state }]`: its Checked strip, which
- * keeps one change a lane, its cause, and each measured part of its
- * waterfall, so a second change in one lane is named as well.
+ * Every change a snapshot names, `[{ id, state, lane }]`: its Checked strip,
+ * which keeps one change a lane, its cause, and each measured part of its
+ * waterfall, so a second change in one lane is named as well. A release the
+ * explainer folded into a named prompt version or model (kept under that
+ * change's `release`) is that change: the events read lists it on its own
+ * when it finds no change to fold it into, so it is named with the change's
+ * role, in the change's `lane`. So is a release an older snapshot saved
+ * beside the change it names (savedBeside). `lane` is null for the rest.
  */
 function namedChanges(result) {
   const named = [];
   stripSources(result).forEach((source) => {
     if (source.eventId && ROLE_STATES.has(source.state)) {
-      named.push({ id: source.eventId, state: source.state });
+      named.push({ id: source.eventId, state: source.state, lane: null });
     }
   });
   if (isText(result?.cause_event_id)) {
-    named.push({ id: result.cause_event_id, state: STATE.CAUSE });
+    named.push({ id: result.cause_event_id, state: STATE.CAUSE, lane: null });
   }
   listOf(result?.waterfall).forEach((part) => {
     if (!PART_KINDS.has(part?.kind) || !isNumber(part.d)) return;
     const ids =
       part.kind === "joint" ? listOf(part.event_ids) : [part.event_id];
     ids.filter(isText).forEach((id) => {
-      named.push({ id, state: STATE.PARTLY });
+      named.push({ id, state: STATE.PARTLY, lane: null });
     });
   });
-  return named;
+  const folded = [];
+  named.forEach(({ id, state }) => {
+    const change = eventById(result, id);
+    if (!change) return;
+    const lane = isText(change.kind) ? change.kind : null;
+    const release = change.release;
+    if (isText(release?.id) && release.id !== id) {
+      folded.push({ id: release.id, state, lane });
+    }
+    savedBeside(result, change).forEach((saved) => {
+      folded.push({ id: saved.id, state, lane });
+    });
+  });
+  return [...named, ...folded];
 }
 
 // What `roleOf` reads beside the roles by id: who named each change, and
@@ -299,7 +349,8 @@ const stronger = (a, b) =>
 
 /**
  * The role each named change plays, from every snapshot given, newest
- * first. Keyed by the change's id: `{ state, word, explanationId }`. Where
+ * first. Keyed by the change's id: `{ state, word, explanationId }`, with
+ * `lane` for a release named as the change it was folded into. Where
  * more than one explanation names a change, the strongest role wins (Cause
  * before Part cause before Not it…), then the newest explanation.
  */
@@ -323,11 +374,13 @@ export function eventRoles(snapshots) {
     if (!order.has(explanationId)) order.set(explanationId, position);
     const from = timeOf(explanation.request?.window?.start);
     const to = timeOf(explanation.request?.window?.end);
-    namedChanges(result).forEach(({ id, state }) => {
+    namedChanges(result).forEach(({ id, state, lane }) => {
       const role = {
         state,
         word: STATE_WORD[state],
         explanationId: String(explanation.id),
+        // A folded release shows in the lane of the change it is.
+        ...(lane ? { lane } : {}),
       };
       keep(id, role);
       // Matched by what it names only over the days the explanation read.
@@ -389,12 +442,17 @@ const dayOf = (value) => formatWhen(value).split(",")[0];
  * One change as the page shows it: `{ id, lane, label, laneLabel, day,
  * origin, role, lead, explanationId }`. `role` is the word the explanation
  * that names it gave it, "Not explained" once every snapshot was read and
- * none names it, else "".
+ * none names it, else "". A release the explanation folded into a prompt
+ * version or model takes that change's lane, as the explanation shows it.
  */
 export function changeRow(event, roles, settled) {
   const id = String(event?.id ?? "");
-  const lane = isText(event?.kind) ? event.kind : "";
   const role = roleOf(roles, event);
+  const lane = isText(role?.lane)
+    ? role.lane
+    : isText(event?.kind)
+      ? event.kind
+      : "";
   const laneLabel = LANE_LABEL[lane] ?? "";
   return {
     id,
@@ -410,6 +468,17 @@ export function changeRow(event, roles, settled) {
 }
 
 // ---------------------------------------------------------------- cards
+
+/**
+ * A card's title: the number it explains, by the name its page asks about,
+ * starting with a capital ("Refund status", "Error rate"); the change
+ * itself sits beside it (cardDelta). "This number" with no name.
+ */
+export function cardTitle(explanation) {
+  const label = metricLabel(explanation).trim();
+  if (!label) return "This number";
+  return `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
+}
 
 /**
  * A card's change, once, as numbers: `{ value, change, worse }`, e.g.
@@ -439,19 +508,26 @@ const startsDay = (t) => t % DAY_MS === 0;
 
 /**
  * The card's sparkline from the snapshot's series: `{ points, from,
- * onsetX }`, each point `{ x, y }` as a share of the box (y down). Daily
- * points each hold their whole UTC day: the box runs from the first day's
- * start to the last day's end and each point sits at its day's middle, so
- * the onset falls inside its own day. Points are daily when each starts a
- * UTC day, as a day bucket's does, and none is less than a day after the
- * one before; an hourly series with a point a day, as a quiet topic's can
- * be, keeps its hours. Other points span the box from the first to the
- * last. `from` is the index the changed stretch starts at: the last point
- * drawn before the onset, so the onset's mark falls inside the stretch (the
- * first point when none is). `onsetX` is where the onset sits. Both are
- * null when nothing moved, or when no point is drawn at or after the onset
- * (late on the last day): there is no stretch to draw. `onsetX` is also
- * null for an onset before the box. Null with fewer than two points.
+ * onsetX }`, each point `{ x, y }` as a share of the box (y down), in the
+ * order the line is drawn. Daily points each hold their whole UTC day: the
+ * box runs from the first day's start to the last day's end, and each day
+ * is drawn flat from its start to its end, two points a day, so the line
+ * steps at the midnight between two days; a whole day with no point between
+ * two that have one is two points with a null `y`, a gap, so the line does
+ * not slope across it. The onset is drawn on the midnight its after days
+ * start at (dailyOnset: where the run's after side starts, the day Compare
+ * names), so the step and its mark meet, as on the explainer's chart.
+ * Points are daily when each starts a UTC day, as a day bucket's does, and
+ * none is less than a day after the one before; an hourly series with a
+ * point a day, as a quiet topic's can be, keeps its hours. Other points
+ * span the box from the first to the last, one point each. `from` is the
+ * index the changed stretch starts at: where the last bucket before the
+ * onset ends (the first point when none is, and the first bucket after it
+ * when a gap comes between), so the stretch holds the move. `onsetX` is
+ * where the onset sits. Both are null when nothing moved, or when no bucket
+ * starts at or after the onset (late on the last day): there is no stretch
+ * to draw. `onsetX` is also null for an onset before the box. Null with
+ * fewer than two points.
  */
 export function sparkModel(result) {
   const raw = Array.isArray(result?.series?.points) ? result.series.points : [];
@@ -475,22 +551,44 @@ export function sparkModel(result) {
   const daily = points.every(
     (p, i) => startsDay(p.t) && (i === 0 || p.t - points[i - 1].t >= DAY_MS),
   );
-  // How far into its bucket a point is drawn: a day's at its middle.
-  const lead = daily ? DAY_MS / 2 : 0;
   const width = daily ? last - first + DAY_MS : last - first || 1;
-  const scaled = points.map((p) => ({
-    x: (p.t + lead - first) / width,
-    y: 1 - (p.v - lo) / (hi - lo),
-  }));
-  const onset = changeOf(result) ? timeOf(result.change.onset.t) : null;
-  // The first point drawn at or after the onset, by where it is drawn; a
-  // change found at a point's own time starts the stretch at the point
-  // before it.
-  const next =
-    onset === null ? -1 : points.findIndex((p) => p.t + lead >= onset);
-  const from = next === -1 ? null : Math.max(0, next - 1);
-  // A point drawn at or after the onset keeps it inside the box's end.
-  const onsetX =
-    from !== null && onset >= first ? (onset - first) / width : null;
+  const xOf = (t) => (t - first) / width;
+  const yOf = (p) => 1 - (p.v - lo) / (hi - lo);
+  // Where each point's own vertices start in the line as drawn.
+  const starts = [];
+  const scaled = [];
+  points.forEach((p, index) => {
+    if (daily && index > 0) {
+      // Each whole day with no point since the last one's end: a gap.
+      const previousEnd = points[index - 1].t + DAY_MS;
+      for (let day = previousEnd; day + DAY_MS <= p.t; day += DAY_MS) {
+        scaled.push(
+          { x: xOf(day), y: null },
+          { x: xOf(day + DAY_MS), y: null },
+        );
+      }
+    }
+    starts.push(scaled.length);
+    // A day flat from its start to its end; any other point where it is.
+    scaled.push({ x: xOf(p.t), y: yOf(p) });
+    if (daily) scaled.push({ x: xOf(p.t + DAY_MS), y: yOf(p) });
+  });
+  const found = changeOf(result) ? timeOf(result.change.onset.t) : null;
+  const onset = daily && found !== null ? dailyOnset(result) : found;
+  // The first bucket at or after the onset; a change found at a bucket's
+  // own time starts the stretch where the bucket before it ends, unless a
+  // gap comes between them.
+  const next = onset === null ? -1 : points.findIndex((p) => p.t >= onset);
+  const before = next > 0 ? scaled[starts[next] - 1] : null;
+  const from =
+    next === -1
+      ? null
+      : next === 0
+        ? 0
+        : before.y === null
+          ? starts[next]
+          : starts[next] - 1;
+  // A bucket at or after the onset keeps it inside the box's end.
+  const onsetX = from !== null && found >= first ? xOf(onset) : null;
   return { points: scaled, from, onsetX };
 }

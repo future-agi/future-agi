@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fireEvent,
   render,
@@ -145,10 +145,18 @@ function Landed() {
 }
 const landed = async () => (await screen.findByTestId("landed")).textContent;
 
-const setup = ({ entry = "/", config, liveCohorts } = {}) => {
-  const client = new QueryClient({
+const newClient = () =>
+  new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
+
+// Pass one client to two setups to open the page again in the same app.
+const setup = ({
+  entry = "/",
+  config,
+  liveCohorts,
+  client = newClient(),
+} = {}) => {
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -621,6 +629,55 @@ describe("a scope with no sessions", () => {
     const message = screen.getByText("No sessions match these filters");
     const empty = within(message.parentElement);
     expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+  });
+});
+
+// Last in the file: these pages read windows ahead of the real clock, which
+// the page keeps for its next opening.
+describe("Opening Topics again", () => {
+  const realNow = Date.now;
+  let clock = null;
+  // Moves the page's clock ahead of the real one by `ms`.
+  const ahead = (ms) => {
+    clock ??= vi.spyOn(Date, "now");
+    clock.mockImplementation(() => realNow() + ms);
+  };
+
+  afterEach(() => {
+    clock?.mockRestore();
+    clock = null;
+  });
+
+  it("shows the topics it showed before at once while a newer window loads", async () => {
+    const client = newClient();
+    const first = setup({ client });
+    await table();
+    expect(await lead("Refunds dropped")).toBeVisible();
+    first.unmount();
+    // Back five minutes later: a newer window, which takes a while to read.
+    ahead(5 * 60000);
+    serve({ overview: never, changes: never });
+    setup({ client });
+    await waitFor(() => expect(readsOf("overview")).toBe(2));
+    expect(screen.queryByLabelText("Loading topics")).toBeNull();
+    expect(
+      screen.getAllByRole("link", { name: /^Refunds/ }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("heading", { name: "Refunds dropped" }),
+    ).toBeVisible();
+  });
+
+  it("waits with a skeleton for a period it has not read", async () => {
+    const client = newClient();
+    const first = setup({ client });
+    await table();
+    first.unmount();
+    serve({ overview: never, changes: never });
+    setup({ client, entry: "/?days=30" });
+    await waitFor(() => expect(readsOf("overview")).toBe(2));
+    expect(screen.getByLabelText("Loading topics")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });
 });

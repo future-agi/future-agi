@@ -9,6 +9,33 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
 const NONE = Object.freeze([]);
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+// A release this close to the onset's midnight is the one a daily chart
+// shows the change from.
+const HALF_DAY_MS = DAY_MS / 2;
+
+/**
+ * The releases as a daily chart draws them. Its line moves only at
+ * midnights, so the release the change shows from is drawn on the onset's
+ * midnight (`onset`, in ms, where the after days start), with `moved` when
+ * that is not its own time: its label then names that day, the day Compare
+ * names ("v1.4.2 · from Nov 29"). That is a release less than half a day
+ * from that midnight, or the one at `found`, the onset's own time, as a
+ * comparison around a release has it. Every other release stays at its own
+ * time, where its dot under the chart is, and so do all of them with no
+ * onset.
+ */
+export function onDailyChart(releases, onset, found = null) {
+  const list = Array.isArray(releases) ? releases : [];
+  if (typeof onset !== "number" || !Number.isFinite(onset)) return list;
+  return list.map((release) => {
+    const near =
+      Math.abs(release.t - onset) < HALF_DAY_MS || release.t === found;
+    return near && release.t !== onset
+      ? { ...release, t: onset, moved: true }
+      : release;
+  });
+}
 
 // A time in ms on the hour, rounded by `round` (Math.floor or Math.ceil), as
 // an ISO string.
@@ -72,20 +99,27 @@ export function markersInWindow(markers, window = null) {
     .sort((a, b) => a.t - b.t);
 }
 
-/** "v1.4.2 · Nov 28"; `dayOf` writes the day (UTC unless given). */
+/**
+ * "v1.4.2 · Nov 28", or "v1.4.2 · from Nov 29" for a release moved onto the
+ * onset's midnight (onDailyChart); `dayOf` writes the day (UTC unless
+ * given).
+ */
 export function releaseLabel(marker, dayOf = utcDay) {
-  return `${marker.name} · ${dayOf(marker.t)}`;
+  return `${marker.name} · ${marker.moved ? "from " : ""}${dayOf(marker.t)}`;
 }
 
 /**
  * The releases a chart draws, for its accessible name: "Releases: v1.4.2 on
- * Nov 28, v1.5.0 on Dec 5"; "" with none. `dayOf` writes the day (UTC
+ * Nov 28, v1.5.0 from Dec 6"; "" with none. `dayOf` writes the day (UTC
  * unless given).
  */
 export function releasesText(releases, dayOf = utcDay) {
   const list = Array.isArray(releases) ? releases : [];
   if (!list.length) return "";
-  const each = list.map((release) => `${release.name} on ${dayOf(release.t)}`);
+  const each = list.map(
+    (release) =>
+      `${release.name} ${release.moved ? "from" : "on"} ${dayOf(release.t)}`,
+  );
   return `Releases: ${each.join(", ")}`;
 }
 

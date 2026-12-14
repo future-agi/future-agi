@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -28,16 +29,37 @@ import TopicRowMenu from "../TopicRowMenu";
 const theme = createTheme({ palette: palette("light"), typography });
 const topic = { id: "refund", name: "Refund status", sessions: 12500 };
 
-const openMenu = (props = {}) => {
+// A Topics row as the live bars view lays it out: the link with the name,
+// the sessions, the bar and the value (rate and change), then the ⋯ in its
+// own cell. With no bar it is a row of the table or the matrix.
+function Row({ bar = true, children }) {
+  return (
+    <div>
+      <a href="/topic">
+        <span>Refund status</span>
+        <span>12.5k</span>
+        {bar && <span className="topic-bar" />}
+        <span data-testid="value">61% ↓31</span>
+      </a>
+      <div>{children}</div>
+    </div>
+  );
+}
+Row.propTypes = { bar: PropTypes.bool, children: PropTypes.node };
+
+const openMenu = (props = {}, row = null) => {
+  const menu = (
+    <TopicRowMenu
+      topic={topic}
+      onOpen={vi.fn()}
+      onExplain={vi.fn()}
+      onCheck={vi.fn()}
+      {...props}
+    />
+  );
   render(
     <ThemeProvider theme={theme}>
-      <TopicRowMenu
-        topic={topic}
-        onOpen={vi.fn()}
-        onExplain={vi.fn()}
-        onCheck={vi.fn()}
-        {...props}
-      />
+      {row ? <Row bar={row.bar}>{menu}</Row> : menu}
     </ThemeProvider>,
   );
   fireEvent.click(
@@ -77,5 +99,46 @@ describe("A topic row's ⋯ menu", () => {
       vertical: "top",
       horizontal: "right",
     });
+  });
+
+  it("opens left of a live bar row's rate, so no rate is covered", () => {
+    const menu = openMenu({ live: true, onToggle: vi.fn() }, { bar: true });
+    expect(menu.open).toBe(true);
+    // Its right edge meets the value cell's left edge, centred on the row.
+    expect(menu.anchorEl).toBe(screen.getByTestId("value"));
+    expect(menu.anchorOrigin).toEqual({
+      vertical: "center",
+      horizontal: "left",
+    });
+    expect(menu.transformOrigin).toEqual({
+      vertical: "center",
+      horizontal: "right",
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps the menu beside the ⋯ on a row with no bar", () => {
+    const menu = openMenu({ live: true, onToggle: vi.fn() }, { bar: false });
+    expect(menu.anchorEl).toBe(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    );
+  });
+
+  it("keeps the menu beside the ⋯ on a saved report's bar row", () => {
+    const menu = openMenu({ onToggle: vi.fn() }, { bar: true });
+    expect(menu.anchorEl).toBe(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    );
   });
 });

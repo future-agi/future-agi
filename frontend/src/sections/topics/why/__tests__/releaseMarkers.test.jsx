@@ -24,6 +24,7 @@ import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import {
   markersInWindow,
+  onDailyChart,
   releaseAnnotations,
   releaseLabel,
   releasesText,
@@ -151,6 +152,61 @@ describe("release lines", () => {
     expect(annotations[1].x2).toBeUndefined();
     expect(releaseAnnotations([], theme)).toEqual([]);
     expect(releaseAnnotations(null, theme)).toEqual([]);
+  });
+
+  it("draws the release the change shows from on the onset's midnight on a daily chart, and names that day", () => {
+    const HOUR = 3600 * 1000;
+    // The change shows from Nov 29.
+    const onset = Date.parse("2026-11-29T00:00:00Z");
+    // A minute before that midnight, as a CI release often lands; one on
+    // the midnight itself; one early on Nov 29; and one days before.
+    const late = { id: "m1", name: "v1.4.2", t: onset - 60 * 1000 };
+    const onTime = { id: "m2", name: "v1.5.0", t: onset };
+    const early = { id: "m3", name: "v1.5.1", t: onset + 6 * HOUR };
+    const away = { id: "m0", name: "v1.3.0", t: onset - 3 * 24 * HOUR };
+    const drawn = onDailyChart([away, late, onTime, early], onset);
+    expect(drawn).toEqual([
+      away,
+      { ...late, t: onset, moved: true },
+      onTime,
+      { ...early, t: onset, moved: true },
+    ]);
+    // Any other release stays at its own time, where its dot is.
+    expect(drawn[0]).toBe(away);
+    expect(drawn[2]).toBe(onTime);
+    expect(drawn.map((release) => releaseLabel(release))).toEqual([
+      "v1.3.0 · Nov 26",
+      "v1.4.2 · from Nov 29",
+      "v1.5.0 · Nov 29",
+      "v1.5.1 · from Nov 29",
+    ]);
+    expect(releasesText(drawn.slice(1, 3))).toBe(
+      "Releases: v1.4.2 from Nov 29, v1.5.0 on Nov 29",
+    );
+    expect(releaseAnnotations(drawn, theme).map((a) => a.x)).toEqual([
+      away.t,
+      onset,
+      onset,
+      onset,
+    ]);
+    // Half a day or more away it is another release.
+    const apart = { id: "m4", name: "v1.6.0", t: onset - 12 * HOUR };
+    expect(onDailyChart([apart], onset)).toEqual([apart]);
+    expect(onDailyChart(null, onset)).toEqual([]);
+    expect(onDailyChart([late], null)).toEqual([late]);
+  });
+
+  it("draws the release a comparison was read around on the onset's midnight, however far into its day", () => {
+    // Released early on Nov 28: the comparison leaves that day out, and its
+    // after days start on Nov 29.
+    const onset = Date.parse("2026-11-29T00:00:00Z");
+    const found = Date.parse("2026-11-28T06:00:00Z");
+    const compared = { id: "m1", name: "v1.4.2", t: found };
+    expect(onDailyChart([compared], onset, found)).toEqual([
+      { ...compared, t: onset, moved: true },
+    ]);
+    // The same release, with the change found elsewhere, stays.
+    expect(onDailyChart([compared], onset)).toEqual([compared]);
   });
 });
 

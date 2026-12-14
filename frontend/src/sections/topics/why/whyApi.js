@@ -1012,11 +1012,15 @@ export function dayRange(first, last) {
 /**
  * The days on either side of the change, the same two stretches the before
  * and after levels are read from: `{ before, after, from }`, e.g.
- * "Nov 18–24", "Nov 25–Dec 1" and when it changed. The after days
- * start on the first full day after the change, unless that leaves none; a
- * comparison around a release keeps the release's own day. A stretch's end
- * is its last point; the window's end is exclusive. Null when nothing moved
- * or the snapshot holds no times for them.
+ * "Nov 18–24", "Nov 25–Dec 1" and when it changed. The after days start
+ * on the first whole day from the after side's first point on, unless that
+ * leaves none. A comparison around a release starts them on the day of
+ * that first point, the first whole bucket after the release: by the hour
+ * the release's own day, by the day the day after it (the day the release
+ * landed in holds both sides and is left out). A stretch's end is its last
+ * point; the window's end is exclusive. Null when nothing moved or the
+ * snapshot holds no times for them. A daily chart draws the change on the
+ * first of these after days (dailyOnset).
  */
 export function changeDayWindows(explanation) {
   const result = explanation?.result;
@@ -1043,6 +1047,34 @@ export function changeDayWindows(explanation) {
   const from =
     formatWhen(result.change.onset?.t) || formatWhen(afterSide.start);
   return { before, after, from };
+}
+
+/**
+ * Where a daily chart draws the change, in ms: the UTC midnight its after
+ * days start at, so the line's step, the levels and the day Compare names
+ * ("When it started: Nov 25") meet. That is the day of the after side's
+ * first point, as changeDayWindows reads it: the run's own split, a
+ * comparison around a release included. A snapshot that does not say
+ * where its after side starts is drawn on the midnight nearest the onset,
+ * so a day goes with the side it mostly holds: a change late on Nov 24
+ * shows from Nov 25, one early on Nov 25 from Nov 25 too. Null when
+ * nothing moved or the onset has no time.
+ */
+export function dailyOnset(result) {
+  if (!changeOf(result)) return null;
+  const found = timeOf(result.change.onset.t);
+  if (found === null) return null;
+  const afterSide = Array.isArray(result.change.segments)
+    ? result.change.segments[1]
+    : null;
+  const start = timeOf(afterSide?.start);
+  if (start === null) return Math.round(found / DAY_MS) * DAY_MS;
+  const day = Math.floor(start / DAY_MS) * DAY_MS;
+  if (day === start) return start;
+  // As changeDayWindows: the next midnight, unless no point is left after
+  // it, then the first point's own day.
+  const last = timeOf(afterSide?.end);
+  return last !== null && day + DAY_MS > last ? day : day + DAY_MS;
 }
 
 /**
@@ -1104,6 +1136,25 @@ export function headlineOf(result) {
     text: `${match[1]} · explains ${share}%`,
     points: `${match[2]} of ${match[3]} points`,
   };
+}
+
+/**
+ * The change a cause or part-cause verdict names, in the strip's words:
+ * `{ role, name }`, e.g. "Cause" and "Prompt v2.4" from the headline
+ * "Prompt v2.4 · 31 of 31 points", or else the name of the change that
+ * leads. Null for any other verdict, or with no name to give.
+ */
+export function verdictCause(result) {
+  const verdict = result?.verdict;
+  if (!SHARE_VERDICTS.has(verdict?.kind)) return null;
+  const match = isText(verdict.headline)
+    ? POINTS_TAIL.exec(verdict.headline.trim())
+    : null;
+  const lead = eventById(result, leadEventId(result));
+  const name = match ? match[1] : lead?.label;
+  if (!isText(name)) return null;
+  const state = verdict.kind === "cause" ? STATE.CAUSE : STATE.PARTLY;
+  return { role: GROUP_LABEL[state], name: name.trim() };
 }
 
 /**
