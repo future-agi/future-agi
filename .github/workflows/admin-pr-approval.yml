@@ -11,9 +11,9 @@ name: Admin PR approval
 # counts as an admin here, for this approval and nothing else.
 #
 # pull_request_target runs this file from the base branch with no checkout,
-# so no pull request code executes here. Fork pull requests, drafts and the
-# batch train's rollups are ignored: the train's own approve job judges a
-# rollup. A rollup is a pull request the train App authored, never one with
+# so no pull request code executes here. Neither rule approves forks, drafts
+# or the batch train's rollups: the train's own approve job judges a rollup.
+# A rollup is a pull request the train App authored, never one with
 # the devflow:rollup label or a chore/devflow-train-* branch: any writer can
 # set those. Both the author and the event's sender must qualify, so a push by
 # anyone else to a qualifying author's branch keeps the normal review. Dev
@@ -59,17 +59,16 @@ permissions:
 
 jobs:
   admin:
-    # The admin rule's own four events: a label or an edit by an admin must
-    # not approve a non-admin's push.
+    # Reopening or marking ready says nothing about who pushed this head.
     if: >-
-      contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action) &&
+      contains(fromJSON('["opened", "synchronize"]'), github.event.action) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
       !(github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: admin-pr-approval-${{ github.event.pull_request.number }}
+      group: admin-pr-check-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -122,14 +121,20 @@ jobs:
 
   approve:
     needs: admin
-    if: needs.admin.outputs.approve == 'true'
+    # On a retarget to main the admin check is skipped. Withdraw the old
+    # approval in every mode; an edit is never grounds for a new approval.
+    if: >-
+      !cancelled() && (needs.admin.outputs.approve == 'true' ||
+      (github.event.action == 'edited' && github.event.changes.base != null &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A pending withdrawal must not be replaced by a queued approval job.
     concurrency:
-      group: admin-pr-approval-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    # Only admin and trusted-author pull requests reach the key. No deployment
-    # record per run.
+      group: admin-pr-${{ github.event.action == 'edited' && 'withdraw' || 'approval' }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    # No deployment record per run.
     environment:
       name: devflow-approver
       deployment: false
@@ -153,11 +158,14 @@ jobs:
           private-key: ${{ secrets.DEVFLOW_APPROVER_PRIVATE_KEY }}
           permission-pull-requests: write
       - name: Approve the head commit
+        if: needs.admin.outputs.approve == 'true'
+        id: review
         env:
           GH_TOKEN: ${{ steps.approver.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.ref }}
           RULE: ${{ needs.admin.outputs.rule }}
         run: |
           set -euo pipefail
@@ -170,16 +178,45 @@ jobs:
               exit 1
               ;;
           esac
-          # Approve only the commit this event is about; a later push gets its own run.
-          current=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
-          if [[ $current != "$HEAD_SHA" ]]; then
-            echo "Head moved to $current; the newer event approves it."
+          # The head can stay the same across a base change.
+          current=$(gh api "repos/$REPO/pulls/$PR" --jq '[.base.ref, .head.sha] | join(":")')
+          if [[ $current != "$BASE:$HEAD_SHA" ]]; then
+            echo 'Base or head moved; not approving.'
             exit 0
           fi
-          gh api -X POST "repos/$REPO/pulls/$PR/reviews" \
-            -f commit_id="$HEAD_SHA" -f event=APPROVE \
-            -f body="$body" \
-            --jq '"approved \(.commit_id)"'
+          id=$(gh api -X POST "repos/$REPO/pulls/$PR/reviews" \
+            -f commit_id="$HEAD_SHA" -f event=APPROVE -f body="$body" --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Dismiss App approvals on retarget to main
+        # If the edit landed between the base check and POST, its cleanup may
+        # already have run. In that case withdraw the review we just posted.
+        if: >-
+          github.event.action == 'edited' ||
+          (github.event.pull_request.base.ref == 'dev' && steps.review.outputs.id != '')
+        env:
+          GH_TOKEN: ${{ steps.approver.outputs.token }}
+          APP_SLUG: ${{ steps.approver.outputs.app-slug }}
+          NEW_REVIEW: ${{ steps.review.outputs.id }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          base=$(gh api "repos/$REPO/pulls/$PR" --jq .base.ref)
+          if [[ $base != main ]]; then exit 0; fi
+          reviews="repos/$REPO/pulls/$PR/reviews"
+          ids=$NEW_REVIEW
+          if [[ -z $ids ]]; then
+            ids=$(gh api --paginate "$reviews?per_page=100" | jq -r --arg bot "${APP_SLUG:?missing App slug}[bot]" '
+              .[] | select(.state == "APPROVED" and .user.type == "Bot" and .user.login == $bot) | .id')
+          fi
+          for id in $ids; do
+            if ! gh api -X PUT "$reviews/$id/dismissals" -f event=DISMISS \
+                -f message='The base branch changed; the previous approval no longer applies.' --silent; then
+              # Another withdrawal may already have dismissed this review.
+              state=$(gh api "$reviews/$id" --jq .state)
+              [[ $state == DISMISSED ]] || exit 1
+            fi
+          done
 
   devflow:
     # A bot's label change (the train's, or this job's own) starts no

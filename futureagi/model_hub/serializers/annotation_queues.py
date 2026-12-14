@@ -1,5 +1,6 @@
 import json
 import uuid
+from types import SimpleNamespace
 
 from django.db import transaction
 from django.db.models import Q
@@ -7,9 +8,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 from rest_framework.fields import empty
 
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
     PROJECT_SCOPED_QUEUE_FKS,
     SOURCE_TYPE_FK_MAP,
@@ -23,6 +22,7 @@ from model_hub.models.annotation_queues import (
     QueueItemReviewComment,
     QueueItemReviewThread,
     annotation_queue_effective_roles,
+    annotation_queue_scope_users,
     normalize_annotator_roles,
     primary_annotator_role,
 )
@@ -296,12 +296,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
     def _visible_label_queryset(self, label_ids):
         organization, workspace = self._request_org_workspace()
+        if not organization:
+            return AnnotationsLabels.all_objects.none()
         queryset = AnnotationsLabels.all_objects.filter(
             id__in=label_ids,
             deleted=False,
+            organization=organization,
         )
-        if organization:
-            queryset = queryset.filter(organization=organization)
         if workspace:
             queryset = queryset.filter(
                 self._workspace_visibility_q(organization, workspace)
@@ -327,16 +328,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
-            if self.instance:
+            if self.instance and organization:
                 attached_archived = self.instance.queue_labels.filter(
                     deleted=False,
                     label__deleted=True,
                     label_id__in=label_ids,
+                    label__organization=organization,
                 )
-                if organization:
-                    attached_archived = attached_archived.filter(
-                        label__organization=organization
-                    )
                 visible.update(
                     str(label_id)
                     for label_id in attached_archived.values_list("label_id", flat=True)
@@ -351,39 +349,33 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         annotator_ids = attrs.get("annotator_ids") or []
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
-            if workspace:
-                # A workspace row counts only alongside an active membership of
-                # the workspace's organization, as in the central RBAC helpers.
-                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
-                    organization_id=workspace.organization_id,
-                    is_active=True,
-                ).values("user_id")
+            if not organization:
+                visible = set()
+            elif getattr(self.instance, "organization_id", None):
+                # On update the queue's own workspace decides, not the
+                # workspace the request happens to be made from.
                 visible = {
                     str(user_id)
-                    for user_id in WorkspaceMembership.no_workspace_objects.filter(
-                        Q(user_id__in=org_member_ids),
-                        workspace=workspace,
-                        is_active=True,
-                        user_id__in=annotator_ids,
-                        user__is_active=True,
-                    ).values_list("user_id", flat=True)
-                }
-            elif organization:
-                # Without a workspace, an active membership of the organization
-                # is required; ``User.organization`` alone does not count.
-                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
-                    organization=organization,
-                    is_active=True,
-                ).values("user_id")
-                users = User.objects.filter(
-                    id__in=annotator_ids,
-                    is_active=True,
-                ).filter(id__in=org_member_ids)
-                visible = {
-                    str(user_id) for user_id in users.values_list("id", flat=True)
+                    for user_id in annotation_queue_scope_users(self.instance)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
                 }
             else:
-                visible = set()
+                # Same scope rule as the other queue paths: an active
+                # organization member with a workspace row or global
+                # workspace access.
+                scope = SimpleNamespace(
+                    organization_id=(
+                        workspace.organization_id if workspace else organization.id
+                    ),
+                    workspace_id=workspace.id if workspace else None,
+                )
+                visible = {
+                    str(user_id)
+                    for user_id in annotation_queue_scope_users(scope)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
+                }
 
             if requested - visible:
                 raise serializers.ValidationError(

@@ -48,6 +48,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     scores_in_their_own_organization,
     source_project,
+    span_source_trace_id,
     tracer_project_id_for_source,
 )
 from tfc.constants.roles import OrganizationRoles
@@ -77,19 +78,8 @@ ERROR_RESPONSES = {
 
 
 def _span_source_trace_id(source_type, source_obj):
-    """Valid-UUID trace_id of an observation_span source, else None.
-
-    Stamped as a denormalized locator on span Scores so they roll up to the trace
-    in reads (incl. CH-only spans with no PG row to join)."""
-    if source_type != "observation_span":
-        return None
-    import uuid
-
-    tid = getattr(source_obj, "trace_id", None)
-    try:
-        return str(uuid.UUID(str(tid)))
-    except (ValueError, TypeError, AttributeError):
-        return None
+    """Valid-UUID trace_id of an observation_span source, else None."""
+    return span_source_trace_id(source_type, source_obj)
 
 
 def _is_label_maximum(answer, label_settings):

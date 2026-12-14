@@ -225,7 +225,13 @@ from tracer.services.exact_aggregation_cache import (
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 
-def _get_accessible_eval_template(template_id, organization, template_type=None):
+def _get_accessible_eval_template(
+    template_id, organization, template_type=None, *, request=None
+):
+    if request is not None:
+        return _get_accessible_eval_template_for_request(
+            template_id, request, template_type=template_type
+        )
     queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
     if template_type:
         queryset = queryset.filter(template_type=template_type)
@@ -3348,23 +3354,44 @@ class EvalTemplateBulkDeleteView(APIView):
 
             from model_hub.models.develop_dataset import Cell, Column, Dataset
 
+            deletable_qs = EvalTemplate.no_workspace_objects.filter(
+                id__in=req.template_ids,
+                organization=organization,
+                owner=OwnerChoices.USER.value,
+                deleted=False,
+            ).filter(_request_workspace_filter(request))
+
+            if deletable_qs.filter(workspace__isnull=True).exists() and not (
+                _caller_may_delete_org_level_eval_template(request, organization)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
+
             with transaction.atomic():
                 delete_ts = timezone.now()
-                deleted_count = EvalTemplate.objects.filter(
-                    id__in=req.template_ids,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=delete_ts)
-
-                # Fetch all UserEvalMetrics bound to these templates
-                # Scoped to the requesting org to prevent cross-tenant cascade
-                metrics = list(
-                    UserEvalMetric.objects.filter(
-                        template_id__in=req.template_ids,
-                        organization=organization,
+                deleted_template_ids = list(deletable_qs.values_list("id", flat=True))
+                deleted_count = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id__in=deleted_template_ids,
                         deleted=False,
-                    ).values_list("id", "dataset_id")
+                    ).update(deleted=True, deleted_at=delete_ts)
+                    if deleted_template_ids
+                    else 0
+                )
+
+                # Fetch all UserEvalMetrics bound to the templates actually deleted
+                # Scoped to the requesting org to prevent cross-tenant cascade
+                metrics = (
+                    list(
+                        UserEvalMetric.objects.filter(
+                            template_id__in=deleted_template_ids,
+                            organization=organization,
+                            deleted=False,
+                        ).values_list("id", "dataset_id")
+                    )
+                    if deleted_template_ids
+                    else []
                 )
 
                 if metrics:
@@ -5454,6 +5481,17 @@ class RestoreVersionView(APIView):
             return self._gm.bad_request(
                 "Evaluation template version could not be restored"
             )
+
+
+def _caller_may_delete_org_level_eval_template(request, organization) -> bool:
+    """Only organization Admins and Owners may delete organization-level eval templates."""
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
+    if has_global_workspace_access is None or organization is None:
+        return False
+    return bool(has_global_workspace_access(organization))
 
 
 def _validate_child_matches_axis(child_template, axis: str) -> None:  # noqa: F811
@@ -8904,7 +8942,9 @@ class EvalPlayGroundAPIView(APIView):
             )
             # Checked before the session mapping, which reads the template.
             try:
-                eval_template = _get_accessible_eval_template(template_id, org)
+                eval_template = _get_accessible_eval_template(
+                    template_id, org, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
@@ -9705,14 +9745,25 @@ class DeleteEvalTemplateView(APIView):
             eval_template_id = validated_data.get("eval_template_id", None)
 
             try:
-                eval_template = EvalTemplate.objects.get(
-                    id=eval_template_id,
-                    organization=org,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
+                eval_template = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id=eval_template_id,
+                        organization=org,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .filter(_request_workspace_filter(request))
+                    .get()
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if eval_template.workspace_id is None and not (
+                _caller_may_delete_org_level_eval_template(request, org)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
 
             # Use transaction to ensure all operations are atomic
             with transaction.atomic():

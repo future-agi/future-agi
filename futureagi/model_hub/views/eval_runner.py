@@ -133,6 +133,7 @@ from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.default_on import on_unless_turned_off
 from tfc.utils.error_codes import (
+    UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
@@ -143,6 +144,25 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.model_names import base_model_name
 
 logger = structlog.get_logger(__name__)
+
+
+def _failed_row_reason(error):
+    """The reason a failed run records for its cells, never the judge's text.
+
+    An input-too-large refusal and the refusal to grade an error cell keep the
+    backend's own text; anything else gets the shared fixed reason.
+    """
+    # evals.py imports this module, so the helper is imported when it is used.
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    if isinstance(error, UsageLimitDeclined):
+        return str(error)
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if str(error) == get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"):
+        return str(error)
+    return failed_evaluation_reason(error)
 
 
 def _log_provider_override(template_provider, credential_provider):
@@ -243,6 +263,22 @@ def _evaluator_returned_no_result(eval_result):
     first = eval_results[0]
     # Some evaluators nest the result in one more list: [[{...}]].
     return isinstance(first, list) and (not first or first[0] is None)
+
+
+def _holds_usage_limit_error(value_infos):
+    """True when a cell's value_infos holds the usage limiter's error code.
+
+    value_infos is stored either as a dict or as a JSON string of one.
+    """
+    if isinstance(value_infos, str):
+        try:
+            value_infos = json.loads(value_infos)
+        except ValueError:
+            return False
+    return (
+        isinstance(value_infos, dict)
+        and value_infos.get("error_code") == UsageLimitDeclined.error_code
+    )
 
 
 def _request_organization(request):
@@ -2243,6 +2279,19 @@ class EvaluationRunner:
                     "Error in evaluation of row: input too large to grade",
                     error_code=INPUT_TOO_LARGE_NOT_SENT,
                 )
+            elif isinstance(e, UsageLimitDeclined):
+                # Declined by the usage limiter before any model call.
+                logger.warning(
+                    "evaluation_row_usage_declined",
+                    eval_id=str(self.user_eval_metric_id),
+                    row_id=str(row.id),
+                    status=e.status,
+                )
+                # Set by update_cell and run_evaluation_for_row; set.add is
+                # thread safe.
+                declined_row_ids = getattr(self, "_usage_declined_row_ids", None)
+                if declined_row_ids is not None:
+                    declined_row_ids.add(str(row.id))
             elif str(e).startswith("No input received") or str(e) == get_error_message(
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
@@ -2431,6 +2480,11 @@ class EvaluationRunner:
 
         if not api_call_log_row:
             raise ValueError("API call not allowed : Error validating the api call.")
+
+        if api_call_log_row.status == APICallStatusChoices.RATE_LIMITED.value:
+            # The usage limiter declined this row: nothing is sent to the
+            # model and nothing is charged.
+            raise UsageLimitDeclined(api_call_log_row.status)
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             error_message = get_error_for_api_status(api_call_log_row.status)
@@ -3642,6 +3696,8 @@ class EvaluationRunner:
         kb_id=None,
         runtime_config=None,
         managed_judge_billing=None,
+        organization_id=None,
+        workspace_id=None,
     ):
         """Create evaluation instance based on configuration.
 
@@ -3680,12 +3736,14 @@ class EvaluationRunner:
         # format_output scores with this binding config's choice map.
         self._runtime_config = runtime_config
 
-        organization_id = self.organization_id
-        workspace_id = self.workspace_id
+        resolved_organization_id = organization_id or self.organization_id
+        resolved_workspace_id = (
+            workspace_id if organization_id or workspace_id else self.workspace_id
+        )
         dataset = self.optimize.dataset if self.optimize is not None else self.dataset
-        if dataset is not None:
-            organization_id = dataset.organization_id
-            workspace_id = dataset.workspace_id
+        if not organization_id and dataset is not None:
+            resolved_organization_id = dataset.organization_id
+            resolved_workspace_id = dataset.workspace_id
 
         create_kwargs = {
             "eval_class": self.eval_class,
@@ -3694,8 +3752,12 @@ class EvaluationRunner:
             "model": model,
             "kb_id": kb_id,
             "runtime_config": runtime_config,
-            "organization_id": str(organization_id) if organization_id else None,
-            "workspace_id": str(workspace_id) if workspace_id else None,
+            "organization_id": (
+                str(resolved_organization_id) if resolved_organization_id else None
+            ),
+            "workspace_id": (
+                str(resolved_workspace_id) if resolved_workspace_id else None
+            ),
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
             "saved_choices": self._saved_choice_version() is not None,
@@ -4116,6 +4178,12 @@ class EvaluationRunner:
 
         Args:
             row_ids: Optional list of row IDs to process. If None, processes all rows.
+
+        Returns:
+            True when the usage limiter declined every row of the run, else
+            False: every row processed here was declined and every eval cell
+            of the metric holds the usage limit error. For a batch (row_ids)
+            this is decided once all cells of the eval column are complete.
         """
         # Use self.dataset which can be set by caller (e.g., for base evaluations
         # where experiment.dataset differs from user_eval_metric.dataset)
@@ -4220,6 +4288,9 @@ class EvaluationRunner:
                 preserve_existing_value=True,
             )
         mappings = self.user_eval_metric.config.get("mapping")
+
+        # Rows the usage limiter declined; the row threads add to it.
+        self._usage_declined_row_ids: set[str] = set()
 
         # Increase max_workers for more parallelism
         success = 0
@@ -4360,6 +4431,7 @@ class EvaluationRunner:
 
         # Only track and update column status if processing all rows
         # For batch processing, status will be checked after each batch
+        all_rows_declined = False
         if not row_ids:
             source = (
                 MixpanelSources.OPTIMIZE.value
@@ -4389,9 +4461,55 @@ class EvaluationRunner:
             ):
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
+            # True when the usage limiter declined every row of the run.
+            declined = len(self._usage_declined_row_ids)
+            all_rows_declined = (
+                bool(future_to_row)
+                and declined == len(future_to_row)
+                and self._all_eval_cells_declined(dataset)
+            )
         else:
             # For batch processing, check if all cells are complete after processing this batch
-            self._check_and_update_eval_status(column.id)
+            # True when the usage limiter declined every row of this batch.
+            declined = len(self._usage_declined_row_ids)
+            batch_declined = bool(future_to_row) and declined == len(future_to_row)
+            all_rows_declined = self._check_and_update_eval_status(
+                column.id, batch_declined=batch_declined
+            )
+        return all_rows_declined
+
+    def _all_eval_cells_declined(self, dataset):
+        """True when every eval result cell of this metric in ``dataset``
+        holds the usage limit error.
+
+        An experiment has one eval column per output column and a batch run
+        has one runner per batch, so the cells are the record of the rest of
+        the run. Reason columns share the source_id suffix and are left out.
+        """
+        metric_id = str(self.user_eval_metric_id)
+        cells = Cell.objects.filter(
+            models.Q(
+                column__source=SourceChoices.EVALUATION.value,
+                column__source_id=metric_id,
+            )
+            | models.Q(
+                column__source__in=[
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.OPTIMISATION_EVALUATION.value,
+                ],
+                column__source_id__endswith=f"-sourceid-{metric_id}",
+            ),
+            dataset=dataset,
+            column__deleted=False,
+            deleted=False,
+        )
+        # A result or a running row settles it without reading every cell.
+        if cells.exclude(status=CellStatus.ERROR.value).exists():
+            return False
+        return all(
+            _holds_usage_limit_error(value_infos)
+            for value_infos in cells.values_list("value_infos", flat=True)
+        )
 
     def _stopped_before_call(self, dataset, column, row):
         """A row still queued when its experiment is stopped is not sent.
@@ -4460,7 +4578,10 @@ class EvaluationRunner:
         self.replace_column_id = self.column.id
 
     def run_evaluation_for_row(self, row_id):
-        """Run evaluation for a specific row."""
+        """Run evaluation for a specific row.
+
+        Returns True when the usage limiter declined the row, else False.
+        """
         try:
             close_old_connections()
             # Load the user eval metric and related data
@@ -4483,6 +4604,9 @@ class EvaluationRunner:
             # Get the mappings from the user eval metric config
             mappings = self.user_eval_metric.config.get("mapping")
 
+            # Rows the usage limiter declined; _process_eval_result adds to it.
+            self._usage_declined_row_ids = set()
+
             # HTTP single-row delivery uses the same receipt boundary as batches.
             if (getattr(self, "source_configs", None) or {}).get(
                 "http_context"
@@ -4500,6 +4624,7 @@ class EvaluationRunner:
                 row, mappings, **proc_kwargs
             )
             self._create_cell(dataset, column, row, response, value, status)
+            return str(row.id) in self._usage_declined_row_ids
 
         except ObjectDoesNotExist:
             raise ValueError("Row or UserEvalMetric not found.")  # noqa: B904
@@ -4509,10 +4634,21 @@ class EvaluationRunner:
             close_old_connections()
 
     @fence_http_evaluation_write
-    def _check_and_update_eval_status(self, column_id):
-        """Check if all cells are complete (pass/error) and update column/user_eval_metric status"""
+    def _check_and_update_eval_status(self, column_id, batch_declined=False):
+        """Check if all cells are complete (pass/error) and update column/user_eval_metric status
+
+        Args:
+            batch_declined: True when the usage limiter declined every row of
+                the batch just processed.
+
+        Returns:
+            True when the run ends with every row declined: ``batch_declined``
+            and every eval cell of the metric holds the usage limit error. The
+            metric is then FAILED instead of COMPLETED.
+        """
         from django.db.models import Count, Q
 
+        all_rows_declined = False
         try:
             # Use self.dataset which can be set by caller (e.g., for base evaluations)
             dataset_to_use = (
@@ -4532,13 +4668,18 @@ class EvaluationRunner:
 
             total_cells = counts["total"]
             if total_cells == 0:
-                return
+                return False
 
             # Count cells that are complete (pass or error)
             completed_cells = counts["passed"] + counts["error"]
 
             # If all cells are complete, update column and user_eval_metric status
             if completed_cells == total_cells:
+                all_rows_declined = (
+                    batch_declined
+                    and counts["error"] == total_cells
+                    and self._all_eval_cells_declined(dataset)
+                )
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
@@ -4560,9 +4701,16 @@ class EvaluationRunner:
                         )
 
                 if not self.cancel_event:
-                    self.user_eval_metric.status = StatusType.COMPLETED.value
+                    # A run whose every row the usage limiter declined ends
+                    # FAILED; each cell holds the reason.
+                    final_status = (
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
+                    self.user_eval_metric.status = final_status
                     UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                        status=StatusType.COMPLETED.value
+                        status=final_status
                     )
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
@@ -4600,6 +4748,7 @@ class EvaluationRunner:
                     )
         except Exception as e:
             logger.exception(f"Error checking eval status: {str(e)}")
+        return all_rows_declined
 
     @fence_http_evaluation_write
     def _mark_http_evaluation_error(self, row_ids, response, *, running_only=False):
@@ -4738,17 +4887,29 @@ class EvaluationRunner:
                             )
                     raise ValueError(usage_check.reason or "Usage limit exceeded")
 
-            self.update_cell(row_ids=row_ids)
+            all_rows_declined = self.update_cell(row_ids=row_ids) is True
             logger.info(
                 f"run_prompt [update_cell done] self.cancel_event: {self.cancel_event} ----------"
             )
             if not self.cancel_event:
+                # A run whose every row the usage limiter declined ends FAILED;
+                # each cell holds the plan message and usage code.
+                final_status = (
+                    StatusType.FAILED.value
+                    if all_rows_declined
+                    else StatusType.COMPLETED.value
+                )
+                if all_rows_declined:
+                    logger.warning(
+                        "evaluation_run_usage_declined",
+                        eval_id=str(self.user_eval_metric_id),
+                    )
                 with http_evaluation_write(
                     (getattr(self, "source_configs", None) or {}).get("http_context")
                 ):
-                    self.user_eval_metric.status = StatusType.COMPLETED.value
+                    self.user_eval_metric.status = final_status
                     UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                        status=StatusType.COMPLETED.value
+                        status=final_status
                     )
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"

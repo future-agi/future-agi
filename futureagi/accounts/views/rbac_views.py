@@ -757,24 +757,15 @@ class InviteCreateAPIView(APIView):
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
                 # membership becomes active when they accept the invite. A
-                # membership still waiting on an earlier invite keeps waiting,
-                # whatever the account's state, so a resend never turns it on.
+                # membership still waiting on an earlier invite, or one whose
+                # invite was cancelled (soft-deleted), also waits for accept
+                # for every account regardless of whether it is active elsewhere.
                 membership_active = (
                     allow_active_grant
                     and existing_membership is not None
+                    and not existing_membership.deleted
                     and not awaiting_accept
                 )
-                if target_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        allow_active_grant
-                        and existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
                 OrganizationMembership.all_objects.update_or_create(
                     user=target_user,
                     organization=organization,
