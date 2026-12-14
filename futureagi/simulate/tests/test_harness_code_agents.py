@@ -208,6 +208,75 @@ class TestCodeAgentFit:
             agent_of(northwind)
         assert refused.value.code == "agent_tools_unavailable"
 
+    def test_a_code_agent_being_read_is_asked_again_with_nothing_to_confirm(
+        self, northwind, monkeypatch
+    ):
+        from simulate.services import agent_contracts
+
+        monkeypatch.setattr(
+            agent_contracts, "stored_version_contract", lambda version_id: None
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=northwind
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            agent_of(northwind)
+
+        assert refused.value.code == "agent_tools_unavailable"
+        assert refused.value.status_code == 409
+        assert refused.value.retryable is True
+        assert "still being read" in refused.value.message
+        assert "confirm" not in refused.value.message
+        assert "Definition" not in refused.value.message
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        ],
+    )
+    def test_a_code_agent_whose_reading_ended_without_tools_is_not_asked_again(
+        self, northwind, monkeypatch, status
+    ):
+        from simulate.services import agent_contracts
+
+        monkeypatch.setattr(
+            agent_contracts, "stored_version_contract", lambda version_id: None
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=northwind
+        ).update(preflight_status=status)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            agent_of(northwind)
+
+        assert refused.value.code == "agent_tools_unavailable"
+        assert refused.value.retryable is False
+        assert "confirm" not in refused.value.message
+
+    def test_the_fit_of_a_code_agent_being_read_says_to_ask_again(
+        self, auth_client, suite, northwind, monkeypatch
+    ):
+        from simulate.services import agent_contracts
+
+        monkeypatch.setattr(
+            agent_contracts, "stored_version_contract", lambda version_id: None
+        )
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
+            format="json",
+        )
+
+        assert response.status_code == 409
+        body = response.json()
+        assert body["error"] == "agent_tools_unavailable"
+        assert body["retryable"] is True
+        assert "confirm" not in body["message"]
+
     def test_how_it_fits_is_served_for_a_code_agent(
         self, auth_client, suite, northwind
     ):

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   render as baseRender,
   fireEvent,
   screen,
@@ -132,6 +133,8 @@ const fitOf = (agent, tools, pairing, unmeasured = []) => ({
 let asked = [];
 const answer = (body) => asked.shift().resolve({ data: body });
 const refuse = (error) => asked.shift().reject(error);
+// Lets a refused fit land before the screen is read.
+const settle = () => act(() => new Promise((done) => setTimeout(done, 50)));
 const SUGGESTED = { get_order: "order_details", cancel: null, refund: null };
 const TOOLS = ["order_details", "cancel_it", "refund_it"];
 
@@ -307,6 +310,45 @@ describe("the fit on screen", () => {
     expect(
       await screen.findByText(/has no tools of its own to pair/),
     ).toBeInTheDocument();
+  });
+
+  it("shows a just-connected agent's tools being read, not an error, until they are", async () => {
+    render();
+    pick("ShopMate");
+    await waitFor(() => expect(asked).toHaveLength(1));
+    refuse({
+      error: "agent_tools_unavailable",
+      message: "this agent's tools are still being read from its code",
+      retryable: true,
+    });
+    await settle();
+
+    expect(
+      screen.getByRole("progressbar", { name: "Reading your agent's tools" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/still being read/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Definition tab/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(adapt()).toBeDisabled();
+  });
+
+  it("says why once the reading has ended without the agent's tools", async () => {
+    render();
+    pick("ShopMate");
+    await waitFor(() => expect(asked).toHaveLength(1));
+    refuse({
+      error: "agent_tools_unavailable",
+      message: "this agent's code couldn't be read",
+      retryable: false,
+    });
+
+    expect(
+      await screen.findByText("this agent's code couldn't be read"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("progressbar", { name: "Reading your agent's tools" }),
+    ).toBeNull();
   });
 
   it("says the agent's versions couldn't be read rather than that it has none", () => {

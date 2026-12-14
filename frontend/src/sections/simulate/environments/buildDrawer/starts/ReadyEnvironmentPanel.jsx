@@ -616,10 +616,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         ? { loading: "Reading the agent's versions" }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.error
-            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-            : !fit
-              ? { loading: "Reading your agent's tools" }
+          : fitQuery.reading || (!fitQuery.error && !fit)
+            ? { loading: "Reading your agent's tools" }
+            : fitQuery.error
+              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
               : null;
   const waiting =
     !fit ||

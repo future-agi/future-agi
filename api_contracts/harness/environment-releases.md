@@ -875,7 +875,9 @@ tool_entrypoints, runtime_dependencies, dependencies, framework}`, what the
 reading found about how its code starts, is talked to and where its tools are;
 the version's own keys are the job's secrets, as a provider key is. A connection
 given with the request is refused (409 `agent_connection_mismatch`), a version
-not read yet is refused (409 `agent_tools_unavailable`), and `mcp_client` is
+not read yet is refused (409 `agent_tools_unavailable`; `retryable` is true
+while its code is still being read, so the caller asks again, and false once the
+reading ended without its tools), and `mcp_client` is
 accepted only on an adaptation or a composition. The composition keeps `source`
 and `metadata.code_agent`, and every run composes with `--source /work/source`:
 ALK starts the agent's own code beside the world with the world's door in front

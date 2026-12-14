@@ -116,11 +116,14 @@ export const fitHarnessRelease = async (payload) =>
     .data;
 
 // A code agent's tools are read from its code a few minutes after it connects; until then the
-// fit refuses with this code, so it's asked again for up to 10 minutes.
+// fit refuses with this code, marked retryable, so it's asked again for up to 10 minutes. The
+// same code without `retryable` means the reading ended without the agent's tools.
 const FIT_READ_POLL_MS = 10000;
 const FIT_READ_POLLS = 60;
 export const fitStillReading = (error, errorCount) =>
-  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+  error?.error === "agent_tools_unavailable" &&
+  error?.retryable === true &&
+  errorCount < FIT_READ_POLLS;
 
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
   return useQuery({

@@ -120,12 +120,34 @@ def _contract(agent_version: AgentVersion) -> dict[str, Any]:
 
     contract = stored_version_contract(agent_version.id)
     if not isinstance(contract, dict) or not contract.get("tools"):
-        raise _error(
-            "agent_tools_unavailable",
-            "this agent's tools haven't been read from its code yet; check its Definition "
-            "tab and confirm it",
-        )
+        raise _unread(agent_version)
     return contract
+
+
+def _unread(agent_version: AgentVersion) -> HostedHarnessError:
+    """Why a code agent has no tools to fit yet. Its code is read while its check is pending,
+    so a pending check is a reading still going, asked again later (retryable); any other
+    check ended without them. Nothing needs confirming for the fit: it reads the stored
+    reading."""
+    runtime = code_runtime(agent_version)
+    status = runtime.preflight_status if runtime else None
+    if status == HarnessAgentVersionRuntime.PreflightStatus.PENDING:
+        return HostedHarnessError(
+            "agent_tools_unavailable",
+            "this agent's tools are still being read from its code; this takes a few "
+            "minutes",
+            status_code=409,
+            retryable=True,
+        )
+    if status == HarnessAgentVersionRuntime.PreflightStatus.FAILED:
+        return _error(
+            "agent_tools_unavailable",
+            "this agent's code couldn't be read; open the agent to see why and check it again",
+        )
+    return _error(
+        "agent_tools_unavailable",
+        "no tools were read from this agent's code; open the agent and check it again",
+    )
 
 
 def declaration(agent_version: AgentVersion) -> dict[str, Any]:

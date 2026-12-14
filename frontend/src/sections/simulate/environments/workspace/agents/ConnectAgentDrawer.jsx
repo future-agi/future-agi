@@ -496,8 +496,11 @@ const refusalCopy = (error, word) =>
         : "This kind of agent can't be connected to an environment yet. Pick another agent.",
     environment_connect_in_progress:
       "Another agent is being connected to this environment. Wait for it to finish, then try again.",
+    // Its reason says whether the agent is still being read or why it couldn't be.
     agent_tools_unavailable:
-      "This agent's tools haven't been read from its code yet. Confirm them on its Definition tab, then try again.",
+      typeof error?.message === "string" && error.message
+        ? asSentences(error.message)
+        : "This agent's tools haven't been read from its code yet. Try again in a few minutes.",
   })[error?.error] || errorMessage(error);
 
 // Where the GitHub install sends the browser back: this page, with the drawer open at GitHub.
