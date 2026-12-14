@@ -18,7 +18,38 @@ var (
 	ErrJobNotCancellable = errors.New("scheduled job cannot be cancelled")
 	// ErrOrgLimitExceeded is returned when the org has too many pending jobs.
 	ErrOrgLimitExceeded = errors.New("maximum pending jobs exceeded for this organization")
+	// ErrLeaseLost is returned when a fenced update or renewal runs with a
+	// lease that has expired or been superseded by another replica.
+	ErrLeaseLost = errors.New("scheduled job lease lost")
 )
+
+// interruptedJobMessage is recorded when a leased running job's holder stops
+// before storing an outcome. The job is not retried automatically because its
+// upstream call may already have been sent.
+const interruptedJobMessage = "interrupted: the replica running this job stopped; its outcome is unknown and it was not retried"
+
+// Lease represents exclusive execution ownership of one scheduled job attempt.
+// Fence increases monotonically on every claim so a replica whose lease expired
+// cannot overwrite the job state after another replica reaps it.
+type Lease struct {
+	ID    string
+	Owner string
+	Fence int64
+}
+
+// StoreError is how a shared-store backend failure surfaces. It intentionally
+// carries neither raw backend errors nor keys or job payloads.
+type StoreError struct {
+	Op          string
+	CircuitOpen bool
+}
+
+func (e *StoreError) Error() string {
+	if e.CircuitOpen {
+		return "scheduled store " + e.Op + ": redis unavailable (circuit open)"
+	}
+	return "scheduled store " + e.Op + ": redis operation failed"
+}
 
 // NewJobID returns "sched-" followed by 128 random bits from crypto/rand, in
 // hex. It is never derived from the request id.
@@ -56,6 +87,29 @@ type Store interface {
 	Claim(id string) (*ScheduledJob, bool)
 	CountPendingByOrg(orgID string) int
 	GarbageCollect(now time.Time)
+}
+
+// LeaseStore is implemented by shared stores (such as RedisStore) that
+// coordinate scheduled job execution across multiple gateway replicas using
+// fenced single-runner leases.
+type LeaseStore interface {
+	Store
+	// ClaimLease atomically moves a due pending job to running, acquires a
+	// fenced lease for owner with duration ttl, and returns a copy of the job
+	// alongside its lease. Returns (nil, Lease{}, false, nil) when the job is
+	// missing, no longer pending, not yet due, or already leased.
+	ClaimLease(id, owner string, ttl time.Duration) (*ScheduledJob, Lease, bool, error)
+	// RenewLease extends the lease TTL only while owner and fence still match.
+	// Returns ErrLeaseLost if the lease expired or was superseded.
+	RenewLease(lease Lease, ttl time.Duration) error
+	// FinishLease atomically verifies owner and fence, writes the updated job
+	// state (completed, failed, or pending for retry), refreshes indexes and
+	// TTLs, and deletes the lease. Returns ErrLeaseLost if the lease expired.
+	FinishLease(lease Lease, job *ScheduledJob) error
+	// ReapExpiredLeases finds running jobs whose lease has expired and marks
+	// them failed with interruptedJobMessage so they never stay running
+	// indefinitely and are never executed twice.
+	ReapExpiredLeases(now time.Time) (int, error)
 }
 
 // cloneJob copies a job, including its maps, so callers never share state with

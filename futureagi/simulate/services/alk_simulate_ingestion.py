@@ -204,7 +204,46 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """The call's environment does not keep recordings."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+RECORDINGS_NOT_KEPT_REFUSAL = (
+    "Recordings are not kept for this environment's artifact level"
+)
+
+
+def _recordings_allowed_for_upload(run_test_id) -> bool:
+    """Whether ALK ingestion may store audio or recording URLs for ``run_test_id``.
+
+    Reads every harness job owning the run test, soft-deleted ones included,
+    and allows storage only when either no harness job owns the run test or
+    every owning job's artifact level explicitly admits recording artifacts.
+    An unrecognized or empty level on a harness job is treated as not keeping
+    recordings.
+    """
+    if not run_test_id:
+        return True
+    from simulate.services.harness_evals import _run_test_owners
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    levels = list(
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    if not levels:
+        return True
+    for level in levels:
+        allowed = _ALLOWED_ARTIFACTS.get(str(level or ""))
+        if allowed is None or set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS):
+            return False
+    return True
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -255,25 +294,39 @@ def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
     """Whether an SDK caller started this execution and so allocates its calls.
 
     An execution started before executions recorded who records their results
-    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it already
-    holds a call marked for an ALK runner and no call queued for the platform
-    to place, as an SDK run past its first page does.
+    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it has no call
+    queued for the platform to place and either:
+    - already holds a call marked for an ALK runner (an SDK run past its first
+      page), or
+    - has zero calls and still carries the pre-allocation SDK execution shape
+      (``picked_up_by_executor=True``, ``PENDING``, ``total_calls=0``, not
+      completed, and no hosted-harness metadata keys).
     """
     from simulate.models.run_test import CreateCallExecution
 
     metadata = test_execution.execution_metadata or {}
     if RESULT_SINK_KEY in metadata:
         return bool(metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK)
-    has_runner_call = CallExecution._base_manager.filter(
-        test_execution_id=test_execution.id,
+    if CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists():
+        return False
+    calls = CallExecution._base_manager.filter(test_execution_id=test_execution.id)
+    if calls.filter(
         deleted=False,
         call_metadata__contains={"external_runner": "alk"},
-    ).exists()
-    if not has_runner_call:
+    ).exists():
+        return True
+    if calls.exists():
         return False
-    return not CreateCallExecution._base_manager.filter(
-        call_execution__test_execution_id=test_execution.id
-    ).exists()
+    return bool(
+        test_execution.picked_up_by_executor
+        and test_execution.status == TestExecution.ExecutionStatus.PENDING
+        and test_execution.completed_at is None
+        and test_execution.total_calls == 0
+        and not metadata.get("environment_job_id")
+        and not metadata.get("harness_executions")
+    )
 
 
 # A call in one of these states has finished and takes no further SDK writes.
@@ -392,6 +445,15 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        run_test_id = (
+            TestExecution.objects.filter(id=call_execution.test_execution_id)
+            .values_list("run_test_id", flat=True)
+            .first()
+            if call_execution.test_execution_id
+            else None
+        )
+        if not _recordings_allowed_for_upload(run_test_id):
+            raise ALKSimulateRecordingsNotKeptError(RECORDINGS_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -1010,6 +1072,12 @@ def create_alk_sim_call_execution_batch(
     own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
     platform (``is_platform_owned_call``) is never claimed; both checked under
     the execution's row lock, which a hosted rerun's hand-over also takes.
+
+    Without ``sdk_caller`` (internal runner): on an SDK-started execution
+    (``result_sink == "sdk"``), only rows already handed over to the platform
+    are adopted and no new rows are created; on any other execution without a
+    platform sink, rows created or adopted are stamped with
+    ``HOSTED_RUNNER_RESULT_SINK`` so an SDK caller cannot write them.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -1020,6 +1088,16 @@ def create_alk_sim_call_execution_batch(
         )
         if sdk_caller and not is_sdk_owned_execution(locked_execution):
             raise ALKSimulateExecutionNotFoundError("Test execution not found")
+        execution_metadata = locked_execution.execution_metadata or {}
+        execution_sink = execution_metadata.get(RESULT_SINK_KEY)
+        # On an SDK-started execution, the internal runner claims only rows
+        # explicitly handed over for a hosted rerun and never creates new rows.
+        handed_over_only = not sdk_caller and execution_sink == SDK_RESULT_SINK
+        # On any other execution without a platform sink (native or pre-deploy),
+        # stamp rows created or adopted by an internal batch for the hosted runner.
+        stamp_hosted_runner = (
+            not sdk_caller and execution_sink not in PLATFORM_RESULT_SINKS
+        )
         expected_calls = _build_expected_call_executions(locked_execution)
         existing_calls = list(
             locked_execution.calls.select_for_update()
@@ -1038,7 +1116,8 @@ def create_alk_sim_call_execution_batch(
         for expected_call in expected_calls:
             existing_call = existing_by_key.get(_call_execution_key(expected_call))
             if existing_call is None:
-                available.append((expected_call, False))
+                if not handed_over_only:
+                    available.append((expected_call, False))
                 continue
 
             is_claimable = (
@@ -1050,8 +1129,11 @@ def create_alk_sim_call_execution_batch(
                     )
                 )
             )
-            # A call handed to the platform is the platform's runner's to claim.
+            # A call handed to the platform is the platform's runner's to claim;
+            # on an SDK-started execution, the runner claims only handed-over calls.
             if sdk_caller and is_platform_owned_call(existing_call):
+                is_claimable = False
+            elif handed_over_only and not is_platform_owned_call(existing_call):
                 is_claimable = False
             if is_claimable:
                 available.append((existing_call, True))
@@ -1069,6 +1151,8 @@ def create_alk_sim_call_execution_batch(
         for call, already_exists in selected:
             metadata = dict(call.call_metadata or {})
             metadata[_ALK_BATCH_CLAIMED_KEY] = True
+            if stamp_hosted_runner and not is_platform_owned_call(call):
+                metadata[RESULT_SINK_KEY] = HOSTED_RUNNER_RESULT_SINK
             call.call_metadata = metadata
             if already_exists:
                 adopted.append(call)
@@ -1206,6 +1290,7 @@ def ingest_alk_sim_result(
             "ALK result can only be submitted to VOICE or TEXT call executions"
         )
 
+    sealed_retry = False
     with transaction.atomic():
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
@@ -1217,9 +1302,15 @@ def ingest_alk_sim_result(
         if refuse_finished and is_terminal_call(call_execution):
             if not is_sealed_result_retry(call_execution, payload):
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
-            return sealed_retry_outcome(call_execution)
-        _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+            sealed_retry = True
+        else:
+            _claim_result_digest(call_execution, payload)
+            _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+
+    if sealed_retry:
+        # Run the parent roll-up after releasing the call row lock so this path
+        # never locks CallExecution -> TestExecution opposite to /batch and reruns.
+        return sealed_retry_outcome(call_execution)
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1299,7 +1390,7 @@ def ingest_alk_sim_result(
                 ),
             )
 
-    _roll_up_external_execution(call_execution.test_execution_id)
+    all_terminal = _roll_up_external_execution(call_execution.test_execution_id)
 
     try:
         notify_simulation_update(
@@ -1314,12 +1405,15 @@ def ingest_alk_sim_result(
 
     # Roll up parent TestExecution when children reach terminal states — mirrors
     # store_chat_messages so the frontend's simulation-runs grid actually moves
-    # off "pending" once a call lands.
+    # off "pending" once a call lands. Debounce non-terminal bursts to at most
+    # one pending monitor per execution while always dispatching once all calls
+    # have reached a terminal state.
     try:
-        from simulate.tasks.chat_sim import monitor_test_execution_for_chat
+        from simulate.tasks.chat_sim import enqueue_monitor_test_execution_for_chat
 
-        monitor_test_execution_for_chat.apply_async(
-            args=(str(call_execution.test_execution_id),)
+        enqueue_monitor_test_execution_for_chat(
+            str(call_execution.test_execution_id),
+            force=all_terminal,
         )
     except Exception:
         logger.exception(
@@ -1362,26 +1456,29 @@ def _claim_result_digest(
     call_execution.call_metadata = metadata
 
 
-def _roll_up_external_execution(test_execution_id) -> None:
+def _roll_up_external_execution(test_execution_id) -> bool:
     """Synchronously close an SDK-owned parent once all child calls finish.
 
     The regular platform executor has Temporal/Celery monitoring its lifecycle.
     An external SDK runner does not, so ingestion itself must make the terminal
     transition deterministic. Async monitoring still runs for summaries and
     notifications, but the list view no longer depends on a worker race.
+
+    Returns ``True`` when every non-deleted call on the execution is in a
+    terminal state, ``False`` otherwise.
     """
     calls = CallExecution.objects.filter(
         test_execution_id=test_execution_id, deleted=False
     )
     if not calls.exists():
-        return
+        return False
     terminal = (
         CallExecution.CallStatus.COMPLETED,
         CallExecution.CallStatus.FAILED,
         CallExecution.CallStatus.CANCELLED,
     )
     if calls.exclude(status__in=terminal).exists():
-        return
+        return False
 
     # Transport, not verdicts; scenario outcomes are counted on the job.
     completed_calls = calls.filter(status=CallExecution.CallStatus.COMPLETED).count()
@@ -1411,6 +1508,7 @@ def _roll_up_external_execution(test_execution_id) -> None:
             completed_at=timezone.now(),
             **counts,
         )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1721,6 +1819,9 @@ def _build_call_execution(
     )
 
 
+_BOUND_LIVEKIT_KEYS = ("workflow_id", "bridge_room_sid")
+
+
 def _apply_payload(
     call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
 ) -> None:
@@ -1762,13 +1863,19 @@ def _apply_payload(
             setattr(call_execution, field, value)
 
     recording_url = payload.get("recording_url")
-    if recording_url:
-        call_execution.recording_url = recording_url
-        call_execution.recording_available = True
-
     stereo = payload.get("stereo_recording_url")
-    if stereo:
-        call_execution.stereo_recording_url = stereo
+    if recording_url or stereo:
+        run_test_id = (
+            call_execution.test_execution.run_test_id
+            if call_execution.test_execution_id
+            else None
+        )
+        if _recordings_allowed_for_upload(run_test_id):
+            if recording_url:
+                call_execution.recording_url = recording_url
+                call_execution.recording_available = True
+            if stereo:
+                call_execution.stereo_recording_url = stereo
 
     costs = payload.get("costs") or {}
     for field in _COST_FIELDS:
@@ -1777,9 +1884,33 @@ def _apply_payload(
 
     provider_data = payload.get("provider_call_data")
     if provider_data is not None:
-        existing = call_execution.provider_call_data or {}
+        existing = dict(call_execution.provider_call_data or {})
+        existing_lk = existing.get("livekit")
+        # The bound workflow and SIP bridge room SID belong to the dispatch, not
+        # to the result payload, so they survive the livekit bucket's replacement.
+        bound_lk = (
+            {k: existing_lk[k] for k in _BOUND_LIVEKIT_KEYS if existing_lk.get(k)}
+            if isinstance(existing_lk, dict)
+            else {}
+        )
         if provider_data and set(provider_data.keys()).issubset(SupportedProviders):
-            existing.update(provider_data)
+            for provider_key, provider_val in provider_data.items():
+                if provider_key == "livekit" and isinstance(provider_val, dict):
+                    sanitized_lk = {
+                        k: v
+                        for k, v in provider_val.items()
+                        if k not in _BOUND_LIVEKIT_KEYS
+                    }
+                    sanitized_lk.update(bound_lk)
+                    existing["livekit"] = sanitized_lk
+                else:
+                    existing[provider_key] = provider_val
+        elif isinstance(provider_data, dict):
+            sanitized_lk = {
+                k: v for k, v in provider_data.items() if k not in _BOUND_LIVEKIT_KEYS
+            }
+            sanitized_lk.update(bound_lk)
+            existing["livekit"] = sanitized_lk
         else:
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing

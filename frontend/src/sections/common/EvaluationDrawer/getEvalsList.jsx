@@ -22,7 +22,13 @@ export const getUserEvalListKey = (module = "dataset", id, payload) => {
   return payload === undefined ? base : [...base, payload];
 };
 
-export const useEvalsList = (id, payload, module = "dataset", experimentId) => {
+export const useEvalsList = (
+  id,
+  payload,
+  module = "dataset",
+  experimentId,
+  { refetchInterval = 5000, notifyOnChangeProps } = {},
+) => {
   const queryKey = getUserEvalListKey(module, id, payload);
   const query = useQuery({
     queryKey: queryKey,
@@ -57,9 +63,11 @@ export const useEvalsList = (id, payload, module = "dataset", experimentId) => {
       return result;
     },
     enabled: !!id,
-    // Poll every 5s — keeps status fresh while drawer is open.
-    // Stops automatically when component unmounts (drawer closes).
-    refetchInterval: 5000,
+    // Poll every 5s while a drawer that shows eval status is open; callers
+    // that only warm the cache pass { refetchInterval: false }. Only the
+    // polling and notification settings can be changed by a caller.
+    refetchInterval,
+    ...(notifyOnChangeProps === undefined ? {} : { notifyOnChangeProps }),
   });
   return query;
 };
