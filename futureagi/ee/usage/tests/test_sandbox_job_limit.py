@@ -1,0 +1,71 @@
+"""Cloud's per-plan cap on hosted sandbox jobs comes from plan entitlements."""
+
+import pytest
+
+from accounts.models.organization import Organization
+from ee.usage.models.usage import PlanEntitlement
+from ee.usage.services import entitlements
+from ee.usage.services.config import BillingConfig
+from simulate.services import sandbox_limits
+
+pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
+
+# billing.yaml in the cloud overlay and the Django Admin rows use this key.
+FEATURE = "max_hosted_sandbox_jobs"
+
+
+@pytest.fixture(autouse=True)
+def cloud(settings, monkeypatch):
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 50
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
+    monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
+    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: "boost")
+    # Only the rows a test creates, whether or not the overlay is checked out.
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: cls._empty()))
+
+
+@pytest.fixture
+def org():
+    return Organization.objects.create(name="sandbox-limit-org")
+
+
+def _row(value, *, organization=None, plan="boost"):
+    PlanEntitlement.objects.create(
+        feature=FEATURE, plan=plan, value_int=value, organization=organization
+    )
+
+
+def test_ee_registers_its_limit_resolver_at_startup():
+    assert not isinstance(
+        sandbox_limits.get_org_job_limit_resolver(),
+        sandbox_limits.NullOrgJobLimitResolver,
+    )
+
+
+def test_the_org_plan_picks_the_limit(org):
+    _row(3, plan="free")
+    _row(10)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 10
+
+
+def test_an_org_row_beats_its_plan_default(org):
+    _row(10)
+    _row(12, organization=org)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 12
+
+
+def test_an_unlimited_plan_is_capped_at_the_platform_limit(org):
+    _row(-1)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 50
+
+
+def test_nothing_configured_keeps_the_default_limit(org):
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 5
+
+
+def test_an_org_row_of_zero_disables_hosted_jobs(org):
+    _row(0, organization=org)
+    with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
+        sandbox_limits.resolve_org_hosted_job_limit(org.id)

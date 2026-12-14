@@ -144,56 +144,80 @@ def test_per_org_cap_and_multi_org_fairness_and_scoped_positions(settings):
     assert summary_a3["position"] == 1
 
 
-@pytest.mark.django_db
-def test_plan_tier_resolver_overrides_and_fail_closed(settings, monkeypatch):
+class _FakeLimitResolver:
+    def __init__(self, limit=None, boom=False):
+        self.limit = limit
+        self.boom = boom
+
+    def get_org_hosted_job_limit(self, _org_id):
+        if self.boom:
+            raise RuntimeError("billing down")
+        return self.limit
+
+
+@pytest.fixture
+def plan_limit(settings, monkeypatch):
+    """A licensed install whose plan lookup answers what the test sets."""
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 50
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
-    settings.HOSTED_SANDBOX_MAX_JOBS_BY_PLAN = {
-        "free": 2,
-        "pro": 6,
-        "enterprise": 20,
-    }
-    org = _make_org("plan-org")
-
-    class _FakeResolver:
-        def __init__(self, tier=None, boom=False):
-            self.tier = tier
-            self.boom = boom
-
-        def get_org_plan_tier(self, _org_id):
-            if self.boom:
-                raise RuntimeError("billing down")
-            return self.tier
-
+    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
-    try:
-        sandbox_limits.clear_plan_tier_cache()
-        sandbox_limits.register_org_plan_tier_resolver(_FakeResolver(tier="enterprise"))
-        assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 20
+    resolver = _FakeLimitResolver()
+    previous = sandbox_limits.get_org_job_limit_resolver()
+    sandbox_limits.register_org_job_limit_resolver(resolver)
+    yield resolver
+    sandbox_limits.register_org_job_limit_resolver(previous)
 
-        sandbox_limits.clear_plan_tier_cache()
-        sandbox_limits.register_org_plan_tier_resolver(_FakeResolver(boom=True))
-        assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 2
 
-        settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org.id): 12}
-        assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 12
+@pytest.mark.parametrize(
+    "from_plan,expected",
+    [(12, 12), (80, 50), (-1, 50), (None, 5)],
+    ids=["value", "capped-at-platform", "unlimited", "not-configured"],
+)
+def test_org_limit_follows_the_plan_limit(plan_limit, from_plan, expected):
+    plan_limit.limit = from_plan
+    assert sandbox_limits.resolve_org_hosted_job_limit(uuid.uuid4()) == expected
 
-        settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org.id): 0}
-        with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
-            sandbox_limits.resolve_org_hosted_job_limit(org.id)
 
-        # Under OSS mode the plan resolver is never invoked; defaults and overrides apply.
-        monkeypatch.setattr(sandbox_limits, "is_oss", lambda: True)
-        settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
-        sandbox_limits.clear_plan_tier_cache()
-        sandbox_limits.register_org_plan_tier_resolver(_FakeResolver(boom=True))
-        assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 5
-    finally:
-        sandbox_limits.register_org_plan_tier_resolver(
-            sandbox_limits.NullOrgPlanTierResolver()
-        )
-        sandbox_limits.clear_plan_tier_cache()
+def test_a_plan_limit_of_zero_disables_hosted_jobs(plan_limit):
+    plan_limit.limit = 0
+    with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
+        sandbox_limits.resolve_org_hosted_job_limit(uuid.uuid4())
+
+
+def test_a_changed_plan_limit_is_not_held_in_a_second_cache(plan_limit):
+    org_id = uuid.uuid4()
+    plan_limit.limit = 3
+    assert sandbox_limits.resolve_org_hosted_job_limit(org_id) == 3
+    plan_limit.limit = 7
+    assert sandbox_limits.resolve_org_hosted_job_limit(org_id) == 7
+
+
+@pytest.mark.parametrize("default,expected", [(5, 2), (1, 1)])
+def test_a_failed_plan_lookup_falls_to_the_floor(
+    plan_limit, settings, default, expected
+):
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = default
+    plan_limit.boom = True
+    assert sandbox_limits.resolve_org_hosted_job_limit(uuid.uuid4()) == expected
+
+
+def test_the_env_org_override_beats_the_plan_limit(plan_limit, settings):
+    org_id = uuid.uuid4()
+    plan_limit.limit = 3
+    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org_id): 12}
+    assert sandbox_limits.resolve_org_hosted_job_limit(org_id) == 12
+
+    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org_id): 0}
+    with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
+        sandbox_limits.resolve_org_hosted_job_limit(org_id)
+
+
+def test_oss_never_asks_for_a_plan_limit(plan_limit, monkeypatch):
+    monkeypatch.setattr(sandbox_limits, "is_oss", lambda: True)
+    plan_limit.boom = True
+    assert sandbox_limits.resolve_org_hosted_job_limit(uuid.uuid4()) == 5
 
 
 @pytest.mark.django_db
@@ -1092,7 +1116,6 @@ def test_durable_50_job_queue_survives_outage_and_worker_restart(settings):
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 10
     sandbox_admission.clear_provider_cooldown()
-    sandbox_limits.clear_plan_tier_cache()
 
     orgs = [_make_org(f"durable-org-{i}") for i in range(5)]
     blockers = [_make_job(orgs[0]), _make_job(orgs[1])]
@@ -1124,7 +1147,6 @@ def test_durable_50_job_queue_survives_outage_and_worker_restart(settings):
         kind=SandboxSlot.Kind.HOSTED_JOB,
         state=SandboxSlot.State.WAITING,
     ).update(wait_heartbeat_at=stale_hb)
-    sandbox_limits.clear_plan_tier_cache()
     cache.clear()
     with patch("simulate.tasks.harness_agent_versions.schedule_design_reading"):
         sandbox_admission.reconcile_sandbox_slots()
