@@ -1,5 +1,7 @@
 import type { Page, Response, Route } from '@playwright/test';
-import { test, expect, type ScopeActor } from '../../lib/scope-actors';
+import type { ScopeActor } from '../../lib/scope-actors';
+// Error Feed is Enterprise-only: the scope owners are licensed customers (lib/licensed-customer.ts).
+import { licensedScopeTest as test, expect } from '../../lib/licensed-customer';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 

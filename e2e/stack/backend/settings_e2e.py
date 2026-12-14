@@ -1,9 +1,7 @@
 """Settings installed only into the E2E backend image."""
 
 import os
-from dataclasses import replace
 
-from tfc.capabilities.registry import FEATURE_REGISTRY
 from tfc.settings import settings as production_settings
 from tfc.settings.settings import *  # noqa: F403
 
@@ -44,26 +42,24 @@ if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
         if os.environ.get(_name):
             globals()[_name] = os.environ[_name]
 
-# The managed mock stack has no EE license. This test-image-only registry
-# replacement keeps the product capability decision and image untouched.
-FEATURE_REGISTRY["error_feed"] = replace(
-    FEATURE_REGISTRY["error_feed"], oss_baseline=True
-)
-
-# The licensed customer (e2e/lib/licensed-customer.ts): Instant eval and
-# Insights stay Enterprise-only on this unlicensed stack, so OBS-E2E-053 and
-# OBS-E2E-058 still see their upgrade page, except for an organization one
-# of whose members signed up as e2e-licensed-…@futureagi.com. Only this
-# test image's self-hosted licence step changes; every caller (the
-# capabilities read, the views, the eval-task activity) still goes through
-# tfc.capabilities.service.check with its org id.
+# The licensed customer (e2e/lib/licensed-customer.ts): Instant eval,
+# Insights, Error Feed and Epoch stay Enterprise-only on this unlicensed
+# stack, so OBS-E2E-053 and OBS-E2E-058 still see their upgrade
+# page, except for an organization one of whose members signed up as
+# e2e-licensed-…@futureagi.com. Only this test image's self-hosted licence
+# step changes; every caller (the capabilities read, the views, the
+# eval-task activity, the Error Feed alert and Epoch workers) still goes
+# through tfc.capabilities.service.check with its org id.
 from tfc.capabilities import service as _capability_service
 
 # Insights starts a report only when its default Turing models are allowed
 # (tfc/ee_gates.py insights_turing_denied), so a licence that includes
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
-# and still sees Turing models denied.
-E2E_LICENSED_FEATURES = frozenset({"instant_eval", "insights", "turing_models"})
+# and still sees Turing models denied. Error Feed and Epoch (fix_my_agent)
+# flows run on licensed orgs; an ordinary org is refused both.
+E2E_LICENSED_FEATURES = frozenset(
+    {"instant_eval", "insights", "turing_models", "error_feed", "fix_my_agent"}
+)
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
 _product_check_self_hosted_ee = _capability_service._check_self_hosted_ee
 

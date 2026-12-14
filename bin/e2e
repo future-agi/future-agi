@@ -59,6 +59,44 @@ fi
 export FUTURE_AGI_TELEMETRY_DISABLED=true
 export FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
 
+# Per-stack secrets are generated once per Compose project and kept outside
+# the checkout, so separate `up` and `test` invocations (CI runs them as
+# separate steps) share them. A value already exported wins.
+compose_project() {
+  local i
+  for ((i = 0; i < ${#COMPOSE[@]} - 1; i++)); do
+    if [[ "${COMPOSE[i]}" == -p ]]; then printf '%s' "${COMPOSE[i + 1]}"; return; fi
+  done
+}
+random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+stack_secret() { # file name; prints the stored value, creating it on first use
+  local dir="${HOME}/.cache/futureagi-e2e/$(compose_project)" value
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  if [[ ! -s "$dir/$1" ]]; then
+    (umask 077 && random_hex > "$dir/$1")
+  fi
+  value="$(cat "$dir/$1")"
+  [[ ${#value} -ge 32 ]] || die "Could not create $1 in $dir"
+  printf '%s' "$value"
+}
+# Sandbox runs (agent reading, bundle and benchmark jobs) need a harness key of
+# their own, never the internal key (hosted_harness_gateway.py
+# platform_model_gateway). This per-stack random value is registered nowhere.
+# When the gateway mints a short-lived, model-scoped key for a run
+# (sandbox_ephemeral_key.py), the sandbox gets that key instead; otherwise it
+# gets this value, which the gateway refuses. The stack's sandbox is
+# mock-daytona, which runs no guest. Only worker-reading maps it to
+# AGENTCC_HARNESS_API_KEY (e2e/stack/docker-compose.e2e.yml).
+# docker-compose.distributed.yml passes AGENTCC_HARNESS_API_KEY to every
+# service, so it is unset here: the caller's AGENTCC_HARNESS_API_KEY never
+# reaches this stack. An exported E2E_HARNESS_API_KEY is used as given.
+unset AGENTCC_HARNESS_API_KEY
+if [[ -z "${E2E_HARNESS_API_KEY:-}" ]]; then
+  E2E_HARNESS_API_KEY="$(stack_secret e2e-harness-api-key)"
+fi
+export E2E_HARNESS_API_KEY
+
 BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
 
 backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
