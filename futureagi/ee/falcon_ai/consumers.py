@@ -1856,6 +1856,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         attachment executor and writes no shared state.
         """
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils.redaction import http_client_span_url_scope
 
         def check_deadline():
             if deadline is not None and time.monotonic() >= deadline:
@@ -1863,24 +1864,29 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         response = None
         try:
-            check_deadline()
-            response = _get_attachment_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, falcon_file.storage_key
-            )
-            chunks = []
-            total = 0
-            while True:
+            # The object path names the bucket, organization and file, so HTTP
+            # client spans carry only the host. The scope is set here because
+            # this runs on the attachment executor, which a scope set by the
+            # caller does not reach.
+            with http_client_span_url_scope(redact_path=True):
                 check_deadline()
-                chunk = response.read(
-                    min(_ATTACHMENT_READ_CHUNK_BYTES, max_bytes + 1 - total)
+                response = _get_attachment_storage_client().get_object(
+                    UPLOAD_BUCKET_NAME, falcon_file.storage_key
                 )
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total > max_bytes:
-                    raise AttachmentTooLarge()
-            return base64.b64encode(b"".join(chunks)).decode("utf-8")
+                chunks = []
+                total = 0
+                while True:
+                    check_deadline()
+                    chunk = response.read(
+                        min(_ATTACHMENT_READ_CHUNK_BYTES, max_bytes + 1 - total)
+                    )
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise AttachmentTooLarge()
+                return base64.b64encode(b"".join(chunks)).decode("utf-8")
         except Exception as exc:  # noqa: BLE001 - any read failure is noted as an unreadable attachment
             FalconAIConsumer._log_unreadable_attachment(falcon_file, exc)
             return None
