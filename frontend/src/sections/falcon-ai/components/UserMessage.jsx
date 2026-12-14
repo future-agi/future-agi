@@ -155,6 +155,8 @@ UserMessage.propTypes = {
         name: PropTypes.string,
         size: PropTypes.number,
         url: PropTypes.string,
+        load_error: PropTypes.bool,
+        skipped: PropTypes.bool,
       }),
     ),
   }).isRequired,

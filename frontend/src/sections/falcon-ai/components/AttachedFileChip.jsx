@@ -37,9 +37,24 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
       ? `${file.name.slice(0, 24)}...${file.name.slice(file.name.lastIndexOf("."))}`
       : file.name;
 
+  const hasLoadError = Boolean(file.load_error);
+  const isSkipped = Boolean(file.skipped);
+  const hasNotice = hasLoadError || isSkipped;
+  const noticeLabel = isSkipped
+    ? "Skipped"
+    : hasLoadError
+      ? "Could not load"
+      : null;
+  const noticeTitle = isSkipped
+    ? "Image skipped: over the attachment limit for one message"
+    : hasLoadError
+      ? "Image could not be loaded"
+      : undefined;
+
   return (
     <Box
       onClick={handleClick}
+      title={noticeTitle}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -49,19 +64,34 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
         borderRadius: "8px",
         bgcolor: "background.neutral",
         border: "1px solid",
-        borderColor: "divider",
+        borderColor: hasLoadError
+          ? "error.main"
+          : isSkipped
+            ? "warning.main"
+            : "divider",
         cursor: file.url ? "pointer" : "default",
         transition: "background-color 0.15s ease",
         "&:hover": {
           bgcolor: "action.hover",
         },
-        maxWidth: 240,
+        maxWidth: hasNotice ? 300 : 240,
       }}
     >
       <Iconify
-        icon={getFileIcon(file.content_type)}
+        icon={
+          hasNotice
+            ? "solar:danger-triangle-linear"
+            : getFileIcon(file.content_type)
+        }
         width={16}
-        sx={{ color: "text.secondary", flexShrink: 0 }}
+        sx={{
+          color: hasLoadError
+            ? "error.main"
+            : isSkipped
+              ? "warning.main"
+              : "text.secondary",
+          flexShrink: 0,
+        }}
       />
       <Typography
         sx={{
@@ -84,6 +114,19 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
       >
         {formatFileSize(file.size)}
       </Typography>
+      {noticeLabel && (
+        <Typography
+          component="span"
+          sx={{
+            fontSize: 12,
+            fontWeight: 600,
+            color: hasLoadError ? "error.main" : "warning.main",
+            flexShrink: 0,
+          }}
+        >
+          {noticeLabel}
+        </Typography>
+      )}
       {!readOnly && onRemove && (
         <IconButton
           size="small"
@@ -111,6 +154,8 @@ AttachedFileChip.propTypes = {
     size: PropTypes.number,
     content_type: PropTypes.string,
     url: PropTypes.string,
+    load_error: PropTypes.bool,
+    skipped: PropTypes.bool,
   }).isRequired,
   onRemove: PropTypes.func,
   readOnly: PropTypes.bool,
