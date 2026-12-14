@@ -406,3 +406,69 @@ test("a token taken on cached API-key claims is refunded when the exchange or th
   assert.equal((await call()).status, 429);
   assert.equal(gateway.calls.upstream.length, 2);
 });
+
+test("a key back after more than 5 idle minutes is limited before its key exchange, and a token taken for an identity the exchange no longer returns is refunded", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const OTHER_SUB = "00000002-2222-4222-8222-222222222222";
+  const store = createMemoryStore();
+  const tightLimiter = createRateLimiter({
+    store,
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.00001 }],
+    },
+  });
+  let sub = IDENTITY.sub;
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+  const call = (apiKey) =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "x-secret-key": "test-secret-key-idle",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Key B spends one of its person's two tokens, then sits idle for 10 minutes; the exchange
+  // now returns another person for it (a re-pinned key).
+  assert.equal((await call("test-api-key-idle-b")).status, 200);
+  t.mock.timers.tick(10 * 60 * 1000);
+  sub = OTHER_SUB;
+  // Its cached identity takes the first person's last token before the exchange; the exchange
+  // names the other person, so that token goes back and the other person's bucket pays.
+  assert.equal((await call("test-api-key-idle-b")).status, 200);
+  // The refunded token is there for key A, a cold key of the first person...
+  sub = IDENTITY.sub;
+  assert.equal((await call("test-api-key-idle-a")).status, 200);
+  // ...and the bucket is now empty. Key A sits idle for 10 minutes and comes back: its call is
+  // refused on the cached identity before any key exchange.
+  t.mock.timers.tick(10 * 60 * 1000);
+  const exchanges = gateway.calls.exchange.length;
+  const refused = await call("test-api-key-idle-a");
+  assert.equal(refused.status, 429);
+  assert.equal((await refused.json()).rateClass, "sandbox-exec");
+  assert.equal(gateway.calls.exchange.length, exchanges);
+  assert.equal(gateway.calls.upstream.length, 3);
+});

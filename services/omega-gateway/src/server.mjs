@@ -125,8 +125,12 @@ const SERVER_OPTIONS = Object.freeze({ maxHeaderSize: 32 * 1024 });
 // API-key identity cache, used only to rate-limit a key before its exchange (OME-1989): the
 // exchange stays authoritative for admission, so an entry only decides whether a cached key may
 // spend (or be refused) a token without paying the exchange. Every successful exchange refreshes
-// it, so an active key never falls out; a key idle this long has refilled its own buckets.
-const API_KEY_IDENTITY_CACHE_TTL_MS = 300_000;
+// it. An entry outlives a short idle gap on purpose: the key's (user, workspace) buckets may be
+// spent by that person's other keys or sessions meanwhile, and a key back from a pause is then
+// refused before its exchange too. Stale claims never admit a call (the exchange still runs for
+// every call the limiter lets through, and a token taken for an identity the exchange no longer
+// returns is refunded); the size bound evicts the least recently exchanged key first.
+const API_KEY_IDENTITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const API_KEY_IDENTITY_CACHE_MAX = 4096;
 
 function apiKeyCacheKey(presented, request) {
