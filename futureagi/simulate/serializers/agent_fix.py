@@ -130,8 +130,9 @@ class AgentFixLaunchSerializer(serializers.Serializer):
         allow_null=True,
         allow_blank=True,
         help_text=(
-            "Engine model that proposes candidate changes. Must be one of the"
-            " engine_models returned by launch-options; leave unset for the platform default."
+            "Preferred engine model for proposing candidate changes, passed to the"
+            " engine but not enforced. Must be one of the engine_models returned by"
+            " launch-options; leave unset for the platform default."
         ),
     )
     # The models the agent may call; left out, the run's defaults.allowed_models.
@@ -830,7 +831,6 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             cached[fix_run.id] = candidates
         return cached[fix_run.id]
 
-    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
     @swagger_serializer_method(
         serializer_or_field=serializers.CharField(allow_null=True)
     )
@@ -839,6 +839,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
         val = req.get("proposer_model")
         return str(val) if isinstance(val, str) and val.strip() else None
 
+    @swagger_serializer_method(serializer_or_field=serializers.FloatField())
     def get_spent_credits(self, fix_run: AgentFixRun) -> float:
         if is_verify_mode(fix_run):
             total = sum(

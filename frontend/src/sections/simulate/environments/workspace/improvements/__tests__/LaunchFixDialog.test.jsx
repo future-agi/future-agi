@@ -1482,24 +1482,22 @@ describe("LaunchFixDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists allowed proposer models from engine_models and submits proposer_model", async () => {
+  it("offers no proposer model picker until the engine honours proposer_model", async () => {
     const user = userEvent.setup();
     const base = structuredClone(fixtureLaunchOptions());
-    base.engine_models = [
-      "anthropic/claude-sonnet-5.5",
-      "openai/gpt-6.1-sol",
-    ];
+    base.engine_models = ["anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"];
     hooks.options = { options: base, error: null };
 
     renderDialog();
-    await user.click(await screen.findByRole("button", { name: /More settings/i }));
-    const select = screen.getByLabelText("Proposer model");
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: "openai/gpt-6.1-sol" }));
+    await user.click(
+      await screen.findByRole("button", { name: /More settings/i }),
+    );
+    expect(screen.queryByLabelText("Proposer model")).toBeNull();
+    expect(screen.queryByTestId("epoch-proposer-model-select")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Run Epoch" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const [, launched] = axios.post.mock.calls.at(-1);
-    expect(launched.proposer_model).toBe("openai/gpt-6.1-sol");
+    expect(launched).not.toHaveProperty("proposer_model");
   });
 });

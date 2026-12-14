@@ -320,11 +320,6 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
               {origin.label}
             </Box>
           )}
-          {(fix.proposer_model || fix.request?.proposer_model) ? (
-            <Box component="span" data-testid="epoch-proposer-model">
-              {` · Proposer: ${fix.proposer_model || fix.request?.proposer_model}`}
-            </Box>
-          ) : null}
         </Typography>
       </Box>
       <Stack direction="row" spacing={1} alignItems="center">

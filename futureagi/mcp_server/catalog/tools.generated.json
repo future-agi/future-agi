@@ -20441,7 +20441,7 @@
     },
     {
       "name": "launch_epoch",
-      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget, engine_models and time cap from get_epoch_launch_options; allowed_models, proposer_model, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock, proposer model selection and limits. Poll get_epoch.",
+      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20509,7 +20509,7 @@
             "anyOf": [
               {
                 "title": "Proposer model",
-                "description": "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+                "description": "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
                 "type": "string",
                 "maxLength": 200
               },
@@ -21312,7 +21312,7 @@
             "anyOf": [
               {
                 "title": "Proposer model",
-                "description": "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+                "description": "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
                 "type": "string",
                 "maxLength": 200
               },

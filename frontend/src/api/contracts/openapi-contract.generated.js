@@ -77588,7 +77588,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         proposer_model: {
           title: "Proposer model",
           description:
-            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+            "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
           type: "string",
           maxLength: 200,
           "x-nullable": true,
@@ -77721,7 +77721,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         proposer_model: {
           title: "Proposer model",
           description:
-            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+            "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
           type: "string",
           maxLength: 200,
           "x-nullable": true,
@@ -78032,8 +78032,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         proposer_model: {
           title: "Proposer model",
-          type: "number",
+          type: "string",
           readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         spent_credits: {
           title: "Spent credits",
@@ -78294,8 +78296,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         proposer_model: {
           title: "Proposer model",
-          type: "number",
+          type: "string",
           readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         spent_credits: {
           title: "Spent credits",
@@ -94756,7 +94760,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         proposer_model: {
           title: "Proposer model",
           description:
-            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+            "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
           type: "string",
           maxLength: 200,
           "x-nullable": true,

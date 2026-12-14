@@ -17,6 +17,7 @@ from django.utils import timezone
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from simulate.selectors.agent_fix import resume_segment
 from simulate.services.harness_environment import environment_name
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.email import email_helper
@@ -289,6 +290,10 @@ def _publish_epoch_webhooks(
             event_types.append("epoch.ready_for_review")
 
     source_hash = webhook_source_hash(canonical_webhook_json(data))
+    # A continued Epoch keeps its id and finishes again: key each segment apart, or the
+    # continuation's outcome collides with the first one and is never delivered.
+    segment = resume_segment(getattr(fix_run, "engine_notes", None))
+    key_prefix = f"epoch:{fix_run.id}:" + (f"s{segment}:" if segment else "")
     for event_type in event_types:
         try:
             with transaction.atomic():
@@ -297,7 +302,7 @@ def _publish_epoch_webhooks(
                     organization_id=fix_run.organization_id,
                     workspace_id=fix_run.workspace_id,
                     data=data,
-                    source_key=f"epoch:{fix_run.id}:{event_type}",
+                    source_key=f"{key_prefix}{event_type}",
                     source_hash=source_hash,
                     producer="simulate.agent_fix",
                     occurred_at=occurred_at,

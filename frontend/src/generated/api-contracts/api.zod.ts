@@ -64168,7 +64168,7 @@ export const SimulateApiAgentFixIssuesRunBody = zod.object({
         .string()
         .max(simulateApiAgentFixIssuesRunBodyProposerModelOneMax)
         .describe(
-          "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+          "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
         ),
       zod.null(),
     ])
@@ -65106,7 +65106,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           .optional(),
         diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
       }),
-      proposer_model: zod.number().optional(),
+      proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
       spent_credits: zod.number().optional(),
       committed_credits: zod.number().optional(),
       report: zod.union([
@@ -65516,7 +65516,7 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
     .max(simulateApiAgentFixRunsCreateBodyProposerModelMax)
     .optional()
     .describe(
-      "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+      "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
     ),
   allowed_models: zod
     .array(
@@ -66531,7 +66531,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
-  proposer_model: zod.number().optional(),
+  proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -67340,7 +67340,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
-  proposer_model: zod.number().optional(),
+  proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -68230,7 +68230,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
-  proposer_model: zod.number().optional(),
+  proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -90313,7 +90313,7 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
           simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax,
         )
         .describe(
-          "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+          "Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
         ),
       zod.null(),
     ])

@@ -28,6 +28,8 @@ from webhooks.api_samples import sample_event
 from webhooks.api_views import SCHEMAS, catalog
 from webhooks.core import fanout
 from webhooks.core.payloads import variant_body
+from webhooks.models import Event
+from webhooks.tests.factories import make_endpoint, use_test_keys
 
 
 def _schema_registry():
@@ -110,18 +112,22 @@ def test_run_and_launch_options_serializers_include_proposer_and_engine_models()
         "openai/gpt-6.1-sol",
     ]
 )
-def test_reserve_call_enforces_locked_proposer_model():
+def test_reserve_call_does_not_lock_engine_to_proposer_model():
+    # The engine calls several models (planner, coder, reviewer, backups); a chosen
+    # proposer must not refuse the others, or every Epoch with a proposer fails.
     fix_run = SimpleNamespace(
         id=uuid4(),
         request={"proposer_model": "openai/gpt-6.1-sol", "budget_usd": 5.0},
         engine_notes={},
     )
-    body = json.dumps({"model": "anthropic/claude-sonnet-5.5", "messages": []}).encode()
+    body = json.dumps(
+        {"model": "anthropic/claude-sonnet-5.5", "messages": [], "stream": True}
+    ).encode()
     with pytest.raises(HostedHarnessError) as exc:
         agent_fix_models._reserve_call(fix_run, body)
-    assert exc.value.status_code == 403
-    assert exc.value.code == "fix_model_not_allowed"
-    assert "openai/gpt-6.1-sol" in exc.value.message
+    # Past the model checks: the next check (no streaming) is the one that refuses.
+    assert exc.value.code == "fix_model_stream_unsupported"
+    assert exc.value.status_code == 400
 
 
 @override_settings(
@@ -283,3 +289,52 @@ def test_notify_fix_run_completed_publishes_webhooks_without_email_subscribers()
             assert p["data"]["links"]["epoch"] == (
                 f"https://app.futureagi.test/dashboard/simulate/environments/{env_id}/improvements/{run.id}"
             )
+
+
+@pytest.mark.django_db
+@override_settings(FRONTEND_BASE_URL="https://app.futureagi.test")
+def test_continued_epoch_publishes_its_new_outcome(
+    organization, workspace, monkeypatch
+):
+    # Continuing an Epoch clears notified_at and bumps resume_segment; its new outcome
+    # must be a new event, not a SourceKeyConflict against the first segment's.
+    use_test_keys(monkeypatch)
+    make_endpoint(organization, workspace, event_types=("epoch.*",), owner=None)
+    run = SimpleNamespace(
+        id=uuid4(),
+        state=AgentFixRun.State.FAILED,
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        environment_id=uuid4(),
+        updated_at=timezone.now(),
+        request={},
+        engine_notes={},
+    )
+
+    def finish(summary):
+        agent_fix_notify._publish_epoch_webhooks(
+            run,
+            number=1,
+            status_label="Failed",
+            summary=summary,
+            has_winner=False,
+            env_name="Support Env",
+            agent_name="",
+        )
+
+    finish("first segment failed")
+    run.engine_notes = {"resume_segment": 1}
+    run.updated_at = timezone.now()
+    finish("continuation failed again")
+
+    events = list(
+        Event.objects.filter(
+            organization_id=organization.id, subject_id=str(run.id)
+        ).order_by("occurred_at")
+    )
+    assert [e.type for e in events] == ["epoch.failed", "epoch.failed"]
+    assert [e.data["epoch"]["summary"] for e in events] == [
+        "first segment failed",
+        "continuation failed again",
+    ]
+    assert len({e.source_key for e in events}) == 2

@@ -29433,7 +29433,7 @@ export interface AgentFixRunApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
-  readonly proposer_model?: number;
+  readonly proposer_model?: string | null;
   readonly spent_credits?: number;
   readonly committed_credits?: number;
   report: AgentFixReportApi | null;
@@ -29529,7 +29529,7 @@ export interface AgentFixLaunchApi {
    */
   max_minutes?: number;
   /**
-   * Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.
+   * Preferred engine model for proposing candidate changes, passed to the engine but not enforced. Must be one of the engine_models returned by launch-options; leave unset for the platform default.
    * @maxLength 200
    */
   proposer_model?: string;
@@ -29936,7 +29936,7 @@ export interface AgentFixRunDetailApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
-  readonly proposer_model?: number;
+  readonly proposer_model?: string | null;
   readonly spent_credits?: number;
   readonly committed_credits?: number;
   report: AgentFixReportApi | null;
