@@ -19,7 +19,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     const label = formatInvoiceLineDescription({
       dimension: "rl_environment_model_usd",
     });
-    expect(label).toBe("RL environment model credits");
+    expect(label).toBe("RL Environments");
     for (const forbidden of [INTERNAL_RATE_TEXT, "×", "internal rate"]) {
       expect(label.toLowerCase()).not.toContain(forbidden);
     }
