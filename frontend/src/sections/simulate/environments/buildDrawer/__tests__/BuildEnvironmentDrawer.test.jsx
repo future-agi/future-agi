@@ -499,7 +499,7 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(row("Vapi")).toBeInTheDocument();
     expect(row("Retell AI")).toBeInTheDocument();
     expect(screen.queryByRole("listitem", { name: "ElevenLabs" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways 4/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways 5/ }));
     expect(row("LiveKit project")).toBeInTheDocument();
     expect(row("Phone number")).toBeInTheDocument();
     expect(row("Remote CUA endpoint")).toBeInTheDocument();
