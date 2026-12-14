@@ -58,6 +58,7 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 		BaseURL:      "http://openai.test",
 		APIKey:       "platform-openai-key",
 		APIFormat:    "openai",
+		Models:       []string{"whisper-1"},
 		AutoDiscover: &autoDiscoverOff,
 		DialContext:  fakeOpenAI.DialContext,
 	}

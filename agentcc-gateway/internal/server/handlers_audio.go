@@ -559,6 +559,8 @@ func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64,
 		rc.SetMetadata("audio_seconds", formatAudioSeconds(providerSeconds))
 	} else if secs, ok := wavDurationSeconds(fileData); ok {
 		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+	} else {
+		rc.DeleteMetadata("audio_seconds")
 	}
 }
 

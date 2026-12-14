@@ -536,8 +536,9 @@ func TestGuardrailRoutesR2ResponsesKeyRedactNeverForwardsRaw(t *testing.T) {
 					routeR2AssertWire(t, wire, 200, w, "/v1/responses", body)
 					return
 				}
-				routeR2AssertWire(t, wire, 403, w, "", "")
-				routeR2AssertOutcome(t, audit, "pii-detection", "enforce", "blocked")
+				redacted := fmt.Sprintf(`{"model":"gpt-5.5","stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":"SSN [REDACTED:ssn], [REDACTED:email]"}]}]}`, stream)
+				routeR2AssertWire(t, wire, 200, w, "/v1/responses", redacted)
+				routeR2AssertOutcome(t, audit, "pii-detection", "enforce", "redacted")
 			})
 		}
 	}
