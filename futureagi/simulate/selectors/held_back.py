@@ -307,7 +307,10 @@ def person_failure_message(
     """A failure's message on a person's own run: the same words, and, when the failure has a
     cause, what the stored message adds to its label after them. A person may read what their
     agent printed, and it names which crash it was; a coding agent never reads a person's run."""
-    if failure.get("code") == EGRESS_BLOCKED or failure_cause(failure) == EGRESS_BLOCKED:
+    if (
+        failure.get("code") == EGRESS_BLOCKED
+        or failure_cause(failure) == EGRESS_BLOCKED
+    ):
         return egress_blocked_message(blocked_hosts_from(failure))
     if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
         match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
