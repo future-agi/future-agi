@@ -1,6 +1,6 @@
 import uuid
 
-from django.core.validators import MinValueValidator  # type: ignore[import-not-found]
+from django.core.validators import MinValueValidator
 from django.db import models  # type: ignore[import-not-found]
 
 from accounts.models.organization import Organization
