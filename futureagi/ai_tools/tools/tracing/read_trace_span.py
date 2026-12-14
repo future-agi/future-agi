@@ -9,7 +9,6 @@ from ai_tools.formatting import (
     format_datetime,
     key_value_block,
     section,
-    truncate,
 )
 from ai_tools.registry import register_tool
 from ai_tools.tools.tracing._scope import project_scope_q

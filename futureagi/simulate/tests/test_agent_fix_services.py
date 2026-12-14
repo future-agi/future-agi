@@ -4324,6 +4324,89 @@ class TestStop:
 
         temporal.cancel.assert_not_called()
 
+    @pytest.mark.parametrize("state", [State.QUEUED, State.RUNNING])
+    def test_deleting_the_environment_stops_its_active_fix(
+        self, source_run, temporal, django_capture_on_commit_callbacks, state
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=state)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.STOPPING
+        temporal.cancel.assert_called_once_with(str(fix_run.id))
+
+    def test_deleting_the_environment_leaves_an_ended_fix_as_it_is(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.READY)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.READY
+        temporal.cancel.assert_not_called()
+
+    def test_a_refused_delete_leaves_an_active_fix_running(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+
+        with (
+            patch(
+                "simulate.services.harness_versioning.locked_versions.require_no_locked_version",
+                side_effect=HostedHarnessError(
+                    "environment_has_locked_version", "locked", status_code=409
+                ),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            delete_environment(source_run.environment)
+
+        assert refused.value.code == "environment_has_locked_version"
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.RUNNING
+        temporal.cancel.assert_not_called()
+
+    def test_closing_the_stopped_fix_preserves_delete_reason_on_its_check_run(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import (
+            DELETE_CANCEL_REASON,
+            delete_environment,
+            finish_deferred_delete,
+        )
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+        check_run = _check(fix_run)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+            close_fix_run(fix_run.id, State.STOPPED)
+
+        check_run.refresh_from_db()
+        assert check_run.cancel_reason == DELETE_CANCEL_REASON
+        assert finish_deferred_delete(check_run) == ["deleted", "deleted_at"]
+        assert check_run.deleted is True
+
 
 class TestMakeDefault:
     def test_a_proven_candidate_becomes_the_default_once_the_fix_ended(

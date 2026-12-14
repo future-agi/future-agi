@@ -387,6 +387,15 @@ def ingest_event_batch(
         }
 
 
+def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> bool:
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    return bool(
+        call.simulation_call_type != _resolve_scenario_modality(allocation.job, body)
+    )
+
+
 def ingest_result_receipt(
     attempt: HostedHarnessAttempt,
     body: dict[str, Any],
@@ -394,6 +403,7 @@ def ingest_result_receipt(
     digest_body: dict[str, Any] | None = None,
     recovered_artifact_ids: list[str] | None = None,
     replay_usage: bool = True,
+    repair_existing: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
     from simulate.services.harness_usage import replay_harness_usage
 
@@ -467,15 +477,14 @@ def ingest_result_receipt(
         )
         if existing:
             if existing.digest == supplied_digest:
-                # Receipt delivery is idempotent, but the platform projection may
-                # have been created before a late authoring output (notably the
-                # contract modality) was synchronized.  Re-applying the same
-                # sealed receipt is safe and repairs that derived state without
-                # requiring another customer call.
-                _apply_receipt_to_call(
-                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
-                )
-                update_execution_counts(attempt.job)
+                # Same-digest receipt delivery is a cheap no-op unless repair is
+                # requested or a late authoring output changed the resolved
+                # contract modality after the initial projection was stored.
+                if repair_existing or _receipt_needs_modality_repair(allocation, body):
+                    _apply_receipt_to_call(
+                        allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                    )
+                    update_execution_counts(attempt.job)
                 if replay_usage:
                     transaction.on_commit(lambda: replay_harness_usage(attempt))
                 return existing, False

@@ -580,18 +580,23 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
             patched.setattr(
                 simulation_recordings, "evidence_candidate_aliases", lambda: sentinel
             )
-            evidence = simulation_recordings.evidence_statement(cap)
+            aliases = simulation_recordings.evidence_aliases_sql()
             probe = simulation_recordings.candidate_probe_statement()
     finally:
         # Neither statement built from the stand-in is kept for later tests.
         for function in cached:
             function.cache_clear()
 
-    head = "WITH\n    1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand"
-    assert evidence.startswith(head + ",\n    if(ev_cand, "), evidence[:200]
-    assert probe.startswith(head + "\nSELECT "), probe[:200]
-    assert "AS ev_c_keys" not in evidence
+    head = "1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand"
+    assert aliases.startswith(head + ",\n    if(ev_cand, "), aliases[:200]
+    assert probe.startswith("WITH\n    " + head + "\nSELECT "), probe[:200]
+    assert "AS ev_c_keys" not in aliases
     assert "AS ev_c_keys" not in probe
+    # The staged evidence statement projects the same candidate tests
+    # (``_candidate_expressions``) the probe opens with.
+    evidence = simulation_recordings.evidence_statement(cap)
+    for name, expression in simulation_recordings.evidence_candidate_aliases()[:-2]:
+        assert f"{expression} AS {name}" in evidence, name
 
 
 def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> None:
@@ -614,10 +619,15 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
         " AS ev_out,\n    tupleElement(ev_out, 1) = 1 AS ev_e,\n    "
         "tupleElement(ev_out, 2) AS ev_element"
     )
+    # The evidence statement is staged (``evidence_row_select_sql``): its
+    # first stage projects every candidate test, verbatim and in order.
     cap = simulation_recordings.EVIDENCE_CAP
-    assert simulation_recordings.evidence_statement(cap).startswith(
-        f"WITH\n    {aliases}\nSELECT "
-    )
+    evidence = simulation_recordings.evidence_statement(cap)
+    positions = [
+        evidence.index(f"{expression} AS {name}")
+        for name, expression in candidates[:-2]
+    ]
+    assert positions == sorted(positions)
     # The probe opens with the same aliases, and only those, counts the rows,
     # reads every column of the evidence statement whole and returns the
     # overflow modes, ``final`` and the table filters (as text) it runs

@@ -1054,6 +1054,7 @@ class Auth0LoginView(APIView):
             return self._gm.bad_request("Provider is required")
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
+        select_account = bool(request.validated_query_data.get("select_account"))
 
         # Marketplace sign-up runs through resolve_sso_user, which the
         # Microsoft callback does not use, so it would build a second free
@@ -1071,6 +1072,8 @@ class Auth0LoginView(APIView):
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
             }
+            if select_account:
+                params["prompt"] = "select_account"
         elif provider == "github":
             authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {

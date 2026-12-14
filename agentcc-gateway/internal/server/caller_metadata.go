@@ -274,6 +274,9 @@ var reservedMetadataPrefixes = []string{
 	"auto_", "managed_",
 	"agent_", "omega_", "run_", "step", "ledger_",
 	"route_reason.", "prompt_cache_", "account_pool_",
+	// License auth, inspection dispatch, and edge-cache headers/opt-in are
+	// reserved for server-managed request metadata.
+	"license_", "inspection_", "edge_cache",
 }
 
 // reservedMetadataKeys are the gateway's names outside those families, in
