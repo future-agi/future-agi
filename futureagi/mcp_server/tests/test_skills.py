@@ -285,7 +285,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         ) == allowed, path
     # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
     assert len(legacy_paths) == 51
-    assert len(paths) == 153
+    assert len(paths) == 155
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
