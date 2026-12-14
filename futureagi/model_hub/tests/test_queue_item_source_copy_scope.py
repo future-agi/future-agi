@@ -30,7 +30,7 @@ from model_hub.models.annotation_queues import (
     QueueItem,
     QueueItemNote,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices
+from model_hub.models.choices import AnnotationQueueStatusChoices, QueueItemStatus
 from model_hub.models.score import Score
 from model_hub.serializers.annotation_queues import QueueItemSerializer
 from model_hub.utils.annotation_queue_helpers import (
@@ -384,14 +384,91 @@ def test_item_notes_target_fails_closed_when_clickhouse_errors(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("source_type", ["trace", "observation_span"])
+def test_unattributed_submit_above_cap_keeps_label_notes_and_reopens_queue(
+    auth_client, items, user, monkeypatch, source_type
+):
+    # The fixture has two live projects in the same workspace.
+    monkeypatch.setattr(
+        "model_hub.utils.annotation_queue_helpers._MAX_SOURCE_SCOPE_PROJECTS", 1
+    )
+    item = next(
+        item
+        for cases in items.values()
+        for item, _ in cases
+        if item.source_type == source_type and item.project_id is None
+    )
+    label = AnnotationQueueLabel.objects.get(queue_id=item.queue_id).label
+    label.allow_notes = True
+    label.save(update_fields=["allow_notes"])
+    QueueItem.objects.filter(pk=item.pk).update(status=QueueItemStatus.SKIPPED.value)
+    AnnotationQueue.objects.filter(pk=item.queue_id).update(
+        status=AnnotationQueueStatusChoices.COMPLETED.value
+    )
+
+    response = auth_client.post(
+        f"{QUEUE_URL}{item.queue_id}/items/{item.pk}/annotations/submit/",
+        {
+            "annotations": [{"label_id": str(label.pk), "value": "A"}],
+            "notes": "Keep this note with the label",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    score = Score.no_workspace_objects.get(queue_item=item, label=label, annotator=user)
+    assert score.notes == "Keep this note with the label"
+    assert score.tracer_project_id is None
+    assert not SpanNotes.objects.filter(created_by_user=user).exists()
+    assert not QueueItemNote.no_workspace_objects.filter(queue_item=item).exists()
+    queue = AnnotationQueue.objects.get(pk=item.queue_id)
+    assert queue.status == AnnotationQueueStatusChoices.ACTIVE.value
+
+
+@pytest.mark.django_db
+def test_submit_rechecks_item_project_before_reopening_completed_queue(
+    auth_client, items, user
+):
+    item = next(
+        item
+        for cases in items.values()
+        for item, _ in cases
+        if item.project_id and item.source_type == "trace"
+    )
+    label_id = AnnotationQueueLabel.objects.get(queue_id=item.queue_id).label_id
+    Project.no_workspace_objects.filter(pk=item.project_id).update(deleted=True)
+    QueueItem.objects.filter(pk=item.pk).update(status=QueueItemStatus.SKIPPED.value)
+    AnnotationQueue.objects.filter(pk=item.queue_id).update(
+        status=AnnotationQueueStatusChoices.COMPLETED.value
+    )
+
+    response = auth_client.post(
+        f"{QUEUE_URL}{item.queue_id}/items/{item.pk}/annotations/submit/",
+        {"annotations": [{"label_id": str(label_id), "value": "A"}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    queue = AnnotationQueue.objects.get(pk=item.queue_id)
+    assert queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+    assert not Score.no_workspace_objects.filter(queue_item=item).exists()
+    assert not SpanNotes.objects.filter(created_by_user=user).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("skipped_retry", [False, True])
 def test_submit_fails_closed_when_the_notes_target_read_errors(
-    auth_client, items, copies, user, monkeypatch
+    auth_client, items, copies, user, monkeypatch, skipped_retry
 ):
     queue_id, cases = next(iter(items.items()))
     item = next(item for item, _ in cases if str(item.trace_id) == TRACE_X)
-    AnnotationQueue.objects.filter(pk=queue_id).update(
-        status=AnnotationQueueStatusChoices.ACTIVE.value
-    )
+    initial_status = AnnotationQueueStatusChoices.ACTIVE.value
+    if skipped_retry:
+        initial_status = AnnotationQueueStatusChoices.COMPLETED.value
+        QueueItem.objects.filter(pk=item.pk).update(
+            status=QueueItemStatus.SKIPPED.value
+        )
+    AnnotationQueue.objects.filter(pk=queue_id).update(status=initial_status)
     label_id = AnnotationQueueLabel.objects.get(queue_id=queue_id).label_id
     url = f"{QUEUE_URL}{queue_id}/items/{item.pk}/annotations/submit/"
     payload = {
@@ -402,6 +479,7 @@ def test_submit_fails_closed_when_the_notes_target_read_errors(
     _clickhouse_down(monkeypatch, copies)
     with pytest.raises(_ClickHouseDown):
         auth_client.post(url, payload, format="json")
+    assert AnnotationQueue.objects.get(pk=queue_id).status == initial_status
     assert not Score.no_workspace_objects.filter(queue_item=item).exists()
     assert not QueueItemNote.no_workspace_objects.filter(queue_item=item).exists()
     assert not SpanNotes.objects.filter(created_by_user=user).exists()
