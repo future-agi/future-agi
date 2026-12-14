@@ -37,19 +37,35 @@ const (
 var (
 	forbiddenNets = mustParseCIDRs(
 		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
-		"::/128", "fe80::/10", "ff00::/8",
+		// ::/8 holds ::, deprecated IPv4-compatible (::/96), IPv4-translated
+		// SIIT (::ffff:0:0/96), local-use NAT64 (64:ff9b:1::/48), and the rest
+		// of the zero block. ::1 matches loopbackNets first, IPv4-mapped
+		// ::ffff:0.0.0.0/96 is unmapped by net.IP.To4, and well-known NAT64
+		// (64:ff9b::/96) is unwrapped before this list runs.
+		"::/8", "fe80::/10", "ff00::/8",
 		"100.100.100.200/32", "fd00:ec2::/32", "fd00:c1::a9fe:a9fe/128", "fd20:ce::254/128",
 		"168.63.129.16/32",
 		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
 		// network, so the address it reaches cannot be told.
 		"64:ff9b:1::/48",
+		// Teredo (RFC 4380): tunnels to an obfuscated IPv4 address.
+		"2001::/32",
 	)
+
 	loopbackNets = mustParseCIDRs("127.0.0.0/8", "::1/128")
-	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fec0::/10")
+
+	privateNets = mustParseCIDRs(
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+		"fc00::/7", "fe00::/9", "fec0::/10",
+		"2001:db8::/32", "3fff::/20",
+	)
 
 	// The well-known NAT64 prefix (RFC 6052) carries an IPv4 address in its
 	// last four bytes, which a NAT64 gateway connects to.
 	nat64WellKnown = mustParseCIDRs("64:ff9b::/96")
+
+	// 6to4 (RFC 3056) carries an IPv4 address in bits 16..47 (bytes 2..5).
+	sixToFour = mustParseCIDRs("2002::/16")
 
 	// Metadata endpoints by name, refused before any lookup.
 	metadataHosts = map[string]bool{
@@ -90,17 +106,21 @@ func inNets(ip net.IP, nets []*net.IPNet) bool {
 
 // Classify says which class ip is in. IPv4-mapped IPv6 addresses count as
 // their IPv4 address (net.IPNet.Contains unmaps them), and so do well-known
-// NAT64 addresses (64:ff9b::a.b.c.d), which a NAT64 gateway turns into a
-// connection to a.b.c.d.
+// NAT64 addresses (64:ff9b::a.b.c.d) and 6to4 addresses (2002:aabb:ccdd::).
 func Classify(ip net.IP) Class {
-	if ip.To4() == nil && inNets(ip, nat64WellKnown) {
-		return Classify(net.IP(ip.To16()[12:16]))
+	if ip.To4() == nil {
+		if inNets(ip, nat64WellKnown) {
+			return Classify(net.IP(ip.To16()[12:16]))
+		}
+		if inNets(ip, sixToFour) {
+			return Classify(net.IP(ip.To16()[2:6]))
+		}
 	}
 	switch {
-	case inNets(ip, forbiddenNets):
-		return Forbidden
 	case inNets(ip, loopbackNets):
 		return Loopback
+	case inNets(ip, forbiddenNets):
+		return Forbidden
 	case inNets(ip, privateNets):
 		return Private
 	}

@@ -70,10 +70,11 @@ export default function CallTracesPanel({
 
   // Called with no arguments, so the click event never reaches refetch as its options.
   const retry = onRetry ? () => onRetry() : undefined;
-  // A read in flight with nothing to show: the first read, or a read again after a failed one. It is said as
-  // loading, never as "No trace for this call", and Retry is offered again only once that read has failed.
-  // A successful empty result keeps saying so while it refreshes.
-  const reading = traces.length === 0 && isFetching && (isLoading || isError);
+  // A read with nothing to show yet: the first read (including an offline/paused first read where isFetching is false),
+  // or a read again in flight after a failed one. It is shown as loading, never as "No trace for this call", and Retry
+  // is offered again only once that read has failed. A successful empty result keeps saying so while it refreshes.
+  const reading =
+    traces.length === 0 && (isLoading || (isError && isFetching));
 
   if (isError && traces.length === 0 && !reading) {
     return (

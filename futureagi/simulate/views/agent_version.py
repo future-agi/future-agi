@@ -8,6 +8,10 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -181,6 +185,29 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": messages},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(

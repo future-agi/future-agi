@@ -85,6 +85,7 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 		return
 	}
 	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
 	rc.Flags.StreamGuardrailBlocked = true
 	name := "streaming"
 	before := len(rc.GuardrailResults)

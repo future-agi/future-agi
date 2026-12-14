@@ -1,12 +1,15 @@
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from tfc.deployment_telemetry import config as config_module
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
+    get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
-    get_event_flush_seconds,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -120,7 +123,8 @@ def test_version_placeholders_do_not_hide_a_baked_version(monkeypatch, placehold
     assert get_version() == "1.8.0"
 
 
-def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch):
+def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch, tmp_path):
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", tmp_path)
     monkeypatch.setenv("FUTURE_AGI_VERSION", "latest")
     monkeypatch.delenv("SERVICE_VERSION", raising=False)
     monkeypatch.delenv("GIT_SHA", raising=False)
@@ -128,6 +132,148 @@ def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch):
 
     monkeypatch.delenv("FUTURE_AGI_VERSION")
     assert get_version() == "unknown"
+
+
+def _clear_version_env(monkeypatch):
+    for name in ("FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _use_checkout(monkeypatch, root, manifest, *, git="dir"):
+    """Point the lookup at ``root`` laid out as a checkout: ``.git`` (a
+    directory, or a file as in a git worktree) and the release manifest."""
+    if git == "dir":
+        (root / ".git").mkdir()
+    elif git == "file":
+        (root / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    path = root / ".release-please-manifest.json"
+    if isinstance(manifest, bytes):
+        path.write_bytes(manifest)
+    elif manifest is not None:
+        path.write_text(manifest, encoding="utf-8")
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", root)
+    return path
+
+
+@pytest.mark.parametrize("git", ["dir", "file"])
+def test_source_checkout_reports_its_release_as_a_source_build(
+    monkeypatch, tmp_path, git
+):
+    """A bare-metal install runs from a checkout and sets no version
+    variable; it reports the release the checkout contains, marked +source
+    so it never counts as that release's published image."""
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, '{\n  ".": "1.63.0"\n}\n', git=git)
+    assert get_version() == "v1.63.0+source"
+
+
+@pytest.mark.parametrize("placeholder", ["unknown", "latest", "", "  "])
+def test_source_checkout_beats_a_placeholder(monkeypatch, tmp_path, placeholder):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setenv("FUTURE_AGI_VERSION", placeholder)
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    assert get_version() == "v1.63.0+source"
+
+
+@pytest.mark.parametrize("name", ["FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"])
+def test_a_real_version_variable_beats_the_source_checkout(monkeypatch, tmp_path, name):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setenv(name, "v1.59.1")
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    assert get_version() == "v1.59.1"
+
+
+def test_a_manifest_without_git_is_not_a_checkout(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}', git=None)
+    assert get_version() == "unknown"
+
+
+def test_git_without_a_manifest_reports_unknown(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, None)
+    assert get_version() == "unknown"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "not json",
+        "[]",
+        '"1.63.0"',
+        "{}",
+        '{".": 163}',
+        '{".": null}',
+        '{".": "v1.63.0"}',
+        '{".": "1.63"}',
+        '{".": "1.63.0-rc.1"}',
+        '{".": "1.63.0+source"}',
+        '{".": "01.63.0"}',
+        '{".": "1.63.10000"}',
+        '{".": " 1.63.0"}',
+        '{".": "1.63.0\\n"}',
+        '{".": "1.63.0; echo"}',
+        '{".": "\\u0661.63.0"}',
+        '{"futureagi": "1.63.0"}',
+        b"\xff\xfe\x00",
+    ],
+)
+def test_an_unusable_release_manifest_is_ignored(monkeypatch, tmp_path, content):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, content)
+    assert get_version() == "unknown"
+
+
+def test_an_oversized_release_manifest_is_ignored(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    padding = " " * config_module._RELEASE_MANIFEST_MAX_BYTES
+    _use_checkout(monkeypatch, tmp_path, '{".": "1.63.0"}' + padding)
+    assert get_version() == "unknown"
+
+
+def test_a_directory_in_place_of_the_manifest_is_ignored(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    _use_checkout(monkeypatch, tmp_path, None)
+    (tmp_path / ".release-please-manifest.json").mkdir()
+    assert get_version() == "unknown"
+
+
+def test_no_checkout_root_reports_unknown(monkeypatch):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setattr(config_module, "_SOURCE_CHECKOUT_ROOT", None)
+    assert get_version() == "unknown"
+
+
+def test_checkout_root_is_the_fixed_root_above_the_package():
+    """config.py sits at <root>/futureagi/tfc/deployment_telemetry/; the
+    lookup uses that <root> only, never the working directory, and finds
+    none when the package is not laid out that way (an image copies
+    futureagi/ to its working directory)."""
+    here = Path(config_module.__file__).resolve()
+    root = config_module._SOURCE_CHECKOUT_ROOT
+    if here.parents[2].name != "futureagi":
+        assert root is None
+        return
+    assert root == here.parents[3]
+    assert here.relative_to(root).parts == (
+        "futureagi",
+        "tfc",
+        "deployment_telemetry",
+        "config.py",
+    )
+
+
+def test_this_checkout_reports_its_manifest_release(monkeypatch):
+    """Running from a repository checkout, the shipped lookup reads the
+    real root manifest."""
+    root = config_module._SOURCE_CHECKOUT_ROOT
+    if root is None or not (root / ".git").exists():
+        pytest.skip("not running from a repository checkout")
+    manifest = root / ".release-please-manifest.json"
+    _clear_version_env(monkeypatch)
+    expected = json.loads(manifest.read_text(encoding="utf-8"))["."]
+    assert get_version() == f"v{expected}+source"
 
 
 def test_deployment_detection(monkeypatch):

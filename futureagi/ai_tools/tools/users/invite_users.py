@@ -340,7 +340,20 @@ class InviteUsersTool(BaseTool):
                     # and takes it first. After a deadlock it may not have
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
+                    # Re-check the inviter's account status inside the transaction.
+                    if not User.objects.filter(pk=inviter.pk, is_active=True).exists():
+                        raise _AddressRefused(
+                            "You do not have permission to invite users. "
+                            "Only Owner or Admin roles can invite."
+                        )
                     found_user = _locked_account_for_address(address, org)
+                    # As on the Members page, a deactivated account gets no
+                    # invite: it is refused under its account lock, before
+                    # anything is written for the address.
+                    if found_user is not None and found_user.is_deactivated:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -421,17 +434,37 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
-                    # After the account and the pending invite, its
-                    # membership rows here and then its workspace seats
-                    # here are read locked, so a role change, removal or
-                    # seat change running at the same time waits, or is
-                    # seen, before the levels below are worked out from
-                    # them.
-                    membership_rows = list(
+                    # After the account and the pending invite, the inviter and
+                    # target's membership rows here and then the target's
+                    # workspace seats here are read locked in pk order, so a
+                    # role change, removal or seat change running at the same
+                    # time waits, or is seen, before the levels below are
+                    # worked out from them.
+                    from accounts.services.member_role_service import locked_org_level
+
+                    all_locked_memberships = list(
                         OrganizationMembership._base_manager.select_for_update()
-                        .filter(user=target_user, organization=org)
+                        .filter(
+                            user_id__in=[inviter.pk, target_user.pk],
+                            organization=org,
+                        )
                         .order_by("id")
                     )
+                    inviter_level = locked_org_level(
+                        inviter, org, all_locked_memberships
+                    )
+                    if inviter_level < Level.ADMIN or (
+                        is_org_role
+                        and not can_invite_at_level(inviter_level, org_level)
+                    ):
+                        raise _AddressRefused(
+                            "You do not have permission to invite users at this role."
+                        )
+                    membership_rows = [
+                        row
+                        for row in all_locked_memberships
+                        if row.user_id == target_user.pk
+                    ]
                     seat_rows = list(
                         WorkspaceMembership._base_manager.select_for_update(
                             of=("self",)
