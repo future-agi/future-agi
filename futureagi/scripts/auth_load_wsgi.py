@@ -101,7 +101,9 @@ def run_load(token_file, rate=2000, seconds=900, workers=128):
         if rank <= 0:
             p95 = duration
             break
-    print(f"successful={count} failed={failures} missed={missed} auth_p95_us={p95}")
+    sys.stdout.write(
+        f"successful={count} failed={failures} missed={missed} auth_p95_us={p95}\n"
+    )
     sys.exit(0 if count == total and p95 is not None and p95 < 5000 else 1)
 
 
