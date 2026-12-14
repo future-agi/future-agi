@@ -1180,7 +1180,7 @@ class TestConnectedAgentCreationCheck:
     def maker(self, monkeypatch):
         calls = SimpleNamespace(asked=[], made=[])
 
-        def check(*args):
+        def check(*args, **_kwargs):
             calls.asked.append(args)
             return self.CHECKED
 
@@ -1217,7 +1217,7 @@ class TestConnectedAgentCreationCheck:
         self, monkeypatch, user, workspace, reused
     ):
         seen = []
-        monkeypatch.setattr(service, "check_creation_credentials", lambda *a: None)
+        monkeypatch.setattr(service, "check_creation_credentials", lambda *a, **k: None)
         monkeypatch.setattr(
             service,
             "ensure_environment_agent",
@@ -1566,6 +1566,108 @@ class TestOneAgentPerRepository:
         assert _definitions(user.organization).count() == 1
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
+
+    def test_environment_created_repository_agent_does_not_require_found_check(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert definition.found_checked_at is not None
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
+
+    @pytest.mark.parametrize("soft_deleted", [False, True])
+    def test_preexisting_env_created_agent_without_found_checked_at_recovers(
+        self, client, user, workspace, gates, soft_deleted
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+            deleted=soft_deleted,
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        # Simulate an agent created from the Environments tab before found_checked_at
+        # was stamped at creation, with the build cancelled before storing a reading.
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            found_checked_at=None
+        )
+        definition.refresh_from_db()
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        # Even if a stale tab posts to found-check/, it must not 409 reading_not_finished.
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+        definition.refresh_from_db()
+        assert definition.found_checked_at is not None
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
 
     @pytest.mark.parametrize("mode", ["connect_only", None])
     def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(

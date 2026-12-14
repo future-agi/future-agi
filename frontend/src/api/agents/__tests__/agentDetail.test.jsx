@@ -252,6 +252,41 @@ describe("mapAgentDetail", () => {
       githubAppConfigured: true,
     });
   });
+
+  it("reports initialCheckStep only while no ready version exists and newest is pending", () => {
+    const reading = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      active_version: null,
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    });
+    expect(reading.initialCheckStep).toBe("reading");
+
+    const withReady = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      versions: [
+        {
+          id: "v2",
+          version_number: 2,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "passed",
+          check_step: null,
+        },
+      ],
+    });
+    expect(withReady.initialCheckStep).toBeNull();
+  });
 });
 
 describe("mapVersionDetail", () => {

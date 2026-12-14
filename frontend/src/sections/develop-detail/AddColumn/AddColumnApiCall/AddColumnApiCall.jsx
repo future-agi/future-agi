@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
@@ -29,7 +30,6 @@ import {
 import { ShowComponent } from "src/components/show";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { transformDynamicColumnConfig } from "../common";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
@@ -436,13 +436,10 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
       ? transformDynamicColumnConfig("api_call", columnConfig, allColumns)
       : initialData;
   }, [columnConfig, allColumns, initialData]);
-
-  const covered = useDrawerCovered(openAddColumnApiCall);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openAddColumnApiCall}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
@@ -473,7 +470,7 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

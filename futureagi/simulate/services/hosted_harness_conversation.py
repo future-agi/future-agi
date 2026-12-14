@@ -2555,6 +2555,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2577,6 +2578,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2590,7 +2592,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

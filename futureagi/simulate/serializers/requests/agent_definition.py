@@ -1,5 +1,4 @@
 from typing import Any
-from urllib.parse import urlparse
 
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
@@ -28,18 +27,16 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
+from simulate.services.livekit_url_policy import (
+    LiveKitUrlRefused,
+    validate_livekit_save_url,
+)
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
 
 _E164_ERROR = (
     "Enter a valid phone number in E.164 format with country code (e.g. +14155550199)."
 )
-_LIVEKIT_URL_ERROR = (
-    "LiveKit URL must start with wss:// or https:// (for example,"
-    " wss://your-project.livekit.cloud)."
-)
-_LIVEKIT_LEGACY_SCHEMES = ("wss", "https", "ws", "http")
-_LIVEKIT_STRICT_SCHEMES = ("wss", "https")
 
 
 def validate_livekit_url_value(
@@ -50,18 +47,13 @@ def validate_livekit_url_value(
     raw = str(value).strip()
     if not raw:
         return value
-    parsed = urlparse(raw)
-    schemes = (
-        _LIVEKIT_LEGACY_SCHEMES if allow_legacy_schemes else _LIVEKIT_STRICT_SCHEMES
-    )
-    if (
-        parsed.scheme.lower() not in schemes
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-    ):
-        raise serializers.ValidationError(_LIVEKIT_URL_ERROR)
-    return raw
+    try:
+        return validate_livekit_save_url(
+            raw,
+            allow_legacy_schemes=allow_legacy_schemes,
+        )
+    except LiveKitUrlRefused as exc:
+        raise serializers.ValidationError(exc.message) from exc
 
 
 def stored_livekit_url(instance: Any) -> str:
@@ -80,28 +72,39 @@ def stored_livekit_url(instance: Any) -> str:
 
 
 def validate_contact_number_value(contact_number: str) -> str:
+    from simulate.services.phone_telephony import (
+        PHONE_DESTINATION_NOT_ALLOWED,
+        dial_destination_error,
+    )
+
     cleaned = contact_number.strip()
     if not E164_PATTERN.fullmatch(cleaned):
         raise serializers.ValidationError({"contact_number": _E164_ERROR})
+    if destination_error := dial_destination_error(cleaned):
+        raise serializers.ValidationError(
+            {"contact_number": destination_error},
+            code=PHONE_DESTINATION_NOT_ALLOWED,
+        )
     return cleaned
 
 
 def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
     if "livekit_url" in validated:
         cleaned_url = str(validated.get("livekit_url") or "").strip()
-        if cleaned_url and (agent is None or cleaned_url != stored_livekit_url(agent)):
+        if cleaned_url:
+            existing_url = stored_livekit_url(agent)
+            is_unchanged = agent is not None and cleaned_url == existing_url
             try:
-                validate_livekit_url_value(cleaned_url)
+                validate_livekit_url_value(
+                    cleaned_url,
+                    allow_legacy_schemes=is_unchanged,
+                )
             except serializers.ValidationError as exc:
-                raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
+                raise serializers.ValidationError(
+                    {"livekit_url": exc.detail},
+                ) from exc
 
-    effective_provider = str(
-        validated.get("provider") or getattr(agent, "provider", "") or ""
-    ).strip()
-    if (
-        effective_provider not in ("livekit", "livekit_bridge")
-        and "contact_number" in validated
-    ):
+    if "contact_number" in validated:
         cleaned_phone = str(validated.get("contact_number") or "").strip()
         stored_phone = str(getattr(agent, "contact_number", "") or "").strip()
         if cleaned_phone and (agent is None or cleaned_phone != stored_phone):
@@ -384,10 +387,6 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                         }
                     )
 
-                # Validate contact number format when provided
-                if contact_number and contact_number.strip():
-                    validate_contact_number_value(contact_number)
-
                 # Authentication method requirements
                 should_require_auth = provider != "others" and (
                     observability_enabled or not inbound
@@ -421,6 +420,11 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                                 )
                             }
                         )
+
+            # Validate contact number format and dial policy whenever non-blank,
+            # regardless of provider (including LiveKit).
+            if contact_number and contact_number.strip():
+                validate_contact_number_value(contact_number)
 
         # Observability enabled requires api_key and assistant_id
         # (only for non-"others" and non-livekit providers)

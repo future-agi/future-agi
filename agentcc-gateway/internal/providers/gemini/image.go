@@ -93,14 +93,14 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		return nil, models.ErrInternal(fmt.Sprintf("gemini: creating image request: %v", err))
 	}
 
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: image request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -110,7 +110,10 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiPredictResponse

@@ -1710,6 +1710,49 @@ class TestWhatACodingAgentReads:
         run.refresh_from_db()
         assert run.failure["message"] == raw
 
+    def test_a_run_that_fails_to_install_its_agent_fails_every_call_with_a_reason(
+        self, api_client, environment, keys
+    ):
+        created = _as(
+            api_client,
+            keys.user,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": _suite_keys(environment)[:2], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="person-run-install-egress",
+        )
+        assert created.status_code == 202, created.content
+        raw = (
+            "this run installs its agent's packages, which needs 21 egress domains; "
+            "the sandbox provider allows 20"
+        )
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "agent_install_egress",
+            "message": raw,
+        }
+        run.save(update_fields=["state", "failure", "updated_at"])
+
+        project_terminal_job_onto_run(run, timezone.now())
+
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        calls = list(CallExecution.objects.filter(test_execution_id=execution.id))
+        assert calls
+        assert {call.status for call in calls} == {CallExecution.CallStatus.FAILED}
+        reasons = {call.ended_reason for call in calls}
+        assert reasons == {raw}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
+        # The run's own error reads the same words.
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == raw
+
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys
     ):
@@ -2067,3 +2110,47 @@ class TestPerCaseReadsOfAVerifyRun:
         read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
 
         assert read.status_code == 200, read.content
+
+    def test_job_metadata_read_omits_held_back_keys(self, environment):
+        from simulate.services.harness_provider import serialize_job
+
+        chosen = ensure_held_back(environment)
+        environment.refresh_from_db()
+        assert "verify_held_back" in (environment.payload.get("metadata") or {})
+
+        serialized = serialize_job(environment)
+        metadata = serialized["job"]["metadata"]
+
+        assert "verify_held_back" not in metadata
+        metadata_json = json.dumps(metadata)
+        for key in chosen.scenario_keys:
+            assert key not in metadata_json
+
+    def test_coding_agent_job_detail_omits_held_back_keys(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-meta-check",
+        )
+        assert created.status_code == 202, created.content
+        run_id = created.json()["job_id"]
+
+        run_read = _as(api_client, keys.coder, "get", f"{JOBS}/{run_id}/")
+        assert run_read.status_code == 200, run_read.content
+        body = run_read.json()
+        assert "verify_held_back" not in (body.get("job", {}).get("metadata") or {})
+        body_json = json.dumps(body)
+        for key in chosen.scenario_keys:
+            assert key not in body_json
+
+        env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
+        assert env_job_read.status_code == 404, env_job_read.content

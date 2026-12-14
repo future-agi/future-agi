@@ -19,6 +19,7 @@ describe("build drawer catalog", () => {
       "livekit",
       "phone",
       "cua_endpoint",
+      "url_to_gym",
     ]);
   });
 
@@ -51,6 +52,7 @@ describe("build drawer catalog", () => {
         "phone",
         "retell",
         "upload",
+        "url_to_gym",
         "vapi",
       ].sort(),
     );

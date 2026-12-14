@@ -240,6 +240,8 @@ export interface HarnessEnvironmentSeed {
   callExecutionId?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
+  /** With `chatEval`: the run's live eval config. */
+  evalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -319,7 +321,12 @@ export interface HarnessEnvironmentSeedOptions {
    * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
    * ended in `outcome`. Not with `trial`. An empty list is refused.
    */
-  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed'; eval?: 'passed' | 'failed' | 'input_missing' }[];
+  /**
+   * With `chatCalls`: the run gets a live eval config named `name`, and every chat call must carry `eval`, its
+   * result for that eval, stored as the eval writer stores it (`input_missing`: the eval had no input to grade).
+   */
+  chatEval?: { name: string };
   /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
   completedRuns?: CompletedRunSeedInput[];
   /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
@@ -352,6 +359,7 @@ export function buildHarnessEnvironmentSeedOptions(
     workers: opts.workers ?? null,
     refund_worker_budget: opts.refundWorkerBudget ?? false,
     chat_calls: opts.chatCalls ?? null,
+    chat_eval: opts.chatEval ?? null,
     completed_runs: opts.completedRuns
       ? opts.completedRuns.map((run) => ({
         outcomes: run.outcomes,

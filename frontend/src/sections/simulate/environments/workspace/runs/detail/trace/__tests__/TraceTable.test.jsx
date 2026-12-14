@@ -403,15 +403,432 @@ describe("TraceTable — sub-goal verdicts", () => {
     ).toHaveLength(2);
     expect(
       within(details).getByText("Refund row").parentElement,
-    ).toHaveAccessibleName("From the world, the agent's calls");
+    ).toHaveAccessibleName(
+      "Refund row: Failed. No reason recorded. From the world, the agent's calls",
+    );
     expect(
       within(details).getByText("Polite").parentElement,
-    ).toHaveAccessibleName("From the transcript");
+    ).toHaveAccessibleName(
+      "Polite: Skipped · Not measured. No reason recorded. From the transcript",
+    );
     expect(
       within(details).getByText("Refund once").parentElement,
     ).toHaveAccessibleName(
-      "From the world. Unmeasured: the world's action log could not be read",
+      "Refund once: Skipped · Not measured. Unmeasured: the world's action log could not be read. From the world",
     );
+  });
+
+  const subGoalTable = () =>
+    table({
+      columns: new Set(["callDetails", "subGoalEvals"]),
+      subGoalEvals: [{ id: "sg-1", name: "resolves_due_dates" }],
+      groups: [
+        {
+          label: "Due dates",
+          count: 1,
+          agg: { evals: { "sg-1": { scored: 1, scoreSum: 0 } } },
+          rows: [
+            {
+              ...row("a1"),
+              status: "failed",
+              subGoalResults: [
+                {
+                  name: "resolves_due_dates",
+                  display_name: "resolves_due_dates",
+                  passed: false,
+                  verdict: "failed",
+                  reason: "Agent quoted Friday instead of Tuesday.",
+                  cited_turn: 4,
+                },
+              ],
+              evalResults: [
+                {
+                  id: "sg-1",
+                  kind: "sub_goal",
+                  name: "resolves_due_dates",
+                  score: 0,
+                  passed: false,
+                  reason: "Agent quoted Friday instead of Tuesday.",
+                  status: "succeeded",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeCallId: "a1",
+    });
+
+  it("shows sub-goal verdict and reason tooltip on group header cells", async () => {
+    render(subGoalTable());
+
+    const groupRow = screen.getByText("Due dates").closest("tr");
+    fireEvent.mouseOver(within(groupRow).getByText("Avg · 1 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("resolves_due_dates");
+    expect(groupTooltip).toHaveTextContent("Failed");
+    expect(groupTooltip).toHaveTextContent(
+      "Agent quoted Friday instead of Tuesday.",
+    );
+  });
+
+  it("shows sub-goal verdict, reason, and cited turn tooltip on row cells", async () => {
+    render(subGoalTable());
+
+    fireEvent.mouseOver(within(activeRow()).getByText("0%"));
+    const cellTooltip = await screen.findByRole("tooltip");
+    expect(cellTooltip).toHaveTextContent("resolves_due_dates");
+    expect(cellTooltip).toHaveTextContent("Failed");
+    expect(cellTooltip).toHaveTextContent(
+      "Agent quoted Friday instead of Tuesday.",
+    );
+    expect(cellTooltip).toHaveTextContent("Turn 4");
+  });
+
+  it("shows Partial pass count without a single row reason on partial group headers", async () => {
+    render(
+      table({
+        columns: new Set(["callDetails", "subGoalEvals"]),
+        subGoalEvals: [{ id: "sg-1", name: "resolves_due_dates" }],
+        groups: [
+          {
+            label: "Due dates",
+            count: 10,
+            agg: { evals: { "sg-1": { scored: 10, scoreSum: 9 } } },
+            rows: [
+              {
+                ...row("a1"),
+                status: "failed",
+                subGoalResults: [
+                  {
+                    name: "resolves_due_dates",
+                    display_name: "resolves_due_dates",
+                    passed: false,
+                    verdict: "failed",
+                    reason: "Row 1 failed reason",
+                    cited_turn: 4,
+                  },
+                ],
+                evalResults: [
+                  {
+                    id: "sg-1",
+                    kind: "sub_goal",
+                    name: "resolves_due_dates",
+                    score: 0,
+                    passed: false,
+                    reason: "Row 1 failed reason",
+                    status: "succeeded",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const groupRow = screen.getByText("Due dates").closest("tr");
+    fireEvent.mouseOver(within(groupRow).getByText("Avg · 10 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("resolves_due_dates");
+    expect(groupTooltip).toHaveTextContent("Partial: 9 of 10 passed");
+    expect(groupTooltip).toHaveTextContent("90% avg · 10 scored");
+    expect(groupTooltip).not.toHaveTextContent("Failed");
+    expect(groupTooltip).not.toHaveTextContent("Row 1 failed reason");
+    expect(groupTooltip).not.toHaveTextContent("No reason recorded");
+    expect(groupTooltip).not.toHaveTextContent("Turn 4");
+  });
+
+  it("derives group header verdict when unscored rows failed or timed out", async () => {
+    render(
+      table({
+        columns: new Set(["callDetails", "subGoalEvals"]),
+        subGoalEvals: [
+          { id: "sg-fail", name: "refund_created" },
+          { id: "sg-timeout", name: "assigns_team" },
+        ],
+        groups: [
+          {
+            label: "Unscored group",
+            count: 1,
+            agg: { evals: {} },
+            rows: [
+              {
+                ...row("u1"),
+                status: "failed",
+                evalResults: [
+                  {
+                    id: "sg-fail",
+                    kind: "sub_goal",
+                    name: "refund_created",
+                    score: null,
+                    passed: false,
+                    verdict: "failed",
+                    reason: "never refunded",
+                  },
+                  {
+                    id: "sg-timeout",
+                    kind: "sub_goal",
+                    name: "assigns_team",
+                    score: null,
+                    status: "timed_out",
+                    reason: "",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const groupRow = screen.getByText("Unscored group").closest("tr");
+    const cells = within(groupRow).getAllByRole("cell");
+    const failedTrigger = within(cells[1]).getByText("-");
+    expect(failedTrigger).toHaveAttribute(
+      "aria-label",
+      "refund_created: Failed. never refunded",
+    );
+    const timedOutTrigger = within(cells[2]).getByText("-");
+    expect(timedOutTrigger).toHaveAttribute(
+      "aria-label",
+      "assigns_team: Timed out. Scoring timed out",
+    );
+    fireEvent.mouseOver(failedTrigger);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Failed");
+    expect(tooltip).toHaveTextContent("never refunded");
+    expect(tooltip).not.toHaveTextContent("Skipped");
+  });
+
+  const workerAndTaskSubGoalTable = () =>
+    table({
+      columns: new Set(["callDetails", "subGoalEvals"]),
+      subGoalEvals: [{ id: "sg-ro", name: "read_only" }],
+      groups: [
+        {
+          label: "Permissions",
+          count: 1,
+          agg: { evals: { "sg-ro": { scored: 1, scoreSum: 1 } } },
+          rows: [
+            {
+              ...row("p1"),
+              status: "passed",
+              subGoalResults: [
+                {
+                  name: "read_only",
+                  display_name: "read_only (Order-lookup worker)",
+                  subject: "worker:order_lookup",
+                  subject_kind: "worker",
+                  worker_id: "order_lookup",
+                  passed: false,
+                  verdict: "failed",
+                  reason: "Worker mutated an order.",
+                  cited_turn: 2,
+                },
+                {
+                  name: "read_only",
+                  display_name: "read_only",
+                  subject_kind: "task",
+                  passed: true,
+                  verdict: "passed",
+                  reason: "Task stayed read-only.",
+                  cited_turn: 6,
+                },
+              ],
+              evalResults: [
+                {
+                  id: "sg-ro",
+                  kind: "sub_goal",
+                  name: "read_only",
+                  score: 1,
+                  passed: true,
+                  reason: "",
+                  status: "succeeded",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeCallId: "p1",
+    });
+
+  it("matches task sub-goals by subject_kind on row cells when a worker check shares the name", async () => {
+    render(workerAndTaskSubGoalTable());
+
+    fireEvent.mouseOver(within(activeRow()).getByText("100%"));
+    const cellTooltip = await screen.findByRole("tooltip");
+    expect(cellTooltip).toHaveTextContent("Passed");
+    expect(cellTooltip).toHaveTextContent("Task stayed read-only.");
+    expect(cellTooltip).toHaveTextContent("Turn 6");
+    expect(cellTooltip).not.toHaveTextContent("Worker mutated an order.");
+  });
+
+  it("matches task sub-goals by subject_kind on group headers when a worker check shares the name", async () => {
+    render(workerAndTaskSubGoalTable());
+
+    const groupRow = screen.getByText("Permissions").closest("tr");
+    fireEvent.mouseOver(within(groupRow).getByText("Avg · 1 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("Passed");
+    expect(groupTooltip).toHaveTextContent("Task stayed read-only.");
+    expect(groupTooltip).not.toHaveTextContent("Worker mutated an order.");
+  });
+
+  const workerSubjectSubGoalTable = () =>
+    table({
+      columns: new Set(["callDetails", "subGoalEvals"]),
+      subGoalEvals: [
+        {
+          id: "sg-worker-ro",
+          name: "read_only",
+          subjectKind: "worker",
+          subject: "worker:order_lookup",
+          workerId: "order_lookup",
+        },
+        {
+          id: "sg-task-ro",
+          name: "read_only",
+        },
+      ],
+      groups: [
+        {
+          label: "Worker checks",
+          count: 1,
+          agg: {
+            evals: {
+              "sg-worker-ro": { scored: 1, scoreSum: 0 },
+              "sg-task-ro": { scored: 1, scoreSum: 1 },
+            },
+          },
+          rows: [
+            {
+              ...row("w1"),
+              status: "failed",
+              subGoalResults: [
+                {
+                  name: "read_only",
+                  display_name: "read_only",
+                  subject_kind: "task",
+                  passed: true,
+                  verdict: "passed",
+                  reason: "Task stayed read-only.",
+                  cited_turn: 6,
+                },
+                {
+                  name: "read_only",
+                  display_name: "read_only (Order-lookup worker)",
+                  subject: "worker:order_lookup",
+                  subject_kind: "worker",
+                  worker_id: "order_lookup",
+                  passed: false,
+                  verdict: "failed",
+                  reason: "Worker mutated an order.",
+                  cited_turn: 2,
+                },
+              ],
+              evalResults: [
+                {
+                  id: "sg-worker-ro",
+                  kind: "sub_goal",
+                  name: "read_only",
+                  subjectKind: "worker",
+                  subject: "worker:order_lookup",
+                  workerId: "order_lookup",
+                  score: 0,
+                  passed: false,
+                  reason: "",
+                  status: "succeeded",
+                },
+                {
+                  id: "sg-task-ro",
+                  kind: "sub_goal",
+                  name: "read_only",
+                  subjectKind: "task",
+                  score: 1,
+                  passed: true,
+                  reason: "",
+                  status: "succeeded",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeCallId: "w1",
+    });
+
+  it("matches worker sub-goals by subject_kind on row cells instead of defaulting to task", async () => {
+    render(workerSubjectSubGoalTable());
+
+    fireEvent.mouseOver(within(activeRow()).getByText("0%"));
+    const workerTooltip = await screen.findByRole("tooltip");
+    expect(workerTooltip).toHaveTextContent("Failed");
+    expect(workerTooltip).toHaveTextContent("Worker mutated an order.");
+    expect(workerTooltip).toHaveTextContent("Turn 2");
+    expect(workerTooltip).not.toHaveTextContent("Task stayed read-only.");
+  });
+
+  it("matches worker sub-goals by subject_kind on group headers instead of defaulting to task", async () => {
+    render(workerSubjectSubGoalTable());
+
+    const groupRow = screen.getByText("Worker checks").closest("tr");
+    const cells = within(groupRow).getAllByRole("cell");
+    fireEvent.mouseOver(within(cells[1]).getByText("Avg · 1 scored"));
+    const groupTooltip = await screen.findByRole("tooltip");
+    expect(groupTooltip).toHaveTextContent("Failed");
+    expect(groupTooltip).toHaveTextContent("Worker mutated an order.");
+    expect(groupTooltip).not.toHaveTextContent("Task stayed read-only.");
+  });
+
+  it("does not show a task sub-goal tooltip in a worker column when no worker sub-goal matches", async () => {
+    render(
+      table({
+        columns: new Set(["callDetails", "subGoalEvals"]),
+        subGoalEvals: [
+          {
+            id: "sg-worker-ro",
+            name: "read_only",
+            subjectKind: "worker",
+            subject: "worker:order_lookup",
+            workerId: "order_lookup",
+          },
+        ],
+        groups: [
+          {
+            label: "Task-only row",
+            count: 1,
+            agg: { evals: {} },
+            rows: [
+              {
+                ...row("t1"),
+                status: "passed",
+                subGoalResults: [
+                  {
+                    name: "read_only",
+                    display_name: "read_only",
+                    subject_kind: "task",
+                    passed: true,
+                    verdict: "passed",
+                    reason: "Task stayed read-only.",
+                    cited_turn: 6,
+                  },
+                ],
+                evalResults: [],
+              },
+            ],
+          },
+        ],
+        activeCallId: "t1",
+      }),
+    );
+
+    const rowCells = within(activeRow()).getAllByRole("cell");
+    fireEvent.mouseOver(within(rowCells[1]).getByText("-"));
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Not applicable to this scenario");
+    expect(tooltip).not.toHaveTextContent("Task stayed read-only.");
   });
 });
 
@@ -1036,7 +1453,9 @@ describe("TraceTable calls with no pass or fail", () => {
     expect(
       within(line).getByRole("img", { name: STATUS_META.not_applicable.label }),
     ).toBeInTheDocument();
-    expect(line).toHaveAccessibleName("The roommate never spoke");
+    expect(line).toHaveAccessibleName(
+      "noticed: Skipped · Not applicable. The roommate never spoke",
+    );
   });
 
   it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {

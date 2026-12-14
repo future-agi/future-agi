@@ -13,12 +13,14 @@ Detection: any gen_ai.* attribute present AND no traceloop.* attribute.
 """
 
 import json
+import math
 import re
 from typing import Any
 
 from tracer.utils.adapters.base import (
     BaseTraceAdapter,
     extract_query,
+    first_finite_not_none,
     first_not_none,
     flatten_input_messages,
     flatten_output_messages,
@@ -26,11 +28,15 @@ from tracer.utils.adapters.base import (
     register_adapter,
     set_io_value,
 )
+from tracer.utils.adapters.skill_reads import otel_genai_skill_read
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import has_io_alias
-from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
+from tracer.utils.nonfinite_floats import (
+    DROPPED_TOKEN_COUNT_KEY,
+    sanitize_nonfinite_floats,
+)
 from tracer.utils.normalization import uses_content_presence
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.otel import SpanAttributes, _as_count
 from tracer.utils.semantic_conventions import AttributeRegistry
 
 # gen_ai.operation.name → span kind
@@ -69,11 +75,13 @@ _TOOL_OUTPUT_KEYS = ("gen_ai.tool.call.result", "anthropic.tool_result.content")
 
 
 def _extract_indexed_messages(
-    attributes: dict[str, Any], prefix_re: re.Pattern
+    attributes: dict[Any, Any], prefix_re: re.Pattern
 ) -> list[dict[str, Any]]:
     """Extract indexed message attributes into a list of message dicts."""
     messages: dict[int, dict[str, Any]] = {}
     for key, val in attributes.items():
+        if not isinstance(key, str):
+            continue
         m = prefix_re.match(key)
         if not m:
             continue
@@ -82,7 +90,7 @@ def _extract_indexed_messages(
         if idx not in messages:
             messages[idx] = {}
         if field == "content" and isinstance(val, str):
-            parsed = parse_json_attr(val)
+            parsed = parse_json_attr(val, allow_nonfinite=False)
             messages[idx][field] = parsed
         else:
             messages[idx][field] = val
@@ -147,9 +155,15 @@ def _system_message(value: Any) -> dict[str, Any] | None:
 def _set_tool_io(attributes: dict[str, Any], key: str, value: Any) -> None:
     """Tool arguments or result as ``{key}.value``. Non-strings, such as
     ``false`` or ``0``, are JSON-encoded so they decode to the same value. A
-    float that is not finite is encoded as null (``sanitize_nonfinite_floats``),
-    as the bare ``NaN``/``Infinity`` token ``json.dumps`` writes is not JSON."""
+    float that is not finite inside a structure is encoded as null
+    (``sanitize_nonfinite_floats``), as the bare ``NaN``/``Infinity`` token
+    ``json.dumps`` writes is not JSON. A whole non-finite float is kept as a
+    float so every write path stores JSON null rather than SQL NULL."""
     if value is None:
+        return
+    if isinstance(value, float) and not math.isfinite(value):
+        attributes[f"{key}.value"] = value
+        attributes[f"{key}.mime_type"] = "text/plain"
         return
     text = (
         value
@@ -223,7 +237,24 @@ class OtelGenAIAdapter(BaseTraceAdapter):
 
     def detect(self, attributes: dict[str, Any]) -> bool:
         # Match standard OTEL GenAI spans (gen_ai.*) that are NOT OpenLLMetry
-        return any(k.startswith("gen_ai.") for k in attributes)
+        for key in attributes:
+            if isinstance(key, str) and key.startswith("gen_ai."):
+                return True
+        return False
+
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """normalize(), plus the unverified skill-read marker for a tool read.
+
+        The marker needs the resolved span kind, so it is computed after
+        normalize(). A marker the span arrived with is dropped: only the adapter
+        sets one.
+        """
+        attributes = self.normalize(span_data["attributes"])
+        read = otel_genai_skill_read(
+            attributes, span_name=span_data.get("name"), status=span_data.get("status")
+        )
+        attributes.update(read)
+        return attributes
 
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         # --- Extract values (gen_ai.* keys are PRESERVED, not stripped) ---
@@ -246,36 +277,52 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         if system:
             system = system.lower()
 
-        # Token counts
-        prompt_tokens = first_not_none(
+        # Token counts: capture raw aliases before clearing non-finite doubles
+        # on preserved gen_ai.usage.* keys so dropped counts stay visible to
+        # pricing and valid fallback aliases still win.
+        prompt_candidates = (
             attributes.get("gen_ai.usage.input_tokens"),
             attributes.get("gen_ai.usage.prompt_tokens"),
         )
-        completion_tokens = first_not_none(
+        comp_candidates = (
             attributes.get("gen_ai.usage.output_tokens"),
             attributes.get("gen_ai.usage.completion_tokens"),
         )
-        total_tokens = attributes.get("gen_ai.usage.total_tokens")
+        total_raw = attributes.get("gen_ai.usage.total_tokens")
+        for usage_key in (
+            "gen_ai.usage.input_tokens",
+            "gen_ai.usage.prompt_tokens",
+            "gen_ai.usage.output_tokens",
+            "gen_ai.usage.completion_tokens",
+            "gen_ai.usage.total_tokens",
+        ):
+            raw_count = attributes.get(usage_key)
+            if isinstance(raw_count, float) and not math.isfinite(raw_count):
+                attributes[usage_key] = None
+
+        prompt_tokens = first_finite_not_none(*prompt_candidates)
+        completion_tokens = first_finite_not_none(*comp_candidates)
+        total_tokens = first_finite_not_none(total_raw)
+        saw_prompt = any(v is not None for v in prompt_candidates)
+        saw_comp = any(v is not None for v in comp_candidates)
 
         # Extract indexed messages (if present)
         input_messages = _extract_indexed_messages(attributes, _PROMPT_RE)
         output_messages = _extract_indexed_messages(attributes, _COMPLETION_RE)
 
         # --- Determine span kind ---
-        span_kind = text_attribute(
-            next(
-                (
-                    attributes[k]
-                    for k in (
-                        "fi.span.kind",
-                        "gen_ai.span.kind",
-                        "llm.request.type",
-                        "openinference.span.kind",
-                    )
-                    if attributes.get(k)
-                ),
-                "",
-            )
+        span_kind = next(
+            (
+                value
+                for k in (
+                    "fi.span.kind",
+                    "gen_ai.span.kind",
+                    "llm.request.type",
+                    "openinference.span.kind",
+                )
+                if (value := text_attribute(attributes.get(k)))
+            ),
+            "",
         )
         if not span_kind and operation_name in _OPERATION_KIND_MAP:
             span_kind = _OPERATION_KIND_MAP[operation_name]
@@ -317,18 +364,21 @@ class OtelGenAIAdapter(BaseTraceAdapter):
                 attributes[SpanAttributes.LLM_PROVIDER] = provider
                 attributes[SpanAttributes.LLM_SYSTEM] = provider
 
-            if prompt_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = int(prompt_tokens)
-            if completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = int(
-                    completion_tokens
-                )
-            if total_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(total_tokens)
-            elif prompt_tokens is not None and completion_tokens is not None:
-                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(
-                    prompt_tokens
-                ) + int(completion_tokens)
+            prompt = _as_count("prompt_tokens", prompt_tokens)
+            if prompt is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = prompt
+            comp = _as_count("completion_tokens", completion_tokens)
+            if comp is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp
+            total = _as_count("total_tokens", total_tokens)
+            if total is not None:
+                attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total
+            elif prompt is not None and comp is not None:
+                computed_total = _as_count("total_tokens", prompt + comp)
+                if computed_total is not None:
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = computed_total
+            if (saw_prompt and prompt is None) or (saw_comp and comp is None):
+                attributes[DROPPED_TOKEN_COUNT_KEY] = True
 
             # Flatten messages for downstream
             if input_messages:
@@ -342,6 +392,10 @@ class OtelGenAIAdapter(BaseTraceAdapter):
                     output_messages[0] if len(output_messages) == 1 else output_messages
                 )
                 attributes[SpanAttributes.RAW_OUTPUT] = raw
+        elif (saw_prompt and prompt_tokens is None) or (
+            saw_comp and completion_tokens is None
+        ):
+            attributes[DROPPED_TOKEN_COUNT_KEY] = True
 
         attributes["gen_ai.trace.source"] = self.source_name
         return attributes
