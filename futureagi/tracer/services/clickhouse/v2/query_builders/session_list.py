@@ -47,6 +47,13 @@ _TRAJECTORY_DECISIONS: weakref.WeakKeyDictionary[Any, dict[str, bool]] = (
     weakref.WeakKeyDictionary()
 )
 
+# Current facts hold no resource attributes, so a page hydrated from them has no
+# source for the per-session resource-mark flag. Until a page-scoped bounded
+# probe on spans supplies that flag, no bound current-facts read may serve a
+# page, whatever the read itself permits. Set this True only together with that
+# probe.
+CURRENT_FACTS_RESOURCE_MARK_SOURCE = False
+
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
     """Drop-in v2 SessionList builder."""
@@ -186,8 +193,11 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         and is hydrated. That answer is decided once per builder (kept off
         the builder's own attributes), so every statement of one request
         reads the same source; the pin's own conditions are checked on every
-        call, as before.
+        call, as before. No pin serves a page while
+        ``CURRENT_FACTS_RESOURCE_MARK_SOURCE`` is False.
         """
+        if not CURRENT_FACTS_RESOURCE_MARK_SOURCE:
+            return False
         read = getattr(self, "_current_facts", None)
         available = bool(
             read is not None
@@ -290,6 +300,9 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         # The manifest has already collapsed immutable physical keys. Restrict
         # mutable session/time membership only OUTSIDE that collapse. Keep the
         # existing trace-usage reducer and message precedence in the base builder.
+        # Current facts hold no resource data, so the constant-zero
+        # ``session_resource_mark`` below is unreachable while
+        # CURRENT_FACTS_RESOURCE_MARK_SOURCE is False.
         current = f"""current_members AS (
             SELECT *, unit_start AS latest_start_time FROM ({sql})
             WHERE is_deleted = 0

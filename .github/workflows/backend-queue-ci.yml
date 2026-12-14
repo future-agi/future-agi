@@ -54,11 +54,11 @@ jobs:
     # Covers the script's per-operation timeouts (test_gce_route.py pins it):
     # CALL_CAPS["route"] calls at REQUEST_TIMEOUT_SECONDS (30) each, plus
     # LEDGER_READS ledger archive fetches at DOWNLOAD_TIMEOUT_SECONDS (60)
-    # each (17 x 30 + 2 x 60 = 630 s), plus the checkout; the ~90 s left is
+    # each (39 x 30 + 2 x 60 = 1290 s), plus the checkout; the ~150 s left is
     # deliberate headroom. Those are per-socket-operation timeouts, not a
     # wall clock (a trickling response or slow DNS can take longer); a job
     # timeout dispatches nothing and fails closed (hosted).
-    timeout-minutes: 12
+    timeout-minutes: 24
     permissions:
       contents: read
       actions: write # the one dispatch; the script makes no other write

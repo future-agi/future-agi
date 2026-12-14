@@ -754,12 +754,14 @@ jobs:
           SHARDS: ${{ needs.changes.outputs.shards }}
           DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+          PYTEST_WORKERS: ${{ needs.changes.outputs.pytest_workers }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
           mkdir -p "$plan/backend-lock-wheels" "$plan/temporal-test-server" "$plan/test-durations-plan"
           jq -n --arg shards "$SHARDS" --arg db_artifact "$DB_ARTIFACT" --arg db_recipe "$DB_RECIPE" \
-            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe}' > "$plan/plan.json"
+            --arg pytest_workers "$PYTEST_WORKERS" \
+            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe, pytest_workers: $pytest_workers}' > "$plan/plan.json"
           cp "$RUNNER_TEMP"/lock-wheels/*.whl "$plan/backend-lock-wheels/"
           cp "$RUNNER_TEMP"/temporal-archive/*.tar.gz "$plan/temporal-test-server/"
           cp futureagi/.test_durations "$plan/test-durations-plan/.test_durations"

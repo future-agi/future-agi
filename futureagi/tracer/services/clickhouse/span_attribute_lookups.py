@@ -319,7 +319,7 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_string) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
 
             UNION ALL
 
@@ -328,7 +328,7 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_number) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
 
             UNION ALL
 
@@ -337,7 +337,7 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_bool) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
         )
         SELECT key, any(type) AS type, uniqExact(tid) AS trace_count
         FROM attrs
@@ -445,7 +445,7 @@ def scoped_trace_ids(
         "SELECT DISTINCT toString(trace_id) FROM spans "
         "WHERE project_id = %(_pid)s "
         "AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(_tids)s"
+        "AND trace_id IN %(_tids)s"
         f"{where_clause}"
     )
     try:
@@ -506,29 +506,29 @@ def aggregate_attribute_over_traces(
     count_expr = "uniqExact(trace_id)" if distinct_traces else "count()"
     query = f"""
         WITH vals AS (
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_string[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_string, %(key)s)
 
             UNION ALL
 
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_number[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_number, %(key)s)
 
             UNION ALL
 
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_bool[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_bool, %(key)s)
         )
         SELECT value, {count_expr} AS cnt

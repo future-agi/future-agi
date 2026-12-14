@@ -289,6 +289,9 @@ class TestTraceKeyedReadsArePinnedToAProject:
         # One per typed Map branch (string / number / bool).
         assert query.count("FROM latest") == 3
         assert query.count("WHERE latest_deleted = 0") == 3
+        # The trace key is compared bare, never through toString(): a wrapped
+        # column defeats the primary-key and bloom-index pruning.
+        assert "toString(trace_id) =" not in query
         assert params == {"pid": "proj-2", "trace_id": "t1"}
 
     def test_simulator_lookup_is_pinned_to_the_project(self, mock_ch):

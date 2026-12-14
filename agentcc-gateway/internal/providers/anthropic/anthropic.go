@@ -132,7 +132,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("anthropic: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -200,7 +200,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("anthropic: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -299,7 +299,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic request failed: %s", common.TransportCause(err)))
 	}
 	return common.ReadNativeRelayResponse(resp, "reading anthropic response")
 }
@@ -323,7 +323,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic count_tokens request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic count_tokens request failed: %s", common.TransportCause(err)))
 	}
 	return common.ReadNativeRelayResponse(resp, "reading anthropic count_tokens response")
 }
@@ -349,7 +349,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming anthropic request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming anthropic request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming anthropic request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode >= 400 {

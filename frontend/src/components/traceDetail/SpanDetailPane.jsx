@@ -74,7 +74,7 @@ import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
-import TagInput from "./TagInput";
+import ProjectTagInput from "./ProjectTagInput";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
 import EvalRollupBreakdown from "./EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
@@ -1239,7 +1239,13 @@ LogViewTable.propTypes = {
 
 /* ── InlineTagsRow — always-visible tag chips with add/remove ── */
 
-const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
+const InlineTagsRow = ({
+  tags = [],
+  traceId,
+  spanId,
+  projectId,
+  readOnly = false,
+}) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -1310,7 +1316,8 @@ const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
                 setIsAdding(false);
             }}
           >
-            <TagInput
+            <ProjectTagInput
+              projectId={projectId}
               onAdd={(newTag) => {
                 persist([...normalized, newTag]);
                 setIsAdding(false);
@@ -1338,6 +1345,7 @@ InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
   spanId: PropTypes.string,
+  projectId: PropTypes.string,
   readOnly: PropTypes.bool,
 };
 
@@ -2291,6 +2299,7 @@ const SpanDetailPane = ({
           tags={span?.tags || []}
           traceId={span?.trace}
           spanId={span?.id}
+          projectId={projectId}
           readOnly={readOnly}
         />
       </Box>

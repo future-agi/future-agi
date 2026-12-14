@@ -200,10 +200,17 @@ def test_session_label_overlay_inside_outer_transaction_restores_unlimited_scope
             assert kwargs == {"project_id__in": {PROJECT_ID}}
             return self
 
-        def values_list(self, *_args):
+        def values_list(self, *args):
+            assert args == (
+                "trace_session_id",
+                "project_id",
+                "bookmarked",
+                "display_name",
+            )
+
             def rows():
                 pg.execute("SELECT overlay")
-                yield (SESSION_ID, True, "renamed session")
+                yield (SESSION_ID, PROJECT_ID, True, "renamed session")
 
             return rows()
 

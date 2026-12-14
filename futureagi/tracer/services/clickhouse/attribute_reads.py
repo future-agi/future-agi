@@ -827,7 +827,7 @@ _CANDIDATE_SQL = """
         toString(id) AS id,
         start_time
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -850,7 +850,7 @@ _STRATIFIED_CANDIDATE_SQL = """
         start_time,
         toUInt64(1) AS sample_size
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -876,7 +876,7 @@ _ORDERED_CANDIDATE_SQL = """
         toString(id) AS id,
         start_time
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -898,7 +898,7 @@ _ORDERED_STRATIFIED_CANDIDATE_SQL = """
         start_time,
         toUInt64(1) AS sample_size
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -925,7 +925,7 @@ _TYPED_VALUE_CANDIDATE_SQL = """
         start_time,
         toUInt64(_version) AS candidate_version
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -948,7 +948,7 @@ _ORDERED_TYPED_VALUE_CANDIDATE_SQL = """
         start_time,
         toUInt64(_version) AS candidate_version
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -2028,6 +2028,9 @@ class AttributeReadSelector:
             return sql
         params["scope_project_id"] = project_ids[0]
         return sql.replace(
+            "attribute_source.project_id IN %(project_ids)s",
+            "attribute_source.project_id = toUUID(%(scope_project_id)s)",
+        ).replace(
             "project_id IN %(project_ids)s",
             "attribute_source.project_id = toUUID(%(scope_project_id)s)",
         )

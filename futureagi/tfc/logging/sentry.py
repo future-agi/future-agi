@@ -383,6 +383,13 @@ def _http_status_code(data: dict) -> int | None:
     return status if type(status) is int and 100 <= status <= 599 else None
 
 
+def _http_status_tag(value: object) -> str | None:
+    # Span.set_http_status writes the code as a tag string ("200").
+    if type(value) is str and re.fullmatch(r"[1-5][0-9]{2}", value):
+        return value
+    return None
+
+
 def _is_grpc_framework_logger(name: Any) -> bool:
     return type(name) is str and (
         name == "django_socio_grpc" or name.startswith("django_socio_grpc.")
@@ -621,6 +628,11 @@ def _span_structure(span: dict) -> dict:
                     result["status"] = status
                 else:
                     result["tags"] = {"status": status}
+    tags = span.get("tags")
+    if type(tags) is dict:
+        code = _http_status_tag(tags.get("http.status_code"))
+        if code is not None:
+            result.setdefault("tags", {})["http.status_code"] = code
     for key in ("start_timestamp", "timestamp"):
         value = span.get(key)
         if (
@@ -671,6 +683,13 @@ def _span_structure(span: dict) -> dict:
             and re.fullmatch(r"[\w.]+", error_type)
         ):
             result["data"] = {"exception.type": _scrub_text(error_type)}
+        # The SDK's http.server transactions and http.client spans record the
+        # response code here. An integer in range carries no request text.
+        status_code = _http_status_code(
+            {"status_code": data.get("http.response.status_code")}
+        )
+        if status_code is not None:
+            result.setdefault("data", {})["http.response.status_code"] = status_code
     return result
 
 
@@ -719,6 +738,10 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
             for key in ("component", "region", "cloud_deployment")
             if type(tags) is dict and key in tags
         }
+        if type(tags) is dict:
+            code = _http_status_tag(tags.get("http.status_code"))
+            if code is not None:
+                event["tags"]["http.status_code"] = code
     if "contexts" in event:
         # set_context accepts arbitrary text, including on the root transaction.
         # Read trace independently: Profile.to_json needs its ID even when an
@@ -914,7 +937,31 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
+# Literal error events from tracer.utils.observability_provider. A structlog
+# event can also be free text, so never use an arbitrary value for grouping.
+_PROVIDER_ERRORS = (
+    "authentication_failed_for_provider",
+    "process_and_store_logs: logs is NOT a list/tuple",
+    "provider_collector_export_failed",
+    "provider_log_fetch_failed",
+    "provider_log_id_missing",
+    "provider_log_normalization_failed",
+    "provider_log_processing_failed",
+    "provider_manual_run_rejected",
+    "provider_observation_span_creation_failed",
+    "provider_pii_scrub_failed",
+    "provider_poll_state_write_skipped",
+    "retell_auth_failed",
+    "retell_bootstrap_stuck",
+    "retell_configuration_error",
+    "retell_page_abandoned",
+    "retell_page_unstable",
+    "retell_poll_stalled",
+    "retell_window_offset_mode",
+    "retell_window_stuck",
+)
 _STRUCTURED_EVENTS = (
+    *_PROVIDER_ERRORS,
     "vapi_api_error",
     "insight_stage_failed",
     "model_check_failed",
@@ -1129,6 +1176,15 @@ def _scrub_event(
         else:
             value.pop("mechanism", None)
     title = _record_title(event, log_record, grpc_logger) or replacement
+    if (
+        final_error
+        and "logentry" in event
+        and "exception" not in event
+        and title in _PROVIDER_ERRORS
+    ):
+        # The SDK may attach the same logging stack to several event types.
+        # Keep explicit scope grouping and group ordinary failures by event.
+        event.setdefault("fingerprint", ["structured-log", title])
     if title is None and log_record is not None:
         # Without arguments a literal and an f-string containing a response look alike.
         args = getattr(log_record, "args", None)
