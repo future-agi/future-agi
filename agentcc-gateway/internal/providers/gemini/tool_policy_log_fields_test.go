@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -69,23 +68,6 @@ func TestToolPolicyLogOnlyNamesAndSettingKeys(t *testing.T) {
 	if !reflect.DeepEqual(record, want) {
 		t.Errorf("warning = %#v, want %#v", record, want)
 	}
-}
-
-type lockedLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 // Sending a mixed tool list (one supported function and one unsupported entry)
