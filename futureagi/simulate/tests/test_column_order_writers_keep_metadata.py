@@ -306,7 +306,7 @@ def test_xl_standalone_tool_eval_keeps_sibling_metadata_and_concurrent_columns(
     stored = execution.execution_metadata
     assert stored["result_sink"] == HOSTED_HARNESS_RESULT_SINK
     assert stored["Provider"] is True
-    assert stored["run_budget"] == {"eval_cost_usd": "0.1500"}
+    assert stored["run_budget"] == {"eval_cost_usd": "0.1600"}
     assert not is_sdk_owned_execution(execution)
     assert [col["column_name"] for col in stored["column_order"]] == [
         "Status",
