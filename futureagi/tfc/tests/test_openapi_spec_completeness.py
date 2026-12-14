@@ -146,7 +146,7 @@ def test_routed_api_views_and_key_endpoints_spot_check():
     assert "get" in list_custom_item, (
         "GET /tracer/custom-eval-config/list_custom_eval_configs/ missing from swagger.json"
     )
-    assert {"page", "limit"}.issubset(
+    assert {"project_id", "task_id", "fresh"}.issubset(
         _all_param_names(list_custom_item, list_custom_item["get"])
     )
 
