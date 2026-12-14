@@ -182,9 +182,15 @@ func (p *Provider) bearerToken() string {
 	return p.apiKey
 }
 
-// sentToken is the access token a request carried, so a rejection invalidates only that token.
+// sentToken is the access token a request carried after all headers are set, so
+// token invalidation and Vertex error withholding inspect the exact credential
+// sent on the wire.
 func sentToken(req *http.Request) string {
-	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
 }
 
 // maxRedirects is what net/http's own default policy allows.
@@ -394,6 +400,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
@@ -401,7 +408,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("gemini: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -414,7 +421,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gr2 geminiResponse
@@ -474,6 +481,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
+		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)
@@ -482,7 +490,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -497,7 +505,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseGeminiError(resp.StatusCode, respBody)
+			errs <- p.parseError(resp.StatusCode, respBody, sentSecret)
 			return
 		}
 
@@ -514,6 +522,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
+
+			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+				apiErr := p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+				if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
+					p.tokenProvider.Invalidate(sentToken(httpReq))
+				}
+				errs <- apiErr
+				return
+			}
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
@@ -608,7 +625,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: streaming request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: streaming request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: streaming request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode >= 400 {
@@ -641,7 +658,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %s", common.TransportCause(err)))
 	}
 	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
 }

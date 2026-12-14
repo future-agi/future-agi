@@ -577,6 +577,7 @@ def upsert_langfuse_trace(
                         ObservationSpan.no_workspace_objects.using("default")
                         .filter(
                             project_id=project_id,
+                            trace__project_id=project_id,
                             trace__external_id=trace.external_id,
                         )
                         .get(id=observation_id)
@@ -607,16 +608,19 @@ def upsert_langfuse_trace(
                     )
                     continue
 
-            # Score ids come from the client, so the upsert is keyed on the
-            # id within this project: an eval log with the same id under
-            # another project is never matched or updated.
+            # A replay can select an earlier duplicate Trace than the one
+            # holding the scored span. Match the logical trace, but set both
+            # row links only on creation, using the span's actual trace.
+            score_data.pop("trace_id", None)
             EvalLogger.no_workspace_objects.update_or_create(
                 eval_id=langfuse_score_id,
                 trace__project_id=project_id,
-                defaults={
-                    "trace": trace,
-                    "observation_span": obs_span,
+                trace__external_id=trace.external_id,
+                defaults=score_data,
+                create_defaults={
                     **score_data,
+                    "trace_id": obs_span.trace_id,
+                    "observation_span": obs_span,
                 },
             )
             scores_count += 1

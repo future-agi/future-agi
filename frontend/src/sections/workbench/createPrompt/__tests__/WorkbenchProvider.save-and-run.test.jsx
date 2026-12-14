@@ -3,11 +3,13 @@ import { Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderWithRouter } from "src/utils/test-utils";
 import axios from "src/utils/axios";
+import logger from "src/utils/logger";
 import { usePromptWorkbenchContext } from "../WorkbenchContext";
 import WorkbenchProvider from "../WorkbenchProvider";
 
 const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
+  authNotify: vi.fn(),
   streamUrl: "ws://test/ws/prompt-stream/",
 }));
 vi.mock("src/hooks/useRestrictSimulateToEnvironments", () => ({
@@ -15,6 +17,11 @@ vi.mock("src/hooks/useRestrictSimulateToEnvironments", () => ({
 }));
 vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
+}));
+// The auth-fail close path shows its message through notistack directly.
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: mocks.authNotify,
 }));
 vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
@@ -119,6 +126,23 @@ function sentVersions() {
   return sockets.map(
     (socket) => JSON.parse(socket.send.mock.calls[0][0]).version,
   );
+}
+async function startCompareRun() {
+  await mount(false);
+  act(() => context.applyCompare([savedVersion("v2", false)]));
+  await act(async () => {
+    await context.saveAndRun();
+  });
+  expect(sentVersions()).toEqual(["v1", "v2"]);
+  expect(context.promptGeneratingStatus).toEqual([true, true]);
+}
+async function completeRun(socket) {
+  await act(async () => {
+    socket.onmessage({
+      data: JSON.stringify({ streaming_status: "all_completed" }),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
 }
 
 describe("Unit: Workbench save-before-run", () => {
@@ -628,5 +652,47 @@ describe("Unit: Workbench save-before-run", () => {
     });
     expect(axios.post).not.toHaveBeenCalled();
     expect(sentVersions()).toEqual(["v1"]);
+  });
+
+  it.each([1000, 1006])(
+    "settles a compare version whose socket closes with %i before the run finished",
+    async (code) => {
+      await startCompareRun();
+      await act(async () => {
+        sockets[0].onclose({ code, reason: "" });
+      });
+      expect(context.promptGeneratingStatus).toEqual([false, true]);
+
+      // The other version completes, so the compare run settles.
+      await completeRun(sockets[1]);
+      expect(logger.info).toHaveBeenCalledWith("1 version(s) failed:", [
+        { version: "v1", error: "Connection closed before the run finished" },
+      ]);
+      expect(mocks.authNotify).not.toHaveBeenCalled();
+      // Nothing is sent again: no new socket, no HTTP run, one payload each.
+      expect(sockets).toHaveLength(2);
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(sockets[0].send).toHaveBeenCalledTimes(1);
+      expect(sockets[1].send).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("settles an auth-fail compare close through the auth-fail path", async () => {
+    await startCompareRun();
+    await act(async () => {
+      sockets[0].onclose({ code: 4003, reason: "no access" });
+    });
+    expect(context.promptGeneratingStatus).toEqual([false, true]);
+    expect(sockets[0].close).toHaveBeenCalled();
+    expect(mocks.authNotify).toHaveBeenCalledWith("no access", {
+      variant: "error",
+    });
+
+    await completeRun(sockets[1]);
+    expect(logger.info).toHaveBeenCalledWith("1 version(s) failed:", [
+      { version: "v1", error: "no access" },
+    ]);
+    expect(sockets).toHaveLength(2);
+    expect(axios.post).not.toHaveBeenCalled();
   });
 });
