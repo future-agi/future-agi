@@ -509,6 +509,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
       "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
       "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+      "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
       "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
@@ -2411,6 +2412,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
   "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
   "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+  "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
   "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
