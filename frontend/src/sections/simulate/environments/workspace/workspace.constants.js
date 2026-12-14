@@ -998,7 +998,7 @@ export const REVIEW_COPY = {
   accepted: "Accepted",
   rejected: "Rejected",
   change: "Reject instead",
-  validateFirst: "Takes about 10–15 minutes and uses credits.",
+  validateFirst: "Checks the changes before you save.",
   restore: "Restore",
   rejectBlocked: (title) => `"${title}" needs this. Reject that one first.`,
   restoreBlocked: (title) =>

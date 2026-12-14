@@ -283,7 +283,7 @@ describe("ReviewChangesDrawer", () => {
     renderDrawer();
     expect(screen.queryByLabelText(/Name this version/)).toBeNull();
     expect(
-      screen.getByText("Takes about 10–15 minutes and uses credits."),
+      screen.getByText("Checks the changes before you save."),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Validate/ }));
     expect(flow.onValidate).toHaveBeenCalled();
