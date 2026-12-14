@@ -17,11 +17,15 @@ class TfcConfig(AppConfig):
         from tfc.admin_site import install_default_site
         from tfc.db.fast_migrate import install_fast_migrate
         from tfc.utils import signals  # noqa: F401
+        from tfc.utils.api_root_access import install_api_root_access
         from tfc.utils.path_redaction import install_request_log_filter
 
         # admin.site, which every admin.py registers on and the URLconf
         # serves, becomes the project's TfcAdminSite.
         install_default_site()
+        # DRF DefaultRouter API root views inherit APIView's AllowAny default;
+        # require an authenticated caller on every mounted app root.
+        install_api_root_access()
         # Django's own request log lines carry the path; some links put a
         # token in it. Logging is configured by now, so attach the filter.
         install_request_log_filter()
