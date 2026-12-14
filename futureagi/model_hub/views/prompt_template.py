@@ -79,6 +79,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -4850,7 +4851,9 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
                 try:
                     # Clamped to the paginator's cap, like ``limit``.
                     self.paginator.page_size = min(
-                        int(page_size), self.paginator.max_page_size
+                        int(page_size),
+                        getattr(self.paginator, "max_page_size", None)
+                        or API_MAX_PAGE_SIZE,
                     )
                 except (ValueError, TypeError):
                     logger.warning(f"Invalid page_size parameter: {page_size}")
@@ -4865,7 +4868,9 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
                 if page_size:
                     try:
                         paginator.page_size = min(
-                            int(page_size), paginator.max_page_size
+                            int(page_size),
+                            getattr(paginator, "max_page_size", None)
+                            or API_MAX_PAGE_SIZE,
                         )
                     except (ValueError, TypeError):
                         pass
