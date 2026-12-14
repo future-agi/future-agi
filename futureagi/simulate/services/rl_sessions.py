@@ -3630,7 +3630,9 @@ def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
     proxy behind it forwards plain http. Any other host takes https only when a proxy
     says so (``X-Forwarded-Proto: https``), else the request's own scheme, so a LAN
     address or localhost serving plain http is never handed an https address. The
-    header only shapes the address handed back to the same caller."""
+    header only shapes the address handed back to the same caller. With the self-hosted
+    default ``BASE_URL`` of ``http://localhost:8000`` behind a TLS proxy the address stays
+    http; set ``BASE_URL`` to the https address to get https."""
     base_url = getattr(settings, "BASE_URL", "") or ""
     base_host = (urlsplit(base_url).hostname or "").rstrip(".")
     if base_host and (absolute.hostname or "").rstrip(".") == base_host:
