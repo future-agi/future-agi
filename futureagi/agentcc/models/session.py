@@ -10,6 +10,8 @@ from tfc.utils.base_model import BaseModel
 class AgentccSession(BaseModel):
     """Explicit session for grouping related requests."""
 
+    disable_auto_workspace_assignment = False
+
     ACTIVE = "active"
     CLOSED = "closed"
 
