@@ -174,18 +174,21 @@ def recordings_kept(artifact_level: str | None) -> bool:
     """Whether an environment at this artifact level keeps call recordings.
 
     Read from the ingestion tables so the two can never disagree about which
-    levels admit a recording. An unknown or legacy level, an empty one and
-    ``None`` count as kept: those jobs keep the offer they always had.
+    levels admit a recording. ``None`` (a run no harness environment owns)
+    and ``""`` (legacy jobs from before artifact levels existed) count as
+    kept; any other unrecognised level fails closed and returns ``False``.
     """
+    if artifact_level is None or artifact_level == "":
+        return True
     # Imported here: the ingestion module is above this one in the import graph.
     from simulate.services.hosted_harness_ingestion import (
         _ALLOWED_ARTIFACTS,
         _RECORDING_ARTIFACT_KINDS,
     )
 
-    allowed = _ALLOWED_ARTIFACTS.get(str(artifact_level or ""))
+    allowed = _ALLOWED_ARTIFACTS.get(artifact_level)
     if allowed is None:
-        return True
+        return False
     return not set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS)
 
 

@@ -1267,6 +1267,7 @@ class ReceiverTest(Workspace):
     # their rows only from its stack's own migrate, which applies nothing.
     KNOWN = [
         ("agent_playground/apps.py", "_seed_after_migrate"),
+        ("ee/falcon_ai/apps.py", "_sync_after_migrate"),
         ("ee/usage/apps.py", "self.create_usage_entries_after_migrate"),
         ("model_hub/apps.py", "_seed_prompt_labels_after_migrate"),
         (

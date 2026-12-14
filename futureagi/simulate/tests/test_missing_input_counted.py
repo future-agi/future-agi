@@ -349,7 +349,7 @@ def test_the_explanation_summary_leaves_out_a_call_whose_input_was_missing(
         key: {"output": "Passed", "reason": "grounded", "name": eval_config.name}
     }
     graded = _collect_eval_data_by_call_execution([eval_config], [call_execution])
-    assert graded[call][eval_config.name]["eval_value"] == "Passed"
+    assert graded[call][key]["eval_value"] == "Passed"
 
     call_execution.eval_outputs = {
         key: build_missing_input_eval_output_payload(

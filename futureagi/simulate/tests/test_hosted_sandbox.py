@@ -481,14 +481,15 @@ def test_e2b_isolation_locks_work_down_as_root_and_always_writes_the_exit_code(
     # The exit code is written by the root shell after the steps, so a drop that fails to start
     # still ends with its code instead of reading as a command that disappeared.
     steps_end = command.rindex(") >> /run/futureagi/provider-commands/")
-    written = command.index(
-        "printf '%s' \"$_futureagi_code\" > /run/futureagi/provider-commands/"
-    )
+    written = command.index("python3 -I -c ")
     assert steps_end < written
-    assert (
-        "chown svc-control:svc-control /run/futureagi/provider-commands/"
-        in command[written:]
-    )
+    tail = command[written:]
+    assert "/run/futureagi/provider-commands/" in tail
+    assert ".exit" in tail
+    assert "O_NOFOLLOW" in tail
+    assert "fchown" in tail
+    assert "svc-control" in tail
+    assert "chown svc-control:svc-control" not in tail
 
 
 def test_e2b_without_the_image_marker_runs_exactly_today_s_command(monkeypatch):

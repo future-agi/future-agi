@@ -107,6 +107,38 @@ def seed_builtin_skills(skill_model=None, conversation_model=None) -> tuple[int,
     return created, updated
 
 
+def retire_removed_builtins(skill_model=None) -> int:
+    """Deactivate global builtins whose YAML is no longer on disk.
+
+    Deactivates instead of deleting because ``Conversation.active_skill`` points
+    at these rows. Scoped to ``is_builtin=True`` and ``organization=NULL``, so an
+    organization's custom skill, even one reusing a retired slug, is never
+    touched. Returns the number of rows deactivated.
+    """
+    if skill_model is None:
+        from ee.falcon_ai.models import Skill as skill_model  # noqa: N813
+
+    on_disk = {skill["slug"] for skill in load_builtin_skills()}
+    retired: int = (
+        skill_model.objects.filter(
+            is_builtin=True, organization__isnull=True, is_active=True
+        )
+        .exclude(slug__in=on_disk)
+        .update(is_active=False)
+    )
+    return retired
+
+
+def sync_builtin_skills(skill_model=None) -> tuple[int, int, int]:
+    """Seed every YAML skill, then retire builtins that lost their YAML.
+
+    Returns (created, updated, retired).
+    """
+    created, updated = seed_builtin_skills(skill_model=skill_model)
+    retired = retire_removed_builtins(skill_model=skill_model)
+    return created, updated, retired
+
+
 def consolidate_per_org_builtins(skill_model, conversation_model) -> int:
     """One-time dedupe for installs that seeded per-org builtins previously.
 
