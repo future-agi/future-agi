@@ -187,8 +187,20 @@ def test_v2_refusal_reports_the_contract_limit(org, env, monkeypatch):
 def test_v2_refusal_always_refuses(org, env, monkeypatch):
     env["active"], env["limit"] = 3, -1
     _install_v2(monkeypatch, {"allowed": False, "limit": 10})
-    with pytest.raises(FeatureUnavailable):
+    with pytest.raises(FeatureUnavailable) as exc:
         ws_views.enforce_workspace_plan_limit(org)
+    # The V2 limit is reported as-is, not clamped to the current count.
+    assert exc.value.metadata["limit"] == 10
+    assert exc.value.metadata["current_usage"] == 3
+    assert "allows 10 workspaces" in str(exc.value.detail)
+
+
+def test_v2_refusal_without_a_limit_reports_the_current_count(org, env, monkeypatch):
+    env["active"], env["limit"] = 4, -1
+    _install_v2(monkeypatch, {"allowed": False})
+    with pytest.raises(FeatureUnavailable) as exc:
+        ws_views.enforce_workspace_plan_limit(org)
+    assert exc.value.metadata["limit"] == 4
 
 
 def test_v2_error_falls_back_to_plan_entitlement(org, env, monkeypatch):
@@ -220,3 +232,69 @@ def test_workspace_create_runs_the_limit_check_before_creating():
     assert src.index("enforce_workspace_plan_limit(organization)") < src.index(
         "Workspace.objects.create("
     )
+
+
+# ── Other workspace-create paths (DB-backed) ─────────────────────────────
+
+
+@pytest.fixture
+def cloud_limit_one(monkeypatch):
+    """Cloud deployment whose plan entitlement allows one workspace."""
+    from ee.usage import deployment
+    from ee.usage.services import entitlements
+
+    monkeypatch.setattr(
+        deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True)
+    )
+    monkeypatch.setattr(
+        entitlements.Entitlements,
+        "get_entitlement",
+        staticmethod(lambda org_id, feature, use_cache=True: 1),
+    )
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
+
+
+@pytest.mark.django_db
+def test_team_users_post_refuses_a_new_workspace_past_the_limit(
+    auth_client, organization, workspace, cloud_limit_one
+):
+    from accounts.models.workspace import Workspace
+
+    before = Workspace.objects.filter(organization=organization).count()
+    response = auth_client.post(
+        "/accounts/team/users/",
+        {"workspace": {"name": "over-the-limit"}},
+        format="json",
+    )
+
+    assert response.status_code == 402, response.content
+    assert not Workspace.objects.filter(
+        organization=organization, name="over-the-limit"
+    ).exists()
+    assert Workspace.objects.filter(organization=organization).count() == before
+
+
+@pytest.mark.django_db
+def test_team_users_post_creates_a_new_workspace_below_the_limit(
+    auth_client, organization, workspace, monkeypatch
+):
+    from accounts.models.workspace import Workspace
+    from accounts.views import workspace_management
+
+    calls = []
+    monkeypatch.setattr(
+        workspace_management,
+        "enforce_workspace_plan_limit",
+        lambda org: calls.append(org.pk),
+    )
+    response = auth_client.post(
+        "/accounts/team/users/",
+        {"workspace": {"name": "below-the-limit"}},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.content
+    assert calls == [organization.pk]
+    assert Workspace.objects.filter(
+        organization=organization, name="below-the-limit"
+    ).exists()

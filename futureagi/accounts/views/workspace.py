@@ -75,8 +75,15 @@ WORKSPACE_LIMIT_RESOURCE = "workspaces"
 PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
 
 
-def _workspace_plan_limit(organization, current_count: int) -> int | None:
-    """Return the org's effective workspace limit, or None when uncapped.
+def _workspace_plan_limit(
+    organization, current_count: int
+) -> tuple[int | None, bool]:
+    """Return ``(limit, refused)`` for the org's next workspace.
+
+    ``limit`` is the effective workspace limit, or None when uncapped.
+    ``refused`` is True when the Pricing V2 reader refused outright; the
+    limit it reported is returned as-is so the refusal names the real
+    contract limit.
 
     Pricing V2 state (plan ladder plus any active contract override) is the
     authority when the cloud reader is installed; otherwise the plan
@@ -104,11 +111,11 @@ def _workspace_plan_limit(organization, current_count: int) -> int | None:
             if isinstance(result, dict):
                 limit = result.get("limit")
                 if result.get("allowed") is True:
-                    return None
+                    return None, False
                 # A V2 refusal always refuses, whatever limit it reports.
                 if isinstance(limit, int) and not isinstance(limit, bool):
-                    return min(limit, current_count)
-                return current_count
+                    return limit, True
+                return current_count, True
 
     from ee.usage.services.entitlements import Entitlements
 
@@ -116,8 +123,8 @@ def _workspace_plan_limit(organization, current_count: int) -> int | None:
         str(organization.id), WORKSPACE_LIMIT_RESOURCE, use_cache=False
     )
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-        return None
-    return limit
+        return None, False
+    return limit, False
 
 
 def enforce_workspace_plan_limit(organization) -> None:
@@ -141,7 +148,7 @@ def enforce_workspace_plan_limit(organization) -> None:
         organization=organization, is_active=True
     ).count()
     try:
-        limit = _workspace_plan_limit(organization, current_count)
+        limit, refused = _workspace_plan_limit(organization, current_count)
     except Exception:
         logger.exception("workspace_limit_check_failed", org_id=str(organization.id))
         raise FeatureUnavailable(
@@ -149,7 +156,7 @@ def enforce_workspace_plan_limit(organization) -> None:
             detail="Feature entitlement service is unavailable.",
             metadata={"resource": WORKSPACE_LIMIT_RESOURCE},
         ) from None
-    if limit is None or current_count < limit:
+    if not refused and (limit is None or current_count < limit):
         return
 
     noun = "workspace" if limit == 1 else "workspaces"
