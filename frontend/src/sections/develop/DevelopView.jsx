@@ -333,7 +333,7 @@ const DevelopView = () => {
         }}
       >
         {/* Top Controls */}
-        <ListToolbar sx={{ pt: 0, pb: 0 }}>
+        <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
           <FormSearchField
             size="small"
             placeholder="Search"

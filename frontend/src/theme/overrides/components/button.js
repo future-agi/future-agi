@@ -1,8 +1,6 @@
 import { alpha } from "@mui/material/styles";
 import { buttonClasses } from "@mui/material/Button";
 
-import { TOUCH_TARGET_MEDIA, TOUCH_TARGET_SIZE } from "../../sizes";
-
 // ----------------------------------------------------------------------
 
 const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
@@ -63,23 +61,13 @@ export function button(theme) {
             "& .svg-color": { color: theme.palette.action.active },
           },
           "&.Mui-disabled": {
-            borderColor: lightMode
-              ? theme.palette.black[50]
-              : theme.palette.border.default,
-            backgroundColor: lightMode
-              ? theme.palette.whiteScale[50]
-              : theme.palette.background.neutral,
-            color: lightMode
-              ? theme.palette.black[100]
-              : theme.palette.text.disabled,
+            borderColor: "transparent",
+            backgroundColor: theme.palette.action.disabledBackground,
+            color: theme.palette.text.disabled,
             "& .MuiButton-startIcon, & .MuiButton-endIcon": {
-              color: lightMode
-                ? theme.palette.black[100]
-                : theme.palette.text.disabled,
+              color: theme.palette.text.disabled,
               "& .svg-color, & svg": {
-                color: lightMode
-                  ? theme.palette.black[100]
-                  : theme.palette.text.disabled,
+                color: theme.palette.text.disabled,
               },
             },
           },
@@ -226,6 +214,10 @@ export function button(theme) {
         paddingRight: 14,
         ...(textVariant && { paddingLeft: 10, paddingRight: 10 }),
       }),
+      "@media (max-width: 600px) and (pointer: coarse)": {
+        minHeight: 44,
+        minWidth: 44,
+      },
     };
 
     // Every neutral outlined button (primary, secondary, inherit, default)
@@ -257,9 +249,9 @@ export function button(theme) {
             outline: `2px solid ${theme.palette.border.focus}`,
             outlineOffset: -2,
           },
-          [TOUCH_TARGET_MEDIA]: {
-            minHeight: TOUCH_TARGET_SIZE,
-            minWidth: TOUCH_TARGET_SIZE,
+          "@media (max-width: 600px) and (pointer: coarse)": {
+            minWidth: 44,
+            minHeight: 44,
           },
         },
         sizeSmall: { padding: 4 },
@@ -272,7 +264,6 @@ export function button(theme) {
         root: ({ ownerState }) => [
           { whiteSpace: "nowrap" },
           ...rootStyles(ownerState),
-          { [TOUCH_TARGET_MEDIA]: { minHeight: TOUCH_TARGET_SIZE } },
         ],
       },
     },

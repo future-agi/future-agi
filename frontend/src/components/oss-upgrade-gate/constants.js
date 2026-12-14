@@ -2,6 +2,8 @@ import errorFeedPreview from "src/assets/oss-gate/error_feed_light.png";
 import errorFeedPreviewDark from "src/assets/oss-gate/error_feed_dark.png";
 import optimizationPreview from "src/assets/oss-gate/optimization_light.png";
 import optimizationPreviewDark from "src/assets/oss-gate/optimization_dark.png";
+import falconAIPreview from "src/assets/oss-gate/falcon_ai_light.svg";
+import falconAIPreviewDark from "src/assets/oss-gate/falcon_ai_dark.svg";
 import instantEvalPreview from "src/assets/oss-gate/instant_eval_light.png";
 import instantEvalPreviewDark from "src/assets/oss-gate/instant_eval_dark.png";
 import insightsPreview from "src/assets/oss-gate/insights_light.png";
@@ -60,8 +62,8 @@ export const FEATURES = {
     title: "Upgrade to use Chat",
     description:
       "Your AI copilot for Future AGI — ask questions, build evals, and debug traces in natural language.",
-    // No screenshot: a preview would show invented conversations and dates.
-    // The overlay falls back to its neutral skeleton backdrop.
+    image: falconAIPreview,
+    imageDark: falconAIPreviewDark,
     steps: [
       "Talk to us to enable Chat on your workspace.",
       "Connect your tools so Chat can act on your data.",

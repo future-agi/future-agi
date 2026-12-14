@@ -28,7 +28,9 @@ class RemoveUserTool(BaseTool):
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
+        from django.utils import timezone
 
+        from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
@@ -72,12 +74,14 @@ class RemoveUserTool(BaseTool):
         # As DeactivateUserAPIView does: the memberships in this organization
         # go inactive (kept, so Reactivate can restore them), and the account
         # goes off only when no other organization membership is active. Lock
-        # order: account rows -> organization memberships -> workspace seats.
+        # order: account rows -> pending invites -> organization memberships ->
+        # workspace seats.
         with transaction.atomic():
             locked = lock_member_role_rows(
                 organization=org,
                 actor_id=actor.pk,
                 target_user_id=params.user_id,
+                lock_invites=True,
                 lock_seats=True,
                 include_owner_rows=False,
             )
@@ -117,12 +121,13 @@ class RemoveUserTool(BaseTool):
                 )
 
             clear_user_redis_cache(target_user.id)
+            OrganizationInvite.cancel_pending_for(target_user, org)
             removed_membership = OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
             ).first()
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
+            ).update(is_active=False, updated_at=timezone.now())
             ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user,
                 workspace__organization=org,

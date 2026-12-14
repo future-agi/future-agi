@@ -1399,13 +1399,8 @@ class LiteLlmModelProvider(Enum):
                 ),
             )
             for tag in cls
-            if tag.value not in _HIDDEN_PROVIDERS
         ]
 
-
-# Providers kept in the enum (stored values, existing keys) but no longer offered
-# to users when they pick a provider.
-_HIDDEN_PROVIDERS = frozenset({LiteLlmModelProvider.PALM.value})
 
 # Brand casing that title() gets wrong. Labels only; stored values are unchanged.
 _PROVIDER_DISPLAY_NAMES = {

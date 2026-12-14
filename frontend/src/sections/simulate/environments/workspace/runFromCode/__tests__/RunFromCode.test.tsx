@@ -18,6 +18,7 @@ import {
   CLIENT_INSTALL,
   cliSteps,
   nodeBlocks,
+  openRewardExample,
   pythonBlocks,
   visibleTabs,
 } from "../runFromCode";
@@ -45,6 +46,50 @@ vi.mock("src/hooks/useCapabilities", () => ({
 vi.mock("src/api/simulate-environments/runPolicy", () => ({
   useSimulationRunPolicy: () => ({ data: policyState.data }),
 }));
+const rlAccessState = vi.hoisted(() => ({
+  data: {
+    environment_id: "6f1c2a90-env",
+    locked: true,
+    lock: {
+      label: "v1",
+      train_tasks: 12,
+      test_tasks: 8,
+      servable_train_tasks: 12,
+      unserved_count: 0,
+      served_to_trainers: true,
+      env_name: "refunds_desk_v1",
+      model_env_name: "Refunds desk",
+      base_url: "https://api.futureagi.com/simulate/api/rl/v1",
+    },
+    sessions: [],
+  } as {
+    environment_id: string;
+    locked: boolean;
+    lock: {
+      label?: string | null;
+      train_tasks: number;
+      test_tasks: number;
+      servable_train_tasks: number;
+      unserved_count: number;
+      served_to_trainers: boolean;
+      env_name: string | null;
+      model_env_name: string | null;
+      base_url: string;
+    } | null;
+    sessions: unknown[];
+  },
+  mintMock: vi.fn(),
+}));
+vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("src/api/simulate-environments/rlAccess")>();
+  return {
+    ...actual,
+    useRlAccess: () => ({ data: rlAccessState.data, isLoading: false }),
+    mintRlTrainerKey: (...args: Parameters<typeof actual.mintRlTrainerKey>) =>
+      rlAccessState.mintMock(...args),
+  };
+});
 
 // useSdkUrls(): null on Future AGI Cloud, the install's URLs when self-hosted.
 const sdkUrls = vi.hoisted(() => ({
@@ -177,6 +222,7 @@ describe("Run from code", () => {
       "Node",
       "Your agent (MCP)",
       "Improve",
+      "Train externally",
     ]);
     for (const left of ["CI", "Environment release"])
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
@@ -399,6 +445,7 @@ describe("Run from code", () => {
       "Python",
       "Node",
       "Your agent (MCP)",
+      "Train externally",
     ]);
     await user.click(within(panel).getByRole("button", { name: "Python" }));
     expect(within(panel).queryByText(/epochs\.launch\(/)).toBeNull();
@@ -408,5 +455,120 @@ describe("Run from code", () => {
     expect(
       within(panel).getByText(/summarise what failed and why\.$/),
     ).toBeVisible();
+  });
+
+  it("shows served RL access details, mints a trainer key, and shows real Open Reward routes", async () => {
+    rlAccessState.mintMock.mockReset();
+    rlAccessState.mintMock.mockResolvedValueOnce({
+      api_key: "fi_rl_test_api_key",
+      secret_key: "fi_rl_test_secret_key",
+      key_name: "rl-trainer-6f1c2a90",
+      type: "rl_trainer",
+    });
+
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    expect(within(panel).getByText("Locked for training")).toBeVisible();
+    expect(within(panel).getByText("Train 12 · Test 8")).toBeVisible();
+    expect(within(panel).getByText("refunds_desk_v1")).toBeVisible();
+    expect(within(panel).getByText(/Open Reward base URL/i)).toBeVisible();
+    expect(
+      within(panel).getByText(/Checkpoints & deployment ownership/i),
+    ).toBeVisible();
+
+    await user.click(
+      within(panel).getByRole("button", { name: /Mint RL trainer key/i }),
+    );
+    await waitFor(() =>
+      expect(rlAccessState.mintMock).toHaveBeenCalledWith({
+        keyName: expect.stringMatching(/^rl-trainer-6f1c2a90-[a-z0-9]+$/),
+        environmentId: ENV.id,
+      }),
+    );
+    const mintedSnippet = await within(panel).findByText(
+      /FI_RL_API_KEY="fi_rl_test_api_key"/,
+    );
+    expect(mintedSnippet).toBeVisible();
+    const blockedContainer = mintedSnippet.closest(".ph-no-capture");
+    expect(blockedContainer).not.toBeNull();
+    expect(blockedContainer).toHaveAttribute("data-sentry-block");
+  });
+
+  it("gives every mint its own key name, so a second mint for the same environment does not collide", async () => {
+    rlAccessState.mintMock.mockReset();
+    rlAccessState.mintMock.mockResolvedValue({
+      api_key: "fi_rl_test_api_key",
+      secret_key: "fi_rl_test_secret_key",
+      type: "rl_trainer",
+    });
+
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    const mint = within(panel).getByRole("button", {
+      name: /Mint RL trainer key/i,
+    });
+    await user.click(mint);
+    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mint).toBeEnabled());
+    await user.click(mint);
+    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2));
+
+    const [first, second] = rlAccessState.mintMock.mock.calls.map(
+      ([params]) => (params as { keyName: string }).keyName,
+    );
+    expect(first).toMatch(/^rl-trainer-6f1c2a90-/);
+    expect(second).toMatch(/^rl-trainer-6f1c2a90-/);
+    expect(second).not.toBe(first);
+  });
+
+  it("shows the server's reason when minting a trainer key fails", async () => {
+    rlAccessState.mintMock.mockReset();
+    rlAccessState.mintMock.mockRejectedValueOnce({
+      status: false,
+      code: "bad_request",
+      message: "Key name already exists.",
+      statusCode: 400,
+    });
+
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: /Mint RL trainer key/i }),
+    );
+    expect(
+      await within(panel).findByText(
+        "Could not mint an RL trainer key: Key name already exists.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("generates Open Reward Python example using real front-door routes and SSE reward parsing", () => {
+    const snippet = openRewardExample({
+      baseUrl: "https://api.futureagi.com/simulate/api/rl/v1/",
+      envName: "refunds_desk_v1",
+    });
+    expect(snippet).toContain("/create_session");
+    expect(snippet).toContain("X-Deployment");
+    expect(snippet).toContain("X-Session-ID");
+    expect(snippet).toContain("/tasks");
+    expect(snippet).toContain("\"split\": \"train\"");
+    expect(snippet).toContain("/create");
+    expect(snippet).toContain("/task_tools");
+    expect(snippet).toContain("/call");
+    expect(snippet).toContain("end_event[\"output\"][\"reward\"]");
+    expect(snippet).toContain("/delete");
+    expect(snippet).toContain("/delete_session");
+    expect(snippet).not.toContain("/environments/");
+    expect(snippet).not.toContain("/tools/call");
+    expect(snippet).not.toContain("/finish");
   });
 });

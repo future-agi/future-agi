@@ -32,15 +32,17 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
   const hasOpenDrawer = useHasOpenDrawer();
   const openFalconAI = useOpenFalconAI();
-  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
+    if (!falconAllowed) return undefined;
+
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -51,10 +53,9 @@ export default function FalconAIFab() {
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [openFalconAI]);
+  }, [falconAllowed, openFalconAI]);
 
-  // No floating button when the deployment does not allow Falcon AI;
-  // Cmd+K above stays mounted and opens the full page with its upsell.
+  // Hide floating launcher when Ask AI is not entitled (matches nav visibility)
   if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view

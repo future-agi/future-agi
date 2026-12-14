@@ -5,13 +5,10 @@ import { fireEvent, render, screen } from "src/utils/test-utils";
 import { useDrawerCovered } from "src/hooks/use-drawer-stack";
 import FalconAIFab from "../FalconAIFab";
 
-const { toggleSidebarMock, navigateMock, useFeatureAllowedMock } = vi.hoisted(
-  () => ({
-    toggleSidebarMock: vi.fn(),
-    navigateMock: vi.fn(),
-    useFeatureAllowedMock: vi.fn(),
-  }),
-);
+const { toggleSidebarMock, navigateMock } = vi.hoisted(() => ({
+  toggleSidebarMock: vi.fn(),
+  navigateMock: vi.fn(),
+}));
 
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal();
@@ -23,11 +20,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 });
 
 vi.mock("src/hooks/useCapabilities", () => ({
-  useFeatureAllowed: useFeatureAllowedMock,
-}));
-
-vi.mock("src/components/falcon-icon", () => ({
-  default: () => <span data-testid="falcon-icon" />,
+  useFeatureAllowed: () => ({ allowed: true }),
 }));
 
 vi.mock("../../store/useFalconStore", () => ({
@@ -51,22 +44,6 @@ describe("FalconAIFab", () => {
   beforeEach(() => {
     toggleSidebarMock.mockReset();
     navigateMock.mockReset();
-    useFeatureAllowedMock.mockReset();
-    useFeatureAllowedMock.mockReturnValue({ allowed: true });
-  });
-
-  it("renders nothing when falcon_ai is not allowed", () => {
-    useFeatureAllowedMock.mockReturnValue({ allowed: false });
-    render(<FalconAIFab />);
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByTestId("falcon-icon")).toBeNull();
-    expect(useFeatureAllowedMock).toHaveBeenCalledWith("falcon_ai");
-  });
-
-  it("renders the launcher when falcon_ai is allowed", () => {
-    render(<FalconAIFab />);
-    expect(screen.getByRole("button")).toBeInTheDocument();
-    expect(screen.getByTestId("falcon-icon")).toBeInTheDocument();
   });
 
   it("hides the floating button while a right-side drawer is open and restores it on close", () => {

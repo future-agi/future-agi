@@ -839,8 +839,7 @@ const EvalsListView = () => {
       }}
     >
       {/* Top Controls */}
-      <ListToolbar sx={{ pt: 0, pb: 0 }}>
-        {/* Left: search + filters */}
+      <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
         <FormSearchField
           size="small"
           placeholder="Search"
@@ -873,14 +872,15 @@ const EvalsListView = () => {
           startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
           onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
           sx={{
-            borderColor: hiddenColumns.length > 0 ? "primary.main" : "divider",
-            color: hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
+            borderColor:
+              hiddenColumns.length > 0 ? "primary.main" : "divider",
+            color:
+              hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
           }}
         >
           Columns
         </Button>
         <Box sx={{ flex: 1 }} />
-
         {/* Right: bulk actions or create button */}
         <Box>
           {selectedItems.length > 0 ? (
@@ -925,6 +925,7 @@ const EvalsListView = () => {
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
+              color="default"
               data-selected={isActive ? "true" : "false"}
               aria-pressed={isActive}
               onClick={() => {
@@ -959,11 +960,9 @@ const EvalsListView = () => {
               sx={{
                 cursor: "pointer",
                 ...(isActive && {
-                  bgcolor: "action.selected",
                   color: "text.primary",
-                  borderColor: "transparent",
-                  "& .MuiChip-icon": { color: "text.primary" },
-                  "&:hover": { bgcolor: "action.selected" },
+                  bgcolor: "action.selected",
+                  borderColor: "text.secondary",
                 }),
               }}
             />
