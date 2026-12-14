@@ -52,12 +52,7 @@ def manual_item(organization, workspace, user, label, dataset_rows):
         if prefix == "assigned":
             QueueItemAssignment.objects.create(queue_item=item, user=viewer)
         token, _ = generate_oauth_token(
-            viewer.pk,
-            organization.pk,
-            workspace.pk,
-            "queue-client",
-            "annotations",
-            session_hash=viewer.get_session_auth_hash(),
+            viewer.pk, organization.pk, workspace.pk, "queue-client", "annotations"
         )
         tokens.append(token)
     return item, tokens

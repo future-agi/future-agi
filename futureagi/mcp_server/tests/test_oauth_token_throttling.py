@@ -32,7 +32,7 @@ from mcp_server.throttles import (
     get_invalid_attempt_lockout_wait,
     record_invalid_token_attempt,
 )
-from mcp_server.views.oauth import LEGACY_CODE_SESSION_PREFIX, MCPOAuthTokenView
+from mcp_server.views.oauth import MCPOAuthTokenView
 from tfc.middleware.workspace_context import set_workspace_context
 
 TOKEN_URL = "/mcp/oauth/token/"
@@ -84,7 +84,7 @@ def _create_auth_code(user, workspace, client):
         organization=user.organization,
         user=user,
     )
-    auth_code = MCPOAuthCode.objects.create(
+    return MCPOAuthCode.objects.create(
         code="valid-code",
         client=client,
         user=user,
@@ -93,12 +93,6 @@ def _create_auth_code(user, workspace, client):
         redirect_uri="https://example.com/callback",
         scope=["evaluations"],
     )
-    cache.set(
-        f"{LEGACY_CODE_SESSION_PREFIX}{auth_code.code}",
-        user.get_session_auth_hash(),
-        600,
-    )
-    return auth_code
 
 
 def _use_up_client_failure_budget(api_client, payload, attempts=10):

@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
@@ -96,7 +96,6 @@ def generate_oauth_token(
     expires_in=3600,
     *,
     grant_id: str | None = None,
-    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
@@ -104,7 +103,7 @@ def generate_oauth_token(
     db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
-    expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
     payload = {
         "type": "mcp_oauth",
         "user_id": str(user_id),
@@ -116,8 +115,6 @@ def generate_oauth_token(
     }
     if grant_id:
         payload["grant_id"] = grant_id
-    if session_hash:
-        payload["session_hash"] = session_hash
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
@@ -144,7 +141,6 @@ def generate_refresh_token(
     client_id,
     scope,
     *,
-    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
@@ -156,10 +152,8 @@ def generate_refresh_token(
         "org_id": str(org_id),
         "client_id": client_id,
         "scope": scope,
-        "issued_at": datetime.now(UTC).isoformat(),
+        "issued_at": datetime.now(timezone.utc).isoformat(),
     }
-    if session_hash:
-        payload["session_hash"] = session_hash
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
@@ -169,18 +163,6 @@ def generate_refresh_token(
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
-
-
-def session_hash_matches(user, token_session_hash: object) -> bool:
-    """Whether a token's bound session auth hash still matches ``user``.
-
-    A password change or reset rotates ``user.get_session_auth_hash()``, so any
-    grant carrying a pre-reset hash stops matching.
-    """
-    if not isinstance(token_session_hash, str) or not token_session_hash:
-        return False
-    current = user.get_session_auth_hash()
-    return bool(current) and hmac.compare_digest(current, token_session_hash)
 
 
 def decrypt_oauth_token(token):
@@ -196,7 +178,7 @@ def decrypt_oauth_token(token):
         # Check expiry for access tokens
         if payload.get("type") == "mcp_oauth":
             expires_at = datetime.fromisoformat(payload["expires_at"])
-            if datetime.now(UTC) > expires_at:
+            if datetime.now(timezone.utc) > expires_at:
                 return None
 
         return payload

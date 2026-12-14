@@ -71,16 +71,13 @@ registration_source: ContextVar[str | None] = ContextVar(
 )
 
 
-def _principal_is_active(
-    user_id, organization_id, session_hash: str | None = None
-) -> bool:
-    """Whether a token's user is still active, still a member of the token's
-    organization, and still holds the session auth hash bound to the grant."""
+def _principal_is_active(user_id, organization_id) -> bool:
+    """Whether a token's user is still active and still a member of the
+    token's organization. Tokens outlive both, so a refresh checks."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from mcp_server.oauth_utils import session_hash_matches
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -88,8 +85,6 @@ def _principal_is_active(
     except (ValueError, ValidationError):
         return False
     if user is None or not user.is_active or organization is None:
-        return False
-    if not session_hash_matches(user, session_hash):
         return False
     return user.get_membership_level(organization) is not None
 
@@ -149,14 +144,13 @@ def _grant_connection(
     organization_id,
     workspace_id=None,
     *,
-    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     issued_at=None,
 ) -> tuple[str, str, str | None] | None:
-    """Verify an authorization code's principal, session hash, workspace and
-    connection, returning (connection_id, connection_generation, api_key_id) or None."""
+    """Verify an authorization code's principal, workspace and connection,
+    returning (connection_id, connection_generation, api_key_id) or None."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
@@ -166,7 +160,6 @@ def _grant_connection(
         ensure_connection_generation,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import session_hash_matches
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -174,8 +167,6 @@ def _grant_connection(
     except (ValueError, ValidationError):
         return None
     if user is None or not user.is_active or organization is None:
-        return None
-    if not session_hash_matches(user, session_hash):
         return None
     if user.get_membership_level(organization) is None:
         return None
@@ -207,16 +198,14 @@ def _principal_is_active_on_fresh_connection(
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
-    *,
-    session_hash: str | None = None,
 ) -> bool:
-    """Run the account, session hash, workspace and connection check with the
-    connection handling Django's request cycle would give it. The OAuth app is
-    served outside that cycle, so without this a connection the database has
-    dropped is reused and fails."""
+    """Run the account, workspace and connection check with the connection
+    handling Django's request cycle would give it. The OAuth app is served
+    outside that cycle, so without this a connection the database has dropped
+    is reused and fails."""
     close_old_connections()
     try:
-        if not _principal_is_active(user_id, organization_id, session_hash):
+        if not _principal_is_active(user_id, organization_id):
             return False
         return _workspace_and_connection_is_active(
             user_id,
@@ -235,21 +224,19 @@ def _grant_connection_on_fresh_connection(
     organization_id,
     workspace_id=None,
     *,
-    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     issued_at=None,
 ) -> tuple[str, str, str | None] | None:
-    """Run the authorization-code principal, session hash and connection check on
-    a fresh DB connection."""
+    """Run the authorization-code principal and connection check on a fresh DB
+    connection."""
     close_old_connections()
     try:
         return _grant_connection(
             user_id,
             organization_id,
             workspace_id,
-            session_hash=session_hash,
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,
@@ -399,7 +386,6 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
-    session_hash: str | None = None
     connection_id: str | None = None
     connection_generation: str | None = None
     api_key_id: str | None = None
@@ -441,7 +427,6 @@ class FutureAGIRefreshToken(RefreshToken):
     # Set when loaded from a spent-token record: the token was already
     # consumed by rotation, so /revoke can end its grant but /token refuses it.
     spent: bool = Field(default=False, exclude=True)
-    session_hash: str | None = None
 
 
 def _refresh_is_revoked(refresh_token: FutureAGIRefreshToken) -> bool:
@@ -628,7 +613,6 @@ class FutureAGIOAuthProvider:
             user_id=str(user.id),
             organization_id=str(org.id),
             workspace_id=str(workspace.id) if workspace else None,
-            session_hash=user.get_session_auth_hash(),
         )
 
         await sync_to_async(cache.set)(
@@ -724,7 +708,6 @@ class FutureAGIOAuthProvider:
                 authorization_code.user_id,
                 authorization_code.organization_id,
                 authorization_code.workspace_id,
-                session_hash=authorization_code.session_hash,
                 connection_id=authorization_code.connection_id,
                 connection_generation=authorization_code.connection_generation,
                 api_key_id=authorization_code.api_key_id,
@@ -776,7 +759,6 @@ class FutureAGIOAuthProvider:
             )
 
         grant_id = secrets.token_urlsafe(32)
-        session_hash = authorization_code.session_hash
 
         # Generate access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
@@ -786,7 +768,6 @@ class FutureAGIOAuthProvider:
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
             grant_id=grant_id,
-            session_hash=session_hash,
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,
@@ -799,10 +780,6 @@ class FutureAGIOAuthProvider:
             org_id=authorization_code.organization_id,
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
-            session_hash=session_hash,
-            connection_id=connection_id,
-            connection_generation=connection_generation,
-            api_key_id=api_key_id,
         )
 
         # Store access token metadata in cache. Each record carries the shared
@@ -838,7 +815,6 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
             grant_id=grant_id,
-            session_hash=session_hash,
         )
         await sync_to_async(_store_token_pair)(access_data, refresh_data)
 
@@ -966,17 +942,7 @@ class FutureAGIOAuthProvider:
         refresh_token: FutureAGIRefreshToken,
         scopes: list[str],
     ) -> OAuthToken:
-        from mcp_server.oauth_utils import (
-            decrypt_oauth_token,
-            generate_oauth_token,
-            generate_refresh_token,
-        )
-
-        token_session_hash = refresh_token.session_hash
-        if token_session_hash is None:
-            rt_payload = await sync_to_async(decrypt_oauth_token)(refresh_token.token)
-            if isinstance(rt_payload, dict):
-                token_session_hash = rt_payload.get("session_hash")
+        from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
         if refresh_token.spent:
             logger.warning(
@@ -1012,7 +978,6 @@ class FutureAGIOAuthProvider:
                 refresh_token.connection_id,
                 refresh_token.connection_generation,
                 refresh_token.api_key_id,
-                session_hash=token_session_hash,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -1086,7 +1051,6 @@ class FutureAGIOAuthProvider:
             client_id=refresh_token.client_id,
             scope=effective_scopes,
             grant_id=grant_id,
-            session_hash=token_session_hash,
             connection_id=refresh_token.connection_id,
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
@@ -1099,10 +1063,6 @@ class FutureAGIOAuthProvider:
             org_id=refresh_token.organization_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
-            session_hash=token_session_hash,
-            connection_id=refresh_token.connection_id,
-            connection_generation=refresh_token.connection_generation,
-            api_key_id=refresh_token.api_key_id,
         )
 
         # Store new access token, paired with the new refresh token
@@ -1136,7 +1096,6 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
             grant_id=grant_id,
-            session_hash=token_session_hash,
         )
         # Re-check grant revocation before storing the rotated pair in case an
         # older token of the grant was revoked while minting.

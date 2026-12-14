@@ -1373,7 +1373,6 @@ async def test_disabling_and_reenabling_connection_clears_stored_legacy_access_t
         workspace_id=str(workspace.id),
         client_id="legacy-client",
         scope="context",
-        session_hash=user.get_session_auth_hash(),
         db_backed=True,
     )
 
@@ -1438,7 +1437,6 @@ async def test_hard_deleting_linked_api_key_clears_stored_legacy_access_token(
         workspace_id=str(workspace.id),
         client_id="legacy-client",
         scope="context",
-        session_hash=user.get_session_auth_hash(),
         db_backed=True,
     )
 
