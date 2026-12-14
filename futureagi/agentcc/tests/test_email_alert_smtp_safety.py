@@ -18,6 +18,11 @@ from integrations.services.credentials import CredentialManager
 pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
 
 ALERTS_URL = "/agentcc/email-alerts/"
+# The sentence the SMTP host policy answers with, spelled out rather than
+# imported: the tests below that import SMTP_PRIVATE_HOST_ERROR would pass
+# whatever text it held. The private-URL opt-in does not apply to SMTP hosts,
+# so the sentence must not point at it.
+SMTP_REFUSAL_SENTENCE = "SMTP host cannot point to internal or private addresses"
 PUBLIC_IP = "93.184.216.34"
 DNS_ANSWERS = {
     "smtp.example.com": [PUBLIC_IP],
@@ -60,6 +65,43 @@ def _create_saved_alert(organization, name: str, provider: str, config: dict):
         provider=provider,
         encrypted_config=CredentialManager.encrypt(config),
     )
+
+
+def test_every_importer_gets_the_one_smtp_refusal_sentence():
+    from agentcc.serializers import email_alert as email_alert_serializers
+    from agentcc.services import email_sender, url_safety
+
+    for module in (url_safety, email_alert_serializers, email_sender):
+        assert module.SMTP_PRIVATE_HOST_ERROR == SMTP_REFUSAL_SENTENCE, module
+    assert url_safety.ALLOW_PRIVATE_PROVIDER_URLS_ENV not in SMTP_REFUSAL_SENTENCE
+
+
+def test_private_smtp_host_is_refused_without_opt_in_advice(auth_client, monkeypatch):
+    from agentcc.services.email_sender import _send_via_smtp
+    from agentcc.services.url_safety import ALLOW_PRIVATE_PROVIDER_URLS_ENV
+
+    # The provider opt-in is on, and a private SMTP host is still refused.
+    monkeypatch.setenv(ALLOW_PRIVATE_PROVIDER_URLS_ENV, "true")
+    response = auth_client.post(
+        ALERTS_URL,
+        _smtp_payload("private-smtp-alert", host="10.0.0.5"),
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    body = json.dumps(response.json())
+    assert SMTP_REFUSAL_SENTENCE in body
+    assert ALLOW_PRIVATE_PROVIDER_URLS_ENV not in body
+
+    with patch("agentcc.services.email_sender.smtplib.SMTP") as mock_smtp:
+        result = _send_via_smtp(
+            {"host": "10.0.0.5", "port": 587, "from_email": "alerts@example.com"},
+            ["ops@example.com"],
+            "subject",
+            "<p>body</p>",
+        )
+    assert result == {"success": False, "error": SMTP_REFUSAL_SENTENCE}
+    mock_smtp.assert_not_called()
 
 
 @pytest.mark.parametrize(
