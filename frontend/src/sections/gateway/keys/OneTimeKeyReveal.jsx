@@ -16,6 +16,10 @@ import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import {
+  AUTH_REPLAY_MASK_CLASS,
+  REPLAY_BLOCK_CLASS,
+} from "src/utils/sessionReplayPolicy";
 
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
@@ -79,6 +83,8 @@ function EyeIcon({ off = false }) {
 }
 EyeIcon.propTypes = { off: PropTypes.bool };
 
+const SECRET_REPLAY_CLASSES = `${AUTH_REPLAY_MASK_CLASS} ${REPLAY_BLOCK_CLASS}`;
+
 // "display" is what is painted (a masked form while a secret is hidden);
 // "value" is always what Copy puts on the clipboard. With onToggleVisible the
 // row gets a Show key / Hide key button; "visible" says which state it is in.
@@ -128,6 +134,9 @@ export function Secret({
         <Typography
           component="code"
           typography="s2_1"
+          // A one-time secret never reaches session replay.
+          className={SECRET_REPLAY_CLASSES}
+          data-sentry-block=""
           sx={{
             flex: 1,
             minWidth: 0,

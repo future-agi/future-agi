@@ -28,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // MappingRestorer is satisfied by translators that can restore truncated tool
@@ -255,6 +256,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		w.Write(errBody)
 		return
 	}
+	// Anthropic thinking settings reach a gemini-4 route that routing
+	// resolved, and keep the thinking_unsupported drop for any other.
+	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")

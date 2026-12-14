@@ -192,10 +192,15 @@ class TestBatchScope:
     ):
         _submit(auth_client, member)
         unknown = _get(auth_client, viewer, batch_id="never-submitted")
+        unknown_cancel = _cancel(auth_client, viewer, batch_id="never-submitted")
         got = _get(auth_client, viewer)
         cancelled = _cancel(auth_client, viewer)
-        assert got.status_code == cancelled.status_code == status.HTTP_404_NOT_FOUND
+        assert got.status_code == status.HTTP_404_NOT_FOUND
         assert got.json() == unknown.json()
+        # A cancel is a gateway write, which a viewer may not make: refused by
+        # role before any lookup, the same for a known and an unknown id.
+        assert cancelled.status_code == status.HTTP_403_FORBIDDEN
+        assert cancelled.json() == unknown_cancel.json()
         gateway.get_batch.assert_not_called()
         gateway.cancel_batch.assert_not_called()
 
@@ -220,9 +225,19 @@ class TestBatchScope:
         for client in (api_client, auth_client):
             got = _get(client, admin_b)
             cancelled = _cancel(client, admin_b)
+            unknown_cancel = _cancel(client, admin_b, batch_id="never-submitted")
             assert got.status_code == status.HTTP_404_NOT_FOUND
-            assert cancelled.status_code == status.HTTP_404_NOT_FOUND
             assert got.json() == unknown.json()
+            # Resolved to A, where this user has no role, the cancel (a
+            # gateway write) is refused by role before any lookup; from B it
+            # is the unknown-id 404. Either way a known id answers as an
+            # unknown one does.
+            assert cancelled.status_code in (
+                status.HTTP_404_NOT_FOUND,
+                status.HTTP_403_FORBIDDEN,
+            )
+            assert cancelled.status_code == unknown_cancel.status_code
+            assert cancelled.json() == unknown_cancel.json()
         org_gateway.get_batch.assert_not_called()
         org_gateway.cancel_batch.assert_not_called()
 

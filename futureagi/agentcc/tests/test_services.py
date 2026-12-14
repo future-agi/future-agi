@@ -1092,6 +1092,7 @@ class TestLogIngestion:
                 "cost": 0.001,
                 "status_code": 200,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
             {
                 "request_id": "ingest-2",
@@ -1101,6 +1102,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "is_stream": True,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
         ]
         count = ingest_request_logs(logs)
@@ -1133,6 +1135,7 @@ class TestLogIngestion:
                     "status_code": 200,
                     "auth_key_id": "test-key-tiny-cost",
                     "metadata": {
+                        "org_id": str(organization.id),
                         "cost": "0.0000004",
                         "cost_source": "provider_reported",
                     },
@@ -1170,6 +1173,7 @@ class TestLogIngestion:
                 "provider": "openai",
                 "status_code": 200,
                 "auth_key_id": "test-key-for-webhooks",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -1215,6 +1219,7 @@ class TestLogIngestion:
                 "is_error": True,
                 "guardrail_triggered": True,
                 "auth_key_id": "test-key-for-event-map",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -1259,6 +1264,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "cost": 0.01,
                 "auth_key_id": "test-key-for-resend",
+                "metadata": {"org_id": str(organization.id)},
             }
             for i in range(2)
         ]
@@ -1291,6 +1297,7 @@ class TestLogIngestion:
             "model": "gpt-4",
             "status_code": 200,
             "auth_key_id": "test-key-for-blank-id",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         assert ingest_request_logs([entry, entry]) == 2
@@ -1321,6 +1328,7 @@ class TestLogIngestion:
             "model": "gpt-5.5",
             "status_code": 429,
             "auth_key_id": "test-key-for-budget-event",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         ingest_request_logs(
@@ -1361,7 +1369,11 @@ class TestLogIngestion:
             provider="sendgrid",
             cooldown_minutes=5,
         )
-        entry = {"model": "gpt-5.5", "auth_key_id": "test-key-for-email-alert"}
+        entry = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-alert",
+            "metadata": {"org_id": str(organization.id)},
+        }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
         ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])

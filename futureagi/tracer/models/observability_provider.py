@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -59,6 +60,21 @@ class ObservabilityProvider(BaseModel):
                 ]
             ),
         ]
+
+    def mark_poll_start(self):
+        """Record a Retell activation or reset without replacing its checkpoint."""
+        if self.provider == ProviderChoices.RETELL:
+            state = self.poll_state if isinstance(self.poll_state, dict) else {}
+            self.poll_state = {**state, "retell_started_at": timezone.now().isoformat()}
+
+    def set_enabled(self, enabled):
+        """Apply the switch to a locked row and return the fields to persist."""
+        fields = ["enabled", "updated_at"]
+        if enabled and not self.enabled and self.provider == ProviderChoices.RETELL:
+            self.mark_poll_start()
+            fields.append("poll_state")
+        self.enabled = enabled
+        return fields
 
     def __str__(self):
         return f"{self.provider} for {self.project.name}"

@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_config_validation import guardrails_remediation_error
 from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -21,7 +22,10 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -159,7 +163,9 @@ def _has_enabled_protect_guardrail(guardrails: object) -> bool:
     return False
 
 
-class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccOrgConfigViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
     permission_classes = [IsAuthenticated]
@@ -173,10 +179,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff"})
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, and an organization
+        # Owner or Admin.
+        permissions = list(super().get_permissions())
         if self.action not in self._READ_ONLY_ACTIONS:
-            permission_classes.append(IsOrgGatewayAdmin)
-        return [permission() for permission in permission_classes]
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
@@ -475,6 +484,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups
             )
+            # Nor with a remediation the gateway does not support, which would
+            # detect matches without redacting them.
+            reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract

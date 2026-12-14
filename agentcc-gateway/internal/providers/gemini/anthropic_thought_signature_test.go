@@ -169,8 +169,10 @@ func TestAnthropicSurfaceWithoutSignatureIsUnchanged(t *testing.T) {
 				t.Fatalf("tool_use id %q, want a plain call_<hex> id", id)
 			}
 			calls, names := geminiCallParts(t, nextAnthropicRequest(id))
-			if len(calls) != 1 || calls[0].ThoughtSignature != "" {
-				t.Fatalf("function call parts = %+v, want one with no thoughtSignature", calls)
+			// No signature is invented: the first call carries only Google's
+			// documented skip sentinel, which Gemini 3+ requires there.
+			if len(calls) != 1 || calls[0].ThoughtSignature != dummyThoughtSignature {
+				t.Fatalf("function call parts = %+v, want one with only the %q sentinel", calls, dummyThoughtSignature)
 			}
 			if len(names) != 1 || names[0] != "get_weather" {
 				t.Errorf("functionResponse names = %v, want [get_weather]", names)

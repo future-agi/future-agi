@@ -37,14 +37,27 @@ const (
 var (
 	forbiddenNets = mustParseCIDRs(
 		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
-		"::/128", "100::/64", "fe80::/10", "ff00::/8",
+		// ::/8 holds ::, deprecated IPv4-compatible (::/96), IPv4-translated
+		// SIIT (::ffff:0:0/96), local-use NAT64 (64:ff9b:1::/48), and the rest
+		// of the zero block. ::1 matches loopbackNets first, IPv4-mapped
+		// ::ffff:0.0.0.0/96 is unmapped by net.IP.To4, and well-known NAT64
+		// (64:ff9b::/96) is unwrapped before this list runs.
+		"::/8", "100::/64", "fe80::/10", "ff00::/8",
 		"100.100.100.200/32", "fd00:ec2::/32", "fd00:ec2::254/128", "fd00:c1::a9fe:a9fe/128", "fd20:ce::254/128", "168.63.129.16/32",
 		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
 		// network, so the address it reaches cannot be told.
 		"64:ff9b:1::/48",
+		// Teredo (RFC 4380): tunnels to an obfuscated IPv4 address.
+		"2001::/32",
 	)
+
 	loopbackNets = mustParseCIDRs("127.0.0.0/8", "::1/128")
-	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fec0::/10")
+
+	privateNets = mustParseCIDRs(
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+		"fc00::/7", "fe00::/9", "fec0::/10",
+		"2001:db8::/32", "3fff::/20",
+	)
 
 	// Metadata endpoints by name, refused before any lookup.
 	metadataHosts = map[string]bool{
@@ -88,8 +101,14 @@ func inNets(ip net.IP, nets []*net.IPNet) bool {
 // forms that carry an IPv4 address a translator or tunnel connects to
 // (embeddedIPv4): NAT64's well-known prefix, 6to4, IPv4-compatible and
 // Teredo. Such an address is in the stricter of its own class and its
-// embedded address's, so ::1 stays Loopback and :: Forbidden.
+// embedded address's, so ::1 stays Loopback and :: Forbidden. A well-known
+// NAT64 address is only a way to reach its IPv4 address, so it takes that
+// address's class (its own prefix sits inside the forbidden ::/8).
 func Classify(ip net.IP) Class {
+	if ip.To4() == nil && nat64Net.Contains(ip) {
+		ip16 := ip.To16()
+		return classifyAddress(net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15]))
+	}
 	class := classifyAddress(ip)
 	for _, v4 := range embeddedIPv4(ip) {
 		if c := classifyAddress(v4); c > class {
@@ -101,10 +120,10 @@ func Classify(ip net.IP) Class {
 
 func classifyAddress(ip net.IP) Class {
 	switch {
-	case inNets(ip, forbiddenNets):
-		return Forbidden
 	case inNets(ip, loopbackNets):
 		return Loopback
+	case inNets(ip, forbiddenNets):
+		return Forbidden
 	case inNets(ip, privateNets):
 		return Private
 	}

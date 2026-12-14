@@ -14,7 +14,10 @@ from urllib3.exceptions import ReadTimeoutError
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -183,7 +186,9 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
-class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccProviderCredentialViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
@@ -194,10 +199,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     )
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for; these writes also need
+        # an organization Owner or Admin.
+        permissions = list(super().get_permissions())
         if self.action in self._ADMIN_WRITE_ACTIONS:
-            permission_classes.append(IsOrgGatewayAdmin)
-        return [permission() for permission in permission_classes]
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
 
     def get_queryset(self):
         """The organization's provider credentials this request's workspace reads.

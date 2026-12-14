@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -32,6 +33,27 @@ const DefaultCleanupInterval = 5 * time.Minute
 
 // ProviderFunc executes a queued async request when claimed from a shared Redis store.
 type ProviderFunc func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error)
+
+type callerMetadataKeysContextKey struct{}
+
+// WithCallerMetadataKeys attaches the caller-supplied metadata key names from a
+// queued job to ctx so a ProviderFunc can restore RequestContext.CustomMetadataKeys.
+func WithCallerMetadataKeys(ctx context.Context, keys []string) context.Context {
+	if len(keys) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callerMetadataKeysContextKey{}, slices.Clone(keys))
+}
+
+// CallerMetadataKeysFromContext returns a fresh copy of the caller-supplied
+// metadata key names carried on ctx, or nil if none were attached.
+func CallerMetadataKeysFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	keys, _ := ctx.Value(callerMetadataKeysContextKey{}).([]string)
+	return slices.Clone(keys)
+}
 
 // WorkerConfig bounds the worker pool. Every org's jobs share it, so these
 // limits keep one org from holding it. A zero field takes its default.
@@ -408,7 +430,7 @@ func (w *Worker) processSharedJob(jobID string) {
 	if w.providerFn == nil {
 		callErr = models.ErrInternal("async worker has no provider executor")
 	} else {
-		resp, respMeta, callErr = w.providerFn(ctx, snap.Request, snap.Metadata)
+		resp, respMeta, callErr = w.providerFn(WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys), snap.Request, snap.Metadata)
 	}
 
 	close(hbDone)

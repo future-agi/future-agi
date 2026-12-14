@@ -41,6 +41,27 @@ func TestCheck(t *testing.T) {
 		{"[64:ff9b::7f00:1]:80", true, true},       // NAT64 of 127.0.0.1
 		{"[64:ff9b::a9fe:a9fe]:80", true, true},    // NAT64 of 169.254.169.254
 		{"[64:ff9b:1::a01:203]:80", true, true},    // local-use NAT64
+		{"[2001::1]:80", true, true},
+		{"[2001:0:4136:e378:8000:63bf:3fff:fdd2]:80", true, true},
+		{"[2002:7f00:1::]:80", true, true},
+		{"[2002:a9fe:a9fe::1]:80", true, true},
+		{"[2002:6464:64c8::]:80", true, true},
+		{"[2002:a83f:8110::]:80", true, true},
+		{"[2002:c0a8:101::]:80", true, false},
+		{"[2002:808:808::]:443", false, false},
+		{"[::7f00:1]:80", true, true},
+		{"[::808:808]:443", true, true},
+		{"[::ffff:0:7f00:1]:80", true, true},
+		{"[::ffff:0:808:808]:443", true, true},
+		{"[::1:0:0:1]:80", true, true},
+		{"[::ffff:8.8.8.8]:443", false, false},
+		{"[fe00::1]:80", true, false},
+		{"[fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:80", true, false},
+		{"[2001:db8::1]:80", true, false},
+		{"[2001:db9::1]:443", false, false},
+		{"[3fff::1]:80", true, false},
+		{"[3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff]:80", true, false},
+		{"[3fff:1000::1]:443", false, false},
 		{"255.255.255.255:80", true, true},
 		{"0.0.0.0:80", true, true},
 		{"not-an-ip:80", true, true},
@@ -102,27 +123,29 @@ func TestClassify_IPv6FormsThatEmbedAnIPv4Address(t *testing.T) {
 		{"6to4 private, other host bits", "2002:c0a8:101:1::abcd", Private},
 		{"6to4 metadata", "2002:a9fe:a9fe::", Forbidden},
 		{"6to4 public", "2002:808:808::1", Public},
-		// IPv4-compatible, ::/96 (RFC 4291, deprecated).
-		{"ipv4-compatible loopback", "::127.0.0.1", Loopback},
-		{"ipv4-compatible private", "::10.0.0.5", Private},
+		// IPv4-compatible, ::/96 (RFC 4291, deprecated): the whole zero block
+		// ::/8 is forbidden, whatever IPv4 address it carries.
+		{"ipv4-compatible loopback", "::127.0.0.1", Forbidden},
+		{"ipv4-compatible private", "::10.0.0.5", Forbidden},
 		{"ipv4-compatible metadata", "::169.254.169.254", Forbidden},
-		{"ipv4-compatible public", "::8.8.8.8", Public},
+		{"ipv4-compatible public", "::8.8.8.8", Forbidden},
 		// The IPv6 loopback and unspecified addresses sit inside ::/96 but are
 		// their own class, not 0.0.0.1 and 0.0.0.0.
 		{"ipv6 loopback", "::1", Loopback},
 		{"ipv6 unspecified", "::", Forbidden},
-		// Teredo, 2001::/32: the client (inverted) and the server address; the
-		// stricter decides.
-		{"teredo client loopback", teredo("8.8.8.8", "127.0.0.1"), Loopback},
-		{"teredo client private", teredo("8.8.8.8", "10.0.0.5"), Private},
+		// Teredo, 2001::/32, tunnels to an obfuscated IPv4 address: forbidden
+		// whatever the client and server addresses are.
+		{"teredo client loopback", teredo("8.8.8.8", "127.0.0.1"), Forbidden},
+		{"teredo client private", teredo("8.8.8.8", "10.0.0.5"), Forbidden},
 		{"teredo client metadata", teredo("8.8.8.8", "169.254.169.254"), Forbidden},
-		{"teredo server private", teredo("10.0.0.5", "8.8.4.4"), Private},
-		{"teredo public", teredo("8.8.8.8", "8.8.4.4"), Public},
+		{"teredo server private", teredo("10.0.0.5", "8.8.4.4"), Forbidden},
+		{"teredo public", teredo("8.8.8.8", "8.8.4.4"), Forbidden},
 		// IPv4-mapped, unchanged (net.IPNet.Contains unmaps it).
 		{"ipv4-mapped private", "::ffff:10.0.0.5", Private},
 		// Ordinary IPv6 next to those prefixes.
 		{"public ipv6", "2606:4700::1111", Public},
-		{"2001:db8 is not teredo", "2001:db8::a00:5", Public},
+		// 2001:db8::/32 is not Teredo; it is the documentation range, private.
+		{"2001:db8 is not teredo", "2001:db8::a00:5", Private},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -180,5 +203,56 @@ func TestDialerRefusesBeforeConnecting(t *testing.T) {
 	}
 	if msg := err.Error(); strings.Contains(msg, "127.0.0.1") || strings.Contains(msg, "::1") {
 		t.Errorf("Dial error %q names the address localhost resolved to", msg)
+	}
+}
+
+func TestClassifyIPv6SpecialRanges(t *testing.T) {
+	tests := []struct {
+		address string
+		want    Class
+	}{
+		{"::1", Loopback},
+		{"::", Forbidden},
+		{"::7f00:1", Forbidden},
+		{"::808:808", Forbidden},
+		{"::ffff:0:7f00:1", Forbidden},
+		{"::ffff:0:808:808", Forbidden},
+		{"::1:0:0:1", Forbidden},
+		{"::ffff:127.0.0.1", Loopback},
+		{"::ffff:169.254.169.254", Forbidden},
+		{"::ffff:10.0.0.5", Private},
+		{"::ffff:8.8.8.8", Public},
+		{"2001::", Forbidden},
+		{"2001:0:4136:e378:8000:63bf:3fff:fdd2", Forbidden},
+		{"2001:0:ffff:ffff:ffff:ffff:ffff:ffff", Forbidden},
+		{"2002::", Forbidden},
+		{"2002:7f00:1::", Loopback},
+		{"2002:a9fe:a9fe::1", Forbidden},
+		{"2002:6464:64c8::", Forbidden},
+		{"2002:a83f:8110::", Forbidden},
+		{"2002:c0a8:101::", Private},
+		{"2002:a01:203::", Private},
+		{"2002:808:808::", Public},
+		{"fe00::", Private},
+		{"fe00::1", Private},
+		{"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", Private},
+		{"2001:db8::", Private},
+		{"2001:db8::1", Private},
+		{"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", Private},
+		{"2001:db9::1", Public},
+		{"3fff::", Private},
+		{"3fff::1", Private},
+		{"3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", Private},
+		{"3ffe::1", Public},
+		{"3fff:1000::1", Public},
+	}
+	for _, tt := range tests {
+		ip := net.ParseIP(tt.address)
+		if ip == nil {
+			t.Fatalf("net.ParseIP(%q) = nil", tt.address)
+		}
+		if got := Classify(ip); got != tt.want {
+			t.Errorf("Classify(%s) = %v, want %v", tt.address, got, tt.want)
+		}
 	}
 }

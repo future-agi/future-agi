@@ -3327,7 +3327,9 @@ class DatasetRunPromptStatsView(APIView):
         except Exception as e:
             error_message = get_specific_error_message(e)
             logger.exception(f"Error in fetching run prompt data: {error_message}")
-            return self._gm.internal_server_error_response(error_message)
+            return self._gm.internal_server_error_response(
+                "Failed to fetch run prompt stats."
+            )
 
 
 class LiteLLMModelListView(APIView):

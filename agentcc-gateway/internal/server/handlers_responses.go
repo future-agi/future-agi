@@ -470,10 +470,46 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
 	}
 
+	// The response is stored for retrieval only once the response-side checks
+	// have accepted it, and before it is exported to the observers, so what a
+	// later GET returns is what this caller was given. A refused response is
+	// neither stored nor served.
+	responseStored := true
+	committed := false
+	commit := func(commitCtx context.Context, rc *models.RequestContext) *models.APIError {
+		committed = true
+		if respBody == nil {
+			return nil
+		}
+		// Guard against upstreams that silently ignore background=true and
+		// execute synchronously by echoing background=false.
+		if background {
+			var bgCheck struct {
+				Background *bool `json:"background"`
+			}
+			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
+				return models.ErrBadRequest(
+					"background_not_supported",
+					fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
+				)
+			}
+		}
+		// A failed response's error is the upstream's text, and a 200 body
+		// that is not a response is the upstream's error: it is stored and
+		// served with its credentials removed, the request's own provider
+		// credentials and every registered value included.
+		respBody = redactResponsesBody(respBody, rc.ProviderSecrets()...)
+		if err := h.rememberResponseErr(context.WithoutCancel(commitCtx), respBody, ownerOrgID, continuation, true, false); err != nil {
+			responseStored = false
+			respBody = markResponseNotStored(respBody)
+		}
+		return nil
+	}
+
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	prepareTextInspection(ctx, rc, "responses.create")
-	processErr := h.engine.Process(ctx, rc, providerCall)
+	processErr := h.engine.ProcessWithResponseCommit(ctx, rc, providerCall, commit)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	if err := pipelineErr(rc, processErr); err != nil {
 		models.WriteErrorFromError(w, providerFailure(rc, err))
@@ -494,29 +530,18 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return
 	}
 
-	// Guard against upstreams that silently ignore background=true and execute
-	// synchronously by echoing background=false.
-	if background {
-		var bgCheck struct {
-			Background *bool `json:"background"`
-		}
-		if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-			models.WriteError(w, models.ErrBadRequest(
-				"background_not_supported",
-				fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
-			))
+	// The engine skips the commit for a request that recorded an error (a
+	// failed hop before the one that answered, say). The answer is still
+	// served, so it gets the same checks, redaction and storage here.
+	if !committed {
+		if apiErr := commit(context.WithoutCancel(ctx), rc); apiErr != nil {
+			models.WriteError(w, apiErr)
 			return
 		}
 	}
 
-	// A failed response's error is the upstream's text, and a 200 body that
-	// is not a response is the upstream's error: it is stored and served
-	// with its credentials removed, the request's own provider credentials
-	// and every registered value included.
-	respBody = redactResponsesBody(respBody, rc.ProviderSecrets()...)
-	if err := h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false); err != nil {
+	if !responseStored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
-		respBody = markResponseNotStored(respBody)
 	}
 
 	h.setAgentccHeaders(w, rc)

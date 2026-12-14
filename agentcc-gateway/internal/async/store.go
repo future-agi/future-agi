@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -96,6 +97,11 @@ type Job struct {
 	// job used: "org" (the org's own provider config) or "platform" (the
 	// gateway's). Set with Provider; "" when no provider was called.
 	CredentialSource string `json:"credential_source,omitempty"`
+
+	// CallerMetadataKeys records the Metadata keys supplied by the caller
+	// (x-agentcc-metadata header or request body metadata) so queued execution
+	// restores RequestContext.CustomMetadataKeys before running the pipeline.
+	CallerMetadataKeys []string `json:"caller_metadata_keys,omitempty"`
 
 	// Principal is who owns the job, from the verified key at submission,
 	// never a client header: "org:<id>" for a key with an org, "key:<id>" for
@@ -328,6 +334,7 @@ func (s *Store) GetForPrincipalErr(id, principal string) (*Job, error) {
 func (j *Job) snapshot() *Job {
 	cp := *j
 	cp.Exec = nil
+	cp.CallerMetadataKeys = slices.Clone(j.CallerMetadataKeys)
 	cp.CancelFn = nil // don't leak cancel function
 	if j.Metadata != nil {
 		cp.Metadata = make(map[string]string, len(j.Metadata))

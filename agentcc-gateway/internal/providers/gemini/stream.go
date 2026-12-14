@@ -11,12 +11,13 @@ import (
 
 // streamState tracks state across Gemini stream events.
 type streamState struct {
-	model       string
-	chunkID     string
-	created     int64
-	toolCallIdx int      // tracks incrementing index for tool calls across chunks
-	sawToolCall bool     // any tool call emitted so far in this stream
-	secrets     []string // provider secrets for error excerpt redaction
+	model             string
+	chunkID           string
+	created           int64
+	toolCallIdx       int      // tracks incrementing index for tool calls across chunks
+	sawToolCall       bool     // any tool call emitted so far in this stream
+	secrets           []string // provider secrets for error excerpt redaction
+	pendingThoughtSig string   // signature seen on a preceding non-call part
 }
 
 func newStreamState(model string, secrets ...string) *streamState {
@@ -79,6 +80,9 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		hasText := false
 		hasReasoning := false
 		for _, part := range candidate.Content.Parts {
+			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
+				s.pendingThoughtSig = part.ThoughtSignature
+			}
 			if part.Text != "" {
 				// Thought summaries (includeThoughts) ride as reasoning_content
 				// deltas, mirroring the non-streaming path — keep them out of
@@ -106,7 +110,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 				// random for the same reason as there; Index stays the
 				// per-stream position clients key chunks by. A part holds one
 				// whole call, so each call gets exactly one id.
-				toolCallID := packToolCallID(models.NewToolCallID(), part.ThoughtSignature)
+				sig := part.ThoughtSignature
+				if strings.TrimSpace(sig) == "" {
+					sig = s.pendingThoughtSig
+				}
+				s.pendingThoughtSig = ""
+				toolCallID := packToolCallID(models.NewToolCallID(), sig)
 				delta.ToolCalls = append(delta.ToolCalls, models.ToolCallDelta{
 					Index: s.toolCallIdx,
 					ID:    toolCallID,

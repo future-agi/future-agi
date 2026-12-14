@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,23 +74,26 @@ func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) e
 // storedJob is the Redis persistence envelope. It preserves non-bearer
 // submitter identity while keeping raw bearer credentials out of Redis.
 type storedJob struct {
-	ID             string                         `json:"id"`
-	Status         JobStatus                      `json:"status"`
-	OrgID          string                         `json:"org_id,omitempty"`
-	Principal      string                         `json:"principal,omitempty"`
-	EndpointType   string                         `json:"endpoint_type"`
-	Request        *models.ChatCompletionRequest  `json:"request,omitempty"`
-	Response       *models.ChatCompletionResponse `json:"response,omitempty"`
-	Error          *models.APIError               `json:"error,omitempty"`
-	Metadata       map[string]string              `json:"metadata,omitempty"`
-	CreatedAt      time.Time                      `json:"created_at"`
-	StartedAt      *time.Time                     `json:"started_at,omitempty"`
-	CompletedAt    *time.Time                     `json:"completed_at,omitempty"`
-	TTL            time.Duration                  `json:"ttl_ns,omitempty"`
-	ExpiresAt      time.Time                      `json:"expires_at"`
-	SubmitterKeyID string                         `json:"submitter_key_id,omitempty"`
-	SubmitterOrgID string                         `json:"submitter_org_id,omitempty"`
-	SubmitterHash  string                         `json:"submitter_hash,omitempty"`
+	ID           string                         `json:"id"`
+	Status       JobStatus                      `json:"status"`
+	OrgID        string                         `json:"org_id,omitempty"`
+	Principal    string                         `json:"principal,omitempty"`
+	EndpointType string                         `json:"endpoint_type"`
+	Request      *models.ChatCompletionRequest  `json:"request,omitempty"`
+	Response     *models.ChatCompletionResponse `json:"response,omitempty"`
+	Error        *models.APIError               `json:"error,omitempty"`
+	Metadata     map[string]string              `json:"metadata,omitempty"`
+	// CallerMetadataKeys names the Metadata keys the caller sent, so the
+	// replica that claims the job restores rc.CustomMetadataKeys.
+	CallerMetadataKeys []string      `json:"caller_metadata_keys,omitempty"`
+	CreatedAt          time.Time     `json:"created_at"`
+	StartedAt          *time.Time    `json:"started_at,omitempty"`
+	CompletedAt        *time.Time    `json:"completed_at,omitempty"`
+	TTL                time.Duration `json:"ttl_ns,omitempty"`
+	ExpiresAt          time.Time     `json:"expires_at"`
+	SubmitterKeyID     string        `json:"submitter_key_id,omitempty"`
+	SubmitterOrgID     string        `json:"submitter_org_id,omitempty"`
+	SubmitterHash      string        `json:"submitter_hash,omitempty"`
 }
 
 func sanitizeMetadataForRedis(m map[string]string) map[string]string {
@@ -108,23 +112,24 @@ func sanitizeMetadataForRedis(m map[string]string) map[string]string {
 
 func encodeStoredJob(j *Job) ([]byte, error) {
 	rec := storedJob{
-		ID:             j.ID,
-		Status:         j.Status,
-		OrgID:          j.OrgID,
-		Principal:      j.Principal,
-		EndpointType:   j.EndpointType,
-		Request:        j.Request,
-		Response:       j.Response,
-		Error:          j.Error,
-		Metadata:       sanitizeMetadataForRedis(j.Metadata),
-		CreatedAt:      j.CreatedAt,
-		StartedAt:      j.StartedAt,
-		CompletedAt:    j.CompletedAt,
-		TTL:            j.TTL,
-		ExpiresAt:      j.ExpiresAt,
-		SubmitterKeyID: j.SubmitterKeyID,
-		SubmitterOrgID: j.SubmitterOrgID,
-		SubmitterHash:  j.SubmitterHash,
+		ID:                 j.ID,
+		Status:             j.Status,
+		OrgID:              j.OrgID,
+		Principal:          j.Principal,
+		EndpointType:       j.EndpointType,
+		Request:            j.Request,
+		Response:           j.Response,
+		Error:              j.Error,
+		Metadata:           sanitizeMetadataForRedis(j.Metadata),
+		CallerMetadataKeys: slices.Clone(j.CallerMetadataKeys),
+		CreatedAt:          j.CreatedAt,
+		StartedAt:          j.StartedAt,
+		CompletedAt:        j.CompletedAt,
+		TTL:                j.TTL,
+		ExpiresAt:          j.ExpiresAt,
+		SubmitterKeyID:     j.SubmitterKeyID,
+		SubmitterOrgID:     j.SubmitterOrgID,
+		SubmitterHash:      j.SubmitterHash,
 	}
 	return json.Marshal(rec)
 }
@@ -138,23 +143,24 @@ func decodeStoredJob(raw string) (*Job, error) {
 		return nil, err
 	}
 	return &Job{
-		ID:             rec.ID,
-		Status:         rec.Status,
-		OrgID:          rec.OrgID,
-		Principal:      rec.Principal,
-		EndpointType:   rec.EndpointType,
-		Request:        rec.Request,
-		Response:       rec.Response,
-		Error:          rec.Error,
-		Metadata:       rec.Metadata,
-		CreatedAt:      rec.CreatedAt,
-		StartedAt:      rec.StartedAt,
-		CompletedAt:    rec.CompletedAt,
-		TTL:            rec.TTL,
-		ExpiresAt:      rec.ExpiresAt,
-		SubmitterKeyID: rec.SubmitterKeyID,
-		SubmitterOrgID: rec.SubmitterOrgID,
-		SubmitterHash:  rec.SubmitterHash,
+		ID:                 rec.ID,
+		Status:             rec.Status,
+		OrgID:              rec.OrgID,
+		Principal:          rec.Principal,
+		EndpointType:       rec.EndpointType,
+		Request:            rec.Request,
+		Response:           rec.Response,
+		Error:              rec.Error,
+		Metadata:           rec.Metadata,
+		CallerMetadataKeys: rec.CallerMetadataKeys,
+		CreatedAt:          rec.CreatedAt,
+		StartedAt:          rec.StartedAt,
+		CompletedAt:        rec.CompletedAt,
+		TTL:                rec.TTL,
+		ExpiresAt:          rec.ExpiresAt,
+		SubmitterKeyID:     rec.SubmitterKeyID,
+		SubmitterOrgID:     rec.SubmitterOrgID,
+		SubmitterHash:      rec.SubmitterHash,
 	}, nil
 }
 

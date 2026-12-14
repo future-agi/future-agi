@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_feedback import AgentccGuardrailFeedbackSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -39,7 +40,9 @@ def _latest_answers(queryset):
     return list(reviewed) + list(orphaned)
 
 
-class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccGuardrailFeedbackViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Feedback on guardrail decisions. Org-scoped."""
 
     permission_classes = [IsAuthenticated]

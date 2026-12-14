@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -115,10 +116,13 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		EndpointType:   rc.EndpointType,
 		Request:        rc.Request,
 		Metadata:       jobMetadata(rc.Metadata),
-		Exec:           h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
-		CreatedAt:      now,
-		TTL:            ttl,
-		ExpiresAt:      now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		// The caller's own metadata keys, so a replica that claims the job
+		// from a shared store restores rc.CustomMetadataKeys before running.
+		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
+		CreatedAt:          now,
+		TTL:                ttl,
+		ExpiresAt:          now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Once submitted, the job belongs to the store and a worker may already be

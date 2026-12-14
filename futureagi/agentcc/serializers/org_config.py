@@ -20,6 +20,7 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_collisions,
+    guardrails_remediation_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -288,6 +289,11 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
                 item["fields"] = fields
             conflicts.append(item)
         data["guardrail_conflicts"] = conflicts
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so older versions stay loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            data["guardrails"]
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -366,6 +372,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := guardrail_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         if reason := check_collision_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
         try:
             return normalize_guardrail_settings(value)

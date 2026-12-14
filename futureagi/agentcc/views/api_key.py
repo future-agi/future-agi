@@ -10,6 +10,7 @@ from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
     CanManageGatewayAPIKeys,
+    GatewaySettingsWritePermissionMixin,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -31,7 +32,9 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccAPIKeyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated, CanManageGatewayAPIKeys]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
@@ -39,7 +42,9 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for.
+        permissions = list(super().get_permissions())
         if self.action in (
             "create",
             "update",
@@ -48,7 +53,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "revoke",
             "sync",
         ):
-            permission_classes.append(IsNotViewer)
+            permissions.append(IsNotViewer())
         if self.action in (
             "create",
             "update",
@@ -59,8 +64,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # A session support started for the user may not mint, change,
             # revoke or delete a gateway key. Sync takes no input: it may
             # retire, move, create or load keys, only to match stored state.
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         """The organization's API keys visible to this request's workspace.
