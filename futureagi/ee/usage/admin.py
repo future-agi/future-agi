@@ -387,7 +387,7 @@ class PlanEntitlementAdminForm(forms.ModelForm):
         fields = "__all__"
 
     def clean(self):
-        cleaned = super().clean()
+        cleaned = super().clean() or self.cleaned_data
         feature = (cleaned.get("feature") or "").strip()
         if (
             feature.startswith(RETENTION_FEATURE_PREFIX)
