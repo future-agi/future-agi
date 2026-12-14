@@ -40,6 +40,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
@@ -634,20 +635,20 @@ def user_logout(request):
 
         revalidate_user_sockets(auth_token_obj.user_id)
 
-        # The session's refresh credential, when the client sends it, ends with
-        # it. Only a refresh row of this same account is retired, so other
-        # sessions keep working; anything unreadable is ignored.
+        # Retire the session's refresh credential whether or not the client
+        # sent it in the body. Collect both an explicit refresh token and the
+        # refresh_id bound into the access token at issuance/refresh time.
+        refresh_ids_to_retire: list[str] = []
+        paired_refresh_id = decrypted_token_obj.get("refresh_id")
+        if paired_refresh_id:
+            refresh_ids_to_retire.append(str(paired_refresh_id))
+
         encrypted_refresh = request.validated_data.get("refresh")
         if encrypted_refresh:
             try:
-                refresh_id = decrypt_message(encrypted_refresh).get("id")
-                if refresh_id and AuthToken.objects.filter(
-                    id=refresh_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    user_id=auth_token_obj.user_id,
-                    is_active=True,
-                ).update(is_active=False):
-                    cache.delete(f"refresh_token_{refresh_id}")
+                explicit_refresh_id = decrypt_message(encrypted_refresh).get("id")
+                if explicit_refresh_id:
+                    refresh_ids_to_retire.append(str(explicit_refresh_id))
             except (
                 AuthenticationFailed,
                 AttributeError,
@@ -658,6 +659,38 @@ def user_logout(request):
                 # Not a refresh token of ours (undecryptable, or an id that is
                 # not a UUID): nothing to retire.
                 logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+
+        for refresh_id in dict.fromkeys(refresh_ids_to_retire):
+            try:
+                if AuthToken.objects.filter(
+                    id=refresh_id,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    user_id=auth_token_obj.user_id,
+                    is_active=True,
+                ).update(is_active=False):
+                    cache.delete(f"refresh_token_{refresh_id}")
+            except (TypeError, ValueError, ValidationError) as e:
+                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+
+        # Legacy non-SOS access tokens issued before refresh_id binding still
+        # retire the account's active regular refresh row when refresh is omitted,
+        # without touching independent support (SOS) sessions.
+        if not refresh_ids_to_retire and auth_token_obj.auth_origin != SOS_ORIGIN:
+            stale_refresh_ids = list(
+                AuthToken.objects.filter(
+                    user_id=auth_token_obj.user_id,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    is_active=True,
+                )
+                .exclude(auth_origin=SOS_ORIGIN)
+                .values_list("id", flat=True)
+            )
+            if stale_refresh_ids:
+                AuthToken.objects.filter(
+                    id__in=stale_refresh_ids, is_active=True
+                ).update(is_active=False)
+                for stale_id in stale_refresh_ids:
+                    cache.delete(f"refresh_token_{stale_id}")
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
