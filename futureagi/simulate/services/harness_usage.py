@@ -1065,14 +1065,6 @@ def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
 billable_records = _billable_records
 
 
-def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
-    """Return the deterministic billing ``event_id`` for one usage record on an attempt."""
-    return uuid5(UUID(str(attempt_id)), str(item_id))
-
-
-billable_records = _billable_records
-
-
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,

@@ -327,9 +327,7 @@ class TestCodeAgentFit:
             "schedule_agent_contract_reading",
             lambda version_id: started.append(version_id),
         )
-        with pytest.raises(HostedHarnessError) as refused:
-            agent_of(northwind)
-        assert refused.value.code == "agent_tools_unavailable"
+        assert agent_of(northwind)["tools"] == []
         assert started == []
 
     def test_stored_document_without_contract_counts_as_unread_for_code_version(

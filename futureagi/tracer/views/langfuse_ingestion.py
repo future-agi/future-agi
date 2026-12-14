@@ -234,9 +234,11 @@ class LangfuseIngestionView(APIView):
                 errors.append({"id": event_id, "status": 400, "message": str(e)})
 
         # ---- Process all traces ----
+        failed_trace_ids: set[str] = set()
+        refused: set[str] = set()
         if trace_bodies:
             try:
-                refused = _process_traces(
+                refused, failed_trace_ids = _process_traces(
                     trace_bodies=trace_bodies,
                     observation_bodies=observation_bodies,
                     score_bodies=score_bodies,
@@ -245,22 +247,8 @@ class LangfuseIngestionView(APIView):
                     workspace_id=workspace_id,
                     user=user,
                 )
-                if refused:
-                    if len(refused) == len(trace_bodies):
-                        raise LangfuseIdCollisionError
-                    accepted = []
-                    for i, item in enumerate(successes):
-                        if event_traces.get(i) in refused:
-                            errors.append(
-                                {
-                                    "id": item["id"],
-                                    "status": 400,
-                                    "message": "Observation ids must remain distinct.",
-                                }
-                            )
-                        else:
-                            accepted.append(item)
-                    successes = accepted
+                if refused and len(refused) == len(trace_bodies):
+                    raise LangfuseIdCollisionError
             except LangfuseIdCollisionError:
                 return Response(
                     build_error_envelope(
@@ -286,6 +274,31 @@ class LangfuseIngestionView(APIView):
                 raise
             except Exception as e:
                 logger.exception("langfuse_ingestion_processing_failed", error=str(e))
+                failed_trace_ids = set(trace_bodies.keys())
+
+            if refused or failed_trace_ids:
+                accepted = []
+                for i, item in enumerate(successes):
+                    trace_id = event_traces.get(i)
+                    if trace_id in refused:
+                        errors.append(
+                            {
+                                "id": item["id"],
+                                "status": 400,
+                                "message": "Observation ids must remain distinct.",
+                            }
+                        )
+                    elif trace_id in failed_trace_ids:
+                        errors.append(
+                            {
+                                "id": item["id"],
+                                "status": 500,
+                                "message": "Failed to persist trace event.",
+                            }
+                        )
+                    else:
+                        accepted.append(item)
+                successes = accepted
 
         return Response({"successes": successes, "errors": errors}, status=207)
 
@@ -298,12 +311,17 @@ def _process_traces(
     workspace,
     workspace_id,
     user,
-):
-    """Persist grouped trace events into the database."""
+) -> tuple[set[str], set[str]]:
+    """Persist grouped trace events into the database.
+
+    Returns ``(refused_trace_ids, failed_trace_ids)`` so callers report 400 for
+    refused collisions and 500 for persistence failures instead of silent 201s.
+    """
+    failed_trace_ids: set[str] = set()
     project = _resolve_project(org, workspace, workspace_id, user)
     if not project:
         logger.error("langfuse_ingestion_no_project", org_id=str(org.id))
-        return
+        return set(), set(trace_bodies.keys())
 
     project_id = str(project.id)
 
@@ -338,6 +356,7 @@ def _process_traces(
                 }
             )
         except Exception:
+            failed_trace_ids.add(langfuse_trace_id)
             logger.exception(
                 "langfuse_ingestion_trace_failed",
                 trace_id=langfuse_trace_id,
@@ -368,9 +387,10 @@ def _process_traces(
         except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log
             # A failing trace skips only itself. The error type only, no
             # traceback: the exception text can quote a value from the request.
+            failed_trace_ids.add(assembled["id"])
             logger.error(
                 "langfuse_ingestion_trace_failed",
                 trace_id=assembled["id"],
                 error_type=type(exc).__name__,
             )
-    return refused
+    return refused, failed_trace_ids

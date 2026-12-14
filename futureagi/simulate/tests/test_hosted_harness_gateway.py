@@ -13160,13 +13160,15 @@ def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatc
 
     client = _Daytona()
     downloaded_paths = []
-    orig_download = client.sandbox.fs.download_file
+    orig_exec = client.sandbox.process.exec
 
-    def _track_download(path, timeout=30):
-        downloaded_paths.append(path)
-        return orig_download(path, timeout)
+    def _track_exec(command, **kwargs):
+        reads = []
+        answer_read({}, command, reads)
+        downloaded_paths.extend(r.path for r in reads)
+        return orig_exec(command, **kwargs)
 
-    client.sandbox.fs.download_file = _track_download
+    client.sandbox.process.exec = _track_exec
     assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
     assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
 
@@ -13211,12 +13213,18 @@ def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_a
 
     client = _Daytona()
     downloaded_paths = []
+    orig_exec = client.sandbox.process.exec
 
-    def _track_download(path, timeout=30):
-        downloaded_paths.append(path)
-        raise FileNotFoundError(path)
+    def _track_exec(command, **kwargs):
+        reads = []
+        answer_read({}, command, reads)
+        downloaded_paths.extend(r.path for r in reads)
+        return orig_exec(command, **kwargs)
 
-    client.sandbox.fs.download_file = _track_download
+    client.sandbox.process.exec = _track_exec
+    client.sandbox.fs.serve_file = lambda path, timeout=30: (_ for _ in ()).throw(
+        FileNotFoundError(path)
+    )
     changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
     assert changed is False
     assert downloaded_paths == ["/work/usage.json"]
@@ -13262,7 +13270,7 @@ def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_a
             ],
         }
     ).encode("utf-8")
-    client.sandbox.fs.download_file = lambda path, timeout=30: (
+    client.sandbox.fs.serve_file = lambda path, timeout=30: (
         usage_json
         if path == "/work/usage.json"
         else (_ for _ in ()).throw(FileNotFoundError(path))
