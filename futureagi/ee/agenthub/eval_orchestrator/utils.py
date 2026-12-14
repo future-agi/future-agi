@@ -49,13 +49,14 @@ def _scope_pg_queryset(
     organization_id: str | None = None,
     workspace: Any = None,
 ) -> Any:
-    if organization_id:
-        qs = qs.filter(
-            **{
-                f"{owner}__organization_id": organization_id,
-                f"{owner}__deleted": False,
-            }
-        )
+    if not organization_id:
+        return qs.none()
+    qs = qs.filter(
+        **{
+            f"{owner}__organization_id": organization_id,
+            f"{owner}__deleted": False,
+        }
+    )
     if workspace is not None:
         from model_hub.utils.workspace_scope import workspace_filter
 

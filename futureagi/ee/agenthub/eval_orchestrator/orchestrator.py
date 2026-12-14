@@ -526,13 +526,14 @@ class EvalOrchestrator:
         ``owner`` is the lookup path to the owning dataset or project.
         """
         org_id = self._org_id
-        if org_id:
-            qs = qs.filter(
-                **{
-                    f"{owner}__organization_id": org_id,
-                    f"{owner}__deleted": False,
-                }
-            )
+        if not org_id:
+            return qs.none()
+        qs = qs.filter(
+            **{
+                f"{owner}__organization_id": org_id,
+                f"{owner}__deleted": False,
+            }
+        )
         workspace = self.eval_config.workspace
         if workspace is not None:
             from model_hub.utils.workspace_scope import workspace_filter

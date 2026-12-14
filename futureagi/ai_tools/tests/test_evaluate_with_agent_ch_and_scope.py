@@ -311,3 +311,64 @@ class TestEvaluateWithAgentClickHouseAndScope:
             assert orch_b._detected_media == []
             with pytest.raises(ObservationSpan.DoesNotExist):
                 orch_b._inspect_span("52f9f7958b644085", "detail")
+
+    def test_missing_organization_id_fails_closed_for_pg_and_ch(self):
+        org_a, _, ws_a, _, proj_a, _, _, _ = self._setup_orgs()
+        pg_trace = Trace.no_workspace_objects.create(
+            project=proj_a,
+            name="pg-trace-unscoped",
+            input="https://cdn.example.com/images/private.png",
+            output="private-output",
+        )
+        pg_span = ObservationSpan.no_workspace_objects.create(
+            project=proj_a,
+            trace=pg_trace,
+            name="pg-span-unscoped",
+            input="https://cdn.example.com/images/private.png",
+            output="private-output",
+        )
+        ch_span = _make_ch_span(
+            "52f9f7958b644085",
+            "trace-ch-unscoped",
+            str(proj_a.id),
+            input_text="private-ch-input",
+        )
+        reader = _FakeCHReader([ch_span])
+
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient"),
+            patch("ee.agenthub.eval_orchestrator.orchestrator.LLM"),
+        ):
+            pg_summary = build_input_summary(
+                "span", str(pg_span.id), organization_id=None
+            )
+            assert "private.png" not in pg_summary
+            assert "Summary unavailable" in pg_summary
+
+            ch_summary = build_input_summary(
+                "span", "52f9f7958b644085", organization_id=None
+            )
+            assert "private-ch-input" not in ch_summary
+            assert "Summary unavailable" in ch_summary
+
+            brief = {
+                "strategy": "direct",
+                "evaluation_plan": "check",
+                "available_resources": {},
+            }
+            orch = EvalOrchestrator(
+                EvalConfig(
+                    criteria="check",
+                    input_scope="span",
+                    source_id="52f9f7958b644085",
+                    organization_id="",
+                    workspace=None,
+                ),
+                brief,
+            )
+            assert orch._detected_media == []
+            with pytest.raises(ObservationSpan.DoesNotExist):
+                orch._inspect_span(str(pg_span.id), "detail")
+            with pytest.raises(ObservationSpan.DoesNotExist):
+                orch._inspect_span("52f9f7958b644085", "detail")
