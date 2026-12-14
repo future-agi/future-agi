@@ -208,3 +208,63 @@ def test_user_deactivate_account_publishes_after_commit_and_not_on_rollback(
     finally:
         pubsub.close()
         client.close()
+
+
+def test_hard_deleted_user_keys_revoked_after_commit_and_not_on_rollback(
+    organization, workspace
+):
+    """Removing a member hard-deletes the account and its keys cascade away;
+    the revocation must still reach collectors once the delete commits."""
+    target = User.objects.create_user(
+        email=f"hard-delete-{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword123!",
+        name="Removed User",
+        organization=organization,
+        is_active=True,
+    )
+    OrganizationMembership.objects.create(
+        user=target,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.objects.create(
+        user=target,
+        workspace=workspace,
+        role=OrganizationRoles.MEMBER,
+        is_active=True,
+    )
+    target_key = OrgApiKey.objects.create(
+        name="removed-key",
+        organization=organization,
+        workspace=workspace,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+    expected = _hash_pair(target_key.api_key, target_key.secret_key)
+
+    client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    pubsub = client.pubsub()
+    pubsub.subscribe(FI_AUTH_REVOKE_CHANNEL)
+    pubsub.get_message(timeout=2.0)
+
+    try:
+        try:
+            with transaction.atomic():
+                User.objects.get(pk=target.pk).delete()
+                assert _drain_channel(pubsub) == []
+                raise RuntimeError("force rollback")
+        except RuntimeError:
+            pass
+        assert _drain_channel(pubsub) == []
+        assert OrgApiKey.no_workspace_objects.filter(pk=target_key.pk).exists()
+
+        with transaction.atomic():
+            User.objects.get(pk=target.pk).delete()
+        assert not OrgApiKey.no_workspace_objects.filter(pk=target_key.pk).exists()
+        assert expected in _drain_channel(pubsub)
+    finally:
+        pubsub.close()
+        client.close()

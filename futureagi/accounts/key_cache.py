@@ -75,6 +75,50 @@ def publish_key_revocation(api_key: str, secret_key: str) -> None:
     publish_key_revocations([(api_key, secret_key)])
 
 
+def user_key_pairs(
+    user_id: Any, *, organization_id: Any = None, using: str = "default"
+) -> list[tuple[str, str]]:
+    """Credential pairs of the API keys belonging to ``user_id`` (optionally
+    scoped to ``organization_id``), plus the organization system keys when
+    ``user_id`` is that organization's founding user. Raises on lookup errors."""
+    from accounts.models.user import OrgApiKey, User
+
+    qs = OrgApiKey.no_workspace_objects.using(using).filter(
+        user_id=user_id, deleted=False
+    )
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+    pairs: list[tuple[str, str]] = list(qs.values_list("api_key", "secret_key"))
+
+    founder_org_id = organization_id
+    if founder_org_id is None:
+        founder_org_id = (
+            User.objects.using(using)
+            .filter(pk=user_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    if founder_org_id is not None:
+        earliest_user_id = (
+            User.objects.using(using)
+            .filter(organization_id=founder_org_id)
+            .order_by("created_at", "pk")
+            .values_list("pk", flat=True)
+            .first()
+        )
+        if earliest_user_id is not None and str(earliest_user_id) == str(user_id):
+            pairs.extend(
+                OrgApiKey.no_workspace_objects.using(using)
+                .filter(
+                    organization_id=founder_org_id,
+                    type="system",
+                    deleted=False,
+                )
+                .values_list("api_key", "secret_key")
+            )
+    return pairs
+
+
 def publish_user_key_revocations(
     user_id: Any, *, organization_id: Any = None, using: str = "default"
 ) -> int:
@@ -84,45 +128,32 @@ def publish_user_key_revocations(
     if user_id is None:
         return 0
     try:
-        from accounts.models.user import OrgApiKey, User
-
-        qs = OrgApiKey.no_workspace_objects.using(using).filter(
-            user_id=user_id, deleted=False
-        )
-        if organization_id is not None:
-            qs = qs.filter(organization_id=organization_id)
-        pairs: list[tuple[str, str]] = list(qs.values_list("api_key", "secret_key"))
-
-        founder_org_id = organization_id
-        if founder_org_id is None:
-            founder_org_id = (
-                User.objects.using(using)
-                .filter(pk=user_id)
-                .values_list("organization_id", flat=True)
-                .first()
-            )
-        if founder_org_id is not None:
-            earliest_user_id = (
-                User.objects.using(using)
-                .filter(organization_id=founder_org_id)
-                .order_by("created_at", "pk")
-                .values_list("pk", flat=True)
-                .first()
-            )
-            if earliest_user_id is not None and str(earliest_user_id) == str(user_id):
-                pairs.extend(
-                    OrgApiKey.no_workspace_objects.using(using)
-                    .filter(
-                        organization_id=founder_org_id,
-                        type="system",
-                        deleted=False,
-                    )
-                    .values_list("api_key", "secret_key")
-                )
+        pairs = user_key_pairs(user_id, organization_id=organization_id, using=using)
     except Exception:
         logger.warning("fi_auth_user_key_lookup_failed", exc_info=True)
         return 0
     return publish_key_revocations(pairs)
+
+
+def schedule_deleted_user_key_revocations(
+    user_id: Any, *, using: str = "default"
+) -> None:
+    """Before ``user_id`` is hard-deleted, snapshot its key pairs and publish
+    them once the deletion commits. The keys cascade away with the user, so a
+    lookup at commit time would find nothing to revoke."""
+    if user_id is None:
+        return
+    try:
+        # A savepoint keeps a failed lookup from aborting the caller's delete.
+        with transaction.atomic(using=using):
+            pairs = user_key_pairs(user_id, using=using)
+        if not pairs:
+            return
+        transaction.on_commit(
+            partial(publish_key_revocations, pairs), using=using, robust=True
+        )
+    except Exception:
+        logger.warning("fi_auth_deleted_user_key_schedule_failed", exc_info=True)
 
 
 def schedule_user_key_revocations(

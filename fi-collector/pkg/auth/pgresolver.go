@@ -615,6 +615,14 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	return res, nil
 }
 
+// systemKeyFounderActive reports whether a system key of orgID may be used.
+// It refuses the key only when the org's founding user (the earliest user
+// whose own organization is orgID) exists and is deactivated or no longer an
+// active member. An org with no such user, for example one created through
+// "create additional organization" by a user whose own organization is
+// another org, keeps its system key accepted as before this check existed.
+// Django's system_key_user refuses that case for API calls; the collector
+// deliberately does not, so OTLP ingestion for those orgs keeps working.
 func (r *PGResolver) systemKeyFounderActive(ctx context.Context, orgID string) (bool, error) {
 	var isActive, hasActiveMembership bool
 	err := r.read.QueryRow(ctx, systemKeyFounderQuery, orgID).Scan(
@@ -622,7 +630,7 @@ func (r *PGResolver) systemKeyFounderActive(ctx context.Context, orgID string) (
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return false, nil
+			return true, nil
 		}
 		return false, err
 	}

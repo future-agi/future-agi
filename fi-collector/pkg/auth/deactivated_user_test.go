@@ -109,10 +109,8 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 	f := routingFixture{t: t, pool: pool}
 	ctx := context.Background()
 
-	// 1. System key in org with no users at all -> refused.
-	emptyOrg := uuid.NewString()
-	emptyWS := f.workspace(emptyOrg, true, true, false)
-	noUserSysAPI, noUserSysSecret := f.userKey("system", emptyOrg, &emptyWS, nil)
+	// System keys of orgs with no founding user are accepted; see
+	// TestValidateKeyAcceptsSystemKeyOfOrgWithoutFounder.
 
 	// 2. System key whose founding user has no organization membership row -> refused.
 	noMemOrg := uuid.NewString()
@@ -150,7 +148,6 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 			api    string
 			secret string
 		}{
-			{"system_no_users", noUserSysAPI, noUserSysSecret},
 			{"system_founder_no_membership", noMemSysAPI, noMemSysSecret},
 			{"system_with_active_user_id_but_inactive_founder", spoofSysAPI, spoofSysSecret},
 			{"user_null_user_id", nullUserAPI, nullUserSecret},
@@ -158,6 +155,43 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 		} {
 			if got, err := r.ValidateKey(ctx, tc.api, tc.secret); err != nil || got != nil {
 				t.Errorf("state %v %s: ValidateKey = (%+v, %v), want (nil, nil)", state, tc.name, got, err)
+			}
+		}
+	}
+}
+
+// An org made through "create additional organization" has no user whose own
+// organization is that org. Its system key was accepted before the founder
+// check and must stay accepted, in every column state.
+func TestValidateKeyAcceptsSystemKeyOfOrgWithoutFounder(t *testing.T) {
+	pool := routingDatabase(t)
+	f := routingFixture{t, pool}
+	ctx := context.Background()
+
+	firstOrg := uuid.NewString()
+	f.workspace(firstOrg, true, true, false)
+	addOrg := uuid.NewString()
+	addWS := f.workspace(addOrg, true, true, false)
+	creator := f.user(&firstOrg, true)
+	f.membership(creator, firstOrg, true, false)
+	f.membership(creator, addOrg, true, false)
+	addAPI, addSecret := f.userKey("system", addOrg, &addWS, nil)
+
+	emptyOrg := uuid.NewString()
+	emptyWS := f.workspace(emptyOrg, true, true, false)
+	emptyAPI, emptySecret := f.userKey("system", emptyOrg, &emptyWS, nil)
+
+	for _, state := range []columnState{columnsUnknown, columnsPresent, columnsMissing} {
+		r := routingResolver(pool, state)
+		for _, tc := range []struct {
+			name, org, api, secret string
+		}{
+			{"additional-org", addOrg, addAPI, addSecret},
+			{"org-with-no-users", emptyOrg, emptyAPI, emptySecret},
+		} {
+			got, err := r.ValidateKey(ctx, tc.api, tc.secret)
+			if err != nil || got == nil || got.OrgID != tc.org || got.KeyType != "system" {
+				t.Errorf("state %v %s: ValidateKey = (%+v, %v), want system key of org %s", state, tc.name, got, err, tc.org)
 			}
 		}
 	}

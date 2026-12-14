@@ -2,6 +2,7 @@
 Django signals for membership lifecycle events.
 
 - OrganizationMembership deletion: clears Redis cache, logs audit.
+- User deletion: publishes collector revocations for the account's API keys.
 - WorkspaceMembership deletion: logs audit.
 
 Registered in accounts/apps.py ready().
@@ -41,6 +42,21 @@ def cancel_recipient_offers(
     OrganizationInvite._base_manager.using(using).filter(
         named, status=InviteStatus.PENDING
     ).update(status=InviteStatus.CANCELLED)
+
+
+@receiver(pre_delete, sender="accounts.User")
+def revoke_deleted_user_keys(
+    sender: type[Model], instance: Model, using: str, **kwargs: Any
+) -> None:
+    """Evict a hard-deleted account's API keys from collector caches.
+
+    The keys cascade away with the account, so the membership signals that
+    run during the delete find nothing left to revoke. Snapshot the pairs
+    now and publish them once the delete commits.
+    """
+    from accounts.key_cache import schedule_deleted_user_key_revocations
+
+    schedule_deleted_user_key_revocations(instance.pk, using=using)
 
 
 @receiver(pre_delete, sender="accounts.OrganizationMembership")
