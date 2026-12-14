@@ -82,6 +82,22 @@ describe("CustomDevelopDetailColumn status indicator", () => {
     expect(screen.queryByTestId("column-status-error")).not.toBeInTheDocument();
   });
 
+  it.each(["Failed", "failed", "Error"])(
+    "renders an error icon when the column status is %s",
+    (status) => {
+      render(
+        <CustomDevelopDetailColumn
+          {...baseProps}
+          col={colWithOrigin({ status })}
+        />,
+      );
+      expect(screen.getByTestId("column-status-error")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("column-status-running"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("renders an error icon when the column status is error", () => {
     render(
       <CustomDevelopDetailColumn

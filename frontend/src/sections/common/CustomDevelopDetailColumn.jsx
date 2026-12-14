@@ -135,7 +135,11 @@ export const CustomDevelopDetailColumn = (props) => {
 
     const isQueued = status === "NotStarted";
     const isRunning = RefreshStatus.includes(status) && !isQueued;
-    const isError = status?.toLowerCase() === StatusTypes.ERROR;
+    // Backend column failures are written as StatusType.FAILED ("Failed");
+    // keep accepting "error"/"Error" too.
+    const normalizedStatus = String(status).toLowerCase();
+    const isError =
+      normalizedStatus === StatusTypes.ERROR || normalizedStatus === "failed";
 
     if (isQueued) {
       return (
