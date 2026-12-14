@@ -12,6 +12,7 @@ const key = {
   models: [],
   providers: [],
   metadata: { org_id: "8f2c9e61-2b1c-4a5e-9d0f-6a4b7c1d2e3f" },
+  metadata_enforcement: "off",
   expires_at: null,
 };
 

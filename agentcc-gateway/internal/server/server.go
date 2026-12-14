@@ -1471,6 +1471,22 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(body)
 		return
 	default:
+		if s.cfg == nil {
+			report := s.stateStoreDurability.Load()
+			w.WriteHeader(http.StatusOK)
+			if report == nil {
+				w.Write([]byte(`{"status":"ready"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(struct {
+				Status     string                       `json:"status"`
+				StateStore *redisstate.DurabilityReport `json:"state_store"`
+			}{
+				Status:     "ready",
+				StateStore: report,
+			})
+			return
+		}
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
 		// drop out together under a gateway-wide surge. The count is the

@@ -83,6 +83,7 @@ func ikmGateway(t *testing.T, up *ikmUpstream, solo bool) *Server {
 	off := false
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
+	cfg.Routing.ProviderLock.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "ikm-internal", Key: ikmInternalKey, Owner: "futureagi-backend", KeyType: "internal"}}
 	if solo {
 		cfg.Providers["solo"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "operator-solo-key", APIFormat: "openai", Models: []string{"solo-listed"}, AutoDiscover: &off}

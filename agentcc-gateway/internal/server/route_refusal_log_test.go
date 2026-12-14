@@ -49,6 +49,7 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 	sink := startR7LogSink(t)
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
+	cfg.Routing.ProviderLock.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "rrl", Key: rrlKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg}},
 		{Name: "rrl-groups", Key: rrlGroupKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg, "access_groups": "small"}},

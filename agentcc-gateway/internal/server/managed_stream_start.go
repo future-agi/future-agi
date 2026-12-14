@@ -39,11 +39,15 @@ const maxStreamPrefixChunks = 128
 const maxStreamPrefixBytes = 64 * 1024
 
 func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, failOnQueuedErr bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
-	chunk, prefixes, _, err := waitForManagedStreamStartWithErrCh(ctx, chunks, errs, failOnQueuedErr, admitted...)
+	chunk, prefixes, _, err := waitForManagedStreamStartInternal(ctx, chunks, errs, failOnQueuedErr, false, admitted...)
 	return chunk, prefixes, err
 }
 
 func waitForManagedStreamStartWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, failOnQueuedErr bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, <-chan error, error) {
+	return waitForManagedStreamStartInternal(ctx, chunks, errs, failOnQueuedErr, true, admitted...)
+}
+
+func waitForManagedStreamStartInternal(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, failOnQueuedErr, saveQueuedErr bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, <-chan error, error) {
 	var pending models.StreamChunk
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
@@ -174,14 +178,16 @@ func waitForManagedStreamStartWithErrCh(ctx context.Context, chunks <-chan model
 		if chunk.UpstreamProvider == "" {
 			chunk.UpstreamProvider = pending.UpstreamProvider
 		}
-		if queued := pendingStreamOutcome(errs); queued != nil {
-			if failOnQueuedErr {
-				return &pending, nil, errs, queued
+		if failOnQueuedErr || saveQueuedErr {
+			if queued := pendingStreamOutcome(errs); queued != nil {
+				if failOnQueuedErr {
+					return &pending, nil, errs, queued
+				}
+				saved := make(chan error, 1)
+				saved <- queued
+				close(saved)
+				return &chunk, prefixes, saved, nil
 			}
-			saved := make(chan error, 1)
-			saved <- queued
-			close(saved)
-			return &chunk, prefixes, saved, nil
 		}
 		return &chunk, prefixes, errs, nil
 	}

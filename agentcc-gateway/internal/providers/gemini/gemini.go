@@ -489,6 +489,8 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 const maxStreamData = 1 << 20
 
+var errStreamDataTooLarge = errors.New("SSE event data exceeds 1 MiB")
+
 // nextStreamData joins the data fields of one SSE event, ending at a blank
 // line or a clean EOF. Keep Gemini's 1 MiB bound across the whole payload
 // without buffering comments and other fields.
@@ -509,7 +511,7 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 		value = bytes.TrimPrefix(value, []byte(" "))
 		// The previous field's newline counts only if another field follows.
 		if data.Len()+len(value) > maxStreamData {
-			return "", errors.New("SSE event data exceeds 1 MiB")
+			return "", errStreamDataTooLarge
 		}
 		data.Write(value)
 		data.WriteByte('\n')
@@ -621,8 +623,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			data, err := nextStreamData(scanner)
 			if err != nil {
 				if err != io.EOF && ctx.Err() == nil {
-					if errors.Is(err, bufio.ErrTooLong) || strings.Contains(err.Error(), "size") || strings.Contains(err.Error(), "large") || strings.Contains(err.Error(), "exceed") || strings.Contains(err.Error(), "limit") {
-						errs <- models.ErrUpstreamProvider(0, "gemini: stream read: "+err.Error())
+					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {
+						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
 					} else {
 						errs <- common.ReadError(err, 0, "gemini: stream read")
 					}
