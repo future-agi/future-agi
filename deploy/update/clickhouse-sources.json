@@ -464,8 +464,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED and INVITE_PENDING_EXPIRED messages and the UsageLimitDeclined exception class do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "61a14bc3c36334739932525f30d0fbf949c72e9377986d572c05e1a85537c7af"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED and INVITE_PENDING_EXPIRED messages and the UsageLimitDeclined exception class and the OMEGA_SESSION_VIEWER and OMEGA_SESSION_THROTTLED messages do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "e8ad66ad49e0b3bd85388b1aa399bfd4f58b11c14c0cf446026763377b1bd4f7"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",

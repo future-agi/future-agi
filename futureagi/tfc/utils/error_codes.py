@@ -1,4 +1,12 @@
 err_dict = {
+    "OMEGA_SESSION_VIEWER": [
+        "Viewers cannot open Omega.",
+        "Ask a workspace admin for member access.",
+    ],
+    "OMEGA_SESSION_THROTTLED": [
+        "Too many Omega sign-ins in a minute.",
+        "Wait for the time in Retry-After and try again.",
+    ],
     "PROMPT_TEMPLATE_ID_REQUIRED": ["Prompt template ID is required."],
     "PROMPT_TEMPLATE_NOT_FOUND": ["Prompt template not found."],
     "METRIC_VALID_CONTEXT": ["Context is required in the data for evaluation."],
