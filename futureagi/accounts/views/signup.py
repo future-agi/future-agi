@@ -982,17 +982,25 @@ def initiate_password_reset(request):
                         }
                     )
 
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+                try:
+                    email_helper(
+                        "Reset Password",
+                        "reset_password.html",
+                        {
+                            "uid": str(uidb64),
+                            "token": token,
+                            "app_url": settings.APP_URL,
+                            "ssl": ssl,
+                        },
+                        [user.email],
+                    )
+                except Exception as exc:  # noqa: BLE001 — keep response uniform across addresses
+                    logger.warning(
+                        "password_reset_email_send_failed",
+                        user_id=str(user.id),
+                        reset_token_id=str(access_token.id),
+                        error_type=type(exc).__name__,
+                    )
 
                 return _gm.success_response(
                     {

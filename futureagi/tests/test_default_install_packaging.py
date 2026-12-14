@@ -792,6 +792,7 @@ def test_app_urls_have_working_defaults_in_both_setups() -> None:
 # one setup's backend environment reaches the other.
 STANDALONE_OWN_BACKEND_ENV = {
     # Services inside the app container, on loopback.
+    "AGENTCC_ADMIN_URL": "the gateway runs in the app container",
     "AGENTCC_GATEWAY_INTERNAL_URL": "the gateway runs in the app container",
     "AGENTCC_INTERNAL_URL": "the gateway runs in the app container",
     "ALK_RUNNER_API_URL": "the API runs in the app container",
@@ -837,6 +838,31 @@ def test_standalone_backend_env_matches_distributed_outside_its_own_keys() -> No
         f"{sorted(differing - set(STANDALONE_OWN_BACKEND_ENV))}; "
         f"listed but equal: {sorted(set(STANDALONE_OWN_BACKEND_ENV) - differing)}"
     )
+
+
+def test_gateway_admin_api_binds_to_internal_listener_by_default() -> None:
+    standalone = _compose(STANDALONE_COMPOSE)["services"]["app"]
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}"
+    )
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}"
+    )
+    assert not any(":8081" in str(p) for p in standalone.get("ports", []))
+
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    gw = distributed["services"]["agentcc-gateway"]
+    assert (
+        gw["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-:8081}"
+    )
+    assert (
+        distributed["x-backend-env"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}"
+    )
+    assert not any(":8081" in str(p) for p in gw.get("ports", []))
 
 
 def test_every_distributed_backend_probes_the_collector_on_the_network() -> None:
