@@ -114,7 +114,9 @@ def test_routed_api_views_and_key_endpoints_spot_check():
     assert resp_200 is not None, (
         "200 response missing on DELETE /model-hub/annotation-queues/{id}/"
     )
-    assert resp_200.get("schema", {}).get("$ref") == "#/definitions/QueueArchiveResponse"
+    assert (
+        resp_200.get("schema", {}).get("$ref") == "#/definitions/QueueArchiveResponse"
+    )
     assert "id" in _all_param_names(aq_path_item, aq_delete)
 
     # 2) OME-1517 AC3: Prompt stats avg_time field is explicitly nullable in OpenAPI
