@@ -283,6 +283,7 @@ export default function EnvironmentWorkspace() {
       exclude,
       maxCredits,
       rerun,
+      personaId,
     }) => {
       // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
@@ -313,6 +314,7 @@ export default function EnvironmentWorkspace() {
         excludeIds ?? null,
         maxCredits ?? null,
         rerun ?? null,
+        personaId ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -331,6 +333,7 @@ export default function EnvironmentWorkspace() {
         excludeIds,
         maxCredits,
         rerun,
+        personaId ?? null,
       );
     },
     onSuccess: (run) => {
@@ -378,14 +381,22 @@ export default function EnvironmentWorkspace() {
   const startRun = (
     ids,
     trials = 1,
-    { initialPicks, seed, exclude, maxCredits, rerun } = {},
+    {
+      initialPicks,
+      seed,
+      exclude,
+      maxCredits,
+      rerun,
+      personaId,
+      personaName,
+    } = {},
   ) => {
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
     }
-    if (env?.versioning?.enabled) {
+    if (env?.versioning?.enabled || personaId) {
       runMutation.reset();
       runRequests.current += 1;
       setRunDialog({
@@ -396,6 +407,8 @@ export default function EnvironmentWorkspace() {
         seed,
         maxCredits,
         rerun,
+        personaId: personaId ?? null,
+        personaName: personaName ?? null,
         request: runRequests.current,
       });
       return;
@@ -407,6 +420,7 @@ export default function EnvironmentWorkspace() {
       exclude,
       maxCredits,
       rerun,
+      personaId: personaId ?? null,
     });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
@@ -460,10 +474,47 @@ export default function EnvironmentWorkspace() {
     onOpenPlan: openRunPlan,
   });
   const executionMatch = useMatch(EXECUTION_PATTERN);
-  // Keyed by the re-run's versions and seed, which it reads only when it mounts.
+  // Open the run plan automatically when arriving from Personas > Use in environment (?run=1&persona=<id>).
+  const urlPersonaId = searchParams.get("persona");
+  const urlOpenRun = searchParams.get("run") === "1" || Boolean(urlPersonaId);
+  useEffect(() => {
+    if (!urlOpenRun || !backed || !env?.id || building || buildFailed) return;
+    runMutation.reset();
+    runRequests.current += 1;
+    setRunDialog({
+      ids: undefined,
+      exclude: undefined,
+      trials: lockedRepeats ?? 1,
+      initialPicks: undefined,
+      seed: null,
+      maxCredits: null,
+      rerun: undefined,
+      personaId: urlPersonaId || null,
+      personaName: location.state?.personaName || null,
+      request: runRequests.current,
+    });
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("run");
+        next.delete("persona");
+        return next;
+      },
+      { replace: true },
+    );
+    // Fires once per arrival: the URL params it reads are cleared above, so the
+    // mutation, repeats lock and router state must not re-open the plan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlOpenRun, urlPersonaId, backed, env?.id, building, buildFailed]);
+
+  // Keyed by the re-run's versions, seed, and preselected persona, which it reads only when it mounts.
   const runDialogEl = runDialog && (
     <RunDialog
-      key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
+      key={JSON.stringify([
+        runDialog.initialPicks,
+        runDialog.seed,
+        runDialog.personaId,
+      ])}
       open
       env={composition ? { ...env, composition } : env}
       scenarioIds={runDialog.ids}
@@ -484,6 +535,8 @@ export default function EnvironmentWorkspace() {
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
       initialMaxCredits={runDialog.maxCredits}
+      initialPersonaId={runDialog.personaId ?? null}
+      initialPersonaName={runDialog.personaName ?? null}
       onClose={() => setRunDialog(null)}
       onOpenAgentVersions={() => {
         setRunDialog(null);
@@ -520,6 +573,7 @@ export default function EnvironmentWorkspace() {
         exclude,
         submittedTrials,
         maxCredits,
+        personaId,
       ) =>
         runMutation.mutate({
           ids,
@@ -531,6 +585,7 @@ export default function EnvironmentWorkspace() {
           split,
           maxCredits,
           rerun: runDialog.rerun,
+          personaId: personaId ?? null,
         })
       }
       submitting={runMutation.isPending}

@@ -18,6 +18,14 @@
 
 const CACHE_NAME = "futureagi-v2";
 
+// Marketplace hand-off parameters carry single-use codes. A request whose
+// address holds one is left to the browser and never stored in the cache.
+const HANDOFF_PARAMS = [
+  "aws_link_code",
+  "onboarding_token",
+  "onboarding_gcp_token",
+];
+
 // Install — skip waiting to activate immediately
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -52,6 +60,7 @@ self.addEventListener("fetch", (event) => {
   if (url.protocol === "chrome-extension:") return;
   if (url.pathname.startsWith("/api/")) return;
   if (url.pathname.includes("__vite")) return;
+  if (HANDOFF_PARAMS.some((name) => url.searchParams.has(name))) return;
 
   event.respondWith(handleFetch(request, url));
 });

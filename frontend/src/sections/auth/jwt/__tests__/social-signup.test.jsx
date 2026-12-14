@@ -39,7 +39,7 @@ vi.mock("src/utils/axios", () => ({
       service: (provider, onboardingToken, { selectAccount = false } = {}) =>
         `/saml2_auth/login/?provider=${provider}` +
         (onboardingToken ? `&onboarding_token=${onboardingToken}` : "") +
-        (selectAccount ? "&select_account=1" : ""),
+        (selectAccount ? "&select_account=true" : ""),
       login: "/accounts/login/",
       gcpSignUp: "/accounts/gcp-signup/",
       awsSignUp: "/accounts/aws-signup/",
@@ -386,6 +386,29 @@ describe("social sign-in refusals on the login page", () => {
       "href",
       CONTACT_US_URL,
     );
+  });
+
+  it("maps account_ambiguous to its fixed message and offers contact", () => {
+    renderAt(
+      `/auth/jwt/login?denied=true&reason=${reason("Synthetic planted text")}&reason_code=account_ambiguous`,
+      JwtLoginView,
+    );
+
+    expect(
+      screen.getByText(
+        "We could not sign you in with this email. Please contact support.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "contact us" })).toHaveAttribute(
+      "href",
+      CONTACT_US_URL,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
   });
 
   it("decodes the callback's URL-safe base64 without padding", () => {
@@ -839,7 +862,7 @@ describe("work-email refusal recovery and up-front notice on the login page", ()
     );
 
     expect(mocks.get).toHaveBeenCalledWith(
-      "/saml2_auth/login/?provider=google&select_account=1",
+      "/saml2_auth/login/?provider=google&select_account=true",
       { withCredentials: true },
     );
   });

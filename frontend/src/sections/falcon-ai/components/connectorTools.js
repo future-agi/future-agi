@@ -64,3 +64,20 @@ export function isOnlyEnabledTool(connector, toolName) {
   const enabled = resolveEnabledNames(connector);
   return enabled.length === 1 && enabled[0] === toolName;
 }
+
+/**
+ * True only when an MCP tool explicitly declares read-only behavior without
+ * a contradictory destructive hint. Tools with missing annotations, write
+ * hints, or destructive hints are treated as interactive and require an
+ * explicit grant outside the read-only bulk action.
+ */
+export function isExplicitlyReadOnlyTool(tool) {
+  if (!tool || typeof tool !== "object") return false;
+  const annotations =
+    tool.annotations && typeof tool.annotations === "object"
+      ? tool.annotations
+      : tool;
+  const readOnlyHint = annotations.readOnlyHint;
+  const destructiveHint = annotations.destructiveHint;
+  return readOnlyHint === true && destructiveHint !== true;
+}
