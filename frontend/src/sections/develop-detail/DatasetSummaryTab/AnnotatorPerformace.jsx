@@ -139,7 +139,14 @@ const AnnotatorPerformace = ({ annotatorList = [] }) => {
                     Avg. time
                   </Typography>
                   <Typography typography={"m1"} fontWeight={"fontWeightMedium"}>
-                    {item.avgTime || 0} mins
+                    {(() => {
+                      const raw = item.avgTime ?? item.avg_time;
+                      const num =
+                        raw === null || raw === undefined || raw === ""
+                          ? Number.NaN
+                          : Number(raw);
+                      return Number.isFinite(num) ? `${num} mins` : "unknown";
+                    })()}
                   </Typography>
                 </Box>
               </Box>

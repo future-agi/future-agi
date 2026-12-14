@@ -1066,7 +1066,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             request.organization
         ) in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
         if score.annotator_id != request.user.pk and not is_owner_or_admin:
-            return self._gm.bad_request(
+            return self._gm.forbidden_response(
                 "You do not have permission to delete this score."
             )
 
