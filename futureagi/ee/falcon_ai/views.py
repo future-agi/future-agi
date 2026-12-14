@@ -3,6 +3,7 @@ import uuid
 
 import structlog
 from django.db.models import Count, Max
+from django.http import HttpResponse
 from drf_yasg import openapi
 from drf_yasg.utils import no_body, swagger_auto_schema
 from rest_framework import status
@@ -354,6 +355,11 @@ class MessageFeedbackView(APIView):
         return Response({"status": True, "result": {"feedback": message.feedback}})
 
 
+def falcon_file_download_url(file_id) -> str:
+    """Return the authenticated app endpoint URL for a Falcon attachment."""
+    return f"/falcon-ai/files/{file_id}/"
+
+
 class FileUploadView(APIView):
     """Upload a file for use in Falcon AI conversations."""
 
@@ -409,6 +415,23 @@ class FileUploadView(APIView):
 
         if not org:
             return _gm.forbidden_response("No organization context")
+
+        conversation = None
+        conversation_id = request.data.get("conversation_id")
+        if conversation_id:
+            conv_filters = {
+                "id": conversation_id,
+                "user": request.user,
+                "organization": org,
+            }
+            if workspace:
+                conv_filters["workspace"] = workspace
+            elif not reads_every_workspace(request):
+                return _gm.not_found("Conversation not found")
+            try:
+                conversation = Conversation.objects.get(**conv_filters)
+            except (Conversation.DoesNotExist, ValueError):
+                return _gm.not_found("Conversation not found")
 
         import os
         import re
@@ -592,6 +615,7 @@ class FileUploadView(APIView):
             organization=org,
             workspace=workspace,
             user=request.user,
+            conversation=conversation,
             name=file_name,
             size=file.size,
             content_type=content_type,
@@ -608,8 +632,96 @@ class FileUploadView(APIView):
                     "name": falcon_file.name,
                     "size": falcon_file.size,
                     "content_type": falcon_file.content_type,
-                    "url": storage_url,
+                    "url": falcon_file_download_url(falcon_file.id),
                 },
             },
             status=201,
         )
+
+
+class FileDownloadView(APIView):
+    """Serve a private Falcon attachment after checking live conversation access."""
+
+    permission_classes = [IsAuthenticated]
+    swagger_schema = None
+
+    def get(self, request, file_id):
+        organization = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        if not organization:
+            return _gm.forbidden_response("No organization context")
+
+        file_filters = {
+            "id": file_id,
+            "user": request.user,
+            "organization": organization,
+        }
+        if workspace:
+            file_filters["workspace"] = workspace
+        elif not reads_every_workspace(request):
+            return _gm.not_found("File not found")
+
+        try:
+            falcon_file = FalconFile.objects.get(**file_filters)
+        except FalconFile.DoesNotExist:
+            return _gm.not_found("File not found")
+
+        if falcon_file.conversation_id is not None:
+            conv_filters = {
+                "id": falcon_file.conversation_id,
+                "user": request.user,
+                "organization": organization,
+                "deleted": False,
+            }
+            if workspace:
+                conv_filters["workspace"] = workspace
+            if not Conversation.objects.filter(**conv_filters).exists():
+                return _gm.not_found("File not found")
+
+        import os
+        import re
+
+        from minio.error import MinioException, S3Error
+        from urllib3.exceptions import HTTPError as StorageTransportError
+
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils import storage_client
+
+        try:
+            client = storage_client.get_storage_client()
+        except ValueError as error:
+            return _storage_configuration_error(
+                "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
+                error,
+            )
+
+        storage_resp = None
+        try:
+            storage_resp = client.get_object(
+                UPLOAD_BUCKET_NAME, falcon_file.storage_key
+            )
+            file_bytes = storage_resp.read()
+        except S3Error as error:
+            if getattr(error, "code", None) in ("NoSuchKey", "NoSuchBucket"):
+                return _gm.not_found("File not found")
+            return _storage_unavailable(error)
+        except (MinioException, StorageTransportError) as error:
+            return _storage_unavailable(error)
+        finally:
+            if storage_resp is not None:
+                try:
+                    storage_resp.close()
+                finally:
+                    release_conn = getattr(storage_resp, "release_conn", None)
+                    if callable(release_conn):
+                        release_conn()
+
+        safe_name = re.sub(r"[^\w\s\-\.()]", "_", falcon_file.name or "attachment")
+        response = HttpResponse(
+            file_bytes,
+            content_type=falcon_file.content_type or "application/octet-stream",
+        )
+        response["Content-Disposition"] = f'inline; filename="{safe_name}"'
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        return response

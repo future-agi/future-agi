@@ -32,6 +32,45 @@ _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
 _JSON_ID_FIELD = re.compile(rf'"id"\s*:\s*"{_UUID}"')
 
+_PENDING_DESTRUCTIVE_KEY = "pending_destructive_confirmation"
+_CANCEL_CONFIRMATION_RE = re.compile(
+    r"\b(?:cancel|abort|stop|no|nope|deny|reject|never\s*mind|nevermind|don'?t|do\s+not)\b",
+    re.IGNORECASE,
+)
+_ACCEPT_CONFIRMATION_RE = re.compile(
+    r"\b(?:confirm|confirmed|yes|approve|approved|proceed|go\s+ahead)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_destructive_tool(tool: Any) -> bool:
+    """Return True when a tool declares destructive behavior."""
+    if tool is None:
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
+        return True
+    return getattr(tool, "destructive", False) is True
+
+
+def _canonical_tool_args(args: Any) -> str:
+    """Canonical JSON encoding for exact tool argument matching."""
+    return json.dumps(args or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _classify_confirmation_reply(user_message: Any) -> str:
+    """Classify an explicit user message as 'confirm', 'cancel', or 'other'."""
+    if not isinstance(user_message, str):
+        return "other"
+    text = user_message.strip()
+    if not text:
+        return "other"
+    if _CANCEL_CONFIRMATION_RE.search(text):
+        return "cancel"
+    if _ACCEPT_CONFIRMATION_RE.search(text):
+        return "confirm"
+    return "other"
+
 
 def _extract_primary_entity_id(result_text: str) -> str | None:
     if not result_text:
@@ -87,6 +126,45 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self._confirmed_destructive_calls: set[tuple[str, str]] = set()
+        self._pending_destructive_confirmations: list[dict[str, Any]] = []
+
+    def _read_pending_destructive_confirmations(self) -> list[dict[str, Any]]:
+        if self.conversation is None:
+            return list(self._pending_destructive_confirmations)
+        metadata = getattr(self.conversation, "metadata", None)
+        if not isinstance(metadata, dict):
+            return []
+        pending = metadata.get(_PENDING_DESTRUCTIVE_KEY)
+        if not isinstance(pending, list):
+            return []
+        return [item for item in pending if isinstance(item, dict)]
+
+    async def _write_pending_destructive_confirmations(
+        self, pending: list[dict[str, Any]]
+    ) -> None:
+        self._pending_destructive_confirmations = list(pending)
+        if self.conversation is None:
+            return
+        metadata = getattr(self.conversation, "metadata", None)
+        updated_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        if pending:
+            updated_metadata[_PENDING_DESTRUCTIVE_KEY] = list(pending)
+        else:
+            updated_metadata.pop(_PENDING_DESTRUCTIVE_KEY, None)
+        self.conversation.metadata = updated_metadata
+
+        from ee.falcon_ai.models import Conversation
+
+        if isinstance(self.conversation, Conversation) and self.conversation.pk:
+
+            @database_sync_to_async
+            def _persist():
+                Conversation.no_workspace_objects.filter(
+                    pk=self.conversation.pk
+                ).update(metadata=updated_metadata)
+
+            await _persist()
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -203,6 +281,20 @@ class AgentLoop:
         """
 
         self.tool_context.require_foreground_execution()
+
+        # Evaluate any pending destructive-tool confirmation strictly from this
+        # explicit user message (never from tool-role results appended mid-loop).
+        pending_confirmations = self._read_pending_destructive_confirmations()
+        self._confirmed_destructive_calls = set()
+        if pending_confirmations:
+            if _classify_confirmation_reply(user_message) == "confirm":
+                self._confirmed_destructive_calls = {
+                    (item["tool_name"], item["args_canonical"])
+                    for item in pending_confirmations
+                    if isinstance(item.get("tool_name"), str)
+                    and isinstance(item.get("args_canonical"), str)
+                }
+            await self._write_pending_destructive_confirmations([])
 
         # 0. Cluster-RCA delegation. Without a tool override, the cluster-rca skill
         # hands the first turn to the dedicated cluster-analysis agent: it streams
@@ -612,8 +704,58 @@ class AgentLoop:
                     }
                 )
 
+            # Server-side confirmation gate for destructive tools: suspend
+            # execution and persist the exact proposed call until a subsequent
+            # user turn explicitly confirms the same tool and arguments.
+            suspended_destructive_calls: list[dict[str, Any]] = []
+            for exec_info in tool_executions:
+                if not _is_destructive_tool(exec_info["tool"]):
+                    continue
+                canonical_args = _canonical_tool_args(exec_info["args"])
+                call_key = (exec_info["tool_name"], canonical_args)
+                if call_key in self._confirmed_destructive_calls:
+                    self._confirmed_destructive_calls.discard(call_key)
+                    continue
+                exec_info["requires_confirmation"] = True
+                suspended_destructive_calls.append(
+                    {
+                        "tool_name": exec_info["tool_name"],
+                        "args": exec_info["args"],
+                        "args_canonical": canonical_args,
+                    }
+                )
+
+            if suspended_destructive_calls:
+                await self._write_pending_destructive_confirmations(
+                    suspended_destructive_calls
+                )
+                for exec_info in tool_executions:
+                    if exec_info.get("requires_confirmation"):
+                        await send_callback(
+                            {
+                                "type": "confirmation_required",
+                                "data": {
+                                    "message_id": assistant_message_id,
+                                    "call_id": exec_info["call_id"],
+                                    "tool_name": exec_info["tool_name"],
+                                    "params": exec_info["args"],
+                                    "step": exec_info["step"],
+                                },
+                            }
+                        )
+
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
+                if exec_info.get("requires_confirmation"):
+                    proposed_args = json.dumps(
+                        exec_info["args"] or {}, sort_keys=True, default=str
+                    )
+                    return (
+                        f"Confirmation required before executing destructive tool "
+                        f"'{exec_info['tool_name']}' with parameters {proposed_args}. "
+                        f"No changes were made.",
+                        True,
+                    )
                 if exec_info["tool"]:
                     refusal = await self._workspace_refusal()
                     if refusal is not None:
@@ -797,6 +939,33 @@ class AgentLoop:
                     conversation_id=str(self.conversation.id),
                     iteration=iteration + 1,
                 )
+                break
+
+            if suspended_destructive_calls:
+                proposals = "\n".join(
+                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    for item in suspended_destructive_calls
+                )
+                confirmation_prompt = (
+                    "Confirmation required before running destructive action(s):\n"
+                    f"{proposals}\n\n"
+                    "Reply with confirmation to proceed, or cancel to abort."
+                )
+                if full_content and not full_content.endswith("\n"):
+                    full_content += "\n\n"
+                full_content += confirmation_prompt
+                self.partial_content = full_content
+                self.final_turn_content = confirmation_prompt
+                await send_callback(
+                    {
+                        "type": "token",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "content": confirmation_prompt,
+                        },
+                    }
+                )
+                finish_reason = "confirmation_required"
                 break
 
             # Self-correction: track consecutive errors

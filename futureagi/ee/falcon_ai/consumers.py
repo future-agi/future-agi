@@ -1552,6 +1552,27 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 files=files_metadata or [],
             )
             message.save()
+            if files_metadata:
+                from ee.falcon_ai.models import FalconFile
+
+                attached_ids = [
+                    entry["id"]
+                    for entry in files_metadata
+                    if isinstance(entry, dict) and entry.get("id")
+                ]
+                if attached_ids:
+                    file_filters = {
+                        "id__in": attached_ids,
+                        "user": self.user,
+                        "organization": conversation.organization,
+                        "conversation__isnull": True,
+                    }
+                    if self.workspace is not None:
+                        file_filters["workspace"] = self.workspace
+                    FalconFile.objects.filter(**file_filters).update(
+                        conversation=conversation,
+                        message=message,
+                    )
             return message
         # A malformed id is answered like an unknown conversation.
         except (Conversation.DoesNotExist, ValueError, ValidationError):
@@ -1638,14 +1659,19 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         """Get file metadata for storing on messages (not content, just display info)."""
         from ee.falcon_ai.models import FalconFile
 
-        files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
+        file_filters = {"id__in": file_ids, "user": self.user}
+        if self.organization_id:
+            file_filters["organization_id"] = self.organization_id
+        if self.workspace is not None:
+            file_filters["workspace"] = self.workspace
+        files = FalconFile.objects.filter(**file_filters)
         return [
             {
                 "id": str(f.id),
                 "name": f.name,
                 "size": f.size,
                 "content_type": f.content_type,
-                "url": f.storage_url,
+                "url": f"/falcon-ai/files/{f.id}/",
             }
             for f in files
         ]
@@ -1659,14 +1685,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         import base64
 
         from ee.falcon_ai.models import FalconFile
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils import storage_client
 
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = FalconFile.objects.filter(
-            id__in=file_ids,
-            user=self.user,
-        )
+        file_filters = {
+            "id__in": file_ids,
+            "user": self.user,
+        }
+        if self.organization_id:
+            file_filters["organization_id"] = self.organization_id
+        if self.workspace is not None:
+            file_filters["workspace"] = self.workspace
+        files = FalconFile.objects.filter(**file_filters)
 
         text_parts = []
         images = []
@@ -1678,32 +1711,40 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"```\n{f.text_content[:20000]}\n```"
                 )
             elif f.content_type and f.content_type.startswith("image/"):
-                # Read image from MinIO and convert to base64 for vision
+                # Read private image via the backend storage client and encode for vision
+                storage_resp = None
                 try:
-                    import httpx
-
-                    resp = httpx.get(f.storage_url, timeout=10)
-                    if resp.status_code == 200:
-                        img_b64 = base64.b64encode(resp.content).decode("utf-8")
-                        images.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": f.content_type,
-                                    "data": img_b64,
-                                },
-                            }
-                        )
-                        text_parts.append(f"[Attached image: {f.name}]")
+                    client = storage_client.get_storage_client()
+                    storage_resp = client.get_object(UPLOAD_BUCKET_NAME, f.storage_key)
+                    img_bytes = storage_resp.read()
+                    img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+                    images.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": f.content_type,
+                                "data": img_b64,
+                            },
+                        }
+                    )
+                    text_parts.append(f"[Attached image: {f.name}]")
                 except Exception:
                     text_parts.append(
                         f"[Attached image: {f.name} — could not load for vision]"
                     )
+                finally:
+                    if storage_resp is not None:
+                        try:
+                            storage_resp.close()
+                        finally:
+                            release_conn = getattr(storage_resp, "release_conn", None)
+                            if callable(release_conn):
+                                release_conn()
             else:
                 text_parts.append(
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
-                    f"— Binary file, content not readable as text. URL: {f.storage_url}"
+                    f"— Binary file, content not readable as text. URL: /falcon-ai/files/{f.id}/"
                 )
 
         return {"text": "\n\n".join(text_parts), "images": images}

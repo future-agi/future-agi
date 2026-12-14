@@ -369,7 +369,7 @@ class TestFileUploadView:
             UPLOAD_BUCKET_NAME, falcon_file.storage_key
         )
         assert falcon_file.storage_url == expected_url
-        assert resp.data["result"]["url"] == expected_url
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         [client] = FakeStorageSDK.instances
         assert client.endpoint == endpoint
         assert client.access_key == access_key
@@ -449,7 +449,7 @@ class TestFileUploadView:
         expected_url = (
             f"{base_url or public_url}/{UPLOAD_BUCKET_NAME}/{falcon_file.storage_key}"
         )
-        assert resp.data["result"]["url"] == expected_url
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         assert falcon_file.storage_url == expected_url
         [client] = FakeStorageSDK.instances
         assert client.endpoint == host

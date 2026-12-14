@@ -362,8 +362,8 @@ ANONYMOUS_READ_ACTION = "s3:GetObject"
 
 # Everything the app reads only with its own keys is private; prefixes served by
 # public URL (get_object_url) are the exceptions: run recordings and artifacts
-# (alk-harness/, alk-sim/), Falcon attachments (falcon-ai/) and user uploads. A
-# new prefix read only with the app's keys goes here.
+# (alk-harness/, alk-sim/) and user uploads. A new prefix read only with the
+# app's keys goes here.
 PRIVATE_PREFIXES = (
     # Agent code: fix runs, uploaded sources, connected repository checkouts,
     # chat workspaces and the contracts read from them.
@@ -389,6 +389,8 @@ PRIVATE_PREFIXES = (
     # Trial visual media (browser/desktop screenshots and replay videos) that may capture
     # authenticated portals and must only be served through short-lived presigned URLs.
     "harness-trial-media/",
+    # Private Falcon AI chat attachments, served only through authenticated endpoints.
+    "falcon-ai/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 

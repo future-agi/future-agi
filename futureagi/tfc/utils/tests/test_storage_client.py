@@ -569,6 +569,7 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
+    "falcon-ai/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {

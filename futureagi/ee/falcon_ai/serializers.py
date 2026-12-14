@@ -29,8 +29,23 @@ class MessageSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def to_representation(self, instance):
-        # Older rows can hold a full API key pair from create_api_key.
-        return mask_message(super().to_representation(instance))
+        # Older rows can hold a full API key pair from create_api_key or raw storage URLs.
+        data = mask_message(super().to_representation(instance))
+        files = data.get("files")
+        if isinstance(files, list):
+            sanitized_files = []
+            for entry in files:
+                if isinstance(entry, dict) and entry.get("id"):
+                    sanitized_files.append(
+                        {
+                            **entry,
+                            "url": f"/falcon-ai/files/{entry['id']}/",
+                        }
+                    )
+                else:
+                    sanitized_files.append(entry)
+            data["files"] = sanitized_files
+        return data
 
 
 class ConversationListSerializer(serializers.ModelSerializer):
