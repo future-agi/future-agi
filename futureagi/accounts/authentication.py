@@ -1779,7 +1779,24 @@ def custom_exception_handler(exc, context):
 
     API errors return the same public envelope:
     {status: false, type, code, detail, message, result, attr?, details?}.
+    Credentials in the error text are always masked (``sk-proj-***``); field
+    names and the envelope's shape are kept.
     """
+    from tfc.logging.credential_scrub import scrub_error_payload
+
+    response = _error_response(exc, context)
+    if response is not None:
+        try:
+            response.data = scrub_error_payload(response.data)
+        except Exception:  # noqa: BLE001 - fail closed: never send unchecked text
+            logger.warning("api_error_scrub_failed", status_code=response.status_code)
+            response.data = build_error_envelope(
+                "Request failed.", status_code=response.status_code
+            )
+    return response
+
+
+def _error_response(exc, context):
     from rest_framework.views import exception_handler
 
     from tfc.ee_gating import FeatureUnavailable
