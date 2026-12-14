@@ -971,9 +971,14 @@ def create_selected_harness_run(
         _validate_provider_runtime(
             environment_seconds, runtime["max_duration_seconds"], slots
         )
-        child_payload["seed"] = (
-            seed if seed is not None else secrets.randbits(SEED_BITS)
-        )
+        if seed is not None:
+            child_payload["seed"] = seed
+        elif existing is not None:
+            # A legacy unpinned replay compares its original payload digest; keep its seed.
+            if existing.seed is not None:
+                child_payload["seed"] = existing.seed
+        else:
+            child_payload["seed"] = secrets.randbits(SEED_BITS)
         child_metadata = child_payload.setdefault("metadata", {})
         # The run's payload never names which cases are held back; its sandbox still holds
         # every case of the suite.
