@@ -1271,7 +1271,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             }[exc.code]
             return self._gm.custom_error_response(error_status, message, code=exc.code)
         except TraceDetailNotFound:
-            return self._gm.bad_request(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
+            return self._gm.not_found(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
         except TraceDetailReadUnavailable as exc:
             logger.warning(
                 "span_detail_bounded_read_incomplete",
@@ -1527,10 +1527,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # row is linked to a simulation call whose run keeps no
             # recordings, as the trace detail serves it. Its trace is decided
             # by every physical row of it (the evidence read), where the span
-            # names a call or a simulation mark or the organization has any
-            # simulation call; a trace the read serves in strict mode is
-            # served with no URL at all, and a read that fails or finds no row
-            # of the trace leaves the span unavailable.
+            # names a call or a simulation mark, the organization has any
+            # simulation call, or one bounded probe finds a row of the trace
+            # with a resource mark path, under what is left of the detail's
+            # wall; a trace the read serves in strict mode is served with no
+            # URL at all, and a probe or read that fails or finds no row of
+            # the trace leaves the span unavailable.
             organization = _get_request_organization(request)
             memo: dict = {}
             try:
@@ -1540,6 +1542,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization,
                     span=observation_span,
                     memo=memo,
+                    deadline=read_deadline,
                 )
             except TraceSpansUnavailable:
                 raise PhysicalSpanDetailError("span_reference_unavailable") from None

@@ -803,9 +803,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			if rawChunkCh == nil {
 				return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 			}
-			chunk, err := waitForFirstStreamChunk(streamCtx, rawChunkCh, errCh)
+			var err error
+			firstChunk, errCh, err = waitForFirstStreamChunkWithErrCh(streamCtx, rawChunkCh, errCh)
 			if err == nil {
-				firstChunk = chunk
 				recordServedBy(rc, provider)
 				return nil
 			}
@@ -919,6 +919,13 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	// Drain events and errors concurrently.
 	// translatorErrCh closes last; eventCh closes before or with it.
+	var providerErr error
+	reportProviderError := func() {
+		if apiErr := (streamOutcome{err: providerErr, fromProvider: true}).apiError(ctx); apiErr != nil {
+			writeAnthropicStreamError(w, flusher, rc, apiErr)
+		}
+		finalize(ctx.Err() != nil)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -937,6 +944,10 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			if bytes.HasPrefix(event, []byte("event: message_stop\n")) {
 				// The translator sends message_stop whenever the chunk channel
 				// closes, after a provider error or the deadline too.
+				if providerErr != nil {
+					reportProviderError()
+					return
+				}
 				if apiErr, finished := closedStreamError(ctx, errCh); !finished {
 					if apiErr != nil {
 						writeAnthropicStreamError(w, flusher, rc, apiErr)
@@ -994,16 +1005,19 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			}
 			if err != nil {
 				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
-				if apiErr := streamEndError(ctx, err); apiErr != nil {
-					writeAnthropicStreamError(w, flusher, rc, apiErr)
-				}
-				finalize(false)
-				return
+				// Let the translator emit buffered content before replacing
+				// message_stop with the provider's terminal error.
+				providerErr = err
+				errCh = nil
 			}
 		}
 
 		// Once every channel is drained, we're done.
 		if eventCh == nil && errCh == nil && translatorErrCh == nil {
+			if providerErr != nil {
+				reportProviderError()
+				return
+			}
 			finalize(false)
 			return
 		}

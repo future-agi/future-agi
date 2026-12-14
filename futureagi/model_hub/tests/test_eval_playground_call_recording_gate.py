@@ -457,14 +457,17 @@ def evidence_execute_for(spans_by_trace, sent=None):
     """Stands in for ``simulation_recordings.evidence_execute``, which the
     evidence read looks up when it runs.
 
-    Answers the size probe and the evidence statements for the traces of
-    ``spans_by_trace`` (``{trace id: [(attributes, metadata[, resources]),
-    ...]}``), each span read by the link resolver as the store's extraction
-    reads it. A trace it holds no span of has no row. Each statement is
-    recorded in ``sent`` when given.
+    Answers the resource mark probe, the size probe and the evidence
+    statements for the traces of ``spans_by_trace`` (``{trace id:
+    [(attributes, metadata[, resources]), ...]}``), each span read by the
+    link resolver as the store's extraction reads it; a trace is resource
+    marked where a span's resources hold a simulation mark or run field
+    (``recording_resource_marks``). A trace it holds no span of has no row.
+    Each statement is recorded in ``sent`` when given.
     """
     from tracer.services.simulation_recordings import (
         _mark_and_runs,
+        recording_resource_marks,
         span_call_links,
     )
 
@@ -494,6 +497,14 @@ def evidence_execute_for(spans_by_trace, sent=None):
             if not spans:
                 continue
             key = {"ev_project_id": project_id, "ev_trace_id": trace_id}
+            if "AS ev_resource_mark" in sql:
+                marked = any(
+                    recording_resource_marks(span[2]) is not None
+                    for span in spans
+                    if len(span) > 2
+                )
+                rows.append({**key, "ev_resource_mark": int(marked)})
+                continue
             if "AS ev_rows" in sql:
                 rows.append({**key, "ev_rows": len(spans)})
                 continue
