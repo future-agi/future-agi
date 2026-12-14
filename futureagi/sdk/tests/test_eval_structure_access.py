@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, OrgApiKey, User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from model_hub.models.evals_metric import EvalTemplate
-from sdk.views.evaluations import GetEvalStructureEvalIdView
+from sdk.views.evaluations import GetEvalStructureEvalIdView, GetEvalsView
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -249,6 +249,92 @@ def test_nondefault_workspace_does_not_see_org_level_rows(user, scoped_templates
     )
     denied = GetEvalStructureEvalIdView().get(
         request, scoped_templates["legacy"].eval_id
+    )
+    missing = GetEvalStructureEvalIdView().get(request, 9876999)
+    assert denied.status_code == missing.status_code == 400
+    assert denied.data == missing.data
+
+
+@pytest.mark.django_db
+def test_structure_without_workspace_matches_catalog_for_builtin_only(
+    user, scoped_templates
+):
+    request = SimpleNamespace(
+        user=user,
+        organization=user.organization,
+        workspace=None,
+    )
+    catalog = GetEvalsView().get(request)
+    assert catalog.status_code == 200
+    catalog_eval_ids = {item["eval_id"] for item in catalog.data["result"]}
+    builtin = scoped_templates["builtin"]
+    assert builtin.eval_id in catalog_eval_ids
+
+    detail = GetEvalStructureEvalIdView().get(request, builtin.eval_id)
+    assert detail.status_code == 200
+    assert detail.data["result"]["eval_id"] == builtin.eval_id
+
+    missing = GetEvalStructureEvalIdView().get(request, 9876999)
+    assert missing.status_code == 400
+    for name in (
+        "own",
+        "sibling",
+        "legacy",
+        "other_org",
+        "other_org_legacy",
+        "orgless_user",
+        "other_org_system",
+        "scoped_system",
+        "deleted",
+    ):
+        denied = GetEvalStructureEvalIdView().get(
+            request, scoped_templates[name].eval_id
+        )
+        assert denied.status_code == 400
+        assert denied.data == missing.data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "missing_org",
+        "revoked_org",
+        "inactive_user",
+        "deleted_workspace",
+        "inactive_workspace",
+        "mismatched_workspace",
+        "malformed_workspace",
+    ],
+)
+def test_builtin_structure_requires_active_org_and_valid_workspace(
+    user, workspace, scoped_templates, authority
+):
+    request = SimpleNamespace(
+        user=user, organization=user.organization, workspace=workspace
+    )
+    if authority == "missing_org":
+        request.organization = None
+        request.workspace = None
+    elif authority == "revoked_org":
+        request.workspace = None
+        OrganizationMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
+    elif authority == "inactive_user":
+        request.workspace = None
+        User.objects.filter(pk=user.pk).update(is_active=False)
+    elif authority == "deleted_workspace":
+        Workspace.no_workspace_objects.filter(pk=workspace.pk).update(deleted=True)
+    elif authority == "inactive_workspace":
+        Workspace.no_workspace_objects.filter(pk=workspace.pk).update(is_active=False)
+    elif authority == "mismatched_workspace":
+        request.workspace = scoped_templates["other_org"].workspace
+    else:
+        request.workspace = SimpleNamespace(pk="not-a-uuid")
+
+    denied = GetEvalStructureEvalIdView().get(
+        request, scoped_templates["builtin"].eval_id
     )
     missing = GetEvalStructureEvalIdView().get(request, 9876999)
     assert denied.status_code == missing.status_code == 400
