@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fishbowl-inv"
+version: "1.0.0"
+name: "Fishbowl Inventory"
+description: "Control SMB manufacturing work orders, warehouse parts, picking tickets, and shipping in Fishbowl."
+vendor:
+  name: "Fishbowl"
+  domains:
+    - "fishbowlinventory.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "inventory"
+  - "manufacturing"
+  - "warehousing"
+tags:
+  - "fishbowl"
+  - "parts"
+  - "work-orders"
+  - "quickbooks-wms"
+docsUrl: "https://www.fishbowlinventory.com/wiki/API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.fishbowlinventory.com/wiki/API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

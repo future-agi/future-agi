@@ -41,12 +41,14 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 )
 
 # Every stored CH25 ``spans`` column, in the declared order of
-# ``v2/schema/002_spans_v2.sql`` — that is, exactly the set an ordinary
-# ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded; no later
-# schema file adds a stored column). The latest-state collapse that replaced
-# ``FROM spans FINAL`` projects this set verbatim, so no consumer of the former
-# source loses a column. ``test_span_latest_state_argmax`` pins it against the
-# schema files; a stored column added there must be added here too.
+# ``v2/schema/002_spans_v2.sql`` followed by the stored columns a later schema
+# file adds (``028_environment_release.sql``) — that is, exactly the set an
+# ordinary ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded;
+# the 040 trajectory pointers are listed apart, below). The latest-state
+# collapse that replaced ``FROM spans FINAL`` projects this set verbatim, so no
+# consumer of the former source loses a column.
+# ``test_span_latest_state_argmax`` pins it against the schema files; a stored
+# column added there must be added here too.
 _PHYSICAL_SPAN_COLUMNS = (
     "project_id",
     "observation_type",
@@ -94,6 +96,8 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
+    "environment",
+    "release",
 )
 
 # Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
@@ -770,6 +774,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     @staticmethod
+    @staticmethod
     def _latest_state_packed_columns(consumer_sql):
         """The stored columns one latest-state winner tuple carries.
 
@@ -829,7 +834,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
         if logical_span_key:
             # Closed span samples follow a logical span even when a correction
             # changes its physical hour, service or type. Return those fields
@@ -839,6 +844,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         else:
             keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
             group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            PREWHERE {scope_sql}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""  # noqa: S608
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -1008,13 +1020,31 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         # an exact timestamp or a request +/- day filter before replacement.
         # The span metadata is read as JSON text only for the simulation call
         # link it may hold (``tracer.services.simulation_recordings``); it is
-        # not served on the list.
+        # not served on the list. One flag per span tells whether a resource
+        # path of the span is a simulation mark or link key; it reads the
+        # resource paths only, never their values, and is not served either.
+        # The flag covers every stored version of the span, not only the latest
+        # one: a mark held by an older version still starts the page's evidence
+        # read. It is read in one grouped statement over the same candidate
+        # scope as the content rows, so it stays bounded to the page's spans.
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
             "attrs_string, attrs_number, attrs_bool, "
             "toJSONString(metadata) AS metadata"
         )
+        identity_sql = "project_id, observation_type, service_name, trace_id, id"
+        resource_mark_sql = f"""(({identity_sql}) IN (
+                SELECT {identity_sql}
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}
+                  AND id IN %(candidate_span_ids)s
+                  {scope}
+                GROUP BY {identity_sql}
+                HAVING max({recording_resource_path_sql()})
+            )) AS has_resource_mark"""
         if include_trajectory:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TRAJECTORY_SPAN_COLUMNS,
@@ -1030,7 +1060,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
         return (
             f"""
-        SELECT {content_columns_sql}
+        SELECT {content_columns_sql}, {resource_mark_sql}
         FROM {source}
         WHERE is_deleted = 0 {project_version}
         {self._FILTER_READ_SETTINGS}

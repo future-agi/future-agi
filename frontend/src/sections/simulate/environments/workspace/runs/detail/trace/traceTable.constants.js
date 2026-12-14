@@ -17,12 +17,15 @@ import {
   evaluations aren't listed here: they come from the calls API, and the picker
   offers each one on its own.
 */
+export const CHECKBOX_COL_WIDTH = 44;
+export const CALL_DETAILS_COL_WIDTH = 360;
+
 export const TRACE_COLUMNS = [
   {
     key: "callDetails",
     label: "Run details",
     defaultOn: true,
-    width: 200,
+    width: CALL_DETAILS_COL_WIDTH,
     group: "Run details",
   },
   {
@@ -166,7 +169,10 @@ export const METRIC_THRESHOLDS = {
   tokens: { direction: "highIsBad", bad: 6000 },
 };
 
-export const isBad = (metric, value) => {
+export const isBad = (metric, value, options = {}) => {
+  if (metric === "latency" && (options?.chatRun || options?.isBenchmark)) {
+    return false;
+  }
   const spec = METRIC_THRESHOLDS[metric];
   if (!spec || value == null || Number.isNaN(value)) return false;
   return spec.direction === "lowIsBad" ? value <= spec.bad : value >= spec.bad;
@@ -247,6 +253,19 @@ export const pinnedLeftSx = {
   position: "sticky",
   left: 0,
   bgcolor: "background.paper",
+};
+
+// Right hairline on the last sticky-left column, drawn as a shadow so it
+// overlaps the next column's left divider rather than doubling it.
+export const pinnedEdgeSx = {
+  boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+};
+
+// Fixed width for the Run details column across band, header, group and call rows.
+export const callDetailsWidthSx = {
+  width: CALL_DETAILS_COL_WIDTH,
+  minWidth: CALL_DETAILS_COL_WIDTH,
+  maxWidth: CALL_DETAILS_COL_WIDTH,
 };
 
 export const bandCellSx = {
@@ -353,6 +372,25 @@ export const CHECK_LINE_COPY = {
   heading: { subGoals: "Sub-goals", evals: "Required evals" },
   failedOf: (failed, total, someApply) =>
     `${failed} of ${total}${someApply ? " that apply" : ""} failed`,
+  flakyOf: (failed, flaky, total, someApply) =>
+    `${failed ? `${failed} failed · ` : ""}${flaky} flaky of ${total}${someApply ? " that apply" : ""}`,
+  // The row's trial chips: every trial pooled, or one trial's own sub-goals.
+  allTrials: "All",
+  allTrialsTip: "All trials",
+  trialTip: (n, outcome) => `Trial ${n}, ${outcome}`,
+  trialsLine: ({ met, failed, total, failedIn = [] }) => {
+    const graded = met + failed;
+    const parts = [`Met in ${met} of ${graded} trials`];
+    if (failedIn.length)
+      parts.push(
+        `failed in trial${failedIn.length > 1 ? "s" : ""} ${failedIn.join(", ")}`,
+      );
+    if (total > graded)
+      parts.push(
+        `${total - graded} trial${total - graded > 1 ? "s" : ""} not graded`,
+      );
+    return parts.join(" · ");
+  },
   passedOf: (kind, passed, total, someApply) =>
     `${passed} of ${total}${someApply ? " that apply" : ""} ${kind === "subGoals" ? "met" : "passed"}`,
   allPassed: (kind, total, someApply) =>
@@ -369,6 +407,7 @@ export const CHECK_LINE_COPY = {
   critical: "critical",
   state: {
     failed: "Failed",
+    flaky: "Flaky",
     passed: "Passed",
     inconclusive: "Inconclusive",
     unmeasured: "Unmeasured",
@@ -384,7 +423,7 @@ export const TEXT_COL_WIDTH = { long: 260, short: 200 };
 
 // The head width of each fixed column.
 export const TRACE_HEAD_WIDTH = {
-  callDetails: 200,
+  callDetails: CALL_DETAILS_COL_WIDTH,
   persona: 200,
   scenario: TEXT_COL_WIDTH.long,
   situation: TEXT_COL_WIDTH.long,

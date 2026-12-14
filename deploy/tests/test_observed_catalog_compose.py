@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -298,6 +299,42 @@ class ComposeContractTests(unittest.TestCase):
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
                 self.assertNotIn("property-catalog-sequencer-data", config["volumes"])
 
+    def test_property_catalog_kafka_uses_standard_broker_image_and_metadata_healthcheck(
+        self,
+    ):
+        def duration_seconds(value):
+            if isinstance(value, (int, float)):
+                return value / 1_000_000_000
+            total = 0.0
+            for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(value)):
+                scale = {
+                    "ns": 1e-9,
+                    "us": 1e-6,
+                    "µs": 1e-6,
+                    "ms": 1e-3,
+                    "s": 1.0,
+                    "m": 60.0,
+                    "h": 3600.0,
+                }[unit]
+                total += float(amount) * scale
+            return total
+
+        services = compose()["services"]
+        topic_init_image = services["property-catalog-topic-init"]["image"]
+        self.assertNotIn("kafka-native", topic_init_image)
+        for name in ("property-catalog-kafka-volume-init", "property-catalog-kafka"):
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["image"], topic_init_image)
+        hc = services["property-catalog-kafka"]["healthcheck"]
+        probe = " ".join(hc["test"])
+        self.assertIn("/opt/kafka/bin/kafka-topics.sh", probe)
+        self.assertIn("--list", probe)
+        self.assertIn("KAFKA_HEAP_OPTS=", probe)
+        self.assertNotIn("nc -z", probe)
+        self.assertGreaterEqual(duration_seconds(hc["timeout"]), 10.0)
+        self.assertGreaterEqual(duration_seconds(hc["start_period"]), 30.0)
+        self.assertGreaterEqual(hc["retries"], 30)
+
     def test_old_topic_overrides_do_not_change_observation_namespace(self):
         config = compose(
             PROPERTY_CATALOG_KAFKA_TOPIC="old-ordered",
@@ -323,6 +360,20 @@ class ComposeContractTests(unittest.TestCase):
                     for word in ("EPOCH", "REVISION", "PROJECTION", "LEDGER", "DEV_ACK")
                 )
             )
+
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
 
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(

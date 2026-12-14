@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-dem-mcp"
+version: "1.0.0"
+name: "Cloudflare Digital Experience MCP"
+description: "Remote MCP server for Cloudflare Digital Experience synthetic fleet tests and endpoint latency."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "network-monitoring"
+  - "synthetic-monitoring"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "dex"
+  - "latency"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

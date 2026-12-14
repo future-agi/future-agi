@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.edgedelta.com/api/",
+    "sha256": "5864b557f75f79151c250fbea8f2cd65c1abf60917ba56fc4269034bb56254ec"
+  },
+  "tools": [
+    {
+      "name": "list_ed_pipelines",
+      "title": "List Edge Delta ed pipelines",
+      "description": "Retrieve a paginated list of ed pipelines from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Edge Delta org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ed pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ed_pipeline",
+      "title": "Get Edge Delta ed pipeline",
+      "description": "Fetch full details for one Edge Delta ed pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Edge Delta org UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Edge Delta ed pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ed_pipeline",
+      "title": "Create Edge Delta ed pipeline",
+      "description": "Create a new ed pipeline record in Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Edge Delta org UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "config": {
+            "type": "string",
+            "description": "YAML pipeline configuration"
+          },
+          "fleet_type": {
+            "type": "string",
+            "description": "Edge or Cloud"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "name",
+          "config",
+          "fleet_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ed_pipeline",
+      "title": "Update Edge Delta ed pipeline",
+      "description": "Update fields on an existing Edge Delta ed pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Edge Delta org UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Edge Delta ed pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "config": {
+            "type": "string",
+            "description": "YAML pipeline configuration"
+          },
+          "fleet_type": {
+            "type": "string",
+            "description": "Edge or Cloud"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ed_pipeline",
+      "title": "Delete Edge Delta ed pipeline",
+      "description": "Permanently delete a ed pipeline from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Edge Delta org UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Edge Delta ed pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ed_monitors",
+      "title": "List Edge Delta ed monitors",
+      "description": "Retrieve a paginated list of ed monitors from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ed monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ed_monitor",
+      "title": "Get Edge Delta ed monitor",
+      "description": "Fetch full details for one Edge Delta ed monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Edge Delta ed monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ed_monitor",
+      "title": "Create Edge Delta ed monitor",
+      "description": "Create a new ed monitor record in Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pattern-anomaly or threshold"
+          },
+          "query": {
+            "type": "string",
+            "description": "Telemetry filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "name",
+          "type",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ed_monitor",
+      "title": "Update Edge Delta ed monitor",
+      "description": "Update fields on an existing Edge Delta ed monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org_id}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Edge Delta ed monitor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pattern-anomaly or threshold"
+          },
+          "query": {
+            "type": "string",
+            "description": "Telemetry filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ed_monitor",
+      "title": "Delete Edge Delta ed monitor",
+      "description": "Permanently delete a ed monitor from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "Edge Delta ed monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ed_patterns",
+      "title": "List Edge Delta ed patterns",
+      "description": "Retrieve a paginated list of ed patterns from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/patterns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ed patterns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ed_pattern",
+      "title": "Get Edge Delta ed pattern",
+      "description": "Fetch full details for one Edge Delta ed pattern by pattern_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/patterns/{pattern_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "pattern_id": {
+            "type": "string",
+            "description": "Edge Delta ed pattern identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "pattern_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ed_destinations",
+      "title": "List Edge Delta ed destinations",
+      "description": "Retrieve a paginated list of ed destinations from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ed destinations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ed_destination",
+      "title": "Get Edge Delta ed destination",
+      "description": "Fetch full details for one Edge Delta ed destination by dest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/destinations/{dest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "dest_id": {
+            "type": "string",
+            "description": "Edge Delta ed destination identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "dest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ed_destination",
+      "title": "Create Edge Delta ed destination",
+      "description": "Create a new ed destination record in Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Destination label"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, datadog, or splunk"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "Destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "name",
+          "type",
+          "endpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ed_destination",
+      "title": "Delete Edge Delta ed destination",
+      "description": "Permanently delete a ed destination from Edge Delta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/destinations/{dest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "dest_id": {
+            "type": "string",
+            "description": "Edge Delta ed destination identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "dest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_ed_pipeline",
+      "title": "Deploy Edge Delta pipeline",
+      "description": "Push a validated Edge Delta YAML configuration to live fleet agents.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/pipelines/{pipeline_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ed_logs",
+      "title": "Search Edge Delta log stream",
+      "description": "Query clustered logs and anomaly scores across Edge Delta pipelines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search filter"
+          },
+          "from": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "to": {
+            "type": "integer",
+            "description": "End epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.edgedelta.com",
+        "required": [
+          "org_id",
+          "query",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

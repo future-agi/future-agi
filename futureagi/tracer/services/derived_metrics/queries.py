@@ -55,6 +55,13 @@ QUERY_SETTINGS = {
     # versus 102 MB with a single index-analysis thread.
     "max_threads_for_indexes": 1,
     "join_use_nulls": 1,
+    # Derived-metric plans use legacy-compatible SQL with wide estimator
+    # expressions; match reads.py / snapshots.py so the new analyzer and JIT
+    # compilation do not dominate planning latency.
+    "enable_analyzer": 0,
+    "compile_expressions": 0,
+    "compile_aggregate_expressions": 0,
+    "compile_sort_description": 0,
 }
 
 

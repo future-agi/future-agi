@@ -173,12 +173,13 @@ test('EVAL-E2E-013: a Jev choice stays under the pointer while ordinary model se
         await ui(drawer).toHaveCount(1);
         await ui(drawer).toBeVisible();
         await ui(drawer.locator('form').nth(0).getByText('TypeSafe', { exact: true })).toBeVisible();
-        // The modal drawer aria-hides the editor, but its model pill must still
-        // carry the unselected value underneath it.
-        await ui(page.getByRole('button', { name: 'Evaluation model: Select model', exact: true,
-          includeHidden: true })).toBeVisible();
-        await ui(page.getByText('Jev latest', { exact: true })).toHaveCount(0);
         await testInfo.attach(`drawer-${height}`, { contentType: 'image/png', body: await page.screenshot() });
+        // KeysDrawer registers with useDrawerCovered, which hides the editor drawer behind it.
+        // Close the keys drawer before verifying the underlying model pill stayed unselected.
+        await drawer.getByRole('button', { name: 'Close API key configuration', exact: true }).click();
+        await ui(drawer).toBeHidden();
+        await ui(page.getByRole('button', { name: 'Evaluation model: Select model', exact: true })).toBeVisible();
+        await ui(page.getByText('Jev latest', { exact: true })).toHaveCount(0);
       }, { timeout: UI_READY });
       expectNoKey(await actor.api.get<ProviderStatus>(PROVIDER_STATUS));
       expect(keyWrites).toEqual([]);

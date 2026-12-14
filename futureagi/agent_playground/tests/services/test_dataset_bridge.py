@@ -6,7 +6,13 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
-from agent_playground.models.choices import GraphVersionStatus, PortDirection
+from agent_playground.models.choices import (
+    GraphVersionStatus,
+    NodeType,
+    PortDirection,
+)
+from agent_playground.models.node import Node
+from agent_playground.models.port import Port
 from agent_playground.services.dataset_bridge import (
     commit_draft_prompt_versions,
     execute_rows,
@@ -304,6 +310,40 @@ class TestSyncDatasetColumns:
         for col in columns:
             assert col.data_type == DataTypeChoices.TEXT.value
             assert col.source == SourceChoices.OTHERS.value
+
+    def test_port_mirroring_an_unusable_link_gets_no_column(
+        self,
+        graph,
+        graph_version,
+        dataset,
+        graph_dataset,
+        dynamic_node,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """An exposed input that mirrors a graph this graph may not use gets
+        no column; the graph's own exposed input does."""
+        hidden = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Hidden Link",
+            config={},
+        )
+        hidden.save(skip_validation=True)
+        hidden = store_reference(hidden, other_org_active_graph_version)
+        for node, name in ((dynamic_node, "own_input"), (hidden, "other_question")):
+            Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+
+        sync_dataset_columns(graph=graph, version=graph_version)
+
+        columns = Column.no_workspace_objects.filter(dataset=dataset)
+        assert set(columns.values_list("name", flat=True)) == {"own_input"}
 
     def test_skips_existing_active_columns(
         self, graph, graph_version, dataset, graph_dataset, dataset_columns

@@ -28,11 +28,14 @@ def _serializer_error_response(errors):
 
 
 def simulator_agent_queryset(request):
-    queryset = SimulatorAgent.no_workspace_objects.filter(deleted=False)
     organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset.filter(request_workspace_filter(request))
+    if organization is None:
+        return SimulatorAgent.no_workspace_objects.none()
+    return SimulatorAgent.no_workspace_objects.filter(
+        request_workspace_filter(request),
+        organization=organization,
+        deleted=False,
+    )
 
 
 class SimulatorAgentListView(APIView):

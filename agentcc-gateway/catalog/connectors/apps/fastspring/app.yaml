@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fastspring"
+version: "1.0.0"
+name: "FastSpring"
+description: "Full-service Merchant of Record managing global SaaS checkout, VAT/sales tax, and subscriptions."
+vendor:
+  name: "FastSpring"
+  domains:
+    - "fastspring.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payments"
+  - "merchant-of-record"
+  - "saas"
+tags:
+  - "fastspring"
+  - "mor"
+  - "global-tax"
+  - "subscriptions"
+docsUrl: "https://developer.fastspring.com/reference/getting-started-with-your-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fastspring.com/reference/getting-started-with-your-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

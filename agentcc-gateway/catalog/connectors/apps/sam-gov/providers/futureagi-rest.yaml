@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "sam-gov"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sam-gov/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "SAM.gov Federal Data API key"
+      help: "API credential from your SAM.gov Federal Data developer settings."
+      helpUrl: "https://open.gsa.gov/api/get-opportunities-public-api/"
+  verify:
+    tool: "list_fed_opportunities"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://open.gsa.gov/api/get-opportunities-public-api/"
+    format: "openapi-3"
+    sha256: "486c848a8cfb9f3f0d88c6919c2a86a8d39ddf6f4ba5603f9a1f70cf058ae51f"
+    licence: "Vendor API specification at sam.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://open.gsa.gov/api/get-opportunities-public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -189,6 +189,8 @@ jobs:
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
+      - name: E2E image handoff on a fake docker and gh
+        run: python3 -I .github/scripts/test_e2e_images.py
       - name: Test CI asset verification and failure paths
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
 
@@ -747,12 +749,14 @@ jobs:
           SHARDS: ${{ needs.changes.outputs.shards }}
           DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+          PYTEST_WORKERS: ${{ needs.changes.outputs.pytest_workers }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
           mkdir -p "$plan/backend-lock-wheels" "$plan/temporal-test-server" "$plan/test-durations-plan"
           jq -n --arg shards "$SHARDS" --arg db_artifact "$DB_ARTIFACT" --arg db_recipe "$DB_RECIPE" \
-            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe}' > "$plan/plan.json"
+            --arg pytest_workers "$PYTEST_WORKERS" \
+            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe, pytest_workers: $pytest_workers}' > "$plan/plan.json"
           cp "$RUNNER_TEMP"/lock-wheels/*.whl "$plan/backend-lock-wheels/"
           cp "$RUNNER_TEMP"/temporal-archive/*.tar.gz "$plan/temporal-test-server/"
           cp futureagi/.test_durations "$plan/test-durations-plan/.test_durations"
@@ -884,12 +888,13 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -917,6 +922,7 @@ jobs:
           profile: ${{ inputs.backend_setup || 'tuned' }}
           services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
           install-apt: ${{ matrix.suite != 'metrics' && 'true' || 'false' }}
+          include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -1251,6 +1257,8 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          prune-cache: false
+          cache-suffix: no-torch-v2
           cache-dependency-glob: futureagi/uv.lock
 
       - uses: ./.github/actions/backend-test-packages
@@ -1266,8 +1274,13 @@ jobs:
             docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
           ) > "$RUNNER_TEMP/saml-services.log" 2>&1 &
           service_pid=$!
+          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
+          torch_skip_flags=()
+          while IFS= read -r pkg; do
+            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
+          done <<< "$torch_pkgs"
           sync_status=0
-          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink || sync_status=$?
+          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
           service_status=0
           wait "$service_pid" || service_status=$?
           cat "$RUNNER_TEMP/saml-services.log"
@@ -1314,9 +1327,17 @@ jobs:
 
       - name: Run the races against two workers
         run: |
+          saml_lic=$(mktemp /tmp/saml-license.XXXXXXXX.env)
+          .venv/bin/python -I ../e2e/scripts/create-error-feed-license.py --output "$saml_lic"
+          set -a
+          # shellcheck disable=SC1090
+          source "$saml_lic"
+          set +a
+          rm -f "$saml_lic"
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
+            CLOUD_DEPLOYMENT=DEV \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
               .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
@@ -1416,7 +1437,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1561,7 +1582,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:

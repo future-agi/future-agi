@@ -1,0 +1,825 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/kubernetes-engine/docs/reference/rest",
+    "sha256": "e60d09127e94cacead6ff08792ca7d9beca9dbbb0af178efd912f69ed5307525"
+  },
+  "tools": [
+    {
+      "name": "list_gke_clusters",
+      "title": "List Google Kubernetes Engine gke clusters",
+      "description": "Retrieve a paginated list of gke clusters from Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gke clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gke_cluster",
+      "title": "Get Google Kubernetes Engine gke cluster",
+      "description": "Fetch full details for one Google Kubernetes Engine gke cluster by cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gke_cluster",
+      "title": "Create Google Kubernetes Engine gke cluster",
+      "description": "Create a new gke cluster record in Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "GKE cluster name"
+          },
+          "initialNodeCount": {
+            "type": "integer",
+            "description": "Initial worker count"
+          },
+          "autopilot": {
+            "type": "object",
+            "description": "Autopilot mode configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gke_cluster",
+      "title": "Update Google Kubernetes Engine gke cluster",
+      "description": "Update fields on an existing Google Kubernetes Engine gke cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "GKE cluster name"
+          },
+          "initialNodeCount": {
+            "type": "integer",
+            "description": "Initial worker count"
+          },
+          "autopilot": {
+            "type": "object",
+            "description": "Autopilot mode configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gke_cluster",
+      "title": "Delete Google Kubernetes Engine gke cluster",
+      "description": "Permanently delete a gke cluster from Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gke_node_pools",
+      "title": "List Google Kubernetes Engine gke node pools",
+      "description": "Retrieve a paginated list of gke node pools from Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gke node pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gke_node_pool",
+      "title": "Get Google Kubernetes Engine gke node pool",
+      "description": "Fetch full details for one Google Kubernetes Engine gke node pool by node_pool.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools/{node_pool}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "node_pool": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke node pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "node_pool"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gke_node_pool",
+      "title": "Create Google Kubernetes Engine gke node pool",
+      "description": "Create a new gke node pool record in Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Node pool name"
+          },
+          "initialNodeCount": {
+            "type": "integer",
+            "description": "Node count"
+          },
+          "config": {
+            "type": "object",
+            "description": "Node machine config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "name",
+          "initialNodeCount",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gke_node_pool",
+      "title": "Update Google Kubernetes Engine gke node pool",
+      "description": "Update fields on an existing Google Kubernetes Engine gke node pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools/{node_pool}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "node_pool": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke node pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Node pool name"
+          },
+          "initialNodeCount": {
+            "type": "integer",
+            "description": "Node count"
+          },
+          "config": {
+            "type": "object",
+            "description": "Node machine config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "node_pool"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gke_node_pool",
+      "title": "Delete Google Kubernetes Engine gke node pool",
+      "description": "Permanently delete a gke node pool from Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools/{node_pool}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "node_pool": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke node pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "node_pool"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gke_operations",
+      "title": "List Google Kubernetes Engine gke operations",
+      "description": "Retrieve a paginated list of gke operations from Google Kubernetes Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gke operations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gke_operation",
+      "title": "Get Google Kubernetes Engine gke operation",
+      "description": "Fetch full details for one Google Kubernetes Engine gke operation by operation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/operations/{operation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "operation_id": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke operation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "operation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gke_server_config",
+      "title": "Get Google Kubernetes Engine gke server config",
+      "description": "Fetch full details for one Google Kubernetes Engine gke server config by channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/locations/{location}/serverConfig/{channel}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region or zone"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Google Kubernetes Engine gke server config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_gke_node_pool_size",
+      "title": "Scale GKE node pool",
+      "description": "Set the target node count for a Google Kubernetes Engine node pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools/{node_pool}:setSize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "node_pool": {
+            "type": "string",
+            "description": "Node pool name"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "description": "New node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "node_pool",
+          "nodeCount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rollback_gke_node_pool",
+      "title": "Rollback GKE node pool upgrade",
+      "description": "Revert an in-progress or failed GKE node pool upgrade.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}/nodePools/{node_pool}:rollback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "node_pool": {
+            "type": "string",
+            "description": "Node pool name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster",
+          "node_pool"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_gke_ip_rotation",
+      "title": "Complete GKE IP rotation",
+      "description": "Finalize control plane IP rotation on a GKE cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/clusters/{cluster}:completeIpRotation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_gke_operation",
+      "title": "Cancel GKE operation",
+      "description": "Cancel an active Google Kubernetes Engine cluster operation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/locations/{location}/operations/{operation_id}:cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location"
+          },
+          "operation_id": {
+            "type": "string",
+            "description": "Operation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://container.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "operation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

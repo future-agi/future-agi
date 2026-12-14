@@ -289,7 +289,7 @@ func TestRoutedEmbeddingReadsOrgConfigOnce(t *testing.T) {
 	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
 	// The price table is looked up after the alias's org price is checked and
 	// before the served model's is; the org's update lands in between.
-	p.SetPriceTables(func(*models.RequestContext) string {
+	p.SetPriceTables(func(orgID, providerID string) string {
 		store.Set("org-1", orgPrices("team-embed-alias"))
 		return ""
 	})

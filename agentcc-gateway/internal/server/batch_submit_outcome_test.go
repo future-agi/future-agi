@@ -18,7 +18,7 @@ import (
 // confirm; its discard answers discardErr. Anything else would panic through
 // the nil embedded store, which the test must not reach.
 type confirmFailingBatchStore struct {
-	batch.SharedStore
+	batch.ReplicatedStore
 	discardErr error
 }
 
@@ -39,7 +39,7 @@ func (s confirmFailingBatchStore) Discard(context.Context, string, time.Time, ti
 // fails. Anything else would panic through the nil embedded store, which the
 // test must not reach.
 type createFailingBatchStore struct {
-	batch.SharedStore
+	batch.ReplicatedStore
 	discardErr error
 }
 
@@ -75,7 +75,7 @@ func TestKeyedBatchSubmitWhoseCreateFailsAnswers503OnlyWhenTheDiscardWasApplied(
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := asyncNetworkTestServer(t, config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}, nil, nil, false)
-			proc := batch.NewSharedProcessor(nil, createFailingBatchStore{discardErr: tc.discardErr})
+			proc := batch.NewSharedProcessor(nil, createFailingBatchStore{discardErr: tc.discardErr}, batch.WithKeyStore(s.keyStore, true))
 			t.Cleanup(proc.Stop)
 			s.batchProcessor = proc
 
@@ -118,14 +118,15 @@ func TestBatchSubmitAnswers503OnlyWhenTheDiscardWasApplied(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := asyncNetworkTestServer(t, config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}, nil, nil, false)
-			proc := batch.NewSharedProcessor(nil, confirmFailingBatchStore{discardErr: tc.discardErr})
+			proc := batch.NewSharedProcessor(nil, confirmFailingBatchStore{discardErr: tc.discardErr}, batch.WithKeyStore(s.keyStore, true))
 			t.Cleanup(proc.Stop)
 			s.batchProcessor = proc
+			prepareBatch733(t, s)
 
-			r := httptest.NewRequest("POST", "/-/batches", strings.NewReader(`{"requests":[{"model":"m"}]}`))
+			const bodyJSON = `{"requests":[{"model":"m"}]}`
+			r := httptest.NewRequest("POST", "/-/batches", strings.NewReader(bodyJSON))
 			r.RemoteAddr = "192.0.2.10:1234"
-			r.Header.Set("Authorization", "Bearer synthetic-network-admin")
-			r.Header.Set(batchOwnerHeader, "org-a")
+			signBatch733(s, r, bodyJSON)
 			w := httptest.NewRecorder()
 			s.submitBatchHandler(w, r)
 

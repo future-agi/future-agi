@@ -6,7 +6,7 @@ Views call services here — never queries directly.
 Returns typed dataclasses from tracer.types.feed_types.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -78,26 +78,37 @@ def get_feed_stats(
 
 
 def get_feed_detail(
-    cluster_id: str, project_ids: list[str] | None = None
+    cluster_id: str, project_ids: list[str] | None = None, *, organization: Any = None
 ) -> FeedDetailCore | None:
-    """Detail core (list row fields + success/representative trace previews)."""
-    return feed_queries.get_cluster_detail(cluster_id, project_ids)
+    """Detail core (list row fields + success/representative trace previews).
+
+    The previews are served under the recording gate of their traces in
+    ``organization``; where it is ``None``, with no URL at all. The RCA is
+    always served in strict mode, with no URL at all.
+    """
+    return feed_queries.get_cluster_detail(cluster_id, project_ids, organization)
 
 
 def update_feed_issue(
     cluster_id: str,
     project_ids: list[str] | None,
     payload: FeedUpdatePayload,
+    *,
+    organization: Any = None,
 ) -> FeedDetailCore | None:
-    """Update status/severity/assignee on a cluster. Returns fresh detail."""
-    logger.info(
-        "feed_issue_updated",
-        cluster_id=cluster_id,
-        status=payload.status,
-        severity=payload.severity,
-        assignee=payload.assignee,
-    )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload)
+    """Update status/severity/assignee on a cluster. Returns fresh detail,
+    read as ``get_feed_detail`` reads it in ``organization``; where the
+    recording gate of its traces reaches no verdict, with every preview and
+    the RCA in strict mode, as the update is already saved."""
+    detail = feed_queries.update_cluster(cluster_id, project_ids, payload, organization)
+    if detail is not None:
+        logger.info(
+            "feed_issue_updated",
+            cluster_id=cluster_id,
+            status=payload.status,
+            severity=payload.severity,
+        )
+    return detail
 
 
 def get_overview_tab(
@@ -105,9 +116,16 @@ def get_overview_tab(
     project_ids: list[str] | None = None,
     *,
     rep_limit: int = 20,
+    organization: Any = None,
 ) -> OverviewResponse | None:
-    """Overview tab: events over time, pattern summary, representative traces."""
-    return feed_queries.get_overview(cluster_id, project_ids, rep_limit=rep_limit)
+    """Overview tab: events over time, pattern summary, representative traces.
+
+    What it serves of a trace is served under the recording gate of its
+    traces in ``organization``; where it is ``None``, with no URL at all.
+    """
+    return feed_queries.get_overview(
+        cluster_id, project_ids, rep_limit=rep_limit, organization=organization
+    )
 
 
 def get_traces_tab(
@@ -116,10 +134,15 @@ def get_traces_tab(
     *,
     limit: int = 50,
     offset: int = 0,
+    organization: Any = None,
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list."""
+    """Traces tab: aggregates + paginated trace list.
+
+    Each row's input is served under the recording gate of its trace in
+    ``organization``; where it is ``None``, with no URL at all.
+    """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset
+        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
     )
 
 
@@ -176,21 +199,24 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     Called after an RCA run persists its synthesis: a ticket filed before the
     analysis ran would otherwise stay bare forever (Linear issues are
     user-owned after creation, so we comment rather than rewrite the
-    description). Best-effort — returns False when there's no linked issue,
-    no connection, or the API call fails; never raises.
+    description). The comment goes through the Linear connection of the
+    workspace that owns the cluster's project, the same one issue creation
+    uses, whatever workspace this thread has bound. Best-effort — returns
+    False when there's no linked issue, the project has no workspace in its
+    organization, that workspace has no connection, or the API call fails;
+    never raises.
     """
     # Lazy imports: views.feed imports this module, so a module-level import
     # of linear_issue_view would be circular; integrations stays off the
     # feed-query hot path.
-    from integrations.models.integration_connection import (
-        ConnectionStatus,
-        IntegrationConnection,
-        IntegrationPlatform,
-    )
     from integrations.services.credentials import CredentialManager
     from integrations.services.linear_service import LinearService
+    from tfc.middleware.workspace_context import restored_workspace_context
     from tracer.models.trace_error_analysis import TraceErrorGroup
-    from tracer.views.feed.linear_issue_view import _cluster_url
+    from tracer.views.feed.linear_issue_view import (
+        _cluster_url,
+        _linear_connection_in_scope,
+    )
 
     cluster = (
         TraceErrorGroup.objects.filter(id=cluster_pk).select_related("project").first()
@@ -198,16 +224,17 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     if cluster is None or not cluster.external_issue_id or not cluster.rca_synthesis:
         return False
 
-    connection = (
-        IntegrationConnection.objects.filter(
-            organization_id=cluster.project.organization_id,
-            platform=IntegrationPlatform.LINEAR,
-            deleted=False,
-        )
-        .exclude(status=ConnectionStatus.ERROR)
-        .order_by("-created_at")
-        .first()
-    )
+    project = cluster.project
+    workspace = project.workspace
+    organization_id = str(project.organization_id)
+    if workspace is None or str(workspace.organization_id) != organization_id:
+        return False
+    # Bind the cluster's own workspace for the lookup so a context left on
+    # this thread cannot widen or move the scope.
+    with restored_workspace_context(
+        workspace=workspace, organization=project.organization
+    ):
+        connection = _linear_connection_in_scope(project.organization, workspace)
     if connection is None:
         return False
 

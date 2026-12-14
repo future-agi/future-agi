@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.maestroqa.com/",
+    "sha256": "e4a30cb63833037539d77309e8c9125ebd5e124e525c93c458381b650944a4be"
+  },
+  "tools": [
+    {
+      "name": "list_qa_gradings",
+      "title": "List MaestroQA qa gradings",
+      "description": "Retrieve a paginated list of qa gradings from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/grades"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qa gradings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qa_grading",
+      "title": "Get MaestroQA qa grading",
+      "description": "Fetch full details for one MaestroQA qa grading by grade_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/grades/{grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grade_id": {
+            "type": "string",
+            "description": "MaestroQA qa grading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qa_grading",
+      "title": "Create MaestroQA qa grading",
+      "description": "Create a new qa grading record in MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/grades"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Graded ticket ID"
+          },
+          "rubric_id": {
+            "type": "string",
+            "description": "QA rubric ID"
+          },
+          "agent_email": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "ticket_id",
+          "rubric_id",
+          "agent_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qa_grading",
+      "title": "Update MaestroQA qa grading",
+      "description": "Update fields on an existing MaestroQA qa grading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/grades/{grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grade_id": {
+            "type": "string",
+            "description": "MaestroQA qa grading identifier"
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "Graded ticket ID"
+          },
+          "rubric_id": {
+            "type": "string",
+            "description": "QA rubric ID"
+          },
+          "agent_email": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qa_grading",
+      "title": "Delete MaestroQA qa grading",
+      "description": "Permanently delete a qa grading from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/grades/{grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grade_id": {
+            "type": "string",
+            "description": "MaestroQA qa grading identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qa_rubrics",
+      "title": "List MaestroQA qa rubrics",
+      "description": "Retrieve a paginated list of qa rubrics from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rubrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qa rubrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qa_rubric",
+      "title": "Get MaestroQA qa rubric",
+      "description": "Fetch full details for one MaestroQA qa rubric by rubric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rubrics/{rubric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rubric_id": {
+            "type": "string",
+            "description": "MaestroQA qa rubric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "rubric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qa_rubric",
+      "title": "Create MaestroQA qa rubric",
+      "description": "Create a new qa rubric record in MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/rubrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Grading rubric title"
+          },
+          "sections": {
+            "type": "array",
+            "description": "Rubric question sections",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "name",
+          "sections"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qa_rubric",
+      "title": "Update MaestroQA qa rubric",
+      "description": "Update fields on an existing MaestroQA qa rubric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/rubrics/{rubric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rubric_id": {
+            "type": "string",
+            "description": "MaestroQA qa rubric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Grading rubric title"
+          },
+          "sections": {
+            "type": "array",
+            "description": "Rubric question sections",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "rubric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coaching_sessions",
+      "title": "List MaestroQA coaching sessions",
+      "description": "Retrieve a paginated list of coaching sessions from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/coaching"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coaching sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coaching_session",
+      "title": "Get MaestroQA coaching session",
+      "description": "Fetch full details for one MaestroQA coaching session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/coaching/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "MaestroQA coaching session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coaching_session",
+      "title": "Create MaestroQA coaching session",
+      "description": "Create a new coaching session record in MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/coaching"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_email": {
+            "type": "string",
+            "description": "Agent email"
+          },
+          "coach_email": {
+            "type": "string",
+            "description": "Team lead email"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Coaching notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "agent_email",
+          "coach_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coaching_session",
+      "title": "Delete MaestroQA coaching session",
+      "description": "Permanently delete a coaching session from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/coaching/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "MaestroQA coaching session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_autoqa_tickets",
+      "title": "List MaestroQA autoqa tickets",
+      "description": "Retrieve a paginated list of autoqa tickets from MaestroQA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum autoqa tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_autoqa_ticket",
+      "title": "Get MaestroQA autoqa ticket",
+      "description": "Fetch full details for one MaestroQA autoqa ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "MaestroQA autoqa ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_autoqa_ticket",
+      "title": "Create MaestroQA autoqa ticket",
+      "description": "Create a new autoqa ticket record in MaestroQA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "External ticket ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Support channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "external_id",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_autoqa_ticket",
+      "title": "Update MaestroQA autoqa ticket",
+      "description": "Update fields on an existing MaestroQA autoqa ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "MaestroQA autoqa ticket identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "External ticket ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Support channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_maestroqa_scores",
+      "title": "Fetch MaestroQA agent scores",
+      "description": "Retrieve aggregated QA scores and rubric category breakdowns by agent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_maestroqa_autograde",
+      "title": "Trigger MaestroQA AutoQA grade",
+      "description": "Submit a completed support transcript for automated AI rubric grading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/autoqa/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "rubric_id": {
+            "type": "string",
+            "description": "Rubric ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.maestroqa.com",
+        "required": [
+          "ticket_id",
+          "rubric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

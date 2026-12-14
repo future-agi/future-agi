@@ -14,17 +14,17 @@ severity when this EE code is absent (OSS) or the call fails.
 
 import json
 import re
-from typing import Optional
 
 import structlog
 
 from agentic_eval.core.utils.model_config import ModelConfigs
-
 from tracer.types.eval_cluster_types import EvalClusterMeta
 
 try:
     from ee.usage.services.gateway_llm_client import (
         call_llm as gateway_call_llm,
+    )
+    from ee.usage.services.gateway_llm_client import (
         call_llm_raw,
         get_gateway_client,
     )
@@ -82,14 +82,14 @@ _SYSTEM = (
 )
 
 
-def _clean_title(text: Optional[str]) -> Optional[str]:
+def _clean_title(text: str | None) -> str | None:
     if not text:
         return None
     cleaned = str(text).strip().strip('"').strip().rstrip(".").strip()
     return cleaned[:200] or None
 
 
-def _parse_meta(raw: Optional[str]) -> EvalClusterMeta:
+def _parse_meta(raw: str | None) -> EvalClusterMeta:
     """Parse the JSON object, tolerating markdown fences; validate each
     field against its allowed set. Unparseable/invalid -> None per field
     so the caller can fall back independently."""
@@ -121,7 +121,7 @@ def _parse_meta(raw: Optional[str]) -> EvalClusterMeta:
 
 def _invoke(
     messages: list, eval_name: str, max_tokens: int = _MAX_TOKENS
-) -> Optional[str]:
+) -> str | None:
     client = get_gateway_client() if get_gateway_client else None
     if client is None:
         # OSS / no gateway — content-only helper, no cost data.
@@ -156,7 +156,7 @@ def _invoke(
 
 def generate_eval_cluster_meta(
     eval_name: str, reasoning: str
-) -> Optional[EvalClusterMeta]:
+) -> EvalClusterMeta | None:
     """Return an EvalClusterMeta (any field may be None to let the caller
     fall back), or None if there's nothing to work with.
     """
@@ -226,7 +226,7 @@ def _spread(items: list[str], k: int) -> list[str]:
     return [items[int(i * step)] for i in range(k)]
 
 
-def generate_scan_cluster_title(briefs: list[str]) -> Optional[str]:
+def generate_scan_cluster_title(briefs: list[str]) -> str | None:
     """One entity-free title describing what a cluster's members share.
 
     Returns None when the model declines (MIXED), when the result still names a
@@ -284,7 +284,7 @@ _DISTILL_SYSTEM = (
 )
 
 
-def _parse_phrases(raw: Optional[str], expected: int) -> Optional[list[Optional[str]]]:
+def _parse_phrases(raw: str | None, expected: int) -> list[str | None] | None:
     """Parse the JSON array; None unless it is exactly ``expected`` strings
     (a misaligned array would assign phrases to the wrong rows)."""
     if not raw:
@@ -312,13 +312,13 @@ def _parse_phrases(raw: Optional[str], expected: int) -> Optional[list[Optional[
 
 def distill_failure_phrases(
     items: list[tuple[str, str]],
-) -> list[Optional[str]]:
+) -> list[str | None]:
     """[(eval_name, explanation)] → list of canonical phrases (same length).
 
     Batched gateway calls; a failed or misparsed batch yields None entries
     so the caller falls back to embedding those rows' raw explanations.
     """
-    out: list[Optional[str]] = []
+    out: list[str | None] = []
     for start in range(0, len(items), _DISTILL_BATCH_SIZE):
         chunk = items[start : start + _DISTILL_BATCH_SIZE]
         lines = [
@@ -376,7 +376,7 @@ _SCAN_SEVERITY_SYSTEM = (
 )
 
 
-def _parse_severity(raw: Optional[str]) -> Optional[str]:
+def _parse_severity(raw: str | None) -> str | None:
     """Pull a validated severity out of the model's JSON; None if absent."""
     if not raw:
         return None
@@ -396,7 +396,7 @@ def _parse_severity(raw: Optional[str]) -> Optional[str]:
     return sev if sev in _SEVERITIES else None
 
 
-def generate_scan_cluster_severity(category: str, brief: str) -> Optional[str]:
+def generate_scan_cluster_severity(category: str, brief: str) -> str | None:
     """User-impact severity (critical|high|medium|low) for a scanner cluster's
     seed issue. None on OSS/no-gateway/LLM-failure so the caller defaults."""
     if not (category or brief):

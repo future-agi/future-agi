@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nuvei"
+version: "1.0.0"
+name: "Nuvei"
+description: "Global payment platform supporting 700+ local alternative payment methods and payouts."
+vendor:
+  name: "Nuvei"
+  domains:
+    - "nuvei.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "acquiring"
+  - "cross-border"
+tags:
+  - "nuvei"
+  - "apms"
+  - "payouts"
+  - "global-acquiring"
+docsUrl: "https://docs.nuvei.com/api/main/index.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nuvei.com/api/main/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

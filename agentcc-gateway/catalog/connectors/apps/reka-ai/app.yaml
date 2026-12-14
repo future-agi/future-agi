@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "reka-ai"
+version: "1.0.0"
+name: "Reka AI"
+description: "Multimodal AI models reasoning natively over text, images, audio, and video."
+vendor:
+  name: "Reka AI"
+  domains:
+    - "reka.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "multimodal-ai"
+  - "llm-inference"
+  - "video-ai"
+tags:
+  - "reka"
+  - "multimodal"
+  - "vision-llm"
+  - "video"
+docsUrl: "https://docs.reka.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.reka.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

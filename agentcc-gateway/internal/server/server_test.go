@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	agentcca2a "github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -443,6 +443,7 @@ func createTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
 }
@@ -507,6 +508,7 @@ func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -553,6 +555,7 @@ func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -574,6 +577,7 @@ func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeli
 
 	engine := pipeline.NewEngine(plugins...)
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
 }
@@ -602,6 +606,7 @@ func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugi
 
 	engine := pipeline.NewEngine(plugins...)
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -632,6 +637,7 @@ func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 	// Intentionally pass nil keyStore to verify the server wires auth defensively
 	// from cfg.Auth when auth is enabled.
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -666,6 +672,7 @@ func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -694,6 +701,7 @@ func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -759,6 +767,7 @@ func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -793,6 +802,7 @@ func createByokA2ATestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -802,6 +812,7 @@ func TestHealthEndpoints(t *testing.T) {
 	defer mock.Close()
 
 	srv := createTestServer(t, mock.URL)
+	readyEpoch733(srv)
 
 	tests := []struct {
 		path       string
@@ -890,8 +901,8 @@ func TestChatCompletionMissingAPIKeyReturnsUnauthorized(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parsing error response: %v", err)
 	}
-	if resp.Error.Message != "Invalid or missing API key" {
-		t.Fatalf("error.message = %q, want %q", resp.Error.Message, "Invalid or missing API key")
+	if want := middleware.ErrUnauthorizedKey("").Message; resp.Error.Message != want {
+		t.Fatalf("error.message = %q, want %q", resp.Error.Message, want)
 	}
 	if resp.Error.Type != models.ErrTypeAuthentication {
 		t.Fatalf("error.type = %q, want %q", resp.Error.Type, models.ErrTypeAuthentication)
@@ -923,8 +934,8 @@ func TestChatCompletionInvalidAPIKeyReturnsUnauthorized(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parsing error response: %v", err)
 	}
-	if resp.Error.Message != "Invalid or missing API key" {
-		t.Fatalf("error.message = %q, want %q", resp.Error.Message, "Invalid or missing API key")
+	if want := middleware.ErrUnauthorizedKey("NOTAKEY").Message; resp.Error.Message != want {
+		t.Fatalf("error.message = %q, want %q", resp.Error.Message, want)
 	}
 	if resp.Error.Type != models.ErrTypeAuthentication {
 		t.Fatalf("error.type = %q, want %q", resp.Error.Type, models.ErrTypeAuthentication)
@@ -1419,7 +1430,10 @@ func TestChatCompletionStreaming_WritesFinalMetadataChunkBeforeDone(t *testing.T
 
 	srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, &metadataPostPlugin{})
 
-	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true}`
+	// The spec case: a client that asked for usage (stream_options) and for
+	// the gateway's metadata gets one final chunk with empty choices that
+	// carries both, right before [DONE] (OpenAI's include_usage contract).
+	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`
 	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer sk-test-key-001")
@@ -1487,7 +1501,9 @@ func TestChatCompletionStreaming_OmitsFinalMetadataByDefault(t *testing.T) {
 
 	srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, &metadataPostPlugin{})
 
-	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true}`
+	// The client asks for usage, so the stream has its final chunk; without
+	// x-agentcc-include-metadata that chunk carries no agentcc_metadata.
+	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`
 	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer sk-test-key-001")
@@ -1510,6 +1526,9 @@ func TestChatCompletionStreaming_OmitsFinalMetadataByDefault(t *testing.T) {
 
 	if len(dataLines) < 3 {
 		t.Fatalf("expected at least 3 data lines, got %d: %s", len(dataLines), body)
+	}
+	if !strings.Contains(dataLines[len(dataLines)-2], `"usage"`) {
+		t.Fatalf("the line before [DONE] is not the final usage chunk: %s", dataLines[len(dataLines)-2])
 	}
 	if strings.Contains(dataLines[len(dataLines)-2], `"agentcc_metadata"`) {
 		t.Fatalf("final chunk unexpectedly included agentcc_metadata: %s", dataLines[len(dataLines)-2])
@@ -1642,6 +1661,88 @@ func TestShouldApplyOrgProviderOverride(t *testing.T) {
 	}
 }
 
+// An org's customer key lists only what it can call: its org's own
+// provider models and "auto". The operator's gpt-4o-mini is not listed:
+// chat refuses it to this key.
+func TestListModels_ListsOnlyTheRequestingOrgsModels(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	req := httptest.NewRequest("GET", "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer sk-agentcc-org-test")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+
+	var resp models.ModelListResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("parsing response: %v", err)
+	}
+
+	// The org's two models plus "auto", which the gateway routes itself.
+	if len(resp.Data) != 3 {
+		t.Fatalf("model count = %d, want 3; body=%s", len(resp.Data), w.Body.String())
+	}
+	ids := map[string]bool{}
+	for _, m := range resp.Data {
+		ids[m.ID] = true
+	}
+	if !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] || ids["gpt-4o-mini"] || !ids["auto"] {
+		t.Fatalf("returned model ids = %#v, want gpt-4o, claude-sonnet-4-6 and auto, and not the operator's gpt-4o-mini", ids)
+	}
+}
+
+// A customer key without an org can call none of the operator's models, so
+// it lists only "auto".
+func TestListModels_KeyWithoutOrgListsNoOperatorModels(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	req := httptest.NewRequest("GET", "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer sk-agentcc-no-org-test")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+
+	var resp models.ModelListResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("parsing response: %v", err)
+	}
+	if len(resp.Data) != 1 || resp.Data[0].ID != "auto" {
+		t.Fatalf("models = %s, want only auto", w.Body.String())
+	}
+}
+
+// GET /v1/models/{id} answers an org key only for a model it can call:
+// the operator's gpt-4o-mini is 404, the org's gpt-4o is 200.
+func TestGetModel_OrgRequestGetsOnlyItsOrgsModels(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	for model, want := range map[string]int{"gpt-4o-mini": http.StatusNotFound, "gpt-4o": http.StatusOK} {
+		req := httptest.NewRequest("GET", "/v1/models/"+model, nil)
+		req.Header.Set("Authorization", "Bearer sk-agentcc-org-test")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+
+		if w.Code != want {
+			t.Fatalf("GET %s: status = %d, want %d; body=%s", model, w.Code, want, w.Body.String())
+		}
+	}
+}
+
 func listModelIDs(t *testing.T, srv *Server, path, key string) (int, map[string]bool) {
 	t.Helper()
 	req := httptest.NewRequest("GET", path, nil)
@@ -1663,6 +1764,18 @@ func listModelIDs(t *testing.T, srv *Server, path, key string) (int, map[string]
 	return w.Code, ids
 }
 
+// providerModelIDs is ids without "auto", which the gateway routes itself
+// and lists to every key: what is left are provider models.
+func providerModelIDs(ids map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for id := range ids {
+		if id != "auto" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 func TestListModels_TenantKeyListsOnlyOrgModels(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
@@ -1672,7 +1785,7 @@ func TestListModels_TenantKeyListsOnlyOrgModels(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	if len(ids) != 2 || !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] {
+	if ids := providerModelIDs(ids); len(ids) != 2 || !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] {
 		t.Fatalf("ids = %#v, want only the org models gpt-4o and claude-sonnet-4-6", ids)
 	}
 	if ids["gpt-4o-mini"] {
@@ -1689,8 +1802,8 @@ func TestListModels_TenantKeyWithoutOrgListsNothing(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	if len(ids) != 0 {
-		t.Fatalf("ids = %#v, want none for a tenant key with no org models", ids)
+	if ids := providerModelIDs(ids); len(ids) != 0 {
+		t.Fatalf("ids = %#v, want no provider model for a tenant key with no org models", ids)
 	}
 }
 
@@ -1700,7 +1813,7 @@ func TestListModels_InternalKeyListsGlobalAndOrgModels(t *testing.T) {
 	srv := createOrgScopedModelsTestServer(t, mock.URL)
 
 	_, ids := listModelIDs(t, srv, "/v1/models", "sk-agentcc-org-internal-test")
-	if len(ids) != 3 || !ids["gpt-4o"] || !ids["gpt-4o-mini"] || !ids["claude-sonnet-4-6"] {
+	if ids := providerModelIDs(ids); len(ids) != 3 || !ids["gpt-4o"] || !ids["gpt-4o-mini"] || !ids["claude-sonnet-4-6"] {
 		t.Fatalf("ids = %#v, want gpt-4o, gpt-4o-mini and claude-sonnet-4-6", ids)
 	}
 }
@@ -1758,457 +1871,6 @@ func TestCreateEmbedding_InternalKeySkipsOrgProviderOverride(t *testing.T) {
 	}
 	if upstreamAuth != "Bearer platform-openai-key" {
 		t.Fatalf("upstream authorization = %q, want Bearer platform-openai-key", upstreamAuth)
-	}
-}
-
-// embeddingLabelObserver runs after the cost plugin and copies what each
-// request was recorded with; rc is released when the handler returns.
-type embeddingLabelObserver struct {
-	mu   sync.Mutex
-	seen []embeddingLabel
-}
-
-type embeddingLabel struct {
-	model, resolvedModel, provider string
-	metadata                       map[string]string
-}
-
-func (o *embeddingLabelObserver) Name() string  { return "embedding_label_observer" }
-func (o *embeddingLabelObserver) Priority() int { return 501 }
-func (o *embeddingLabelObserver) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
-	return pipeline.ResultContinue()
-}
-func (o *embeddingLabelObserver) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	metadata := make(map[string]string, len(rc.Metadata))
-	for k, v := range rc.Metadata {
-		metadata[k] = v
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.seen = append(o.seen, embeddingLabel{model: rc.Model, resolvedModel: rc.ResolvedModel, provider: rc.Provider, metadata: metadata})
-	return pipeline.ResultContinue()
-}
-
-// shutdownOnCleanup stops srv when the test ends. New starts the async
-// workers whether or not the server ever listens.
-func shutdownOnCleanup(t *testing.T, srv *Server) {
-	t.Helper()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	})
-}
-
-// An embedding alias with no price, sent upstream as a model the catalogue
-// states is free, is labelled catalogue from the name it was sent as, on each
-// route that changes that name: a routing target's model_override, a
-// conditional route's and a model fallback. Nothing is priced: no cost, no
-// x-agentcc-cost or x-agentcc-model-used header, and ResolvedModel stays
-// empty, so the request log records the alias. The org's own provider and
-// model map send the alias itself, so those requests stay unpriced.
-func TestCreateEmbedding_RoutedAliasLabelledFromServedModel(t *testing.T) {
-	const alias, servedModel = "team-embed-alias", "doubao-embedding"
-	const internalKey, byokKey = "sk-agentcc-embed-internal", "sk-agentcc-embed-byok"
-	targetRoute := func(cfg *config.Config) {
-		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: "embedder", ModelOverride: servedModel}}}
-	}
-	conditionalRoute := func(cfg *config.Config) {
-		cfg.Routing.ConditionalRoutes = []config.ConditionalRouteConfig{{
-			Name:      "embed-alias",
-			Condition: config.ConditionConfig{Field: "model", Op: "$eq", Value: alias},
-			Action:    config.RouteActionConfig{Provider: "embedder", ModelOverride: servedModel},
-		}}
-	}
-	fallbackRoute := func(cfg *config.Config) {
-		cfg.Routing.ModelFallbacks = map[string][]string{alias: {servedModel}}
-	}
-	orgModelMap := &tenant.OrgConfig{ModelMap: map[string]string{alias: "embedder"}}
-	orgProvider := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
-		"embedder": {Enabled: true, APIKey: "org-embed-key", Models: []string{alias}},
-	}}
-	for _, tc := range []struct {
-		name   string
-		key    string
-		org    *tenant.OrgConfig
-		route  func(cfg *config.Config)
-		marker string // metadata the route under test sets
-		sent   string
-		source string
-	}{
-		{"routing target model_override", internalKey, nil, targetRoute, "", servedModel, costplugin.CostSourceCatalogue},
-		{"conditional route model_override", internalKey, nil, conditionalRoute, "routing_rule", servedModel, costplugin.CostSourceCatalogue},
-		{"model fallback", internalKey, nil, fallbackRoute, "fallback_model", servedModel, costplugin.CostSourceCatalogue},
-		{"org model map", internalKey, orgModelMap, nil, "model_map_matched", alias, costplugin.CostSourceUnpriced},
-		{"org provider", byokKey, orgProvider, nil, "org_provider", alias, costplugin.CostSourceUnpriced},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var sent atomic.Value
-			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				// The provider's async connectivity check hits this mock too.
-				if !strings.HasSuffix(r.URL.Path, "/embeddings") {
-					_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
-					return
-				}
-				var req models.EmbeddingRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				sent.Store(req.Model)
-				_ = json.NewEncoder(w).Encode(models.EmbeddingResponse{
-					Object: "list",
-					Data: []models.EmbeddingData{{
-						Object:    "embedding",
-						Index:     0,
-						Embedding: json.RawMessage(`[0.1,0.2,0.3]`),
-					}},
-					Model: req.Model,
-					Usage: &models.EmbeddingUsage{PromptTokens: 3, TotalTokens: 3},
-				})
-			}))
-			defer mock.Close()
-
-			cfg := config.DefaultConfig()
-			cfg.Auth.Enabled = true
-			cfg.Auth.Keys = []config.AuthKeyConfig{
-				{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}},
-				{Name: "embed-byok", Key: byokKey, Owner: "user", KeyType: "byok", Metadata: map[string]string{"org_id": "org-embed"}},
-			}
-			cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "openai", Models: []string{servedModel}}
-			// A second provider, so the alias has no only-provider default.
-			cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
-			if tc.route != nil {
-				tc.route(cfg)
-			}
-			registry, err := providers.NewRegistry(cfg)
-			if err != nil {
-				t.Fatalf("creating registry: %v", err)
-			}
-			tenantStore := tenant.NewStore()
-			if tc.org != nil {
-				tenantStore.Set("org-embed", tc.org)
-			}
-			db := testModelDBPtr()
-			if !db.Load().StatedFree(servedModel, "embedder", "") || db.Load().StatedFree(alias, "embedder", "") {
-				t.Fatalf("fixture: %s must be stated free and %s unknown", servedModel, alias)
-			}
-			observer := &embeddingLabelObserver{}
-			cost := costplugin.New(true, db.Load, tenantStore, nil)
-			srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
-			shutdownOnCleanup(t, srv)
-			cost.SetPriceTables(srv.ServedPriceTableName)
-			srv.ready.Store(true)
-
-			req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
-			req.Header.Set("Authorization", "Bearer "+tc.key)
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			srv.httpServer.Handler.ServeHTTP(w, req)
-
-			if w.Code != http.StatusOK {
-				t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
-			}
-			if got, _ := sent.Load().(string); got != tc.sent {
-				t.Fatalf("upstream model = %q, want %q", got, tc.sent)
-			}
-			if got := w.Header().Get("x-agentcc-provider"); got != "embedder" {
-				t.Fatalf("x-agentcc-provider = %q, want embedder", got)
-			}
-			for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
-				if got := w.Header().Values(header); len(got) != 0 {
-					t.Fatalf("%s = %q, want no header", header, got)
-				}
-			}
-
-			observer.mu.Lock()
-			defer observer.mu.Unlock()
-			if len(observer.seen) != 1 {
-				t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
-			}
-			got := observer.seen[0]
-			if tc.marker != "" && got.metadata[tc.marker] == "" {
-				t.Fatalf("metadata %q not set; the request did not take the route under test: %v", tc.marker, got.metadata)
-			}
-			if got.metadata["cost_source"] != tc.source {
-				t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], tc.source)
-			}
-			if amount, ok := got.metadata["cost"]; ok {
-				t.Fatalf("cost = %q, want none", amount)
-			}
-			if _, ok := got.metadata[costplugin.MetadataCatalogue]; ok {
-				t.Fatalf("%s set, want none", costplugin.MetadataCatalogue)
-			}
-			if got.resolvedModel != "" || got.model != alias || got.provider != "embedder" {
-				t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, embedder", got.resolvedModel, got.model, got.provider, alias)
-			}
-		})
-	}
-}
-
-func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
-	const bare = "doubao-embedding"
-	base := embeddingRouteCase{
-		format: "cohere", provider: "embedder", target: "cohere/" + bare,
-		wire: bare, freeKey: bare, source: "catalogue",
-	}
-	t.Run("bare declaration", func(t *testing.T) {
-		checkEmbeddingRouteLabel(t, base)
-	})
-	t.Run("org prices configured target", func(t *testing.T) {
-		tc := base
-		tc.orgPricesTarget, tc.source = true, "unpriced"
-		checkEmbeddingRouteLabel(t, tc)
-	})
-	t.Run("qualified declaration on renamed provider", func(t *testing.T) {
-		zero := 0.0
-		tc := base
-		tc.target, tc.wire = "cohere/team-embed", "team-embed"
-		tc.freeKey = tc.target
-		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
-		checkEmbeddingRouteLabel(t, tc)
-	})
-	t.Run("catalogue prices configured target", func(t *testing.T) {
-		rate := 1e-7
-		tc := base
-		tc.provider, tc.target, tc.source = "cohere", "partner/"+bare, "unpriced"
-		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &rate}}}
-		checkEmbeddingRouteLabel(t, tc)
-	})
-}
-
-func TestCreateEmbedding_AzureRouteLabelledFromDeployment(t *testing.T) {
-	zero := 0.0
-	const deployment = "team-embed"
-	overrides := map[string]modeldb.ModelOverride{deployment: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
-	checkEmbeddingRouteLabel(t, embeddingRouteCase{
-		format: "azure", provider: "embedder", target: "azure/" + deployment,
-		wire: deployment, freeKey: deployment, source: "catalogue", overrides: overrides,
-	})
-}
-
-type embeddingRouteCase struct {
-	format, provider, target, wire, freeKey, source string
-	overrides                                       map[string]modeldb.ModelOverride
-	orgPricesTarget                                 bool
-}
-
-func checkEmbeddingRouteLabel(t *testing.T, tc embeddingRouteCase) {
-	t.Helper()
-	const alias, internalKey = "team-embed-alias", "sk-agentcc-embed-internal"
-	var sent atomic.Value
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if tc.format == "azure" && strings.HasSuffix(r.URL.Path, "/embeddings") {
-			sent.Store(r.URL.Path)
-			_, _ = io.WriteString(w, `{"object":"list","data":[],"usage":{"prompt_tokens":3,"total_tokens":3}}`)
-			return
-		}
-		if r.URL.Path != "/v2/embed" {
-			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
-			return
-		}
-		var req struct {
-			Model string `json:"model"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		sent.Store(req.Model)
-		_, _ = io.WriteString(w, `{"id":"embed-1","embeddings":{"float":[[0.1,0.2,0.3]]},"texts":["hello"],"meta":{"billed_units":{"input_tokens":3}}}`)
-	}))
-	defer mock.Close()
-
-	cfg := config.DefaultConfig()
-	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
-	cfg.Providers[tc.provider] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: tc.format, Models: []string{tc.wire}}
-	// A second provider, so the alias has no only-provider default.
-	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
-	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: tc.provider, ModelOverride: tc.target}}}
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatalf("creating registry: %v", err)
-	}
-	tenantStore := tenant.NewStore()
-	if tc.orgPricesTarget {
-		tenantStore.Set("org-embed", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
-			Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.target: {InputPerMTok: 1}},
-		}})
-	}
-	db := new(atomic.Pointer[modeldb.ModelDB])
-	db.Store(modeldb.New(modeldb.BundledModels, tc.overrides))
-	for _, key := range []string{alias, tc.target, tc.wire} {
-		if db.Load().StatedFree(key, "", "") != (key == tc.freeKey) {
-			t.Fatalf("fixture: only %q should have an exact free declaration, checked %q", tc.freeKey, key)
-		}
-	}
-	observer := &embeddingLabelObserver{}
-	cost := costplugin.New(true, db.Load, tenantStore, nil)
-	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
-	shutdownOnCleanup(t, srv)
-	cost.SetPriceTables(srv.ServedPriceTableName)
-	srv.ready.Store(true)
-
-	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
-	req.Header.Set("Authorization", "Bearer "+internalKey)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
-	}
-	wantSent := tc.wire
-	if tc.format == "azure" {
-		wantSent = "/openai/deployments/" + tc.wire + "/embeddings"
-	}
-	if got, _ := sent.Load().(string); got != wantSent {
-		t.Fatalf("upstream target = %q, want %q", got, wantSent)
-	}
-	for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
-		if got := w.Header().Values(header); len(got) != 0 {
-			t.Fatalf("%s = %q, want no header", header, got)
-		}
-	}
-	observer.mu.Lock()
-	defer observer.mu.Unlock()
-	if len(observer.seen) != 1 {
-		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
-	}
-	got := observer.seen[0]
-	if got.metadata["cost_source"] != tc.source {
-		t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], tc.source)
-	}
-	if amount, ok := got.metadata["cost"]; ok {
-		t.Fatalf("cost = %q, want none", amount)
-	}
-	if got.resolvedModel != "" || got.model != alias || got.provider != tc.provider {
-		t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, %q", got.resolvedModel, got.model, got.provider, alias, tc.provider)
-	}
-}
-
-// An embedding is costed from the price table of the instance that served it,
-// even when the org's provider cache is evicted before costing and a lookup by
-// provider ID would reach the operator's instance. A model fallback sends the
-// unpriced alias to the org's provider as a model declared free only under
-// "gemini/": the Gemini table would label it catalogue, and the serving
-// instance's table leaves it unpriced.
-//
-// An org's own base_url cannot reach a loopback test server, so the org's
-// instance here is layered on the operator's OpenAI-format config and states
-// the same table. Swapping the operator's instance for a Gemini one while the
-// request is served gives the two different tables, as an org's own
-// OpenAI-compatible upstream and an operator Gemini provider sharing its ID
-// would have.
-func TestCreateEmbedding_PriceTableSurvivesOrgCacheEviction(t *testing.T) {
-	const alias, model, internalKey = "team-embed-alias", "team-free-embed", "sk-agentcc-embed-internal"
-	var onDispatch atomic.Value // func(), run while the upstream answers
-	var sent, auth atomic.Value
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		// The providers' async connectivity checks hit this mock too.
-		if !strings.HasSuffix(r.URL.Path, "/embeddings") {
-			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
-			return
-		}
-		var req models.EmbeddingRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		sent.Store(req.Model)
-		auth.Store(r.Header.Get("Authorization"))
-		if f, ok := onDispatch.Load().(func()); ok {
-			f()
-		}
-		_, _ = fmt.Fprintf(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],"model":%q,"usage":{"prompt_tokens":3,"total_tokens":3}}`, req.Model)
-	}))
-	defer mock.Close()
-
-	cfg := config.DefaultConfig()
-	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
-	cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "openai", Models: []string{"other-embed"}}
-	// A second provider, so the alias has no only-provider default.
-	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
-	cfg.Routing.ModelFallbacks = map[string][]string{alias: {model}}
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatalf("creating registry: %v", err)
-	}
-	geminiCfg := config.DefaultConfig()
-	geminiCfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-gemini-key", APIFormat: "gemini"}
-	geminiRegistry, err := providers.NewRegistry(geminiCfg)
-	if err != nil {
-		t.Fatalf("creating gemini registry: %v", err)
-	}
-	geminiEmbedder, ok := geminiRegistry.GetProvider("embedder")
-	if !ok || providers.PriceTableName(geminiEmbedder) != "gemini" {
-		t.Fatal("fixture: the replacement instance must state the gemini table")
-	}
-
-	tenantStore := tenant.NewStore()
-	tenantStore.Set("org-embed", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
-		"embedder": {Enabled: true, APIKey: "org-embed-key", Models: []string{model}},
-	}})
-	zero := 0.0
-	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
-		"gemini/" + model: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}},
-	})
-	if !db.StatedFree(model, "embedder", "gemini") || db.StatedFree(model, "embedder", "") || db.StatedFree(alias, "embedder", "gemini") {
-		t.Fatalf("fixture: %s must be stated free in the gemini table only, and %s nowhere", model, alias)
-	}
-	var dbPtr atomic.Pointer[modeldb.ModelDB]
-	dbPtr.Store(db)
-	observer := &embeddingLabelObserver{}
-	cost := costplugin.New(true, dbPtr.Load, tenantStore, nil)
-	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, &dbPtr, tenantStore, nil)
-	shutdownOnCleanup(t, srv)
-	cost.SetPriceTables(srv.ServedPriceTableName)
-	srv.ready.Store(true)
-	onDispatch.Store(func() {
-		srv.handlers.orgProviderCache.Evict("org-embed")
-		registry.RegisterProvider("embedder", geminiEmbedder, nil)
-	})
-
-	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
-	req.Header.Set("Authorization", "Bearer "+internalKey)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
-	}
-	if got, _ := sent.Load().(string); got != model {
-		t.Fatalf("upstream model = %q, want %q", got, model)
-	}
-	if got, _ := auth.Load().(string); got != "Bearer org-embed-key" {
-		t.Fatalf("upstream authorization = %q; the org's instance did not serve", got)
-	}
-	if got := srv.handlers.orgProviderCache.Get("org-embed", "embedder"); got != nil {
-		t.Fatal("fixture: the org's instance must be evicted before costing")
-	}
-	if got := srv.ServedPriceTableName(&models.RequestContext{Provider: "embedder", Metadata: map[string]string{"org_id": "org-embed", "org_provider_model_match": model}}); got != "gemini" {
-		t.Fatalf("fixture: a lookup by provider ID after the eviction reads %q, want gemini", got)
-	}
-	observer.mu.Lock()
-	defer observer.mu.Unlock()
-	if len(observer.seen) != 1 {
-		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
-	}
-	got := observer.seen[0]
-	if got.metadata["org_provider_model_match"] == "" || got.metadata["fallback_model"] != model {
-		t.Fatalf("the request did not take the org's provider by model fallback: %v", got.metadata)
-	}
-	if got.metadata["cost_source"] != costplugin.CostSourceUnpriced {
-		t.Fatalf("cost_source = %q, want %q from the serving instance's table", got.metadata["cost_source"], costplugin.CostSourceUnpriced)
-	}
-	if amount, ok := got.metadata["cost"]; ok {
-		t.Fatalf("cost = %q, want none", amount)
 	}
 }
 

@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sevenbridges.com/docs/the-api",
+    "sha256": "cc3f794f98712115609a1a5f1be12b18e3b2ec515ffabb11f98b3d3e08799b3f"
+  },
+  "tools": [
+    {
+      "name": "list_sbg_projects",
+      "title": "List Seven Bridges sbg projects",
+      "description": "Retrieve a paginated list of sbg projects from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sbg projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sbg_project",
+      "title": "Get Seven Bridges sbg project",
+      "description": "Fetch full details for one Seven Bridges sbg project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Seven Bridges sbg project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sbg_project",
+      "title": "Create Seven Bridges sbg project",
+      "description": "Create a new sbg project record in Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Multi-omics project title"
+          },
+          "billing_group": {
+            "type": "string",
+            "description": "Billing group UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "name",
+          "billing_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sbg_project",
+      "title": "Update Seven Bridges sbg project",
+      "description": "Update fields on an existing Seven Bridges sbg project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Seven Bridges sbg project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multi-omics project title"
+          },
+          "billing_group": {
+            "type": "string",
+            "description": "Billing group UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sbg_project",
+      "title": "Delete Seven Bridges sbg project",
+      "description": "Permanently delete a sbg project from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Seven Bridges sbg project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cwl_tasks",
+      "title": "List Seven Bridges cwl tasks",
+      "description": "Retrieve a paginated list of cwl tasks from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cwl tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cwl_task",
+      "title": "Get Seven Bridges cwl task",
+      "description": "Fetch full details for one Seven Bridges cwl task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Seven Bridges cwl task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cwl_task",
+      "title": "Create Seven Bridges cwl task",
+      "description": "Create a new cwl task record in Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "CWL pipeline task title"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "app": {
+            "type": "string",
+            "description": "CWL app revision slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "name",
+          "project",
+          "app"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cwl_task",
+      "title": "Update Seven Bridges cwl task",
+      "description": "Update fields on an existing Seven Bridges cwl task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Seven Bridges cwl task identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "CWL pipeline task title"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "app": {
+            "type": "string",
+            "description": "CWL app revision slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cwl_task",
+      "title": "Delete Seven Bridges cwl task",
+      "description": "Permanently delete a cwl task from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Seven Bridges cwl task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cwl_apps",
+      "title": "List Seven Bridges cwl apps",
+      "description": "Retrieve a paginated list of cwl apps from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cwl apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cwl_app",
+      "title": "Get Seven Bridges cwl app",
+      "description": "Fetch full details for one Seven Bridges cwl app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Seven Bridges cwl app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cwl_apps",
+      "title": "Search Seven Bridges cwl apps",
+      "description": "Search and filter Seven Bridges cwl apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/apps/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cwl apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_omics_files",
+      "title": "List Seven Bridges omics files",
+      "description": "Retrieve a paginated list of omics files from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum omics files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_omics_file",
+      "title": "Get Seven Bridges omics file",
+      "description": "Fetch full details for one Seven Bridges omics file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Seven Bridges omics file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_omics_file",
+      "title": "Update Seven Bridges omics file",
+      "description": "Update fields on an existing Seven Bridges omics file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Seven Bridges omics file identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multi-omics filename"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Sample and library metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_omics_file",
+      "title": "Delete Seven Bridges omics file",
+      "description": "Permanently delete a omics file from Seven Bridges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Seven Bridges omics file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cwl_task",
+      "title": "Start drafted Seven Bridges task",
+      "description": "Execute a configured CWL bioinformatics task on cloud spot instances.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tasks/{task_id}/actions/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Seven Bridges task UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "copy_sbg_file",
+      "title": "Copy file across SBG projects",
+      "description": "Clone an omics dataset file into a collaborator project workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/files/{file_id}/actions/copy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Source file UUID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Destination project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sbgenomics.com",
+        "required": [
+          "file_id",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

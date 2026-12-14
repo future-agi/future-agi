@@ -176,13 +176,66 @@ func (b *FindingBudget) admit(work int) Limit {
 	return WithinLimits
 }
 
+type scanPurpose uint8
+
+const (
+	contentScan scanPurpose = iota
+	idScan
+	idContentPhones
+	metadataName // content rules, except where an email address ends
+)
+
+// id reports an end-user ID scan, which protects emitted tokens and UUIDs.
+func (purpose scanPurpose) id() bool { return purpose == idScan || purpose == idContentPhones }
+
 // Redact analyzes valid, length-checked text. Refusal discards the entire
 // partial result, even in best-effort mode. The exact-limit case succeeds if
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
+	return b.redactContent(text, contentScan)
+}
+
+// RedactMetadataName is Redact for the suffix of a flattened metadata
+// attribute name or a top-level key of the nested metadata. An address
+// followed by more name segments ends at a '.' segment boundary
+// (metadataEmailEnd) instead of being rejected whole.
+func (b *FindingBudget) RedactMetadataName(text string) (string, Limit) {
+	return b.redactContent(text, metadataName)
+}
+
+func (b *FindingBudget) redactContent(text string, purpose scanPurpose) (string, Limit) {
+	found, reason := b.findings(text, purpose)
+	if reason != WithinLimits {
+		return UnscannableValue, reason
+	}
+	return Anonymize(text, found), WithinLimits
+}
+
+// RedactID uses ID phone boundaries and the same work limits as Redact.
+// Each overlapping run is signed over its entire original text. A nil signer
+// uses plain entity tokens, never the original finding.
+func (b *FindingBudget) RedactID(text string, sign func(string) string) (string, Limit) {
+	return b.redactID(text, sign, idScan)
+}
+
+// RedactIDWithContentPhones keeps ID signing and token boundaries while
+// recognizing bare phone numbers, as in content.
+func (b *FindingBudget) RedactIDWithContentPhones(text string, sign func(string) string) (string, Limit) {
+	return b.redactID(text, sign, idContentPhones)
+}
+
+func (b *FindingBudget) redactID(text string, sign func(string) string, purpose scanPurpose) (string, Limit) {
+	found, reason := b.findings(text, purpose)
+	if reason != WithinLimits {
+		return UnscannableValue, reason
+	}
+	return anonymizeID(text, found, sign), WithinLimits
+}
+
+func (b *FindingBudget) findings(text string, purpose scanPurpose) ([]Finding, Limit) {
 	work := 0
 	var reason Limit
-	found, ok := collectCandidates(text, func() bool {
+	found, ok := purpose.collectCandidates(text, func() bool {
 		reason = b.admit(work)
 		if reason != WithinLimits {
 			return false
@@ -191,9 +244,9 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 		return true
 	})
 	if !ok {
-		return UnscannableValue, reason
+		return nil, reason
 	}
-	return Anonymize(text, removeDuplicates(found)), WithinLimits
+	return removeDuplicates(found), WithinLimits
 }
 
 func findCandidates(text string) []Finding {
@@ -215,7 +268,7 @@ func findCandidates(text string) []Finding {
 // collectCandidates is the streaming ingest path. Unlike Analyze, it must
 // be able to stop *before* checking a candidate or growing a result slice.
 // Use the same patterns, validators, match order and body offsets as Analyze.
-func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	if text == "" {
 		return nil, true
 	}
@@ -263,7 +316,21 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 			}
 		}
 	}
-	if strings.Contains(text, "@") && !pattern(emailRE, EntityEmail, func(s string) float64 {
+	if purpose == metadataName && strings.Contains(text, "@") {
+		// Resume after the address, so a following segment is scanned again.
+		if !eachMatch(w, emailRE, false, func(_ []int, start, end int) int {
+			if !admit() {
+				return 0
+			}
+			if !emailHasDomain(w[start:end]) {
+				end = metadataEmailEnd(w, start, end)
+			}
+			add(EntityEmail, start-1, end-1, 1)
+			return end
+		}) {
+			return nil, false
+		}
+	} else if strings.Contains(text, "@") && !pattern(emailRE, EntityEmail, func(s string) float64 {
 		if emailHasDomain(s) {
 			return 1
 		}
@@ -341,7 +408,7 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
 		return nil, false
 	}
-	return collectPhones(text, out, admit)
+	return purpose.collectPhones(text, out, admit)
 }
 
 // collectPhones streams the union of qualifying windows. At each digit group
@@ -349,7 +416,7 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 // suffixes ending there. A single pending range thus suffices even for a long
 // chain of overlapping windows. Subtract protected ranges as each union range
 // closes; neither a phone list nor a list of its fragments is built up front.
-func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
+func (purpose scanPurpose) collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
 	digitCount := 0
 	for _, r := range text {
 		if unicode.IsDigit(r) {
@@ -421,6 +488,11 @@ func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, 
 		}
 		return true
 	}
+	var protected idSpanCursor
+	protectedRE := protectedIDRE
+	if purpose == idContentPhones {
+		protectedRE = signedIDRE
+	}
 	for pos := 0; pos < len(text); {
 		loc := phonePartRE.FindStringSubmatchIndex(text[pos:])
 		if loc == nil {
@@ -439,22 +511,44 @@ func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, 
 			}
 		}
 		g := group{start: start}
+		firstDigit := start
+		finishRun := func(last bool) bool {
+			if purpose.id() && protected.contains(protectedRE, text, firstDigit, g.end) {
+				n, digits = 0, 0
+				return true
+			}
+			bare := baseEnd == end && firstDigit == g.start && (!last || g.end == end)
+			wholeID := firstDigit == 0 && g.end == len(text)
+			if purpose == idScan && bare && g.digits >= phoneMinDigits &&
+				(wholeID || idAttachedRun(text, firstDigit, g.end)) {
+				if n == 0 || !strings.ContainsAny(text[window[0].start:window[0].end], "+＋") {
+					n, digits = 0, 0
+					return true
+				}
+			}
+			if last {
+				g.end = end // keep closing bracket and extension with this run
+			}
+			return push(g)
+		}
 		for i, r := range text[start:baseEnd] {
 			if !unicode.IsDigit(r) {
 				continue
 			}
 			at := start + i
 			if g.digits > 0 && g.end != at {
-				if !push(g) {
+				if !finishRun(false) {
 					return nil, false
 				}
 				g = group{start: at}
 			}
+			if g.digits == 0 {
+				firstDigit = at
+			}
 			g.digits++
 			g.end = at + utf8.RuneLen(r)
 		}
-		g.end = end // include closing bracket and extension
-		if !push(g) {
+		if !finishRun(true) {
 			return nil, false
 		}
 		if baseEnd < end {

@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.rapid7.com/insightvm/en-us/api/index.html",
+    "sha256": "7c82ae01003455a9c3d2a2ba34e50ac35d7563921eb3ad1f951c05c7f519e637"
+  },
+  "tools": [
+    {
+      "name": "list_r7_sites",
+      "title": "List Rapid7 InsightVM r7 sites",
+      "description": "Retrieve a paginated list of r7 sites from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "importance": {
+            "type": "string",
+            "description": "very_high/high/normal"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r7 sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r7_site",
+      "title": "Get Rapid7 InsightVM r7 site",
+      "description": "Fetch full details for one Rapid7 InsightVM r7 site by r7_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/sites/{r7_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "importance": {
+            "type": "string",
+            "description": "very_high/high/normal"
+          },
+          "r7_site_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r7_site",
+      "title": "Create Rapid7 InsightVM r7 site",
+      "description": "Create a new r7 site record in Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "importance": {
+            "type": "string",
+            "description": "very_high/high/normal"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scan site name"
+          },
+          "included_targets": {
+            "type": "array",
+            "description": "Target IP or CIDR list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "name",
+          "included_targets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r7_site",
+      "title": "Delete Rapid7 InsightVM r7 site",
+      "description": "Permanently delete a r7 site from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/vm/v4/sites/{r7_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "importance": {
+            "type": "string",
+            "description": "very_high/high/normal"
+          },
+          "r7_site_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r7_asset_groups",
+      "title": "List Rapid7 InsightVM r7 asset groups",
+      "description": "Retrieve a paginated list of r7 asset groups from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/asset_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r7 asset groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r7_asset_group",
+      "title": "Get Rapid7 InsightVM r7 asset group",
+      "description": "Fetch full details for one Rapid7 InsightVM r7 asset group by r7_asset_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/asset_groups/{r7_asset_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "r7_asset_group_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 asset group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_asset_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r7_asset_group",
+      "title": "Create Rapid7 InsightVM r7 asset group",
+      "description": "Create a new r7 asset group record in Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/asset_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dynamic or static group name"
+          },
+          "group_type": {
+            "type": "string",
+            "description": "static or dynamic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "name",
+          "group_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r7_asset_group",
+      "title": "Delete Rapid7 InsightVM r7 asset group",
+      "description": "Permanently delete a r7 asset group from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/vm/v4/asset_groups/{r7_asset_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "r7_asset_group_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 asset group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_asset_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r7_vulnerabilities",
+      "title": "List Rapid7 InsightVM r7 vulnerabilities",
+      "description": "Retrieve a paginated list of r7 vulnerabilities from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/vulnerabilities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/Severe/Moderate"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r7 vulnerabilities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r7_vulnerability",
+      "title": "Get Rapid7 InsightVM r7 vulnerability",
+      "description": "Fetch full details for one Rapid7 InsightVM r7 vulnerability by r7_vulnerability_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/vulnerabilities/{r7_vulnerability_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/Severe/Moderate"
+          },
+          "r7_vulnerability_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 vulnerability identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_vulnerability_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_r7_vulnerabilities",
+      "title": "Search Rapid7 InsightVM r7 vulnerabilities",
+      "description": "Search and filter Rapid7 InsightVM r7 vulnerabilities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/vulnerabilities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/Severe/Moderate"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for r7 vulnerabilities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r7_remediation_goals",
+      "title": "List Rapid7 InsightVM r7 remediation goals",
+      "description": "Retrieve a paginated list of r7 remediation goals from Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by SLA status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r7 remediation goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r7_remediation_goal",
+      "title": "Get Rapid7 InsightVM r7 remediation goal",
+      "description": "Fetch full details for one Rapid7 InsightVM r7 remediation goal by r7_remediation_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vm/v4/goals/{r7_remediation_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by SLA status"
+          },
+          "r7_remediation_goal_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 remediation goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_remediation_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r7_remediation_goal",
+      "title": "Create Rapid7 InsightVM r7 remediation goal",
+      "description": "Create a new r7 remediation goal record in Rapid7 InsightVM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by SLA status"
+          },
+          "name": {
+            "type": "string",
+            "description": "SLA remediation goal name"
+          },
+          "target_days": {
+            "type": "integer",
+            "description": "Target SLA days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "name",
+          "target_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_r7_remediation_goal",
+      "title": "Update Rapid7 InsightVM r7 remediation goal",
+      "description": "Update fields on an existing Rapid7 InsightVM r7 remediation goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vm/v4/goals/{r7_remediation_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by SLA status"
+          },
+          "r7_remediation_goal_id": {
+            "type": "string",
+            "description": "Rapid7 InsightVM r7 remediation goal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SLA remediation goal name"
+          },
+          "target_days": {
+            "type": "integer",
+            "description": "Target SLA days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "r7_remediation_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_r7_site_scan",
+      "title": "Start Rapid7 InsightVM Scan",
+      "description": "Trigger an ad-hoc InsightVM vulnerability scan on a site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/sites/{site_id}/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "InsightVM site ID"
+          },
+          "hosts": {
+            "type": "array",
+            "description": "Optional host subset",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_r7_vuln_exception",
+      "title": "Create InsightVM Vuln Exception",
+      "description": "Submit a scoped vulnerability exception for review and approval.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/vulnerability_exceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vulnerability_id": {
+            "type": "string",
+            "description": "Vuln ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "False Positive or Compensating Control"
+          },
+          "scope_id": {
+            "type": "string",
+            "description": "Asset or site scope ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "vulnerability_id",
+          "reason",
+          "scope_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r7_remediation_plan",
+      "title": "Get Rapid7 Top Remediations",
+      "description": "Calculate highest risk-reducing remediation steps for an asset group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/vm/v4/assets/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_group_id": {
+            "type": "string",
+            "description": "Target asset group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.insight.rapid7.com",
+        "required": [
+          "asset_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

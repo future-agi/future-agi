@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://slab.com/docs",
+    "sha256": "f022584339b24cdf1d099a73ac7cb2b67cf2ffb0e26ff0269020037a81260542"
+  },
+  "tools": [
+    {
+      "name": "list_slab_posts",
+      "title": "List Slab slab posts",
+      "description": "Retrieve a paginated list of slab posts from Slab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slab posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slab_post",
+      "title": "Get Slab slab post",
+      "description": "Fetch full details for one Slab slab post by slab_post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts/{slab_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slab_post_id": {
+            "type": "string",
+            "description": "Slab slab post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "slab_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slab_post",
+      "title": "Create Slab slab post",
+      "description": "Create a new slab post record in Slab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Wiki post title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown or Delta content"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Assigned topic IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slab_post",
+      "title": "Update Slab slab post",
+      "description": "Update fields on an existing Slab slab post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/posts/{slab_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slab_post_id": {
+            "type": "string",
+            "description": "Slab slab post identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Wiki post title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown or Delta content"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Assigned topic IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "slab_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slab_post",
+      "title": "Delete Slab slab post",
+      "description": "Permanently delete a slab post from Slab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/posts/{slab_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slab_post_id": {
+            "type": "string",
+            "description": "Slab slab post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "slab_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slab_topics",
+      "title": "List Slab slab topics",
+      "description": "Retrieve a paginated list of slab topics from Slab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slab topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slab_topic",
+      "title": "Get Slab slab topic",
+      "description": "Fetch full details for one Slab slab topic by slab_topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics/{slab_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slab_topic_id": {
+            "type": "string",
+            "description": "Slab slab topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "slab_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slab_topic",
+      "title": "Create Slab slab topic",
+      "description": "Create a new slab topic record in Slab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent topic ID"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "OPEN or SECRET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slab_topic",
+      "title": "Update Slab slab topic",
+      "description": "Update fields on an existing Slab slab topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/topics/{slab_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slab_topic_id": {
+            "type": "string",
+            "description": "Slab slab topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent topic ID"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "OPEN or SECRET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "slab_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slab_comments",
+      "title": "List Slab slab comments",
+      "description": "Retrieve a paginated list of slab comments from Slab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts/{post_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slab comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slab_comment",
+      "title": "Get Slab slab comment",
+      "description": "Fetch full details for one Slab slab comment by slab_comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts/{post_id}/comments/{slab_comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "slab_comment_id": {
+            "type": "string",
+            "description": "Slab slab comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_id",
+          "slab_comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slab_comment",
+      "title": "Create Slab slab comment",
+      "description": "Create a new slab comment record in Slab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts/{post_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Comment markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_post_verifications",
+      "title": "List Slab post verifications",
+      "description": "Retrieve a paginated list of post verifications from Slab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/verifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum post verifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_post_verification",
+      "title": "Get Slab post verification",
+      "description": "Fetch full details for one Slab post verification by post_verification_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/verifications/{post_verification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_verification_id": {
+            "type": "string",
+            "description": "Slab post verification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_verification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_post_verification",
+      "title": "Create Slab post verification",
+      "description": "Create a new post verification record in Slab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/verifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "description": "Verification cycle days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_post_verification",
+      "title": "Update Slab post verification",
+      "description": "Update fields on an existing Slab post verification.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/verifications/{post_verification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_verification_id": {
+            "type": "string",
+            "description": "Slab post verification identifier"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "description": "Verification cycle days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_verification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_slab_wiki",
+      "title": "Search Slab knowledge wiki",
+      "description": "Run full-text search across internal Slab posts and linked integrations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Optional topic filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_slab_post_markdown",
+      "title": "Sync Slab post markdown",
+      "description": "Replace the body of an existing Slab post from external Markdown.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/posts/{post_id}/markdown"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Updated markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slab.com",
+        "required": [
+          "post_id",
+          "markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "mandrill"
+version: "1.0.0"
+name: "Mandrill (Mailchimp Transactional)"
+description: "Mailchimp Transactional (Mandrill) API for automated receipts, password resets, and templates."
+vendor:
+  name: "Intuit"
+  domains:
+    - "mandrillapp.com"
+    - "mailchimp.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "email-delivery"
+  - "communications"
+tags:
+  - "mandrill"
+  - "transactional"
+  - "templates"
+  - "subaccounts"
+docsUrl: "https://mailchimp.com/developer/transactional/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://mailchimp.com/developer/transactional/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

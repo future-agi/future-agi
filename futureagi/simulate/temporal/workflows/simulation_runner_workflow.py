@@ -8,10 +8,12 @@ workflow only builds the job, supervises the child, and finalizes status.
 All steps run on the ``simulation_runner`` queue.
 """
 
+import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import CancelledError
+from temporalio.exceptions import CancelledError, TimeoutType
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 
 from simulate.temporal.constants import (
     HOSTED_RUNNER_CHAT_MODE,
@@ -21,9 +23,12 @@ from simulate.temporal.constants import (
 )
 from simulate.temporal.retry_policies import DB_RETRY_POLICY, NO_RETRY_POLICY
 from simulate.temporal.types.hosted_runner import (
+    AcquireRunnerSlotInput,
+    AcquireRunnerSlotOutput,
     BuildRunnerJobInput,
     BuildRunnerJobOutput,
     FinalizeRunnerInput,
+    ReleaseRunnerSlotInput,
     RunHostedJobInput,
     RunHostedJobOutput,
     SimulationRunnerInput,
@@ -31,10 +36,31 @@ from simulate.temporal.types.hosted_runner import (
 )
 
 
+def _failure_reason_from_outcome(outcome: RunHostedJobOutput) -> str | None:
+    if outcome.phase == "timed_out":
+        return "timed_out"
+    if outcome.phase == "completed" and outcome.submission_status != "submitted":
+        return "platform_error"
+    return None
+
+
+def _failure_reason_from_exception(exc: BaseException) -> str | None:
+    cause = getattr(exc, "cause", None)
+    if isinstance(cause, ActivityTimeoutError):
+        if cause.type in (
+            TimeoutType.START_TO_CLOSE,
+            TimeoutType.SCHEDULE_TO_CLOSE,
+        ):
+            return "timed_out"
+        return "platform_error"
+    return None
+
+
 @workflow.defn
 class SimulationRunnerWorkflow:
     @workflow.run
     async def run(self, input: SimulationRunnerInput) -> SimulationRunnerOutput:
+        admitted_job_id: str | None = None
         try:
             job = await workflow.execute_activity(
                 "build_runner_job",
@@ -80,21 +106,92 @@ class SimulationRunnerWorkflow:
                 )
                 sdk_timeout = timedelta(seconds=HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS)
 
-            outcome = await workflow.execute_activity(
-                "run_hosted_sdk_job",
-                RunHostedJobInput(
-                    job_id=job.job_id,
-                    run_id=job.run_id,
-                    mode=job.mode,
-                    job_json=job.job_json,
-                    run_seconds=job.run_seconds,
-                ),
-                start_to_close_timeout=sdk_timeout,
-                heartbeat_timeout=timedelta(seconds=60),
-                retry_policy=NO_RETRY_POLICY,
-                task_queue=QUEUE_RUNNER,
-                result_type=RunHostedJobOutput,
-            )
+            use_slot_admission = workflow.patched("hosted-runner-slot-admission-v1")
+            if use_slot_admission:
+                while True:
+                    wait_seconds = 2
+                    while True:
+                        admission = await workflow.execute_activity(
+                            "acquire_hosted_runner_slot",
+                            AcquireRunnerSlotInput(
+                                job_id=job.job_id,
+                                org_id=input.org_id,
+                                test_execution_id=input.test_execution_id,
+                            ),
+                            start_to_close_timeout=timedelta(seconds=30),
+                            retry_policy=DB_RETRY_POLICY,
+                            task_queue=QUEUE_RUNNER,
+                            result_type=AcquireRunnerSlotOutput,
+                        )
+                        if admission.admitted:
+                            admitted_job_id = job.job_id
+                            break
+                        await workflow.sleep(timedelta(seconds=wait_seconds))
+                        wait_seconds = min(wait_seconds * 2, 15)
+
+                    busy_backoff = 2
+                    busy_attempts = 0
+                    reacquire = False
+                    while True:
+                        outcome = await workflow.execute_activity(
+                            "run_hosted_sdk_job",
+                            RunHostedJobInput(
+                                job_id=job.job_id,
+                                run_id=job.run_id,
+                                mode=job.mode,
+                                job_json=job.job_json,
+                                run_seconds=job.run_seconds,
+                                org_id=input.org_id,
+                                requeue_on_busy=True,
+                            ),
+                            start_to_close_timeout=sdk_timeout,
+                            heartbeat_timeout=timedelta(seconds=60),
+                            retry_policy=NO_RETRY_POLICY,
+                            task_queue=QUEUE_RUNNER,
+                            result_type=RunHostedJobOutput,
+                        )
+                        if outcome.phase != "worker_busy":
+                            admitted_job_id = None
+                            break
+                        busy_attempts += 1
+                        await workflow.sleep(timedelta(seconds=busy_backoff))
+                        busy_backoff = min(busy_backoff * 2, 15)
+                        if busy_attempts % 3 == 0:
+                            # Refresh the slot lease while bouncing to an idle worker.
+                            refresh = await workflow.execute_activity(
+                                "acquire_hosted_runner_slot",
+                                AcquireRunnerSlotInput(
+                                    job_id=job.job_id,
+                                    org_id=input.org_id,
+                                    test_execution_id=input.test_execution_id,
+                                ),
+                                start_to_close_timeout=timedelta(seconds=30),
+                                retry_policy=DB_RETRY_POLICY,
+                                task_queue=QUEUE_RUNNER,
+                                result_type=AcquireRunnerSlotOutput,
+                            )
+                            if not refresh.admitted:
+                                admitted_job_id = None
+                                reacquire = True
+                                break
+                    if not reacquire:
+                        break
+            else:
+                outcome = await workflow.execute_activity(
+                    "run_hosted_sdk_job",
+                    RunHostedJobInput(
+                        job_id=job.job_id,
+                        run_id=job.run_id,
+                        mode=job.mode,
+                        job_json=job.job_json,
+                        run_seconds=job.run_seconds,
+                    ),
+                    start_to_close_timeout=sdk_timeout,
+                    heartbeat_timeout=timedelta(seconds=60),
+                    retry_policy=NO_RETRY_POLICY,
+                    task_queue=QUEUE_RUNNER,
+                    result_type=RunHostedJobOutput,
+                )
 
             # A completed simulation whose results never landed is NOT a pass —
             # gate on the submission too, and drive finalize off the derived
@@ -104,12 +201,14 @@ class SimulationRunnerWorkflow:
                 and outcome.submission_status == "submitted"
             )
             finalize_phase = "completed" if completed else "failed"
+            status_reason = None if completed else _failure_reason_from_outcome(outcome)
 
             await workflow.execute_activity(
                 "finalize_hosted_execution",
                 FinalizeRunnerInput(
                     test_execution_id=input.test_execution_id,
                     job_phase=finalize_phase,
+                    status_reason=status_reason,
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=DB_RETRY_POLICY,
@@ -124,7 +223,23 @@ class SimulationRunnerWorkflow:
                 report_hash=outcome.report_hash,
                 error=None if completed else outcome.detail,
             )
-        except CancelledError:
+        except (CancelledError, asyncio.CancelledError):
+            if admitted_job_id is not None:
+                try:
+                    await workflow.execute_activity(
+                        "release_hosted_runner_slot",
+                        ReleaseRunnerSlotInput(
+                            job_id=admitted_job_id, org_id=input.org_id
+                        ),
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_RUNNER,
+                    )
+                except Exception:  # noqa: BLE001
+                    workflow.logger.warning(
+                        "Failed to release hosted runner slot", exc_info=True
+                    )
+                admitted_job_id = None
             await workflow.execute_activity(
                 "finalize_hosted_execution",
                 FinalizeRunnerInput(
@@ -138,6 +253,22 @@ class SimulationRunnerWorkflow:
             )
             return SimulationRunnerOutput(status="CANCELLED", error="cancelled")
         except Exception as exc:  # noqa: BLE001
+            if admitted_job_id is not None:
+                try:
+                    await workflow.execute_activity(
+                        "release_hosted_runner_slot",
+                        ReleaseRunnerSlotInput(
+                            job_id=admitted_job_id, org_id=input.org_id
+                        ),
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_RUNNER,
+                    )
+                except Exception:  # noqa: BLE001
+                    workflow.logger.warning(
+                        "Failed to release hosted runner slot", exc_info=True
+                    )
+                admitted_job_id = None
             # Cancelling a running activity is surfaced by Temporal as an
             # ActivityError whose cause is CancelledError, not always as a
             # bare workflow CancelledError.
@@ -161,6 +292,7 @@ class SimulationRunnerWorkflow:
                     FinalizeRunnerInput(
                         test_execution_id=input.test_execution_id,
                         job_phase="failed",
+                        status_reason=_failure_reason_from_exception(exc),
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=DB_RETRY_POLICY,

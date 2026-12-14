@@ -40,9 +40,10 @@ var ErrRealtimeUnavailable = errors.New("realtime guardrail unavailable")
 // Changes to what the session does not bind from (another key's policies,
 // settings the binding does not read) leave it running.
 type RealtimePolicy struct {
-	rules    [2][]resolvedRule
-	metadata map[string]string
-	model    string
+	rules      [2][]resolvedRule
+	metadata   map[string]string
+	callerKeys []string // CheckInput.CallerMetadataKeys
+	model      string
 
 	// The bound revision, watched by Current: the snapshot the session bound
 	// from, the org checks of that snapshot that were unbuilt stand-ins, and
@@ -145,7 +146,7 @@ func (p *RealtimePolicy) Current() error {
 type realtimeView struct {
 	Checks    map[string]*tenant.GuardrailCheck `json:"checks"`
 	KeyChecks []realtimeKeyCheck                `json:"key_checks"`
-	FailOpen  bool                              `json:"fail_open"`
+	FailOpen  *bool                             `json:"fail_open,omitempty"`
 	TimeoutMs int                               `json:"timeout_ms"`
 	Unbuilt   []string                          `json:"unbuilt,omitempty"`
 }
@@ -267,23 +268,24 @@ func realtimeConfigUpdating() *models.APIError {
 }
 
 // RealtimeText names the directions in which a realtime session carries text
-// the relay can read: index StagePre is the client's text before the vendor
-// (synthesis input), StagePost the vendor's text after it (transcripts).
+// that the gateway can read.
 type RealtimeText [2]bool
 
 // RealtimeTextBoth reads text in both directions.
 var RealtimeTextBoth = RealtimeText{StagePre: true, StagePost: true}
 
 // BindRealtime uses the same authenticated org/key/request policy precedence as chat
-// and resolves configured checks before opening the speech session. readable
-// limits which key-policy checks are bound; org checks and static rules are
-// bound in both directions, and the caller refuses blocking ones it cannot read.
-func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable RealtimeText) (*RealtimePolicy, *models.APIError) {
+// and resolves configured checks before opening the speech session.
+func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs ...RealtimeText) (*RealtimePolicy, *models.APIError) {
+	readable := RealtimeTextBoth
+	if len(readableArgs) > 0 {
+		readable = readableArgs[0]
+	}
 	merged, requested, err := p.resolvePolicy(rc)
 	if err != nil {
 		return nil, err
 	}
-	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), model: rc.Model}
+	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), callerKeys: slices.Clone(rc.CustomMetadataKeys), model: rc.Model}
 	// Org checks, org settings and key policies all come from this one
 	// snapshot (the one resolvePolicy just took), and the session watches it.
 	snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
@@ -371,7 +373,11 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 					action = ActionBlock
 				}
 				g := snap.checks[name]
-				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (action != ActionBlock || org.Guardrails.FailOpen) {
+				orgFailOpen := p.engine != nil && p.engine.FailOpen()
+				if org.Guardrails.FailOpen != nil {
+					orgFailOpen = *org.Guardrails.FailOpen
+				}
+				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (action != ActionBlock || orgFailOpen) {
 					// A check whose first build failed: as on chat, the org's
 					// fail_open admits it and a non-blocking check only logs, so
 					// it is not bound. A blocking one is bound and refused
@@ -404,23 +410,6 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 // bindRealtimeKeyPolicies adds the blocking checks of the key's Enforce
 // policies that apply to the session's key, after the org checks, in the
 // order chat runs them.
-//
-// Three kinds of key-policy check are left out instead of changing the session:
-//   - Monitor policies, and an Enforce policy's warn and log checks. Any bound
-//     rule installs the relay's hold/refuse filter, which holds text until a
-//     unit completes and closes the session on frames it cannot parse, while
-//     a non-blocking check could only write a log line. So only block checks
-//     run on speech relays.
-//   - Checks for a direction the session carries no readable text in (a
-//     pre-stage check on transcription, a post-stage check on synthesis).
-//     Org checks refuse such sessions; a key policy is skipped, so enforcing a
-//     chat check on a key does not stop that key's speech sessions.
-//
-// Neither the key's static overrides nor an X-Guardrail-Policy header change
-// the bound checks: on chat, too, key policies cannot be weakened.
-//
-// The policies come from snap, the session's snapshot of its org, the same
-// revision its org checks were bound from.
 func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText, snap *orgSnapshot) *models.APIError {
 	if p.tenantStore == nil {
 		return nil
@@ -445,8 +434,6 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 			}
 			action := parseAction(check.Action)
 			if action != ActionBlock {
-				// On a relay a warn or log check could only emit a log line,
-				// yet any bound rule installs the hold/refuse filter.
 				continue
 			}
 			g := p.getKeyPolicyGuardrail(orgID, name, keyPolicyCacheKey(name, pol.ID, check), check)
@@ -531,7 +518,7 @@ func (p *RealtimePolicy) CheckModel(ctx context.Context, stage Stage, model, tex
 		// keeps only the model, as a chat post check sees the text once. Checks
 		// that read only request messages receive it as a request message.
 		request := &models.ChatCompletionRequest{Model: model}
-		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata)}
+		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata), CallerMetadataKeys: slices.Clone(p.callerKeys)}
 		if _, requestOnly := rule.guardrail.(RequestTextChecker); stage == StagePost && !requestOnly {
 			input.Response = &models.ChatCompletionResponse{Model: model, Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: content}}}}
 		} else {

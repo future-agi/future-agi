@@ -22,12 +22,10 @@ import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterCo
 import {
   AllowedGroups,
   applyQuickFilters,
-  FILTER_FOR_HAS_EVAL,
   SPAN_DEFAULT_COLUMNS,
   mergeCellStyle,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
@@ -40,11 +38,13 @@ import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
+import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import {
   failServerSideGridRead,
@@ -80,7 +80,8 @@ import {
 } from "./observeListPayload";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
-import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -97,6 +98,7 @@ import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
+import { createListAutoRefreshBackoff } from "./listAutoRefreshBackoff";
 
 const loadSpanObservePage = (params, signal) =>
   readQuery(endpoints.project.getSpansForObserveProject(), {
@@ -176,7 +178,9 @@ export const SkillLoadNameCell = (props) => {
 
 SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
-const getSpanListColumnDefs = (col) => {
+// `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
+// column defs and their cell renderers with it.
+const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -218,6 +222,8 @@ const getSpanListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               if (typeof value === "object") {
                 return JSON.stringify(value);
               }
@@ -246,7 +252,6 @@ const getSpanListColumnDefs = (col) => {
         return null;
       }
 
-      const skillTraces = isSkillTracesEnabled();
       if (skillTraces && colId === RAN_AFTER_LOADING_COLUMN_ID) {
         return { component: RanAfterLoadingCell };
       }
@@ -328,7 +333,9 @@ const SpanGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -382,6 +389,14 @@ const SpanGrid = React.forwardRef(
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
     const [continuationNotice, setContinuationNotice] = useState(null);
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
     const loadingRequestRef = useRef(0);
@@ -414,6 +429,9 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Consecutive 503s from the list read slow the automatic refresh down;
+    // a manual reload or a successful read restores the normal cadence.
+    const autoRefreshBackoff = useRef(createListAutoRefreshBackoff());
     // Read through refs only: confirming the source must not rebuild the
     // datasource, which would send the list request again.
     const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
@@ -442,6 +460,8 @@ const SpanGrid = React.forwardRef(
     );
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
+      // A deliberate retry, like a manual reload, starts the cadence over.
+      autoRefreshBackoff.current.reset();
       if (retryServerSideCursorLoad(gridRef?.current?.api)) {
         setContinuationNotice(null);
       }
@@ -471,6 +491,12 @@ const SpanGrid = React.forwardRef(
       () => JSON.stringify({ selectionQueryKey, pageSize }),
       [pageSize, selectionQueryKey],
     );
+    // A different query (filters, project, tab enabled state, compare side or
+    // page size) starts with no backoff: an earlier run of 503s belonged to
+    // the query it replaced.
+    useEffect(() => {
+      autoRefreshBackoff.current.reset();
+    }, [filterRequestKey]);
     const { handoffToFirstPageRequest, transitionLoading } =
       useImmediateGridQueryTransition({
         enabled,
@@ -503,7 +529,11 @@ const SpanGrid = React.forwardRef(
     // Keep the last exact same-query rows during a manual refresh. A query-key
     // change replaces the datasource and shows a neutral loading state.
     useEffect(() => {
-      const manualRefresh = () => refreshGrid(false);
+      // A manual reload is never delayed by the backoff, and clears it.
+      const manualRefresh = () => {
+        autoRefreshBackoff.current.reset();
+        refreshGrid(false);
+      };
       const autoRefresh = () => {
         if (!enabled) return;
         if (page > 1) {
@@ -512,6 +542,8 @@ const SpanGrid = React.forwardRef(
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
+        // The list keeps answering 503: let this tick pass.
+        if (autoRefreshBackoff.current.shouldSkipAutoRefresh()) return;
         refreshGrid(false);
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
@@ -586,8 +618,14 @@ const SpanGrid = React.forwardRef(
       // If columns are populated → process normally
       const grouping = {};
       const bottomRowObj = {};
+      const columnDefOptions = { skillTraces: skillTracesEnabled };
+      // "Ran after loading" is a skill-traces column. While they are off it is
+      // left out of the grid only; the saved column list still has it.
+      const shownColumns = skillTracesEnabled
+        ? columns
+        : columns.filter((col) => col?.id !== RAN_AFTER_LOADING_COLUMN_ID);
 
-      for (const eachCol of columns) {
+      for (const eachCol of shownColumns) {
         // Bucket each custom col alone so it stays flat in its store position
         // (a shared bucket collapsed them together and oscillated the order).
         if (eachCol?.groupBy && eachCol.groupBy !== "Custom Columns") {
@@ -610,7 +648,7 @@ const SpanGrid = React.forwardRef(
           if (!AllowedGroups.includes(group) && cols.length === 1) {
             const c = cols[0];
             bottomRowObj[c?.id] = c?.average ? `${c?.average}` : null;
-            const colDef = getSpanListColumnDefs(c);
+            const colDef = getSpanListColumnDefs(c, columnDefOptions);
             // Custom col: flat, but keep its width/style.
             if (c?.groupBy === "Custom Columns") {
               return {
@@ -629,7 +667,7 @@ const SpanGrid = React.forwardRef(
             marryChildren: true,
             children: cols.map((c) => {
               bottomRowObj[c?.id] = c?.average ? `Average ${c?.average}` : null;
-              const colDef = getSpanListColumnDefs(c);
+              const colDef = getSpanListColumnDefs(c, columnDefOptions);
               return {
                 ...colDef,
                 minWidth: 200,
@@ -657,7 +695,7 @@ const SpanGrid = React.forwardRef(
           },
         ],
       };
-    }, [columns, showMetricsIds]);
+    }, [columns, showMetricsIds, skillTracesEnabled]);
 
     const dataSource = useMemo(
       () => {
@@ -717,14 +755,10 @@ const SpanGrid = React.forwardRef(
                   // project_id as org-scoped (used by user-detail page).
                   ...(observeId ? { project_id: observeId } : {}),
                   page_size: requestPageSize,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // Throws a cancellation, before any request, when the list
+                  // has a skill filter and skill traces turned off since this
+                  // datasource was built.
+                  ...listScope.requestParams(),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -866,6 +900,7 @@ const SpanGrid = React.forwardRef(
               });
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              autoRefreshBackoff.current.recordSuccess();
               setContinuationNotice(null);
             } catch (error) {
               if (isExpectedRequestCancellation(error)) {
@@ -901,6 +936,9 @@ const SpanGrid = React.forwardRef(
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
               }
+              // Only a 503 counts toward the auto-refresh backoff; any other
+              // failure leaves the backoff as it is.
+              autoRefreshBackoff.current.recordFailure(error);
               readStateRef.current = "error";
               setReadState("error");
               failServerSideGridRead({ ...params, fail: finishRequest });
@@ -1015,9 +1053,6 @@ const SpanGrid = React.forwardRef(
         }
         // A regular click must not inherit a previous eval-cell focus.
         removeEvalFocus();
-        if (event?.column?.colId === "status") {
-          return;
-        }
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId())) {
           return;
         }
@@ -1076,6 +1111,25 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       return () => resetMetricIds();
     }, [resetMetricIds]);
+
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
     return (
       <Box
         ref={gridElementRef}
@@ -1087,7 +1141,7 @@ const SpanGrid = React.forwardRef(
           flexDirection: "column",
         }}
       >
-        {readMessage && (
+        {readMessage && readState !== "error" && (
           <Box
             role="status"
             sx={{
@@ -1107,6 +1161,23 @@ const SpanGrid = React.forwardRef(
           pending={Boolean(continuationNotice)}
           onContinue={continueCursorSearch}
         />
+        {readState === "error" && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load spans"
+            detail={readMessage}
+            onRetry={() => refreshGrid(true)}
+            sx={{ flex: 1 }}
+          />
+        )}
+        <Box
+          sx={{
+            display: readState === "error" ? "none" : "flex",
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "column",
+          }}
+        >
         <AgGridReact
           key={`span-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
@@ -1173,6 +1244,7 @@ const SpanGrid = React.forwardRef(
           blockLoadDebounceMillis={300}
           getRowId={(d) => getSpanPhysicalRowId(d?.data)}
         />
+        </Box>
         <CursorGridPagination
           disabled={
             !enabled ||

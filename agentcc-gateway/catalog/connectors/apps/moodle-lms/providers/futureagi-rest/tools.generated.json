@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.moodle.org/dev/Web_services",
+    "sha256": "f3362ff869e528a60b34dfa9836301744ed0d35998948ae28f90dd8e916cb534"
+  },
+  "tools": [
+    {
+      "name": "list_moodle_courses",
+      "title": "List Moodle moodle courses",
+      "description": "Retrieve a paginated list of moodle courses from Moodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_course_courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moodle courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moodle_course",
+      "title": "Get Moodle moodle course",
+      "description": "Fetch full details for one Moodle moodle course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_course_courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Moodle moodle course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_moodle_courses",
+      "title": "Search Moodle moodle courses",
+      "description": "Search and filter Moodle moodle courses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_course_courses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for moodle courses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moodle_course",
+      "title": "Create Moodle moodle course",
+      "description": "Create a new moodle course record in Moodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webservice/rest/core_course_courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fullname": {
+            "type": "string",
+            "description": "Full course name"
+          },
+          "shortname": {
+            "type": "string",
+            "description": "Unique course shortname"
+          },
+          "categoryid": {
+            "type": "integer",
+            "description": "Course category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "fullname",
+          "shortname",
+          "categoryid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moodle_course",
+      "title": "Update Moodle moodle course",
+      "description": "Update fields on an existing Moodle moodle course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/webservice/rest/core_course_courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Moodle moodle course identifier"
+          },
+          "fullname": {
+            "type": "string",
+            "description": "Full course name"
+          },
+          "shortname": {
+            "type": "string",
+            "description": "Unique course shortname"
+          },
+          "categoryid": {
+            "type": "integer",
+            "description": "Course category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_moodle_course",
+      "title": "Delete Moodle moodle course",
+      "description": "Permanently delete a moodle course from Moodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/webservice/rest/core_course_courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Moodle moodle course identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_learner_cohorts",
+      "title": "List Moodle learner cohorts",
+      "description": "Retrieve a paginated list of learner cohorts from Moodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_cohort_cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum learner cohorts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_learner_cohort",
+      "title": "Get Moodle learner cohort",
+      "description": "Fetch full details for one Moodle learner cohort by cohort_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_cohort_cohorts/{cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "Moodle learner cohort identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_learner_cohort",
+      "title": "Create Moodle learner cohort",
+      "description": "Create a new learner cohort record in Moodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webservice/rest/core_cohort_cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Institutional cohort title"
+          },
+          "idnumber": {
+            "type": "string",
+            "description": "External cohort ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "name",
+          "idnumber"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_learner_cohort",
+      "title": "Update Moodle learner cohort",
+      "description": "Update fields on an existing Moodle learner cohort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/webservice/rest/core_cohort_cohorts/{cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "Moodle learner cohort identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Institutional cohort title"
+          },
+          "idnumber": {
+            "type": "string",
+            "description": "External cohort ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_learner_cohort",
+      "title": "Delete Moodle learner cohort",
+      "description": "Permanently delete a learner cohort from Moodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/webservice/rest/core_cohort_cohorts/{cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "Moodle learner cohort identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quiz_attempts",
+      "title": "List Moodle quiz attempts",
+      "description": "Retrieve a paginated list of quiz attempts from Moodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/mod_quiz_attempts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quiz attempts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quiz_attempt",
+      "title": "Get Moodle quiz attempt",
+      "description": "Fetch full details for one Moodle quiz attempt by attempt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/mod_quiz_attempts/{attempt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "description": "Moodle quiz attempt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "attempt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_quiz_attempts",
+      "title": "Search Moodle quiz attempts",
+      "description": "Search and filter Moodle quiz attempts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/mod_quiz_attempts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for quiz attempts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_badges",
+      "title": "List Moodle course badges",
+      "description": "Retrieve a paginated list of course badges from Moodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_badges_badges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course badges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_badge",
+      "title": "Get Moodle course badge",
+      "description": "Fetch full details for one Moodle course badge by badge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_badges_badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Moodle course badge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_course_badges",
+      "title": "Search Moodle course badges",
+      "description": "Search and filter Moodle course badges by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_badges_badges/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for course badges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrol_moodle_user",
+      "title": "Enroll learner in Moodle course",
+      "description": "Assign a student or teacher role to a user inside a Moodle course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webservice/rest/enrol_manual_enrol_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userid": {
+            "type": "integer",
+            "description": "Moodle user ID"
+          },
+          "courseid": {
+            "type": "integer",
+            "description": "Target course ID"
+          },
+          "roleid": {
+            "type": "integer",
+            "description": "5 Student or 3 Editing Teacher"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "userid",
+          "courseid",
+          "roleid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_course_completions",
+      "title": "Check Moodle course completion",
+      "description": "Inspect completed activity criteria and certificate eligibility for a learner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webservice/rest/core_completion_get_course_completion_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseid": {
+            "type": "integer",
+            "description": "Moodle course ID"
+          },
+          "userid": {
+            "type": "integer",
+            "description": "Learner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lms.moodle.org",
+        "required": [
+          "courseid",
+          "userid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

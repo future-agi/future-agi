@@ -1,0 +1,574 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lumalabs.ai/docs/api",
+    "sha256": "8afaab0811e6b1e207085f5a7a16f8a0582a317c6c649dd98995bf815e15ea98"
+  },
+  "tools": [
+    {
+      "name": "list_dream_generations",
+      "title": "List Luma Dream Machine dream generations",
+      "description": "Retrieve a paginated list of dream generations from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dream generations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dream_generation",
+      "title": "Get Luma Dream Machine dream generation",
+      "description": "Fetch full details for one Luma Dream Machine dream generation by generation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Luma Dream Machine dream generation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dream_generation",
+      "title": "Create Luma Dream Machine dream generation",
+      "description": "Create a new dream generation record in Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dream-machine/v1/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Cinematic video prompt"
+          },
+          "model": {
+            "type": "string",
+            "description": "Luma Ray model identifier"
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "description": "Output aspect ratio such as 16:9"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "prompt",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dream_generation",
+      "title": "Delete Luma Dream Machine dream generation",
+      "description": "Permanently delete a dream generation from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dream-machine/v1/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Luma Dream Machine dream generation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_photon_images",
+      "title": "List Luma Dream Machine photon images",
+      "description": "Retrieve a paginated list of photon images from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/image"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum photon images per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_photon_image",
+      "title": "Get Luma Dream Machine photon image",
+      "description": "Fetch full details for one Luma Dream Machine photon image by image_gen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/image/{image_gen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_gen_id": {
+            "type": "string",
+            "description": "Luma Dream Machine photon image identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "image_gen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_photon_image",
+      "title": "Create Luma Dream Machine photon image",
+      "description": "Create a new photon image record in Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dream-machine/v1/generations/image"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Photon image generation prompt"
+          },
+          "model": {
+            "type": "string",
+            "description": "photon-1 or photon-flash-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "prompt",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_photon_image",
+      "title": "Delete Luma Dream Machine photon image",
+      "description": "Permanently delete a photon image from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dream-machine/v1/generations/image/{image_gen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_gen_id": {
+            "type": "string",
+            "description": "Luma Dream Machine photon image identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "image_gen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_camera_motions",
+      "title": "List Luma Dream Machine camera motions",
+      "description": "Retrieve a paginated list of camera motions from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/camera_motion/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum camera motions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_camera_motion",
+      "title": "Get Luma Dream Machine camera motion",
+      "description": "Fetch full details for one Luma Dream Machine camera motion by motion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/camera_motion/list/{motion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "motion_id": {
+            "type": "string",
+            "description": "Luma Dream Machine camera motion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "motion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_camera_motions",
+      "title": "Search Luma Dream Machine camera motions",
+      "description": "Search and filter Luma Dream Machine camera motions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/camera_motion/list/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for camera motions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_upscales",
+      "title": "List Luma Dream Machine video upscales",
+      "description": "Retrieve a paginated list of video upscales from Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/{generation_id}/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Source video generation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video upscales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_upscale",
+      "title": "Get Luma Dream Machine video upscale",
+      "description": "Fetch full details for one Luma Dream Machine video upscale by upscale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dream-machine/v1/generations/{generation_id}/upscale/{upscale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Source video generation ID"
+          },
+          "upscale_id": {
+            "type": "string",
+            "description": "Luma Dream Machine video upscale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id",
+          "upscale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_upscale",
+      "title": "Create Luma Dream Machine video upscale",
+      "description": "Create a new video upscale record in Luma Dream Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dream-machine/v1/generations/{generation_id}/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Source video generation ID"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "Target upscale resolution 1080p or 4k"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id",
+          "resolution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_luma_audio",
+      "title": "Synthesize Luma video audio",
+      "description": "Generate synchronized foley and soundtrack audio for a Dream Machine clip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dream-machine/v1/generations/{generation_id}/audio"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Target generation UUID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Sound design prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "generation_id",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extend_dream_clip",
+      "title": "Extend Dream Machine clip",
+      "description": "Extend an existing Luma video generation smoothly from its final keyframe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dream-machine/v1/generations/extend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_generation_id": {
+            "type": "string",
+            "description": "Completed generation ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Continuation scene prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lumalabs.ai",
+        "required": [
+          "source_generation_id",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

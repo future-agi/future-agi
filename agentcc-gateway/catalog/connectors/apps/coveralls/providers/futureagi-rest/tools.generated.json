@@ -1,0 +1,736 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.coveralls.io/api-introduction",
+    "sha256": "9cdb704bb067e80952bb373d4331ca590df9b0d8728d2940533047d7afd73585"
+  },
+  "tools": [
+    {
+      "name": "list_cov_repos",
+      "title": "List Coveralls cov repos",
+      "description": "Retrieve a paginated list of cov repos from Coveralls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{service}/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cov repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cov_repo",
+      "title": "Get Coveralls cov repo",
+      "description": "Fetch full details for one Coveralls cov repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{service}/{owner}/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Coveralls cov repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cov_repo",
+      "title": "Create Coveralls cov repo",
+      "description": "Create a new cov repo record in Coveralls.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{service}/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "comment_on_pull_requests": {
+            "type": "boolean",
+            "description": "Post PR coverage comments"
+          },
+          "coverage_change_threshold": {
+            "type": "number",
+            "description": "Max allowed drop %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cov_repo",
+      "title": "Update Coveralls cov repo",
+      "description": "Update fields on an existing Coveralls cov repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/repos/{service}/{owner}/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "github, gitlab, or bitbucket"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Coveralls cov repo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "comment_on_pull_requests": {
+            "type": "boolean",
+            "description": "Post PR coverage comments"
+          },
+          "coverage_change_threshold": {
+            "type": "number",
+            "description": "Max allowed drop %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cov_builds",
+      "title": "List Coveralls cov builds",
+      "description": "Retrieve a paginated list of cov builds from Coveralls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{service}/{owner}/{repo}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cov builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cov_build",
+      "title": "Get Coveralls cov build",
+      "description": "Fetch full details for one Coveralls cov build by commit_sha.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{service}/{owner}/{repo}/builds/{commit_sha}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Coveralls cov build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cov_source_files",
+      "title": "List Coveralls cov source files",
+      "description": "Retrieve a paginated list of cov source files from Coveralls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/builds/{commit_sha}/source_files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "Build commit SHA"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cov source files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cov_source_file",
+      "title": "Get Coveralls cov source file",
+      "description": "Fetch full details for one Coveralls cov source file by file_digest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/builds/{commit_sha}/source_files/{file_digest}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "Build commit SHA"
+          },
+          "file_digest": {
+            "type": "string",
+            "description": "Coveralls cov source file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "commit_sha",
+          "file_digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cov_webhooks",
+      "title": "List Coveralls cov webhooks",
+      "description": "Retrieve a paginated list of cov webhooks from Coveralls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{service}/{owner}/{repo}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cov webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cov_webhook",
+      "title": "Create Coveralls cov webhook",
+      "description": "Create a new cov webhook record in Coveralls.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{service}/{owner}/{repo}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Callback URL"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Enable webhook"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cov_webhook",
+      "title": "Delete Coveralls cov webhook",
+      "description": "Permanently delete a cov webhook from Coveralls.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{service}/{owner}/{repo}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "Coveralls cov webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_cov_job_json",
+      "title": "Upload Coveralls coverage job",
+      "description": "Submit a JSON coverage report payload for a CI build commit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_token": {
+            "type": "string",
+            "description": "Repository token"
+          },
+          "source_files": {
+            "type": "array",
+            "description": "Per-file line hit arrays",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parallel": {
+            "type": "boolean",
+            "description": "Part of parallel build"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "repo_token",
+          "source_files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_cov_parallel",
+      "title": "Signal Coveralls parallel done",
+      "description": "Notify Coveralls that all parallel CI coverage shards have finished.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_token": {
+            "type": "string",
+            "description": "Repository token"
+          },
+          "payload": {
+            "type": "object",
+            "description": "build_num and status=done"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "repo_token",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cov_repo",
+      "title": "Disable Coveralls repo tracking",
+      "description": "Remove a repository from active Coveralls coverage ingestion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{service}/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cov_badge_stats",
+      "title": "Fetch Coveralls branch badge JSON",
+      "description": "Retrieve latest branch coverage percentage and badge metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{service}/{owner}/{repo}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Git service"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "service",
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cov_source_lines",
+      "title": "Fetch Coveralls file line hits",
+      "description": "Retrieve per-line execution hit counts for a source file in a build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/builds/{commit_sha}/source.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "Build commit SHA"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Source file path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coveralls.io",
+        "required": [
+          "commit_sha",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

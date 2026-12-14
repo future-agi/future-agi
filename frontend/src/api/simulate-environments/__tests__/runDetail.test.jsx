@@ -1008,6 +1008,9 @@ describe("useRunDetail", () => {
     expect(result.current.identity.status).toBe("passed");
     expect(result.current.identity.ordinal).toBe(2);
     expect(result.current.identity.name).toBe("Refund Copilot");
+    expect(result.current.identity.completedAt).toBe(
+      "2026-01-14T09:22:00.000Z",
+    );
     expect(result.current.identity.scenarioIds).toEqual([
       "scenario-a",
       "scenario-b",
@@ -1045,6 +1048,38 @@ describe("useRunDetail", () => {
       endpoints.runResultsV3.calls("ex-new"),
       { params: { page: 1, page_size: 1 } },
     );
+  });
+
+  it("maps execution status_reason timed_out into identity.runState ahead of stop", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-timeout",
+          ordinal: 3,
+          agent_version: "v2",
+          agent_type: "TEXT",
+          status: "failed",
+          status_reason: "timed_out",
+          stop: { status: "confirmed" },
+          started_at: "2026-01-14T09:12:00.000Z",
+          summary: {
+            total: 4,
+            measured: 0,
+            pass_rate: null,
+            outcomes: { passed: 0, failed: 0, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-timeout", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.runState).toBe("timed_out");
+    expect(result.current.identity.statusReason).toBe("timed_out");
   });
 
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
@@ -2377,6 +2412,41 @@ describe("useCallTraces", () => {
 
     expect(axios.get).not.toHaveBeenCalled();
   });
+
+  it("keeps the client's default retry on initial load, but suppresses retries for pollRefetch", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get
+      .mockRejectedValueOnce({ statusCode: 503, result: "transient" })
+      .mockResolvedValueOnce({
+        data: {
+          project_id: "hidden-project",
+          traces: [{ trace_id: "trace-1", name: null }],
+        },
+      })
+      .mockRejectedValueOnce({ statusCode: 503, result: "poll failed" });
+
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() =>
+      expect(result.current.traces.map((t) => t.traceId)).toEqual(["trace-1"]),
+    );
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.pollRefetch();
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("actor turns in a call", () => {
@@ -2812,4 +2882,162 @@ describe("useTrialRoutes", () => {
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
   });
+});
+
+describe("CUA audit safety nets in runDetail", () => {
+  it("hides Stop and avoids Queued when execution is pending but every call has ended", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-stuck-queued",
+          status: "pending",
+          agent_type: "text",
+          summary: {
+            total: 2,
+            outcomes: { passed: 1, failed: 1, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-stuck-queued"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.stoppable).toBe(false);
+    expect(result.current.identity.runState).toBe("finished");
+    expect(result.current.identity.status).toBe("passed");
+  });
+
+  it("prefers duration_seconds over duration in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-1",
+      duration: 0,
+      duration_seconds: 69,
+      chat_messages: [],
+    });
+    expect(mapped.durationS).toBe(69);
+  });
+
+  it("maps ttfw_ms, media_connected_offset_ms, and provider_end_reason in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-retell",
+      ttfw_ms: 1500,
+      media_connected_offset_ms: 12_000,
+      provider_end_reason: "inactivity",
+      transcript: [],
+    });
+    expect(mapped.stats.ttfwMs).toBe(1500);
+    expect(mapped.mediaConnectedOffsetMs).toBe(12_000);
+    expect(mapped.providerEndReason).toBe("inactivity");
+  });
+});
+
+describe("chat call detail tool-call isolation, words, and traces", () => {
+  it("counts only conversation text in stats.words", () => {
+    const mapped = mapCallDetail({
+      id: "chat-words-1",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          role: "user",
+          speaker_role: "user",
+          start_time_ms: 0,
+          content: [{ role: "user", content: "Check order one" }],
+        },
+        {
+          role: "assistant",
+          speaker_role: "assistant",
+          start_time_ms: 5000,
+          content: [
+            {
+              role: "assistant",
+              kind: "tool_calls",
+              content: "lookup_order arguments payload ignored here",
+            },
+            {
+              role: "assistant",
+              kind: "tool_call_result",
+              content: "status packed extra tool output words",
+            },
+            {
+              role: "assistant",
+              kind: "system",
+              content: "internal system instruction text",
+            },
+            { role: "assistant", content: "Order is packed" },
+          ],
+        },
+      ],
+      function_calls: [
+        {
+          name: "lookup_order",
+          kind: "agent_call",
+          arguments: { order_id: "A-100", notes: "must not count as words" },
+          result: { status: "packed", details: "also excluded from words" },
+          start_time_ms: 2000,
+        },
+        {
+          name: "approve_refund",
+          kind: "world_actor_action",
+          actor_id: "manager",
+          actor_name: "Pat",
+          outcome: "committed",
+          arguments: { reason: "excluded world action words" },
+          start_time_ms: 3000,
+        },
+      ],
+      tool_call_count: 1,
+    });
+
+    expect(mapped.stats.words).toBe(6);
+    expect(mapped.stats.toolCalls).toBe(1);
+  });
+
+  it("preserves transcript tool calls supplied by the server", () => {
+    const rows = callTranscript({
+      transcript: [
+        {
+          id: "u1",
+          role: "user",
+          speaker_role: "user",
+          content: "Where is my parcel?",
+          start_time_ms: 0,
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          speaker_role: "assistant",
+          content: "It ships today.",
+          start_time_ms: 4000,
+          tool_calls: [{ name: "lookup_order", arguments: { id: "A-1" } }],
+        },
+      ],
+      function_calls: [
+        {
+          id: "fc-1",
+          name: "lookup_order",
+          kind: "agent_call",
+          arguments: { id: "A-1" },
+          start_time_ms: 2000,
+        },
+      ],
+    });
+
+    const assistantRow = rows.find((row) => row.id === "a1");
+    const toolRows = rows.filter((row) => row.speaker_role === "tool");
+    expect(assistantRow.tool_calls).toEqual([{ name: "lookup_order", arguments: { id: "A-1" } }]);
+    expect(toolRows).toHaveLength(1);
+    expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
+  });
+
 });

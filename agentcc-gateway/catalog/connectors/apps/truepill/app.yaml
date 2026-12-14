@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "truepill"
+version: "1.0.0"
+name: "Truepill"
+description: "Automate mail-order pharmacy fulfillment, prescription refills, and home lab kits via Truepill."
+vendor:
+  name: "Truepill"
+  domains:
+    - "truepill.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "pharmacy"
+  - "fulfillment"
+tags:
+  - "truepill"
+  - "mail-order"
+  - "telepharmacy"
+  - "diagnostics"
+docsUrl: "https://docs.truepill.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.truepill.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

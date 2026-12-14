@@ -128,8 +128,16 @@ function Container({ children }) {
   // when user data first becomes available. The ad-platform signup
   // conversions for new OAuth/SSO users are disabled (see the imports above).
   useEffect(() => {
-    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
-    if (window.location.pathname.startsWith("/mcp/")) return;
+    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent) and
+    // the org-setup onboarding wizard so reloading on the org-name step does
+    // not bounce owners to the dashboard before they submit their org name.
+    const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
+    if (
+      window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === setupOrgPath
+    ) {
+      return;
+    }
     if (!user) return;
     const isNewOAuthSignup = localStorage.getItem("isNewOAuthSignup") === "1";
     if (isNewOAuthSignup) {

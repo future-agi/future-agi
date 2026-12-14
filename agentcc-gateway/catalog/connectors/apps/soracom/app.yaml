@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "soracom"
+version: "1.0.0"
+name: "Soracom"
+description: "Operate global IoT SIM subscribers, Soracom Beam proxy groups, and Harvest telemetry stores."
+vendor:
+  name: "Soracom"
+  domains:
+    - "soracom.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cellular-iot"
+  - "iot"
+  - "connectivity"
+tags:
+  - "soracom"
+  - "imsi"
+  - "beam"
+  - "harvest"
+docsUrl: "https://developers.soracom.io/en/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.soracom.io/en/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

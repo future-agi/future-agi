@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coder-workspaces"
+version: "1.0.0"
+name: "Coder"
+description: "Provision Coder self-hosted cloud development workspaces, Terraform templates, and workspace builds."
+vendor:
+  name: "Coder Technologies"
+  domains:
+    - "coder.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-ide"
+  - "dev-environments"
+  - "devops"
+tags:
+  - "coder"
+  - "workspaces"
+  - "terraform-templates"
+  - "cde"
+docsUrl: "https://coder.com/docs/reference/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://coder.com/docs/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

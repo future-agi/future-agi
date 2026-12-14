@@ -128,6 +128,37 @@ class TestModelServingClient:
         with pytest.raises(ConnectionError, match="Failed to connect"):
             self.client._make_request("/test", {"data": "test"})
 
+    @patch("requests.Session.post")
+    def test_connection_error_on_healthy_serving_keeps_it_available(
+        self, mock_post, monkeypatch
+    ):
+        monkeypatch.setattr(serving_client, "_probe", lambda base_url: True)
+        serving_client._probe_cache.clear()
+        mock_post.side_effect = requests.exceptions.ConnectionError()
+
+        with pytest.raises(ConnectionError, match="Failed to connect"):
+            self.client._make_request("/test", {"data": "test"})
+
+        assert serving_client._probe_cache[self.base_url][0] is True
+        assert serving_client.serving_available(self.base_url) is True
+
+    @patch("requests.Session.post")
+    def test_connection_error_on_down_serving_fails_fast_afterwards(
+        self, mock_post, monkeypatch
+    ):
+        monkeypatch.setattr(serving_client, "_probe", lambda base_url: False)
+        serving_client._probe_cache[self.base_url] = (True, time.monotonic())
+        mock_post.side_effect = requests.exceptions.ConnectionError()
+
+        with pytest.raises(ConnectionError, match="Failed to connect"):
+            self.client._make_request("/test", {"data": "test"})
+
+        assert serving_client._probe_cache[self.base_url][0] is False
+        mock_post.reset_mock()
+        with pytest.raises(serving_client.ServingUnavailableError):
+            self.client._make_request("/test", {"data": "test"})
+        mock_post.assert_not_called()
+
     def test_embed_text_string_input(self):
         """Test text embedding with string input"""
         with patch.object(self.client, "_make_request") as mock_request:
@@ -255,10 +286,20 @@ class TestModelServingClient:
             )
 
     def test_process_image_input_string(self):
-        """Test image input processing with string"""
+        """Test image input processing with URL and pre-encoded string"""
         url = "http://example.com/image.jpg"
-        result = self.client._process_image_input(url)
-        assert result == url
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.headers = {"content-type": "image/jpeg"}
+        mock_response.content = b"fake_jpeg_bytes"
+        with patch(
+            "tfc.utils.ssrf_guard.safe_fetch", return_value=mock_response
+        ) as mock_fetch:
+            result = self.client._process_image_input(url)
+        mock_fetch.assert_called_once()
+        assert result.startswith("data:image/jpeg;base64,")
+        data_uri = "data:image/png;base64,abc123"
+        assert self.client._process_image_input(data_uri) == data_uri
 
     def test_process_image_input_pil_image(self):
         """Test image input processing with PIL Image"""
@@ -388,7 +429,7 @@ class TestModelServingClient:
         """Test model status retrieval failure"""
         mock_get.side_effect = requests.exceptions.ConnectionError()
 
-        with pytest.raises(Exception):
+        with pytest.raises(requests.exceptions.ConnectionError):
             self.client.get_model_status()
 
     def test_close_session(self):

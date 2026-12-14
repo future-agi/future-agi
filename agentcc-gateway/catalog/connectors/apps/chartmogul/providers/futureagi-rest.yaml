@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "chartmogul"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/chartmogul/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "ChartMogul API key"
+      help: "API credential from your ChartMogul developer settings."
+      helpUrl: "https://dev.chartmogul.com/reference/introduction"
+  verify:
+    tool: "list_cm_data_sources"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dev.chartmogul.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "4d4a6b1e2f9d23fdb6c332c1a7148124cd59bc037941afa71092c4afec57e262"
+    licence: "Vendor API specification at chartmogul.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dev.chartmogul.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

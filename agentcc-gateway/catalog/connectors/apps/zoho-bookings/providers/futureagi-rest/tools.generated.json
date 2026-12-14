@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zoho.com/bookings/help/api/v1/",
+    "sha256": "f72054cefb7ca4fda78d3f6ca66d4abf2c89b090ddb5c8943ddaa4354211bc63"
+  },
+  "tools": [
+    {
+      "name": "list_booking_workspaces",
+      "title": "List Zoho Bookings booking workspaces",
+      "description": "Retrieve a paginated list of booking workspaces from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booking workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booking_workspace",
+      "title": "Get Zoho Bookings booking workspace",
+      "description": "Fetch full details for one Zoho Bookings booking workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Zoho Bookings booking workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booking_workspace",
+      "title": "Create Zoho Bookings booking workspace",
+      "description": "Create a new booking workspace record in Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/v1/json/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_booking_workspace",
+      "title": "Update Zoho Bookings booking workspace",
+      "description": "Update fields on an existing Zoho Bookings booking workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bookings/v1/json/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Zoho Bookings booking workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_consultation_services",
+      "title": "List Zoho Bookings consultation services",
+      "description": "Retrieve a paginated list of consultation services from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum consultation services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_consultation_service",
+      "title": "Get Zoho Bookings consultation service",
+      "description": "Fetch full details for one Zoho Bookings consultation service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zoho Bookings consultation service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_consultation_service",
+      "title": "Create Zoho Bookings consultation service",
+      "description": "Create a new consultation service record in Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/v1/json/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Consultation type"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration minutes"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "name",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_consultation_service",
+      "title": "Update Zoho Bookings consultation service",
+      "description": "Update fields on an existing Zoho Bookings consultation service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bookings/v1/json/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zoho Bookings consultation service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Consultation type"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration minutes"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scheduled_bookings",
+      "title": "List Zoho Bookings scheduled bookings",
+      "description": "Retrieve a paginated list of scheduled bookings from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/appointment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduled bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduled_booking",
+      "title": "Get Zoho Bookings scheduled booking",
+      "description": "Fetch full details for one Zoho Bookings scheduled booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/appointment/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zoho Bookings scheduled booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scheduled_booking",
+      "title": "Create Zoho Bookings scheduled booking",
+      "description": "Create a new scheduled booking record in Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/v1/json/appointment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "staff_id": {
+            "type": "string",
+            "description": "Assigned rep ID"
+          },
+          "from_time": {
+            "type": "string",
+            "description": "Start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "service_id",
+          "staff_id",
+          "from_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scheduled_booking",
+      "title": "Update Zoho Bookings scheduled booking",
+      "description": "Update fields on an existing Zoho Bookings scheduled booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bookings/v1/json/appointment/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zoho Bookings scheduled booking identifier"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "staff_id": {
+            "type": "string",
+            "description": "Assigned rep ID"
+          },
+          "from_time": {
+            "type": "string",
+            "description": "Start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scheduled_booking",
+      "title": "Delete Zoho Bookings scheduled booking",
+      "description": "Permanently delete a scheduled booking from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bookings/v1/json/appointment/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Zoho Bookings scheduled booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_booking_staff",
+      "title": "List Zoho Bookings booking staff",
+      "description": "Retrieve a paginated list of booking staff from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/staffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booking staff per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booking_staff_member",
+      "title": "Get Zoho Bookings booking staff member",
+      "description": "Fetch full details for one Zoho Bookings booking staff member by staff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/staffs/{staff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "staff_id": {
+            "type": "string",
+            "description": "Zoho Bookings booking staff member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "staff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booking_staff_member",
+      "title": "Create Zoho Bookings booking staff member",
+      "description": "Create a new booking staff member record in Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/v1/json/staffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Staff member name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Staff email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_booking_staff_member",
+      "title": "Delete Zoho Bookings booking staff member",
+      "description": "Permanently delete a booking staff member from Zoho Bookings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bookings/v1/json/staffs/{staff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "staff_id": {
+            "type": "string",
+            "description": "Zoho Bookings booking staff member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "staff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_booking_slots",
+      "title": "Fetch available booking slots",
+      "description": "Return open appointment slots for a service and sales rep on a given date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/v1/json/availableslots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "selected_date": {
+            "type": "string",
+            "description": "Date DD-MMM-YYYY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "service_id",
+          "selected_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reschedule_zoho_booking",
+      "title": "Reschedule Zoho Booking",
+      "description": "Move a confirmed sales appointment to a new time slot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/v1/json/rescheduleappointment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Booking ID"
+          },
+          "from_time": {
+            "type": "string",
+            "description": "New start datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "booking_id",
+          "from_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

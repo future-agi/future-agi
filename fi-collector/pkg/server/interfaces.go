@@ -46,6 +46,12 @@ type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult
 }
 
+// IngestBytesMeter is implemented by *auth.Metering to enforce the Developer
+// 1 GB/month byte-based admission cap once decoded payload bytes are known.
+type IngestBytesMeter interface {
+	CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) auth.CheckResult
+}
+
 // PropertyCatalogWriter receives canonical rows plus authenticated tenant
 // scope out-of-band. It must not require workspace metadata to be persisted in
 // the existing spans table.

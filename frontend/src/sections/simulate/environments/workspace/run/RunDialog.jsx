@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -87,6 +87,7 @@ export default function RunDialog({
   onTrialsChange,
   onScenarioIdsChange,
   evaluations,
+  suggestedEvaluations,
   onViewWorkers,
   initialPicks,
   initialSeed = null,
@@ -325,7 +326,11 @@ export default function RunDialog({
     scenarioPick.pending ||
     readiness.isPlaceholderData ||
     plan.isPlaceholderData;
-  const selection = selectionSettled ? readiness.data?.selection : null;
+  const selection = selectionSettled
+    ? env?.composition
+      ? plan.data?.selection
+      : readiness.data?.selection
+    : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],
@@ -417,7 +422,7 @@ export default function RunDialog({
       : 0;
   if (!blocked && pickedCount)
     blocked = runsProblem(
-      Math.max(0, pickedCount - dropped),
+      selection?.running ?? Math.max(0, pickedCount - dropped),
       effectiveTrials,
       maxRuns,
     );
@@ -431,18 +436,36 @@ export default function RunDialog({
     blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const RUNNER_PREREQ_CODES = new Set([
+    "public_base_url_missing",
+    "public_base_url_invalid",
+    "sandbox_sdk_missing",
+    "sandbox_provider_not_configured",
+    "simulator_model_not_configured",
+  ]);
+  const runnerWarnings = (plan.data?.warnings || []).filter((entry) =>
+    RUNNER_PREREQ_CODES.has(entry?.code),
+  );
+  const runnerDocsPath = runnerWarnings.find(
+    (entry) => entry?.details?.docs_path,
+  )?.details?.docs_path;
   if (!blocked && plan.data && !plan.data.runnable) {
     blocked =
-      plan.data.blocked_code === "all_cases_blocked"
-        ? COPY.allHeld
-        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+      runnerWarnings.length > 0
+        ? runnerWarnings.map((entry) => entry.message).join(" ")
+        : plan.data.blocked_code === "all_cases_blocked"
+          ? COPY.allHeld
+          : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -545,7 +568,7 @@ export default function RunDialog({
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const submitted = [
       picks,
-      runIds,
+      env?.composition ? plan.data?.scenario_keys ?? runIds : runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
@@ -772,7 +795,10 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
+              runHeld={
+                Boolean(readyView?.holdsRun) ||
+                (selection?.running === 0 && !hasNextStep)
+              }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -803,6 +829,7 @@ export default function RunDialog({
           <PlanFactRows
             env={env}
             evaluations={evaluations}
+            suggestedEvaluations={suggestedEvaluations}
             onViewWorkers={onViewWorkers}
             seed={{
               seed,
@@ -828,7 +855,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!versioned && heldNotes}
+        {!authored && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}
@@ -939,6 +966,20 @@ export default function RunDialog({
         {blocked && (
           <Typography sx={STOP_SX} data-testid="run-blocked">
             {blocked}
+            {runnerDocsPath && (
+              <>
+                {" "}
+                <Link
+                  href={`https://docs.futureagi.com${runnerDocsPath}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                  data-testid="run-blocked-docs-link"
+                >
+                  Setup documentation
+                </Link>
+              </>
+            )}
           </Typography>
         )}
         {unknownPicks && (
@@ -1139,6 +1180,10 @@ RunDialog.propTypes = {
   onViewWorkers: PropTypes.func,
   // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
+  // The environment's suggested evaluations not added yet, offered as dashed tags to add.
+  suggestedEvaluations: PropTypes.arrayOf(
+    PropTypes.shape({ name: PropTypes.string }),
+  ),
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,

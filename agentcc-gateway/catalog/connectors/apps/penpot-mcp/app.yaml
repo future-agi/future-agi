@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "penpot-mcp"
+version: "1.0.0"
+name: "Penpot MCP"
+description: "Inspect open-source Penpot UI design files, components, and CSS tokens via remote MCP."
+vendor:
+  name: "Kaleidos Penpot"
+  domains:
+    - "penpot.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ui-design"
+  - "open-source"
+  - "mcp"
+tags:
+  - "penpot"
+  - "svg"
+  - "design-tokens"
+  - "mcp"
+docsUrl: "https://help.penpot.app/technical-guide/developer/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.penpot.app/technical-guide/developer/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

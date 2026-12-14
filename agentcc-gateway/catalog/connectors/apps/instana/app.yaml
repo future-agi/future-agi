@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "instana"
+version: "1.0.0"
+name: "IBM Instana"
+description: "Operate IBM Instana APM application perspectives, Smart Alerts, synthetic tests, and SLO configs."
+vendor:
+  name: "IBM"
+  domains:
+    - "ibm.com"
+    - "instana.io"
+    - "github.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "observability"
+  - "enterprise-monitoring"
+tags:
+  - "instana"
+  - "ibm"
+  - "apm"
+  - "smart-alerts"
+docsUrl: "https://instana.github.io/openapi/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://instana.github.io/openapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

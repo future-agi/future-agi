@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gr4vy.com/reference/api-overview",
+    "sha256": "57d2b83c0e6d831ceddc353f24831f99ad979de4c77c7cb8b6661065d0339490"
+  },
+  "tools": [
+    {
+      "name": "list_gr4vy_transactions",
+      "title": "List Gr4vy gr4vy transactions",
+      "description": "Retrieve a paginated list of gr4vy transactions from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorization_succeeded/captured"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr4vy transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr4vy_transaction",
+      "title": "Get Gr4vy gr4vy transaction",
+      "description": "Fetch full details for one Gr4vy gr4vy transaction by gr4vy_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{gr4vy_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorization_succeeded/captured"
+          },
+          "gr4vy_transaction_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr4vy_transaction",
+      "title": "Create Gr4vy gr4vy transaction",
+      "description": "Create a new gr4vy transaction record in Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorization_succeeded/captured"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method": {
+            "type": "object",
+            "description": "Card or APM input"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "amount",
+          "currency",
+          "payment_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gr4vy_transaction",
+      "title": "Update Gr4vy gr4vy transaction",
+      "description": "Update fields on an existing Gr4vy gr4vy transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transactions/{gr4vy_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorization_succeeded/captured"
+          },
+          "gr4vy_transaction_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy transaction identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method": {
+            "type": "object",
+            "description": "Card or APM input"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gr4vy_buyers",
+      "title": "List Gr4vy gr4vy buyers",
+      "description": "Retrieve a paginated list of gr4vy buyers from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buyers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr4vy buyers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr4vy_buyer",
+      "title": "Get Gr4vy gr4vy buyer",
+      "description": "Fetch full details for one Gr4vy gr4vy buyer by gr4vy_buyer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buyers/{gr4vy_buyer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gr4vy_buyer_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy buyer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_buyer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gr4vy_buyers",
+      "title": "Search Gr4vy gr4vy buyers",
+      "description": "Search and filter Gr4vy gr4vy buyers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buyers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gr4vy buyers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr4vy_buyer",
+      "title": "Create Gr4vy gr4vy buyer",
+      "description": "Create a new gr4vy buyer record in Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buyers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Buyer display name"
+          },
+          "external_identifier": {
+            "type": "string",
+            "description": "Merchant buyer key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "display_name",
+          "external_identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gr4vy_buyer",
+      "title": "Update Gr4vy gr4vy buyer",
+      "description": "Update fields on an existing Gr4vy gr4vy buyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/buyers/{gr4vy_buyer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gr4vy_buyer_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy buyer identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Buyer display name"
+          },
+          "external_identifier": {
+            "type": "string",
+            "description": "Merchant buyer key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_buyer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gr4vy_payment_services",
+      "title": "List Gr4vy gr4vy payment services",
+      "description": "Retrieve a paginated list of gr4vy payment services from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "card/paypal/klarna/ideal"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr4vy payment services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr4vy_payment_service",
+      "title": "Get Gr4vy gr4vy payment service",
+      "description": "Fetch full details for one Gr4vy gr4vy payment service by gr4vy_payment_service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-services/{gr4vy_payment_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "card/paypal/klarna/ideal"
+          },
+          "gr4vy_payment_service_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy payment service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_payment_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr4vy_payment_service",
+      "title": "Create Gr4vy gr4vy payment service",
+      "description": "Create a new gr4vy payment service record in Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payment-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "card/paypal/klarna/ideal"
+          },
+          "payment_service_definition_id": {
+            "type": "string",
+            "description": "PSP connector ID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Service label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "payment_service_definition_id",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gr4vy_payment_service",
+      "title": "Delete Gr4vy gr4vy payment service",
+      "description": "Permanently delete a gr4vy payment service from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/payment-services/{gr4vy_payment_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "card/paypal/klarna/ideal"
+          },
+          "gr4vy_payment_service_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy payment service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_payment_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gr4vy_gift_cards",
+      "title": "List Gr4vy gr4vy gift cards",
+      "description": "Retrieve a paginated list of gr4vy gift cards from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gift-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buyer_id": {
+            "type": "string",
+            "description": "Filter by buyer UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr4vy gift cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr4vy_gift_card",
+      "title": "Get Gr4vy gr4vy gift card",
+      "description": "Fetch full details for one Gr4vy gr4vy gift card by gr4vy_gift_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gift-cards/{gr4vy_gift_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buyer_id": {
+            "type": "string",
+            "description": "Filter by buyer UUID"
+          },
+          "gr4vy_gift_card_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy gift card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr4vy_gift_card",
+      "title": "Create Gr4vy gr4vy gift card",
+      "description": "Create a new gr4vy gift card record in Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gift-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buyer_id": {
+            "type": "string",
+            "description": "Filter by buyer UUID"
+          },
+          "number": {
+            "type": "string",
+            "description": "Gift card code"
+          },
+          "pin": {
+            "type": "string",
+            "description": "Card security PIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gr4vy_gift_card",
+      "title": "Delete Gr4vy gr4vy gift card",
+      "description": "Permanently delete a gr4vy gift card from Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/gift-cards/{gr4vy_gift_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buyer_id": {
+            "type": "string",
+            "description": "Filter by buyer UUID"
+          },
+          "gr4vy_gift_card_id": {
+            "type": "string",
+            "description": "Gr4vy gr4vy gift card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "gr4vy_gift_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_gr4vy_txn",
+      "title": "Capture Gr4vy Transaction",
+      "description": "Capture a previously authorized transaction in Gr4vy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions/{transaction_id}/capture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Gr4vy transaction UUID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Optional partial cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_gr4vy_txn",
+      "title": "Void Gr4vy Transaction",
+      "description": "Void an uncaptured authorization across the routed PSP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions/{transaction_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Gr4vy transaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gr4vy.app",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

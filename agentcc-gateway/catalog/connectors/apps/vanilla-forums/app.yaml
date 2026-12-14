@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vanilla-forums"
+version: "1.0.0"
+name: "Higher Logic Vanilla"
+description: "Enterprise community forum platform managing discussions, Q&A, ideation, and member ranks."
+vendor:
+  name: "Higher Logic"
+  domains:
+    - "vanillaforums.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "community-forum"
+  - "discussions"
+  - "knowledge-base"
+tags:
+  - "vanilla"
+  - "discussions"
+  - "categories"
+  - "community"
+docsUrl: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

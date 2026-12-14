@@ -3,14 +3,34 @@ import { extOf } from "./buildFiles";
 import { useFileUploads } from "./useFileUploads";
 import { POLICY_LABEL } from "../../../workspace/sources/sources.constants";
 
+// The Knowledge base picker's pick as a source review's `knowledge_base` item,
+// with the name it shows under.
+export const knowledgeSelectionOf = ({
+  kb,
+  files,
+  whole_collection: wholeCollection,
+}) => ({
+  selection: {
+    kind: "knowledge_base",
+    kb_id: kb.id,
+    ...(wholeCollection
+      ? { whole_collection: true }
+      : { file_ids: files.map(({ id }) => id) }),
+  },
+  name: kb.name,
+  label: wholeCollection
+    ? kb.name
+    : `${kb.name} (${files.length} file${files.length === 1 ? "" : "s"})`,
+});
+
 export default function useBuildSources() {
   const uploads = useFileUploads();
   const [knowledge, setKnowledge] = useState([]);
   const [policy, setPolicy] = useState({});
-  const addKnowledgeSelection = (selection, label) => {
+  const addKnowledgeSelection = (selection, label, name) => {
     setKnowledge((current) => [
       ...current.filter((item) => item.selection.kb_id !== selection.kb_id),
-      { selection, label },
+      { selection, label, name },
     ]);
   };
   const documentIds = uploads.done.map(({ documentId }) => documentId);
@@ -48,20 +68,9 @@ export default function useBuildSources() {
       setPolicy({});
     },
     addKnowledgeSelection,
-    addKnowledge: ({ kb, files, whole_collection: wholeCollection }) => {
-      const selection = {
-        kind: "knowledge_base",
-        kb_id: kb.id,
-        ...(wholeCollection
-          ? { whole_collection: true }
-          : { file_ids: files.map(({ id }) => id) }),
-      };
-      addKnowledgeSelection(
-        selection,
-        wholeCollection
-          ? kb.name
-          : `${kb.name} (${files.length} file${files.length === 1 ? "" : "s"})`,
-      );
+    addKnowledge: (pick) => {
+      const { selection, label, name } = knowledgeSelectionOf(pick);
+      addKnowledgeSelection(selection, label, name);
     },
     removeKnowledge: (id) => {
       setKnowledge((current) =>

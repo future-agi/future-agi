@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fred-stlouisfed"
+version: "1.0.0"
+name: "FRED Economic Data"
+description: "Fetch 800,000+ Federal Reserve macroeconomic time series (CPI, GDP, Fed Funds, yields) from FRED."
+vendor:
+  name: "Federal Reserve Bank of St. Louis"
+  domains:
+    - "stlouisfed.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "macroeconomics"
+  - "finance-data"
+tags:
+  - "fred"
+  - "cpi"
+  - "gdp"
+  - "treasury-yields"
+docsUrl: "https://fred.stlouisfed.org/docs/api/fred/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fred.stlouisfed.org/docs/api/fred/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

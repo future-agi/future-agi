@@ -29,6 +29,13 @@ vi.mock("src/api/harness/harness", () => ({ cancelHarnessJob: vi.fn() }));
 vi.mock("src/api/harness/releases", () => ({
   continueHarnessCustomization: vi.fn(),
 }));
+const useEnvironmentSourceReview = vi.fn(() => ({
+  data: undefined,
+  isError: false,
+}));
+vi.mock("src/api/simulate-environments/sourceImports", () => ({
+  useEnvironmentSourceReview: (...args) => useEnvironmentSourceReview(...args),
+}));
 
 // The chat is the builder's own console; this page only places it.
 vi.mock("../../../buildEnvironment/console/BuilderConsole", () => ({
@@ -78,6 +85,11 @@ beforeEach(() => {
   cancelHarnessJob.mockResolvedValue({});
   continueHarnessCustomization.mockReset();
   continueHarnessCustomization.mockResolvedValue({});
+  useEnvironmentSourceReview.mockReset();
+  useEnvironmentSourceReview.mockReturnValue({
+    data: undefined,
+    isError: false,
+  });
   vi.mocked(useSimulationAccess).mockReturnValue({
     canEdit: true,
     canRun: true,
@@ -100,6 +112,52 @@ describe("The copy's design", () => {
       screen.getByText("Approve sources and customize copy"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Builder chat")).toBeNull();
+  });
+
+  it.each([
+    ["reading_sources", { state: "reading" }, "Reading sources"],
+    [
+      "applying_sources",
+      { state: "reading", applying: true },
+      "Applying changes",
+    ],
+    [
+      "source_read_failed",
+      { state: "needs_repair", failed: true },
+      "Source failed",
+    ],
+    [
+      "source_needs_repair",
+      { state: "needs_repair", failed: false },
+      "Needs review",
+    ],
+  ])(
+    "shows %s status badge (never Awaiting approval) while copy sources are in %s",
+    (stage, sourceReview, expectedLabel) => {
+      const job = jobOf("queued", {
+        source_review: { id: "review-1", ...sourceReview },
+      });
+      job.status.stage = stage;
+      render(job);
+      expect(screen.getByText("Review the sources")).toBeInTheDocument();
+      expect(screen.getByText(expectedLabel)).toBeInTheDocument();
+      expect(screen.queryByText("Awaiting approval")).toBeNull();
+    },
+  );
+
+  it("shows Couldn't load sources (never Source failed) when fetching the copy's source review fails", () => {
+    useEnvironmentSourceReview.mockReturnValue({
+      data: undefined,
+      isError: true,
+    });
+    const job = jobOf("queued", {
+      source_review: { id: "review-1", state: "ready" },
+    });
+    job.status.stage = "awaiting_source_review";
+    render(job);
+    expect(screen.getByText("Couldn't load sources")).toBeInTheDocument();
+    expect(screen.queryByText("Source failed")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
   });
 
   it("shows the change and where the copy comes from, beside the builder", () => {
@@ -128,6 +186,30 @@ describe("The copy's design", () => {
   it("shows the job's own ending once it has one", () => {
     render(jobOf("failed"), { ...CHAT, waiting: true });
     expect(screen.queryByText("Needs input")).toBeNull();
+  });
+
+  it("stops saying nothing is saved once the design is approved in the chat", () => {
+    const question = {
+      kind: "question",
+      message_id: "q-1",
+      payload: {
+        design_proposal: { dependencies: [] },
+        options: [{ id: "approve", label: "Build this" }],
+      },
+    };
+    render({
+      ...jobOf("provisioning"),
+      conversation: {
+        messages: [
+          question,
+          { role: "user", reply_to: "q-1", content: "Build this" },
+        ],
+      },
+    });
+    expect(screen.queryByText(/Nothing is saved until you approve/)).toBeNull();
+    expect(
+      screen.getByText(/Approved\. The copy is building/),
+    ).toBeInTheDocument();
   });
 
   it("opens the finished copy to use with an agent", () => {

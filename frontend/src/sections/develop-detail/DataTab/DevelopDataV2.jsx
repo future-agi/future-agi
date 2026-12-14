@@ -102,6 +102,14 @@ const getResultSyntheticPercentage = (result) =>
   result?.synthetic_dataset_percentage ?? 100;
 const getResultIsSyntheticRegenerate = (result) =>
   Boolean(result?.synthetic_regenerate);
+const getResultSyntheticStatus = (result) =>
+  result?.synthetic_dataset_status ??
+  result?.dataset_config?.synthetic_generation_status ??
+  null;
+const getResultSyntheticError = (result) =>
+  result?.synthetic_dataset_error ??
+  result?.dataset_config?.synthetic_generation_error ??
+  null;
 const getRowId = (row) => row?.row_id ?? row?.rowId;
 const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
@@ -150,6 +158,7 @@ const selectionColumnDef = {
 
 const CustomRowOverlay = ({
   failedToGenerateData,
+  syntheticGenerationError,
   setOpenSummaryDrawer,
   gridApiRef,
   updateProcessingSyntheticData,
@@ -159,9 +168,13 @@ const CustomRowOverlay = ({
     getDatasetQueryOptions(dataset, 0, [], [], "", { enabled: false }),
   );
 
+  const result = tableData?.data?.result;
+  const resolvedError =
+    syntheticGenerationError || getResultSyntheticError(result);
   const getStatus = () => {
-    const result = tableData?.data?.result;
-    if (failedToGenerateData) return "failed-to-generate-synthetic";
+    if (failedToGenerateData || getResultSyntheticStatus(result) === "failed") {
+      return "failed-to-generate-synthetic";
+    }
     if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
     return "default-synthetic";
   };
@@ -185,11 +198,10 @@ const CustomRowOverlay = ({
     >
       {DatasetLoader({
         status: getStatus(),
+        errorMessage: resolvedError,
         onAction: () => setOpenSummaryDrawer(true),
         gridApiRef,
-        isSyntheticDataset: getResultIsSyntheticDataset(
-          tableData?.data?.result,
-        ),
+        isSyntheticDataset: getResultIsSyntheticDataset(result),
         updateProcessingSyntheticData,
       })}
     </Box>
@@ -198,6 +210,7 @@ const CustomRowOverlay = ({
 
 CustomRowOverlay.propTypes = {
   failedToGenerateData: PropTypes.bool,
+  syntheticGenerationError: PropTypes.string,
   setOpenSummaryDrawer: PropTypes.func,
   gridApiRef: PropTypes.object,
   updateProcessingSyntheticData: PropTypes.func,
@@ -260,14 +273,38 @@ const getDataSource = (
           : null;
         const columnConfig = getResultColumnConfig(result);
 
-        if (getResultIsSyntheticDataset(result)) {
+        const isSynthetic = getResultIsSyntheticDataset(result);
+        const syntheticStatus = isSynthetic
+          ? getResultSyntheticStatus(result)
+          : null;
+        const syntheticFailed = syntheticStatus === "failed";
+        const syntheticError = isSynthetic
+          ? getResultSyntheticError(result)
+          : null;
+
+        if (isSynthetic) {
           const syntheticPercentage = getResultSyntheticPercentage(result);
           params.api.syntheticDatasetPercentage = syntheticPercentage;
-          updateProcessingSyntheticData(syntheticPercentage !== 100);
+          if (syntheticFailed) {
+            setFailedToGenerateData(true);
+            useEditSyntheticDataStore
+              .getState()
+              .setSyntheticGenerationError(syntheticError);
+            updateProcessingSyntheticData(false);
+          } else {
+            if (syntheticPercentage === 100) {
+              setFailedToGenerateData(false);
+              useEditSyntheticDataStore
+                .getState()
+                .setSyntheticGenerationError(null);
+            }
+            updateProcessingSyntheticData(syntheticPercentage !== 100);
+          }
         }
         updateRefreshing(
-          columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
-            processingData,
+          !syntheticFailed &&
+            (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
+              processingData),
         );
 
         params.api.setGridOption("context", {
@@ -275,8 +312,8 @@ const getDataSource = (
         });
 
         if (
-          getResultIsSyntheticDataset(result) &&
-          getResultSyntheticPercentage(result) !== 100
+          isSynthetic &&
+          (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
         ) {
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
@@ -564,6 +601,12 @@ export const getAverageColumnConfig = (columns, tableRows) => {
 };
 const DATASET_ROWS_LIMIT = 30;
 const BATCH_SIZE = 3;
+// The grid only warms the saved-evals cache: fetch without polling and
+// without re-rendering this component when the result changes.
+const EVALS_LIST_WARMUP_OPTIONS = {
+  refetchInterval: false,
+  notifyOnChangeProps: [],
+};
 
 const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   const { role } = useAuthContext();
@@ -580,11 +623,16 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   // Warm the saved-evals list cache for this dataset so per-cell renderers
   // (CustomCellRender) and the datapoint drawer can synchronously look up
   // the eval_type for an eval column. This is the same query key the
-  // EvaluationDrawer uses, so the request is deduped.
+  // EvaluationDrawer uses, so the request is deduped. The warm-up fetches
+  // once (and again on window focus or invalidation), does not poll, and does
+  // not re-render the grid, because cells read the cache synchronously. An
+  // open drawer keeps its own 5s polling on the same query.
   useEvalsList(
     _viewOptions.showEvals ? dataset : undefined,
     { eval_type: "user" },
     "dataset",
+    undefined,
+    EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
@@ -616,6 +664,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     setOpenSummaryDrawer,
     failedToGenerateData,
     setFailedToGenerateData,
+    syntheticGenerationError,
+    setSyntheticGenerationError,
   } = useEditSyntheticDataStore();
 
   // Grid Options
@@ -1002,6 +1052,15 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             : getResultColumnConfig(result);
 
           if (getResultIsSyntheticDataset(result)) {
+            const syntheticStatus = getResultSyntheticStatus(result);
+            if (syntheticStatus === "failed") {
+              setFailedToGenerateData(true);
+              setSyntheticGenerationError(getResultSyntheticError(result));
+              isProcessingSyntheticData.current = false;
+              isRefreshingColumns.current = false;
+              api.showLoadingOverlay();
+              return;
+            }
             const initialState = isProcessingSyntheticData.current;
             const percentage = getResultSyntheticPercentage(result);
             isProcessingSyntheticData.current = percentage !== 100;
@@ -1067,7 +1126,13 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
         });
       }
     }
-  }, [dataset, queryClient, refreshAverage]);
+  }, [
+    dataset,
+    queryClient,
+    refreshAverage,
+    setFailedToGenerateData,
+    setSyntheticGenerationError,
+  ]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -1378,6 +1443,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                   loadingOverlayComponent={CustomRowOverlay}
                   loadingOverlayComponentParams={{
                     failedToGenerateData,
+                    syntheticGenerationError,
                     setOpenSummaryDrawer,
                     gridApiRef,
                     updateProcessingSyntheticData,

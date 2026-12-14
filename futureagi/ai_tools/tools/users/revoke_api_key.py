@@ -1,6 +1,8 @@
+from functools import partial
 from uuid import UUID
 
 from django.db import transaction
+from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -29,6 +31,11 @@ class RevokeApiKeyTool(BaseTool):
             can_switch_key,
             is_organization_admin,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -63,10 +70,22 @@ class RevokeApiKeyTool(BaseTool):
                     error_code="VALIDATION_ERROR",
                 )
 
+            from accounts.key_cache import publish_key_revocation
+
             api_key.enabled = False
-            # Writing expires_at (unchanged under the lock) keeps the model's
-            # post-commit eviction of the key from collector caches.
-            api_key.save(update_fields=["enabled", "expires_at", "updated_at"])
+            api_key.deleted = True
+            api_key.deleted_at = timezone.now()
+            api_key.save(
+                update_fields=[
+                    "enabled",
+                    "deleted",
+                    "deleted_at",
+                    "updated_at",
+                ]
+            )
+            transaction.on_commit(
+                partial(publish_key_revocation, api_key.api_key, api_key.secret_key)
+            )
 
         # Mask the key for display
         masked_key = f"{api_key.api_key[:8]}..." if api_key.api_key else "—"

@@ -1,0 +1,733 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.coveo.com",
+    "sha256": "2c46042f2167c61154e3ebfffc5023605955680b01a755cb08eca35dec629794"
+  },
+  "tools": [
+    {
+      "name": "list_coveo_sources",
+      "title": "List Coveo coveo sources",
+      "description": "Retrieve a paginated list of coveo sources from Coveo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coveo sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coveo_source",
+      "title": "Get Coveo coveo source",
+      "description": "Fetch full details for one Coveo coveo source by coveo_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/sources/{coveo_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "coveo_source_id": {
+            "type": "string",
+            "description": "Coveo coveo source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "coveo_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coveo_source",
+      "title": "Create Coveo coveo source",
+      "description": "Create a new coveo source record in Coveo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/organizations/{org_id}/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Push or crawl source name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "PUSH, SITEMAP, or SALESFORCE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coveo_source",
+      "title": "Update Coveo coveo source",
+      "description": "Update fields on an existing Coveo coveo source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/organizations/{org_id}/sources/{coveo_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "coveo_source_id": {
+            "type": "string",
+            "description": "Coveo coveo source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Push or crawl source name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "PUSH, SITEMAP, or SALESFORCE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "coveo_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coveo_source",
+      "title": "Delete Coveo coveo source",
+      "description": "Permanently delete a coveo source from Coveo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/organizations/{org_id}/sources/{coveo_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "coveo_source_id": {
+            "type": "string",
+            "description": "Coveo coveo source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "coveo_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_query_pipelines",
+      "title": "List Coveo query pipelines",
+      "description": "Retrieve a paginated list of query pipelines from Coveo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/search/v1/admin/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum query pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_query_pipeline",
+      "title": "Get Coveo query pipeline",
+      "description": "Fetch full details for one Coveo query pipeline by query_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/search/v1/admin/pipelines/{query_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_pipeline_id": {
+            "type": "string",
+            "description": "Coveo query pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "query_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_query_pipeline",
+      "title": "Create Coveo query pipeline",
+      "description": "Create a new query pipeline record in Coveo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/search/v1/admin/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Query pipeline name"
+          },
+          "condition": {
+            "type": "string",
+            "description": "Pipeline routing expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_query_pipeline",
+      "title": "Update Coveo query pipeline",
+      "description": "Update fields on an existing Coveo query pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/search/v1/admin/pipelines/{query_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_pipeline_id": {
+            "type": "string",
+            "description": "Coveo query pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Query pipeline name"
+          },
+          "condition": {
+            "type": "string",
+            "description": "Pipeline routing expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "query_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ml_relevance_models",
+      "title": "List Coveo ml relevance models",
+      "description": "Retrieve a paginated list of ml relevance models from Coveo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/machinelearning/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ml relevance models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ml_relevance_model",
+      "title": "Get Coveo ml relevance model",
+      "description": "Fetch full details for one Coveo ml relevance model by ml_relevance_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/machinelearning/models/{ml_relevance_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "ml_relevance_model_id": {
+            "type": "string",
+            "description": "Coveo ml relevance model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "ml_relevance_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ml_relevance_model",
+      "title": "Create Coveo ml relevance model",
+      "description": "Create a new ml relevance model record in Coveo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/organizations/{org_id}/machinelearning/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "model_display_name": {
+            "type": "string",
+            "description": "Coveo ML model name"
+          },
+          "engine_id": {
+            "type": "string",
+            "description": "QS, ART, or RGA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "model_display_name",
+          "engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_index_fields",
+      "title": "List Coveo index fields",
+      "description": "Retrieve a paginated list of index fields from Coveo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/indexes/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum index fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_index_field",
+      "title": "Get Coveo index field",
+      "description": "Fetch full details for one Coveo index field by index_field_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/organizations/{org_id}/indexes/fields/{index_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "index_field_id": {
+            "type": "string",
+            "description": "Coveo index field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "index_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_index_field",
+      "title": "Create Coveo index field",
+      "description": "Create a new index field record in Coveo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/organizations/{org_id}/indexes/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Field name"
+          },
+          "type": {
+            "type": "string",
+            "description": "STRING, LONG, or DATE"
+          },
+          "facet": {
+            "type": "boolean",
+            "description": "Enable faceted filtering"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_index_field",
+      "title": "Update Coveo index field",
+      "description": "Update fields on an existing Coveo index field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/organizations/{org_id}/indexes/fields/{index_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "index_field_id": {
+            "type": "string",
+            "description": "Coveo index field identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Field name"
+          },
+          "type": {
+            "type": "string",
+            "description": "STRING, LONG, or DATE"
+          },
+          "facet": {
+            "type": "boolean",
+            "description": "Enable faceted filtering"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "index_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_coveo_search",
+      "title": "Execute Coveo relevance search",
+      "description": "Query Coveo search index through ML query pipelines with facets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/search/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search expression"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Query pipeline name"
+          },
+          "number_of_results": {
+            "type": "integer",
+            "description": "Result limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retrieve_coveo_passages",
+      "title": "Retrieve Coveo RAG passages",
+      "description": "Fetch semantically ranked passages via Coveo Passage Retrieval API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/organizations/{org_id}/machinelearning/passages/retrieve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Question string"
+          },
+          "max_passages": {
+            "type": "integer",
+            "description": "Max passages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.cloud.coveo.com",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

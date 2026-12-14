@@ -21,6 +21,12 @@ func mutatesInput(g Guardrail) bool {
 	return ok && m.MutatesInput()
 }
 
+// remediatorFailureBlocks reports whether a failed content-rewriting check must
+// block dispatch under fail-closed policy regardless of its configured match action.
+func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && mutatesInput(g)
+}
+
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
 // extras, response choices and metadata. A shallow struct copy is insufficient:
 // a timed-out checker can outlive the pooled request context. The models' JSON
@@ -34,7 +40,6 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if err := json.Unmarshal(data, &owned); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
-	owned.InspectionOnly = input.InspectionOnly
 	return &owned, nil
 }
 

@@ -12,6 +12,7 @@ import (
 type ClusterHandlers struct {
 	manager    *cluster.Manager
 	adminToken string
+	adminAuth  adminBearerCheck
 }
 
 // NewClusterHandlers creates cluster admin handlers.
@@ -22,7 +23,27 @@ func NewClusterHandlers(manager *cluster.Manager, adminToken string) *ClusterHan
 	}
 }
 
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *ClusterHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
+}
+
 func (h *ClusterHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized"}`))
+			return false
+		}
+		return true
+	}
 	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)

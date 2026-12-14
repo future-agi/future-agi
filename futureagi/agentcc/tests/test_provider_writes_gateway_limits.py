@@ -335,7 +335,10 @@ class TestProviderWritesAreMeasured:
         # No room in the response budget: the bulk sync leaves the org out.
         with patch("agentcc.views.org_config_bulk.BULK_RESULT_MAX_BYTES", 1):
             bulk = _bulk()
-        assert bulk.json()["unbuilt_org_ids"] == [str(organization.id)]
+        # Left out of this response and named unbuilt, so the gateway keeps
+        # the org's last config instead of dropping it.
+        assert str(organization.id) in bulk.json()["unbuilt_org_ids"]
+        assert str(organization.id) not in bulk.json()["result"]
 
         with patch(CLIENT) as client:
             left_out = auth_client.delete(f"{CREDENTIALS_URL}{first.id}/")
@@ -396,6 +399,7 @@ class TestNumbersTheGatewayCannotDecode:
         push.assert_not_called()
 
     @pytest.mark.parametrize("value", [2**63, -(2**63) - 1])
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -412,6 +416,7 @@ class TestNumbersTheGatewayCannotDecode:
         assert "rate_limiting.global_rpm" in str(rejected.value)
         assert str(value) not in str(rejected.value)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -1212,6 +1217,7 @@ def test_patch_asks_for_the_key_for_a_query_mark_on_the_saved_url(
     assert cred.base_url == "https://api.provider.example"
 
 
+@pytest.mark.usefixtures("empty_metadata_properties")
 @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})

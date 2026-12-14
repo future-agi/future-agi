@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "insider-hq"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/insider-hq/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-PARTNER-NAME"
+      secret: true
+      label: "Insider API key"
+      help: "API credential from your Insider developer settings."
+      helpUrl: "https://academy.useinsider.com/docs/api-overview"
+  verify:
+    tool: "list_insider_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://academy.useinsider.com/docs/api-overview"
+    format: "openapi-3"
+    sha256: "fea098f6f36061322e5e03abeb8b8eaa0c7ad479390ca9de4cacf3396101c8f4"
+    licence: "Vendor API specification at useinsider.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://academy.useinsider.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

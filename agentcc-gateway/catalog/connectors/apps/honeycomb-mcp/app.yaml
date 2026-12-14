@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "honeycomb-mcp"
+version: "1.0.0"
+name: "Honeycomb Remote MCP"
+description: "Official Honeycomb hosted MCP server for querying OTel datasets, SLOs, triggers, and BubbleUp."
+vendor:
+  name: "Honeycomb"
+  domains:
+    - "honeycomb.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "distributed-tracing"
+  - "observability"
+  - "mcp"
+tags:
+  - "honeycomb"
+  - "bubbleup"
+  - "slos"
+  - "mcp"
+docsUrl: "https://docs.honeycomb.io/troubleshoot/product-lifecycle/mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.honeycomb.io/troubleshoot/product-lifecycle/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -72,6 +72,9 @@ type Provider struct {
 
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	cfg.APIFormat = vendorDeepgram
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		cfg.BaseURL = "https://api.deepgram.com"
+	}
 	speechProvider, err := speech.New(id, cfg)
 	if err != nil {
 		return nil, err
@@ -182,7 +185,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("deepgram: transcription request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: transcription request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: transcription request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -272,7 +275,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("deepgram: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: speech request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -339,7 +342,7 @@ func parseError(status int, body []byte) *models.APIError {
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: models.RedactForCaller(errResp.ErrMsg),
+			Message: models.RedactCredentials(errResp.ErrMsg),
 		}
 	}
 

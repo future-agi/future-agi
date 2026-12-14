@@ -8,10 +8,9 @@ from typing import Any
 
 import numpy as np
 import requests
+import structlog
 from PIL import Image
 from requests.adapters import HTTPAdapter
-
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -157,7 +156,9 @@ class ModelServingClient:
             raise TimeoutError(f"Request timed out after {request_timeout}s")
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
-            mark_serving_unavailable(self.base_url)
+            # A fresh probe decides the shared verdict: one reset on a healthy
+            # service must not fail every other call until the TTL expires.
+            serving_available(self.base_url, use_cache=False)
             raise ConnectionError(f"Failed to connect to serving service: {e}")
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")
@@ -332,9 +333,39 @@ class ModelServingClient:
     def _process_image_input(self, image: str | Image.Image | bytes) -> str:
         """
         ✅ NEW: Process different image input formats into base64.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard here
+        and encoded as data URIs so model serving never fetches untrusted
+        URLs directly.
         """
         if isinstance(image, str):
-            # Already a string (URL or base64)
+            stripped = image.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=10,
+                    total_timeout=15,
+                    max_bytes=20 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch image URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("image/") else "image/jpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
+            # Already a data URI or base64 string
             return image
         elif isinstance(image, Image.Image):
             # Convert PIL Image to base64
@@ -354,11 +385,38 @@ class ModelServingClient:
     def _process_audio_input(self, audio_data) -> str:
         """
         ✅ NEW: Process different audio input formats.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard with
+        a strict size cap so model serving never performs unguarded or
+        unbounded outbound audio downloads.
         """
         if isinstance(audio_data, str):
-            # If it's already a string, check it it is a link else assume it's base64 encoded
-            if audio_data.startswith("http://") or audio_data.startswith("https://"):
-                return audio_data
+            stripped = audio_data.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=15,
+                    total_timeout=30,
+                    max_bytes=25 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch audio URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("audio/") else "audio/mpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
             elif not audio_data.startswith("data:"):
                 return f"data:audio/wav;base64,{audio_data}"
             return audio_data

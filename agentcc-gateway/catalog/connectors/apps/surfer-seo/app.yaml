@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "surfer-seo"
+version: "1.0.0"
+name: "Surfer SEO"
+description: "On-page SEO content intelligence platform guiding keyword density, topical maps, and audits."
+vendor:
+  name: "Surfer"
+  domains:
+    - "surferseo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "seo-content"
+  - "on-page-seo"
+  - "search-marketing"
+tags:
+  - "seo"
+  - "content-editor"
+  - "audits"
+  - "serp"
+docsUrl: "https://docs.surferseo.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.surferseo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

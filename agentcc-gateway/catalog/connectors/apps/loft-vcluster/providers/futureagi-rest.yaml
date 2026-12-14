@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "loft-vcluster"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/loft-vcluster/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Loft vCluster API key"
+      help: "API credential from your Loft vCluster developer settings."
+      helpUrl: "https://www.vcluster.com/docs/platform/api/overview"
+  verify:
+    tool: "list_vc_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.vcluster.com/docs/platform/api/overview"
+    format: "openapi-3"
+    sha256: "5cf73ee4ca3466ecc339504c9dedc8f30f0d98dfbce27d4297637f92930d5086"
+    licence: "Vendor API specification at loft.sh"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.vcluster.com/docs/platform/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
