@@ -69,6 +69,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     workspaceId: actor.workspaceId, modelId: mockModel.id, promptName, bindingName, input, alpha, beta, verdict };
   const requests: { path: string; body: unknown }[] = [];
   const socketFrames: unknown[] = [];
+  const socketQueryKeys: string[][] = [];
   type SocketRecord = { url: string; at: number };
   let socketConstructions: SocketRecord[] = [];
   let savedAt = 0;
@@ -81,7 +82,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     window.WebSocket = new Proxy(window.WebSocket, {
       construct(Target, args) {
         const url = new URL(String(args[0]), window.location.href);
-        // Query strings contain auth tokens; construction timing needs only the path.
+        // Construction timing needs only the path; leave the query out.
         records.push({ url: `${url.origin}${url.pathname}`, at: performance.now() });
         return Reflect.construct(Target, args);
       },
@@ -137,7 +138,9 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
   });
   page.on('websocket', ws => {
     if (new URL(ws.url()).pathname !== '/ws/prompt-stream/') return;
-    // Do not attach the socket URL: its query includes the auth token.
+    // The token travels in the subprotocol offer; record only the query
+    // parameter names, so a credential in the URL fails the run.
+    socketQueryKeys.push(Array.from(new URL(ws.url()).searchParams.keys()));
     ws.on('framesent', frame => socketFrames.push(JSON.parse(String(frame.payload))));
   });
   // Hold persistence, not a fabricated response, so slow browsers still exercise the race.
@@ -263,6 +266,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
         .filter(s => new URL(s.url).pathname === '/ws/prompt-stream/'));
       expect(socketConstructions).toHaveLength(1);
       expect(socketConstructions[0].at).toBeGreaterThanOrEqual(savedAt);
+      expect(socketQueryKeys.flat()).not.toContain('token');
       expect(socketFrames).toEqual([{ type: 'run_template', template_id: ids.promptId, version: 'v1', is_run: 'prompt' }]);
       expect(version.prompt_config_snapshot.configuration.model).toBe(MODEL);
       expect(version.prompt_config_snapshot.messages.filter(m => m.role === 'user'))

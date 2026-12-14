@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -84,10 +85,11 @@ func (p *Plugin) SetEdgeHandler(h *EdgeCacheHandler) {
 func (p *Plugin) Name() string  { return "cache" }
 func (p *Plugin) Priority() int { return 35 } // After auth (20) + RBAC (30), before budget/guardrails/validation/rate-limit. Cache hits skip all heavier plugins.
 
-// PostPriority stores a response only after the output guardrails (50) have
-// passed it. At 35 it stored the response a guardrail then blocked, and the
-// next identical request was served it from the cache.
-func (p *Plugin) PostPriority() int { return 55 }
+// IsPostCommit makes the cache a publisher: the engine stores a response only
+// after every sequential response-side plugin, the output guardrails and the
+// accounting plugins among them, has accepted it, so the next identical
+// request is never served a response one of them refused.
+func (p *Plugin) IsPostCommit() bool { return true }
 
 // ProcessRequest checks the cache for a hit before the provider call.
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -302,6 +304,10 @@ func orgScope(rc *models.RequestContext) string {
 func (p *Plugin) resolveTTL(rc *models.RequestContext) time.Duration {
 	// 1. Per-request TTL override (from x-agentcc-cache-ttl header).
 	if v, ok := rc.Metadata["cache_ttl"]; ok {
+		const maxSeconds = math.MaxInt64 / uint64(time.Second)
+		if seconds, err := strconv.ParseUint(v, 10, 64); err == nil && seconds > 0 && seconds <= maxSeconds {
+			return time.Duration(seconds) * time.Second
+		}
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}

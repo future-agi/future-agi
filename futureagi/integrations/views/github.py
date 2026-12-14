@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RequiresUserSignIn
 from integrations.models import (
     ORG_SCOPED_PLATFORMS,
     ConnectionStatus,
@@ -93,7 +94,8 @@ def _error(message: str, status_code: int, *, code: str | None = None) -> Respon
 
 
 class GitHubInstallView(APIView):
-    permission_classes = [IsAuthenticated]
+    # Linking an outside account needs the user's own sign-in.
+    permission_classes = [IsAuthenticated, RequiresUserSignIn]
 
     @validated_request(
         IntegrationEmptyRequestSerializer,
@@ -182,7 +184,7 @@ class GitHubInstallCompleteResponseSerializer(serializers.Serializer):
 class GitHubInstallCompleteView(APIView):
     """The signed-in user finishes the install GitHub redirected them back from."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresUserSignIn]
 
     @validated_request(
         GitHubInstallCompleteSerializer,

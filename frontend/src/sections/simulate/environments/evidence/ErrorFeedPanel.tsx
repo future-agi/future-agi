@@ -40,7 +40,7 @@ import DraftSettings from "./DraftSettings";
 import { NotLinkedProject, type AgentDetail } from "./ObservePanel";
 import PanelFooter from "./PanelFooter";
 import ProductionOffState from "./ProductionOffState";
-import { ERROR_FEED_COPY, OBSERVE_COPY } from "./reviewCopy";
+import { ERROR_FEED_COPY, OBSERVE_COPY, isRequestTimeout } from "./reviewCopy";
 import type {
   ErrorFeedPicks,
   ErrorFeedPreselect,
@@ -100,7 +100,7 @@ function IssueSituationsBody({
 
   if (query.isLoading)
     return <ContentSkeleton variant="rows" rows={3} sx={{ py: 1 }} />;
-  if (query.error)
+  if (query.error || (query.isPaused && !query.data))
     return (
       <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -342,11 +342,20 @@ export default function ErrorFeedPanel({
       </Box>
     );
 
-  if (issuesQuery.error)
+  if (
+    issuesQuery.error ||
+    (issuesQuery.isPaused &&
+      (!issuesQuery.data || issuesQuery.isPlaceholderData))
+  )
     return (
       <Box sx={{ p: 2.5 }}>
         <ErrorState
           title={ERROR_FEED_COPY.loadError}
+          detail={
+            isRequestTimeout(issuesQuery.error)
+              ? ERROR_FEED_COPY.timeoutDetail
+              : undefined
+          }
           onRetry={() => issuesQuery.refetch()}
         />
       </Box>

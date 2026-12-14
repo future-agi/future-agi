@@ -27,6 +27,7 @@ import {
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, traceSkillsEndpoint } from "src/utils/axios";
@@ -72,6 +73,7 @@ import SaveViewPopover from "./SaveViewDialog";
 import { buildPromptConfigFromSpan } from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
+import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -97,6 +99,7 @@ import {
 } from "src/sections/projects/LLMTracing/skillFilters";
 
 const PANEL_WIDTH = "60vw";
+const TRACE_DETAIL_OPEN_TIMER = "trace.detail.open";
 
 const CREATE_PROMPT_ERROR = "Failed to create prompt. Please try again.";
 
@@ -516,6 +519,8 @@ const TraceDetailDrawerV2 = ({
   open,
   onClose,
   projectId,
+  clusterId = null,
+  defaultCompressed = false,
   testExecutionId,
   onPrev,
   onNext,
@@ -733,7 +738,11 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      try {
+        localStorage?.setItem(storageKey, JSON.stringify(config));
+      } catch {
+        // Storage can be unavailable in restricted/private environments.
+      }
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
@@ -908,15 +917,27 @@ const TraceDetailDrawerV2 = ({
     setActiveDrawerTab("__new_imagine__");
   }, []);
 
+  const issueScopeKey = `${traceId || ""}::${clusterId || ""}`;
+  const [selectedIssue, setSelectedIssue] = useState({
+    scopeKey: issueScopeKey,
+    clusterId: clusterId || null,
+  });
+  const activeClusterId =
+    selectedIssue.scopeKey === issueScopeKey
+      ? selectedIssue.clusterId
+      : clusterId || null;
+
   const queryClient = useQueryClient();
   // A shared issue's viewer may be signed out: read through the share token.
   const ownTrace = useGetTraceDetail(open && !sharedToken ? traceId : null, {
     projectId,
     testExecutionId,
+    ...(activeClusterId ? { clusterId: activeClusterId } : {}),
   });
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
+    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
   const {
     data: traceData,
@@ -938,6 +959,17 @@ const TraceDetailDrawerV2 = ({
   });
   const skillCoverage = traceSkillsQuery.data?.coverage ?? null;
   const accessDenied = error?.statusCode === 401 || error?.statusCode === 403;
+
+  // Times opening a trace (or stepping to another one) until its spans are
+  // on screen. The name carries no trace id so every open groups together.
+  useEffect(() => {
+    if (open && traceId) startActionTimer(TRACE_DETAIL_OPEN_TIMER);
+  }, [open, traceId]);
+  useEffect(() => {
+    if (open && traceId && !isLoading) {
+      endActionTimer(TRACE_DETAIL_OPEN_TIMER, isError ? "error" : "ok");
+    }
+  }, [open, traceId, isLoading, isError]);
 
   const handleRefresh = useCallback(() => {
     refetch();
@@ -1664,11 +1696,13 @@ const TraceDetailDrawerV2 = ({
                 drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                   ?.conversationId
               }
-              onSaved={() =>
+              onSaved={(viewId) => {
                 queryClient.invalidateQueries({
                   queryKey: ["saved-views", projectId],
-                })
-              }
+                });
+                // Open the view just saved, so its analysis can run
+                if (viewId) setActiveDrawerTab(viewId);
+              }}
             />
           ) : isLoading ? (
             <Box
@@ -1749,6 +1783,31 @@ const TraceDetailDrawerV2 = ({
                 setVisibleMetrics={setVisibleMetrics}
                 showAgentGraph={showAgentGraph}
                 onRefresh={handleRefresh}
+                traceIssues={data?.issues || []}
+                activeClusterId={
+                  activeClusterId || data?.active_cluster_id || null
+                }
+                defaultCompressed={defaultCompressed}
+                onSelectIssue={(nextCid) => {
+                  setSelectedIssue({
+                    scopeKey: issueScopeKey,
+                    clusterId: nextCid,
+                  });
+                  const target = (data?.issues || []).find(
+                    (iss) => iss.cluster_id === nextCid,
+                  );
+                  if (target?.origin_span_id) {
+                    setSelectedSpanId(target.origin_span_id);
+                  }
+                }}
+                onOpenIssue={
+                  readOnly || sharedToken
+                    ? undefined
+                    : (cid) => {
+                        onClose?.();
+                        navigate(paths.dashboard.errorFeed.detail(cid));
+                      }
+                }
                 traceSummary={summary}
                 summaryRootSpanId={rootSpanId}
               />
@@ -2023,6 +2082,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setTagsAnchorEl(null)}
             traceId={traceId}
             spanId={selectedSpanId}
+            projectId={projectId}
             currentTags={
               selectedSpanData
                 ? getSpan(selectedSpanData)?.tags || []
@@ -2082,6 +2142,8 @@ TraceDetailDrawerV2.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   projectId: PropTypes.string,
+  clusterId: PropTypes.string,
+  defaultCompressed: PropTypes.bool,
   testExecutionId: PropTypes.string,
   onPrev: PropTypes.func,
   onNext: PropTypes.func,

@@ -41,6 +41,23 @@ describe("frontend runtime environment contract", () => {
     expect(exampleEnvironmentSource).toMatch(/^VITE_GOOGLE_SITE_KEY=/m);
   });
 
+  // Read by insightsHubFlag.js and skillTracesFlag.js (runtime first, then
+  // build), so one shared frontend image serves all E2E and self-hosted setups.
+  it.each(["VITE_INSIGHTS_HUB", "VITE_SKILL_TRACES"])(
+    "exposes %s through the container entrypoint",
+    (name) => {
+      expect(containerEntrypointSource).toMatch(new RegExp(`^${name}$`, "m"));
+    },
+  );
+
+  it.each(["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"])(
+    "exposes and documents %s through the container entrypoint",
+    (name) => {
+      expect(containerEntrypointSource).toMatch(new RegExp(`^${name}$`, "m"));
+      expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
+    },
+  );
+
   it.each(runtimeNames)("documents %s in the example environment", (name) => {
     expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
   });

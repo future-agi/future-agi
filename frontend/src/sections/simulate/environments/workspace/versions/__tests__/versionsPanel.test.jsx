@@ -279,6 +279,17 @@ describe("VersionsPanel", () => {
     );
   });
 
+  it("shows the uploaded bundle's local build time in History", () => {
+    state.versions = { ...VERSIONS, environment: [item({
+      id: "uploaded", label: "v1", source_kind: "bundle",
+      built_at: "2026-12-01T10:00:00Z", bundle_digest: "sha256:abc",
+    })] };
+    render(<VersionsPanel env={ENV} />);
+    expect(row("environment", "v1")).toHaveTextContent(
+      `Uploaded bundle (built locally at ${fDateTime("2026-12-01T10:00:00Z")})`,
+    );
+  });
+
   it("lists agent, environment and scenario versions with their badges and origin", () => {
     render(<VersionsPanel env={ENV} />);
 
@@ -974,13 +985,14 @@ describe("VersionsPanel", () => {
 
     state.versions = withSuite({ ...draft, status: "discarded" });
     rerender(<VersionsPanel env={ENV} />);
-    await waitFor(() =>
-      expect(screen.queryByText(/unsaved changes/)).toBeNull(),
-    );
-    // Its day goes with it, and the kind reads as empty.
-    expect(screen.queryByTestId("version-detail")).toBeNull();
-    expect(screen.queryByText("Oct 15")).toBeNull();
-    expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    // The row, its changes and its day slide shut before they unmount.
+    await waitFor(() => {
+      expect(screen.queryByText(/unsaved changes/)).toBeNull();
+      // Its day goes with it, and the kind reads as empty.
+      expect(screen.queryByTestId("version-detail")).toBeNull();
+      expect(screen.queryByText("Oct 15")).toBeNull();
+      expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    });
   });
 
   it("opens nothing for a link to a discarded version", () => {

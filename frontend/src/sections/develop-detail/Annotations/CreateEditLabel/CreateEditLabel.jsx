@@ -1,18 +1,16 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import {
   AnnotationFormDefaultSettings,
   AnnotationTypes,
@@ -251,7 +249,7 @@ CreateEditLabelChild.propTypes = {
 const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -271,17 +269,6 @@ const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
         <Typography fontWeight={600} variant="m3">
           {editData ? "Edit Label" : "New Label"}
         </Typography>
-        <IconButton
-          aria-label="close-edit"
-          onClick={onClose}
-          sx={{ p: theme.spacing(0) }}
-        >
-          <Iconify
-            icon="solar:close-linear"
-            width={20}
-            color={theme.palette.text.primary}
-          />
-        </IconButton>
       </DialogTitle>
       <CreateEditLabelChild
         projectId={projectId}
@@ -289,7 +276,7 @@ const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
         onSuccess={onSuccess}
         editData={editData}
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

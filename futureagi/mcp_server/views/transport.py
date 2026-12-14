@@ -28,7 +28,7 @@ from mcp_server.usage_helpers import (
     update_session_counters,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_errors import build_error_envelope, first_error_code
 
 logger = structlog.get_logger(__name__)
 
@@ -127,10 +127,14 @@ class MCPToolCallView(APIView):
             data = executor.execute_sync(tool, params, context)
         except APIExecutionError as exc:
             error_msg = exc.public_message
+            error_code: str | None = None
+            if exc.status_code < 500:
+                error_code = first_error_code(exc.data, "") or None
             response = Response(
                 build_error_envelope(
                     error_msg,
                     status_code=exc.status_code,
+                    code=error_code,
                     extra={"details": exc.data} if exc.status_code < 500 else None,
                 ),
                 status=exc.status_code,
@@ -177,6 +181,10 @@ class MCPToolCallView(APIView):
         except Exception:
             logger.exception("usage_recording_failed", tool=tool_name)
         return response
+
+    # This transport dispatches both read and write tools; the inner route's
+    # write check runs inside executor.execute_sync for each tool call.
+    post._read_query_post = True
 
 
 class MCPToolListView(APIView):

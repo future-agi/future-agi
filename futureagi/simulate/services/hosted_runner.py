@@ -25,7 +25,6 @@ import ast
 import json
 import math
 import os
-import re
 import uuid
 from collections import defaultdict
 from enum import StrEnum
@@ -37,6 +36,11 @@ from django.conf import settings
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
 from simulate.services.call_provider import record_hosted_voice_target
+from simulate.services.phone_telephony import E164_PATTERN as _E164
+from simulate.temporal.constants import (
+    HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
+    HOSTED_RUNNER_PARENT_SLACK_SECONDS,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -69,6 +73,26 @@ def _fixed_overhead_seconds() -> float:
 def _leased_overhead_seconds() -> float:
     """A leased-room case also pays the room drain's connect timeout."""
     return _fixed_overhead_seconds() + _CONNECT_TIMEOUT_SECONDS
+
+
+# One chat case is a synthetic-user conversation of at most the environment's
+# ``max_turns`` exchanges; this is its share of the run's wall-clock budget.
+_CHAT_CASE_SECONDS = 180.0
+# The kit's own default outer deadline (``TimeoutPolicy.run_seconds``).
+_CHAT_MIN_RUN_SECONDS = 300.0
+
+
+def _chat_run_seconds(case_count: int) -> int:
+    """The chat child's outer run deadline.
+
+    The kit runs a chat spec's cases one after another inside a single
+    ``wait_for(run_seconds)``, so the deadline has to grow with the number of
+    cases. It stays inside the parent activity's fixed chat budget, less the
+    slack the parent keeps for spawning, uploads and finalizing.
+    """
+    ceiling = HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS - HOSTED_RUNNER_PARENT_SLACK_SECONDS
+    wanted = max(_CHAT_MIN_RUN_SECONDS, max(1, case_count) * _CHAT_CASE_SECONDS)
+    return int(min(wanted, ceiling))
 
 
 def _leased_room_run_seconds(case_count: int, max_seconds: float) -> float:
@@ -149,12 +173,6 @@ def _require(value, label: str):
     if value is None or (isinstance(value, str) and not value.strip()):
         raise HostedRunnerBuildError(f"voice runner job missing {label}")
     return value
-
-
-# Duplicated from the SDK's source of truth (agent-learning-kit
-# src/fi/simulate/agent/definition.py:7) so a malformed number is caught here,
-# before any DID is leased, rather than only at SDK hydration.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
 def _require_e164(value, label: str):
@@ -353,6 +371,11 @@ def build_start_runner_job(
         return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
+    dataset = _personas_for_scenarios(
+        scenarios,
+        selected_keys=selected_keys,
+        run_persona=_saved_run_persona(test_execution),
+    )
 
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
@@ -373,8 +396,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(scenarios, selected_keys=selected_keys),
+            "dataset": dataset,
         },
+        "execution": {"timeout": {"run_seconds": _chat_run_seconds(len(dataset))}},
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
             "run_test_id": str(run_test.id),
@@ -406,6 +430,13 @@ def build_start_runner_job(
     return job
 
 
+def _saved_run_persona(test_execution: Any) -> dict[str, Any] | None:
+    """The saved persona a run was started with, as create_selected_harness_run stores it."""
+    metadata = getattr(test_execution, "execution_metadata", None)
+    persona = metadata.get("persona") if isinstance(metadata, dict) else None
+    return persona if isinstance(persona, dict) and persona else None
+
+
 def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:
     by_id = {
         str(scenario.id): scenario
@@ -426,6 +457,7 @@ def _persona_for_scenario(scenario: Scenarios) -> dict[str, Any]:
 def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
+    run_persona: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -477,6 +509,16 @@ def _personas_for_scenarios(
             "selected call executions could not be mapped one-to-one to runner "
             f"cases (matched {len(personas)} of {len(selected_keys)})"
         )
+    if isinstance(run_persona, dict) and run_persona:
+        overlay = {
+            k: v
+            for k, v in run_persona.items()
+            if k not in ("id", "simulation_type") and v not in (None, "", [])
+        }
+        for case in personas:
+            base = dict(case.get("persona") or {})
+            base.update(overlay)
+            case["persona"] = base
     return personas
 
 
@@ -1028,6 +1070,13 @@ def _voice_agent_definition(
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
     elif transport_kind == "sip_outbound":
+        sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
+        from simulate.services.phone_telephony import dial_destination_error
+
+        if destination_error := dial_destination_error(sip_call_to):
+            raise HostedRunnerBuildError(
+                f"voice runner job disallowed agent contact_number: {destination_error}"
+            )
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
@@ -1036,7 +1085,7 @@ def _voice_agent_definition(
             "sip_number": _require(
                 _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
             ),
-            "sip_call_to": _require(field("contact_number"), "agent contact_number"),
+            "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
             "answer_timeout_seconds": 60,
         }

@@ -153,6 +153,19 @@ def test_code_executor_maps_the_host_aliases_to_itself(services):
         assert aliases.get(name) == "127.0.0.1", name
 
 
+def test_local_harness_overlays_configure_runnable_services(services):
+    defined = set(services)
+    for overlay in WORKER_OVERLAYS:
+        for name, spec in load(overlay)["services"].items():
+            assert name in defined or spec.get("image") or spec.get("build"), name
+            defined.add(name)
+
+    runner = load(WORKER_OVERLAYS[1])["services"]["temporal-worker-simulation-runner"]
+    assert environment(runner)["SIMULATOR_CONVERSATION_DIRECTION"] == (
+        "${SIMULATOR_CONVERSATION_DIRECTION:-agent_first}"
+    )
+
+
 @pytest.mark.parametrize("overlay", WORKER_OVERLAYS, ids=lambda path: path.name)
 def test_overlay_workers_are_on_both_networks(overlay):
     services = load(overlay).get("services") or {}

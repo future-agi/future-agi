@@ -28,17 +28,31 @@ class RemoveUserTool(BaseTool):
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
+        from django.utils import timezone
 
+        from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.member_role_service import (
+            lock_member_role_rows,
+            locked_org_level,
+        )
         from accounts.services.organization_access import (
             is_organization_admin,
-            membership_level,
         )
         from accounts.views.workspace_management import clear_user_redis_cache
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
+        from tfc.utils.audit import log_audit
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -50,37 +64,70 @@ class RemoveUserTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
-        except User.DoesNotExist:
-            return ToolResult.not_found("User", str(params.user_id))
-
         # Prevent self-removal
-        if target_user.id == actor.id:
+        if params.user_id == actor.id:
             return ToolResult.error(
                 "You cannot remove yourself from the organization.",
                 error_code="VALIDATION_ERROR",
             )
 
-        if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
-        ):
-            return ToolResult.error(
-                "Only Owners can remove another Owner.",
-                error_code="PERMISSION_DENIED",
-            )
-
         # As DeactivateUserAPIView does: the memberships in this organization
         # go inactive (kept, so Reactivate can restore them), and the account
         # goes off only when no other organization membership is active. Lock
-        # order: the account row, then its membership rows.
-        clear_user_redis_cache(target_user.id)
+        # order: account rows -> pending invites -> organization memberships ->
+        # workspace seats.
         with transaction.atomic():
-            target_user.lock_row()
+            locked = lock_member_role_rows(
+                organization=org,
+                actor_id=actor.pk,
+                target_user_id=params.user_id,
+                lock_invites=True,
+                lock_seats=True,
+                include_owner_rows=False,
+            )
+            if not locked.active_by_id.get(actor.pk):
+                return ToolResult.error(
+                    "You do not have permission to remove users. "
+                    "Only Owner or Admin roles can remove users.",
+                    error_code="PERMISSION_DENIED",
+                )
+            actor_level = locked_org_level(actor, org, locked.org_memberships)
+            if actor_level < Level.ADMIN:
+                return ToolResult.error(
+                    "You do not have permission to remove users. "
+                    "Only Owner or Admin roles can remove users.",
+                    error_code="PERMISSION_DENIED",
+                )
+
+            try:
+                target_user = User.objects.get(
+                    id=params.user_id, id__in=org_member_user_ids(org)
+                )
+            except User.DoesNotExist:
+                return ToolResult.not_found("User", str(params.user_id))
+
+            target_level = locked_org_level(
+                target_user, org, locked.org_memberships, include_inactive=True
+            )
+            if actor_level < Level.OWNER and target_level >= actor_level:
+                if target_level >= Level.OWNER:
+                    return ToolResult.error(
+                        "Only Owners can remove another Owner.",
+                        error_code="PERMISSION_DENIED",
+                    )
+                return ToolResult.error(
+                    "Only Owners can remove another Admin.",
+                    error_code="PERMISSION_DENIED",
+                )
+
+            clear_user_redis_cache(target_user.id)
+            OrganizationInvite.cancel_pending_for(target_user, org)
+            removed_membership = OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=org
+            ).first()
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
+            ).update(is_active=False, updated_at=timezone.now())
             ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user,
                 workspace__organization=org,
@@ -96,6 +143,19 @@ class RemoveUserTool(BaseTool):
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
+
+        # As the Members page records the same removal.
+        log_audit(
+            organization=org,
+            action="member.removed",
+            scope="organization",
+            target_id=target_user.id,
+            changes={
+                "role": removed_membership.role if removed_membership else None,
+                "level": removed_membership.level if removed_membership else None,
+            },
+            actor=actor,
+        )
 
         if target_user.is_active:
             action = (

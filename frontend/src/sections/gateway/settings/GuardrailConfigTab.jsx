@@ -15,7 +15,11 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import InheritedBadge from "../components/InheritedBadge";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import { GUARDRAIL_CHECKS } from "./guardrailChecks";
+import {
+  GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
+  storedCheckKey,
+} from "./guardrailChecks";
 
 // Future AGI star logo as inline SVG icon
 const FutureAGIIcon = ({ size = 20, enabled }) => (
@@ -713,14 +717,18 @@ const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
+  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const provider = cfg.provider || check.provider || meta.provider;
+  const categories = cfg.categories ?? check.categories;
+  const endpoint = cfg.endpoint ?? check.endpoint;
   const parts = [];
-  if (check.provider) parts.push(check.provider);
-  if (check.categories?.length) parts.push(check.categories.join(", "));
-  if (check.endpoint) {
+  if (provider) parts.push(provider);
+  if (categories?.length) parts.push(categories.join(", "));
+  if (endpoint) {
     try {
-      parts.push(new URL(check.endpoint).hostname);
+      parts.push(new URL(endpoint).hostname);
     } catch {
-      parts.push(check.endpoint);
+      parts.push(endpoint);
     }
   }
   return parts.length > 0 ? parts.join(" \u2022 ") : null;
@@ -753,22 +761,47 @@ function checksArrayToObject(checks) {
     const originalName = check.name;
     if (!originalName) continue;
     const catalogName = RULE_TO_CATALOG[originalName] || originalName;
-    normalized[catalogName] = {
-      ...check,
-      _originalName: originalName,
-    };
+    const { provider: _legacyProvider, ...cleanCheck } = check;
+    const entry = { ...cleanCheck, _originalName: originalName };
+    if (_legacyProvider && entry.config && typeof entry.config === "object" && !entry.config.provider) {
+      entry.config = { ...entry.config, provider: _legacyProvider };
+    }
+    // The gateway reads a list entry's `threshold`. The card, the check editor
+    // and the Rules save read `confidence_threshold`, so carry it over.
+    const { threshold } = entry;
+    delete entry.threshold;
+    if (threshold !== undefined && threshold !== null) {
+      entry.confidence_threshold = threshold;
+    }
+    normalized[catalogName] = entry;
   }
 
   return normalized;
 }
 
 /**
+ * The gateway reads `timeout_ms` and uses its own default unless the value is
+ * positive. A camelCase `timeoutMs` is renamed and a cleared value (0 or
+ * empty) is dropped, so the field shows the value a save sends.
+ */
+function withCanonicalTimeout(raw) {
+  const result = { ...raw };
+  const timeout = result.timeout_ms ?? result.timeoutMs;
+  delete result.timeout_ms;
+  delete result.timeoutMs;
+  if (Number(timeout) > 0) result.timeout_ms = timeout;
+  return result;
+}
+
+/**
  * Convert org-config "rules" array to "checks" object map that the UI uses.
  * Handles both formats: { rules: [...] } and { checks: { ... } }.
  */
-function normalizeGuardrails(raw) {
-  if (!raw) return { checks: {} };
-  // Already has checks as object map — use it directly
+function normalizeGuardrails(input) {
+  if (!input) return { checks: {} };
+  const raw = withCanonicalTimeout(input);
+  // Already has checks as object map — use it directly. Alias keys are kept:
+  // cards find them with storedCheckKey, and saves keep the stored name.
   if (
     raw.checks &&
     typeof raw.checks === "object" &&
@@ -814,6 +847,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
     onChange({ ...config, [field]: value });
   };
 
+  // An emptied field means unset, so the gateway uses its default. Only whole
+  // positive milliseconds are saved as an override.
+  const handleTimeoutChange = (value) => {
+    const next = { ...config };
+    delete next.timeout_ms;
+    const ms = Math.round(Number(value));
+    if (Number.isSafeInteger(ms) && ms > 0) next.timeout_ms = ms;
+    onChange(next);
+  };
+
   const handleEdit = (checkName, meta) => {
     setEditingCheck(checkName);
     setEditingMeta(meta || null);
@@ -822,34 +865,33 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
 
   const handleSaveCheck = (checkName, data) => {
     const existing = checks[checkName] || {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
 
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
+          ...cleanExisting,
           ...data,
-          config: data.config ?? existing.config,
+          config: data.config ?? cleanExisting.config,
         },
       },
     });
   };
 
-  const handleToggleCheck = (checkName, enabled, meta) => {
+  const handleToggleCheck = (checkName, enabled, _meta) => {
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
     };
-    // For model-based checks, preserve provider field on toggle
-    const providerField = meta?.provider ? { provider: meta.provider } : {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
-          ...providerField,
+          ...cleanExisting,
           enabled,
         },
       },
@@ -863,7 +905,9 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
   };
 
   const renderCheckCard = ({ name, label, icon }, meta) => {
-    const check = checks[name];
+    // Edits, toggles and resets use the stored key, which may be an alias.
+    const key = storedCheckKey(checks, name);
+    const check = checks[key];
     const isCustom = Boolean(check);
     const enabled = check?.enabled ?? false;
     const action = check?.action || "block";
@@ -903,16 +947,16 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             <Switch
               size="small"
               checked={enabled}
-              onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
+              onChange={(e) => handleToggleCheck(key, e.target.checked, meta)}
             />
-            <IconButton size="small" onClick={() => handleEdit(name, meta)}>
+            <IconButton size="small" onClick={() => handleEdit(key, meta)}>
               <Iconify icon="solar:pen-linear" width={20} />
             </IconButton>
             {isCustom && (
               <Button
                 size="small"
                 color="inherit"
-                onClick={() => handleResetCheck(name)}
+                onClick={() => handleResetCheck(key)}
               >
                 Reset
               </Button>
@@ -938,6 +982,15 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
               </Typography>
             )}
           </Stack>
+        )}
+        {action === "mask" && (
+          <Typography
+            variant="caption"
+            color="status.warning.fg"
+            sx={{ display: "block", mt: 0.5, pl: 3.5 }}
+          >
+            {MASK_ACTION_WARNING}
+          </Typography>
         )}
       </Section>
     );
@@ -982,9 +1035,11 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             size="small"
             label="Timeout (ms)"
             type="number"
-            value={config.timeout_ms ?? config.timeoutMs ?? 5000}
-            onChange={(e) =>
-              handlePipelineChange("timeout_ms", Number(e.target.value))
+            value={config.timeout_ms ?? ""}
+            onChange={(e) => handleTimeoutChange(e.target.value)}
+            inputProps={{ min: 1, step: 1 }}
+            helperText={
+              config.timeout_ms === undefined ? "Gateway default" : undefined
             }
             sx={{ width: 120 }}
           />

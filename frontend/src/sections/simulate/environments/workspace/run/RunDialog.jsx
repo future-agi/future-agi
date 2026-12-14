@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
@@ -13,6 +14,7 @@ import {
   useRunPlan,
   useSuiteMembersPage,
 } from "src/api/simulate-environments/versions";
+import { useGetPersonasPaginated } from "src/api/persona/persona";
 import {
   useReadiness,
   useRereadWhenDefaultsMove,
@@ -77,6 +79,25 @@ const STOP_SX = { typography: "s3", color: "error.main" };
  * offers Fix, what isn't ready can be sent to the builder chat from here. When
  * the picked pair is locked, the run can take its train or test split.
  */
+function SavedPersonasLoader({ channel, enabled, onLoaded }) {
+  const { data } = useGetPersonasPaginated({
+    page: 1,
+    pageSize: 100,
+    simulationType: channel,
+    enabled,
+  });
+  const results = data?.results;
+  useEffect(() => {
+    if (results) onLoaded(results);
+  }, [results, onLoaded]);
+  return null;
+}
+SavedPersonasLoader.propTypes = {
+  channel: PropTypes.string,
+  enabled: PropTypes.bool,
+  onLoaded: PropTypes.func.isRequired,
+};
+
 export default function RunDialog({
   open,
   env,
@@ -87,10 +108,13 @@ export default function RunDialog({
   onTrialsChange,
   onScenarioIdsChange,
   evaluations,
+  suggestedEvaluations,
   onViewWorkers,
   initialPicks,
   initialSeed = null,
   initialMaxCredits = null,
+  initialPersonaId = null,
+  initialPersonaName = null,
   onClose,
   onOpenAgentVersions,
   onGoToChat,
@@ -121,6 +145,14 @@ export default function RunDialog({
     enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
+  const [personaId, setPersonaId] = useState(initialPersonaId || "");
+  useEffect(() => {
+    setPersonaId(initialPersonaId || "");
+  }, [initialPersonaId]);
+  const envPersonaChannel =
+    env?.agentType === "voice" ? "voice" : env?.agentType ? "text" : null;
+  const hasQueryClient = Boolean(useContext(QueryClientContext));
+  const [savedPersonas, setSavedPersonas] = useState([]);
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -438,11 +470,14 @@ export default function RunDialog({
         : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -551,7 +586,14 @@ export default function RunDialog({
       runSplit,
       leftOut,
     ];
-    if (maxCreditsValidation.value != null) {
+    const chosenPersonaId = personaId || null;
+    if (chosenPersonaId != null) {
+      submitted.push(
+        benchmarkLockedRepeats != null ? effectiveTrials : undefined,
+        maxCreditsValidation.value,
+        chosenPersonaId,
+      );
+    } else if (maxCreditsValidation.value != null) {
       submitted.push(
         benchmarkLockedRepeats != null ? effectiveTrials : undefined,
         maxCreditsValidation.value,
@@ -772,7 +814,10 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
+              runHeld={
+                Boolean(readyView?.holdsRun) ||
+                (selection?.running === 0 && !hasNextStep)
+              }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -803,7 +848,22 @@ export default function RunDialog({
           <PlanFactRows
             env={env}
             evaluations={evaluations}
+            suggestedEvaluations={suggestedEvaluations}
             onViewWorkers={onViewWorkers}
+            persona={
+              savedPersonas.length > 0 || Boolean(personaId)
+                ? {
+                    value: personaId,
+                    options: savedPersonas,
+                    fallbackName: initialPersonaName,
+                    disabled: submitting,
+                    onChange: (next) => {
+                      setPersonaId(next);
+                      setDismissedError(error);
+                    },
+                  }
+                : undefined
+            }
             seed={{
               seed,
               value: seedValue,
@@ -1045,65 +1105,74 @@ export default function RunDialog({
   );
 
   return (
-    <RunPlanDrawer
-      open={open}
-      request={request}
-      heading={
-        selection?.running > 0 ? COPY.runCount(selection.running) : undefined
-      }
-      subtitle={RUN_PLAN_COPY.subtitle(
-        env?.name,
-        environment && named(environment),
-      )}
-      busy={fixActive}
-      locked={submitting}
-      collapsed={collapsed}
-      onCollapsedChange={onCollapsedChange}
-      overBeside={overBeside}
-      onClose={onClose}
-      footer={(close) => (
-        <>
-          <Button
-            variant="outlined"
-            onClick={close}
-            disabled={submitting}
-            sx={{ color: "text.primary", borderColor: "divider" }}
-          >
-            {COPY.cancel}
-          </Button>
-          <CustomTooltip
-            show={pairChecking}
-            size="small"
-            arrow
-            title={READY_TO_RUN_COPY.states.checking}
-          >
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={submit}
-                disabled={!canSubmit}
-                data-testid="run-submit"
-                startIcon={<Iconify icon="solar:play-bold" width={16} />}
-              >
-                {runLabel}
-              </Button>
-            </span>
-          </CustomTooltip>
-        </>
-      )}
-    >
-      {(close) => (
-        <>
-          {body(close)}
-          {dialogError && (
-            <Typography role="alert" sx={STOP_SX} data-testid="run-error">
-              {errorText}
-            </Typography>
-          )}
-        </>
-      )}
-    </RunPlanDrawer>
+    <>
+      {hasQueryClient ? (
+        <SavedPersonasLoader
+          channel={envPersonaChannel}
+          enabled={Boolean(open && env?.id)}
+          onLoaded={setSavedPersonas}
+        />
+      ) : null}
+      <RunPlanDrawer
+        open={open}
+        request={request}
+        heading={
+          selection?.running > 0 ? COPY.runCount(selection.running) : undefined
+        }
+        subtitle={RUN_PLAN_COPY.subtitle(
+          env?.name,
+          environment && named(environment),
+        )}
+        busy={fixActive}
+        locked={submitting}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        overBeside={overBeside}
+        onClose={onClose}
+        footer={(close) => (
+          <>
+            <Button
+              variant="outlined"
+              onClick={close}
+              disabled={submitting}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              {COPY.cancel}
+            </Button>
+            <CustomTooltip
+              show={pairChecking}
+              size="small"
+              arrow
+              title={READY_TO_RUN_COPY.states.checking}
+            >
+              <span>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={submit}
+                  disabled={!canSubmit}
+                  data-testid="run-submit"
+                  startIcon={<Iconify icon="solar:play-bold" width={16} />}
+                >
+                  {runLabel}
+                </Button>
+              </span>
+            </CustomTooltip>
+          </>
+        )}
+      >
+        {(close) => (
+          <>
+            {body(close)}
+            {dialogError && (
+              <Typography role="alert" sx={STOP_SX} data-testid="run-error">
+                {errorText}
+              </Typography>
+            )}
+          </>
+        )}
+      </RunPlanDrawer>
+    </>
   );
 }
 
@@ -1139,10 +1208,16 @@ RunDialog.propTypes = {
   onViewWorkers: PropTypes.func,
   // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
+  // The environment's suggested evaluations not added yet, offered as dashed tags to add.
+  suggestedEvaluations: PropTypes.arrayOf(
+    PropTypes.shape({ name: PropTypes.string }),
+  ),
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
   initialMaxCredits: PropTypes.number,
+  initialPersonaId: PropTypes.string,
+  initialPersonaName: PropTypes.string,
   onClose: PropTypes.func,
   // Opens the agent's versions for a fix made on the agent; absent where that can't open.
   onOpenAgentVersions: PropTypes.func,

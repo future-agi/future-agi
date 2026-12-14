@@ -24,6 +24,8 @@ import type {
   ALKSimulateStatusUpdateResponseApi,
   APICallCountResponseApi,
   APIKeyBulkResponseApi,
+  AWSMarketplaceLaunchClaimRequestApi,
+  AWSMarketplaceLaunchClaimResponseApi,
   AWSMarketplaceSignupRequestApi,
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
@@ -178,6 +180,7 @@ import type {
   AgentccAnalyticsOverviewParams,
   AgentccAnalyticsUsageTimeseries200,
   AgentccAnalyticsUsageTimeseriesParams,
+  AgentccApiKeysBulkListParams,
   AgentccApiKeysList200,
   AgentccApiKeysListParams,
   AgentccBlocklistApi,
@@ -274,6 +277,7 @@ import type {
   AskCheckRequestApi,
   AskCheckResponseApi,
   AskDetailResponseApi,
+  AskEvaluationsResponseApi,
   AskLaunchRequestApi,
   AskLaunchResponseApi,
   AskListResponseApi,
@@ -386,6 +390,9 @@ import type {
   CustomAIModelEditResponseApi,
   CustomAIModelUpdateRequestApi,
   CustomEvalConfigApi,
+  CustomEvalConfigCheckExistsRequestApi,
+  CustomEvalConfigCheckExistsResponseApi,
+  CustomEvalConfigListResponseApi,
   CustomEvalTemplateCreateApi,
   CustomEvalTemplateCreateResponseApi,
   CustomMetricListResponseApi,
@@ -415,6 +422,7 @@ import type {
   DatasetCellDataRequestApi,
   DatasetCellDataResponseApi,
   DatasetColumnDetailResponseApi,
+  DatasetColumnRunsStatusResponseApi,
   DatasetColumnsMutationResponseApi,
   DatasetCopyResponseApi,
   DatasetCreateStartedResponseApi,
@@ -452,6 +460,7 @@ import type {
   DeleteEvalConfigResponseApi,
   DeleteEvalTemplateApi,
   DeleteUserApi,
+  DeleteUserEvalRequestApi,
   DeleteUserResponseApi,
   DeploymentHeartbeatApi,
   DeploymentHeartbeatResponseApi,
@@ -565,6 +574,7 @@ import type {
   EvidenceImportDraftApi,
   EvidenceImportListItemApi,
   EvidenceImportMergeApi,
+  EvidenceImportRefusalApi,
   EvidenceImportRejectApi,
   EvidenceImportReviewApi,
   EvidenceImportRunEpochApi,
@@ -594,7 +604,9 @@ import type {
   ExperimentNameValidationResponseApi,
   ExperimentRerunCellsApi,
   ExperimentRerunRequestApi,
+  ExperimentRerunStartResponseApi,
   ExperimentRowDiffResponseApi,
+  ExperimentRunStartResponseApi,
   ExperimentStatsResponseApi,
   ExperimentStopResponseApi,
   ExperimentStringResultResponseApi,
@@ -710,6 +722,7 @@ import type {
   HarnessBenchmarkLockRequestApi,
   HarnessBenchmarkParityCheckRequestApi,
   HarnessBenchmarkParityFixRequestApi,
+  HarnessBundleUploadResponseApi,
   HarnessCapabilityCasePageApi,
   HarnessCapabilityRecheckApi,
   HarnessCapabilityRecheckResponseApi,
@@ -761,10 +774,13 @@ import type {
   HarnessEnvironmentFileRoleApi,
   HarnessEnvironmentFileUploadedApi,
   HarnessEnvironmentListResponseApi,
+  HarnessEnvironmentObservabilityRequestApi,
   HarnessEnvironmentRenameApi,
   HarnessEnvironmentRunEvaluationQueuedApi,
   HarnessEnvironmentRunEvaluationsApi,
   HarnessEnvironmentRunEvaluationsQueuedApi,
+  HarnessEnvironmentSurfaceSitesApi,
+  HarnessEnvironmentSurfaceSitesResponseApi,
   HarnessEnvironmentTagsApi,
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
@@ -772,6 +788,7 @@ import type {
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
+  HarnessImageWorldBuildRequestApi,
   HarnessImageWorldInspectRequestApi,
   HarnessImageWorldListResponseApi,
   HarnessImageWorldPublishRequestApi,
@@ -834,6 +851,8 @@ import type {
   HarnessScenarioValidateApi,
   HarnessScenarioValidateResponseApi,
   HarnessScenarioValidationStatusApi,
+  HarnessSecretCompareApi,
+  HarnessSecretCompareResponseApi,
   HarnessSecretFileUploadResponseApi,
   HarnessSecretValuesApi,
   HarnessSourceAcceptApi,
@@ -934,7 +953,10 @@ import type {
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
   KnowledgeBaseListResponseApi,
+  KnowledgeBaseReadinessResponseApi,
   KnowledgeBaseResponseApi,
+  KnowledgeBaseRetryRequestApi,
+  KnowledgeBaseRetryResponseApi,
   LangfuseHealthResponseApi,
   LangfuseIngestionRequestApi,
   LangfuseIngestionResponseApi,
@@ -1053,6 +1075,7 @@ import type {
   ModelHubApiModelsListListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDevelopsColumnRunsStatusListParams,
   ModelHubDevelopsGetDatasetTableListParams,
   ModelHubDevelopsGetDatasetsListParams,
   ModelHubDevelopsGetEvalStructureReadParams,
@@ -1315,6 +1338,7 @@ import type {
   QueueAgreementResponseApi,
   QueueAnalyticsResponseApi,
   QueueAnnotateDetailResponseApi,
+  QueueArchiveResponseApi,
   QueueAssignItemsResponseApi,
   QueueBulkRemoveItemsResponseApi,
   QueueBulkReviewItemsResponseApi,
@@ -1338,6 +1362,8 @@ import type {
   QueueProgressResponseApi,
   QueueReleaseReservationResponseApi,
   QueueRemoveLabelResponseApi,
+  QueueRemoveMemberRequestApi,
+  QueueRemoveMemberResponseApi,
   QueueReviewItemResponseApi,
   QueueStatusRequestApi,
   QueueStatusResponseApi,
@@ -1362,11 +1388,14 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlAccessErrorApi,
+  RlAccessResponseApi,
   RlEvaluationApi,
   RlEvaluationRequestApi,
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
+  RlRunsApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -1555,6 +1584,7 @@ import type {
   SimulateApiHarnessEnvironmentsValidationStatusParams,
   SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffParams,
+  SimulateApiHarnessJobsBundleUploadBody,
   SimulateApiHarnessJobsConversationConversationHistoryParams,
   SimulateApiHarnessJobsLogsParams,
   SimulateApiHarnessJobsReadParams,
@@ -1571,6 +1601,8 @@ import type {
   SimulateApiPersonasSystemPersonasParams,
   SimulateApiPersonasWorkspacePersonas200,
   SimulateApiPersonasWorkspacePersonasParams,
+  SimulateApiRlV1RunsEpisodesListParams,
+  SimulateApiRlV1RunsListParams,
   SimulateApiRunTestsListParams,
   SimulateApiTestExecutionsListParams,
   SimulateEvalConfigResponseApi,
@@ -1781,6 +1813,7 @@ import type {
   SkillsPolicyEventOutPageResponseApi,
   SkillsProtectionOutResponseApi,
   SkillsPublishResultResponseApi,
+  SkillsPushOutcomeResponseApi,
   SkillsPushResultResponseApi,
   SkillsReceiptAcceptedResponseApi,
   SkillsReceiptResponseApi,
@@ -1815,6 +1848,7 @@ import type {
   SkillsTestRunPreviewResponseApi,
   SkillsTestingOptionsResponseApi,
   SkillsTraceSkillsResultResponseApi,
+  SkillsUnprocessableErrorApi,
   SkillsUsageResponseApi,
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
@@ -1921,7 +1955,6 @@ import type {
   TracerAlertsOptionsListParams,
   TracerChartsFetchGraphParams,
   TracerCustomEvalConfigList200,
-  TracerCustomEvalConfigListCustomEvalConfigs200,
   TracerCustomEvalConfigListCustomEvalConfigsParams,
   TracerCustomEvalConfigListParams,
   TracerDashboardFilterValuesParams,
@@ -2021,6 +2054,7 @@ import type {
   TracerSharedLinksList200,
   TracerSharedLinksListParams,
   TracerSharedSidebarListParams,
+  TracerSharedTracesReadParams,
   TracerSqlQueryCatalogParams,
   TracerSqlQueryDownloadParams,
   TracerSqlQueryListParams,
@@ -3221,6 +3255,85 @@ export const accountsActivateRead = async (
   );
 };
 
+export type accountsAwsMarketplaceLaunchClaimCreateResponse200 = {
+  data: AWSMarketplaceLaunchClaimResponseApi;
+  status: 200;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponseSuccess =
+  accountsAwsMarketplaceLaunchClaimCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsAwsMarketplaceLaunchClaimCreateResponseError = (
+  | accountsAwsMarketplaceLaunchClaimCreateResponse400
+  | accountsAwsMarketplaceLaunchClaimCreateResponse401
+  | accountsAwsMarketplaceLaunchClaimCreateResponse403
+  | accountsAwsMarketplaceLaunchClaimCreateResponse404
+  | accountsAwsMarketplaceLaunchClaimCreateResponse500
+  | accountsAwsMarketplaceLaunchClaimCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse =
+  | accountsAwsMarketplaceLaunchClaimCreateResponseSuccess
+  | accountsAwsMarketplaceLaunchClaimCreateResponseError;
+
+export const getAccountsAwsMarketplaceLaunchClaimCreateUrl = () => {
+  return `/accounts/aws-marketplace/launch-claim/`;
+};
+
+/**
+ * Takes the single-use code from the "Launch software" redirect. The code
+works once; every refusal (unknown, expired or used code, or a user who is
+not an active Owner of the organization) answers the same 400.
+ * @summary Link an AWS Marketplace subscription to the signed-in user's organization.
+ */
+export const accountsAwsMarketplaceLaunchClaimCreate = async (
+  aWSMarketplaceLaunchClaimRequestApi: AWSMarketplaceLaunchClaimRequestApi,
+  options?: RequestInit,
+): Promise<accountsAwsMarketplaceLaunchClaimCreateResponse> => {
+  return apiMutator<accountsAwsMarketplaceLaunchClaimCreateResponse>(
+    getAccountsAwsMarketplaceLaunchClaimCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(aWSMarketplaceLaunchClaimRequestApi),
+    },
+  );
+};
+
 export type accountsAwsMarketplaceLaunchSoftwareCreateResponse200 = {
   data: void;
   status: 200;
@@ -3286,8 +3399,9 @@ export const getAccountsAwsMarketplaceLaunchSoftwareCreateUrl = () => {
 };
 
 /**
- * This endpoint authenticates an existing AWS Marketplace customer
-and redirects appropriately.
+ * A customer with no user yet goes to sign-up. An existing customer goes to
+the normal sign-in page with a single-use link code; this endpoint never
+signs anyone in and never revokes existing sessions.
  * @summary Handle "Launch Software" action from AWS Marketplace
  */
 export const accountsAwsMarketplaceLaunchSoftwareCreate = async (
@@ -5933,7 +6047,7 @@ export const getAccountsOrganizationsListUrl = () => {
 };
 
 /**
- * Get all organizations the user has access to.
+ * List organizations available to this session or key.
  */
 export const accountsOrganizationsList = async (
   options?: RequestInit,
@@ -7640,9 +7754,14 @@ export type accountsTokenRefreshCreateResponse500 = {
   status: 500;
 };
 
+export type accountsTokenRefreshCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
 export type accountsTokenRefreshCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500 | 503>;
 };
 
 export type accountsTokenRefreshCreateResponseSuccess =
@@ -7655,6 +7774,7 @@ export type accountsTokenRefreshCreateResponseError = (
   | accountsTokenRefreshCreateResponse403
   | accountsTokenRefreshCreateResponse404
   | accountsTokenRefreshCreateResponse500
+  | accountsTokenRefreshCreateResponse503
   | accountsTokenRefreshCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -12458,8 +12578,26 @@ export type agentccApiKeysBulkListResponse =
   | agentccApiKeysBulkListResponseSuccess
   | agentccApiKeysBulkListResponseError;
 
-export const getAgentccApiKeysBulkListUrl = () => {
-  return `/agentcc/api-keys/bulk/`;
+export const getAgentccApiKeysBulkListUrl = (
+  params?: AgentccApiKeysBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/api-keys/bulk/?${stringifiedParams}`
+    : `/agentcc/api-keys/bulk/`;
 };
 
 /**
@@ -12467,13 +12605,20 @@ export const getAgentccApiKeysBulkListUrl = () => {
 Returns all active keys with their hashes so the gateway can restore
 its in-memory KeyStore on restart.
 
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds, so an empty list means it holds none. While a
+live key has no stored hash (the gateway cannot load it, so it is not in
+``result``) the marker is left out; an error response never carries it.
+The payload and completeness marker use the same primary-database rows.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (
+  params?: AgentccApiKeysBulkListParams,
   options?: RequestInit,
 ): Promise<agentccApiKeysBulkListResponse> => {
   return apiMutator<agentccApiKeysBulkListResponse>(
-    getAgentccApiKeysBulkListUrl(),
+    getAgentccApiKeysBulkListUrl(params),
     {
       ...options,
       method: "GET",
@@ -14999,8 +15144,10 @@ export const getAgentccGatewaysUpdateMcpGuardrailsUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Text the config cannot store is refused before anything is written:
+a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+in a key or a value.
+ * @summary Save the org's MCP guardrail settings.
  */
 export const agentccGatewaysUpdateMcpGuardrails = async (
   id: string,
@@ -16223,7 +16370,9 @@ export const getAgentccOrgConfigsBulkListUrl = () => {
 /**
  * Bulk endpoint for gateway startup sync.
 Returns all active org configs keyed by org ID, plus the ids of orgs whose
-payload could not be built, so the gateway keeps their last good config.
+payload cannot be built (any error but a transient one), or has no room in
+the response budget. A transient error (database, timeout, connection)
+fails the request (503) instead.
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
@@ -19350,9 +19499,9 @@ export const getApiDeploymentInfoListUrl = () => {
 };
 
 /**
- * Public deployment mode, host update status capability and, off Future AGI
-Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
-run screen shows them before anyone has signed in.
+ * Public deployment mode, host update status capability and, off production
+Future AGI Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``):
+the first run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoList = async (
   options?: RequestInit,
@@ -24448,24 +24597,55 @@ export const modelHubAnnotationQueuesPartialUpdate = async (
   );
 };
 
-export type modelHubAnnotationQueuesDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubAnnotationQueuesDeleteResponse200 = {
+  data: QueueArchiveResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesDeleteResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubAnnotationQueuesDeleteResponseSuccess =
-  modelHubAnnotationQueuesDeleteResponse204 & {
+  modelHubAnnotationQueuesDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubAnnotationQueuesDeleteResponseError =
-  modelHubAnnotationQueuesDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubAnnotationQueuesDeleteResponseError = (
+  | modelHubAnnotationQueuesDeleteResponse400
+  | modelHubAnnotationQueuesDeleteResponse403
+  | modelHubAnnotationQueuesDeleteResponse404
+  | modelHubAnnotationQueuesDeleteResponse409
+  | modelHubAnnotationQueuesDeleteResponse500
+  | modelHubAnnotationQueuesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubAnnotationQueuesDeleteResponse =
   | modelHubAnnotationQueuesDeleteResponseSuccess
@@ -24911,9 +25091,17 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesExportAnnotationsResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesExportAnnotationsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 413 | 500>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+  >;
 };
 
 export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess =
@@ -24927,6 +25115,7 @@ export type modelHubAnnotationQueuesExportAnnotationsResponseError = (
   | modelHubAnnotationQueuesExportAnnotationsResponse409
   | modelHubAnnotationQueuesExportAnnotationsResponse413
   | modelHubAnnotationQueuesExportAnnotationsResponse500
+  | modelHubAnnotationQueuesExportAnnotationsResponse503
   | modelHubAnnotationQueuesExportAnnotationsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -25202,6 +25391,95 @@ export const modelHubAnnotationQueuesRemoveLabel = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(queueLabelRequestApi),
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse200 = {
+  data: QueueRemoveMemberResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponseSuccess =
+  modelHubAnnotationQueuesRemoveMemberResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesRemoveMemberResponseError = (
+  | modelHubAnnotationQueuesRemoveMemberResponse400
+  | modelHubAnnotationQueuesRemoveMemberResponse403
+  | modelHubAnnotationQueuesRemoveMemberResponse404
+  | modelHubAnnotationQueuesRemoveMemberResponse409
+  | modelHubAnnotationQueuesRemoveMemberResponse500
+  | modelHubAnnotationQueuesRemoveMemberResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse =
+  | modelHubAnnotationQueuesRemoveMemberResponseSuccess
+  | modelHubAnnotationQueuesRemoveMemberResponseError;
+
+export const getModelHubAnnotationQueuesRemoveMemberUrl = (id: string) => {
+  return `/model-hub/annotation-queues/${id}/remove-member/`;
+};
+
+/**
+ * Works on active and archived queues: the queue is resolved through
+``all_objects`` scoped to the request's workspace and organization,
+not ``get_object()`` (which only sees active queues). Any member may
+remove their own membership. Removing someone else takes org or
+workspace admin access, or the queue manager role plus write access
+to the workspace.
+
+The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
+assignments to the removed user are left as they are, and a manager
+can still unassign them. Score writes that resolve the default queue
+(no explicit queue item), get-or-create-default and item assignment
+on a default queue add the writer back as a manager.
+ * @summary Remove one queue membership by its exact id.
+ */
+export const modelHubAnnotationQueuesRemoveMember = async (
+  id: string,
+  queueRemoveMemberRequestApi: QueueRemoveMemberRequestApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesRemoveMemberResponse> => {
+  return apiMutator<modelHubAnnotationQueuesRemoveMemberResponse>(
+    getModelHubAnnotationQueuesRemoveMemberUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(queueRemoveMemberRequestApi),
     },
   );
 };
@@ -26543,9 +26821,14 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponse500 = {
   status: 500;
 };
 
+export type modelHubAnnotationQueuesItemsAnnotateDetailResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
 };
 
 export type modelHubAnnotationQueuesItemsAnnotateDetailResponseSuccess =
@@ -26558,6 +26841,7 @@ export type modelHubAnnotationQueuesItemsAnnotateDetailResponseError = (
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse404
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse409
   | modelHubAnnotationQueuesItemsAnnotateDetailResponse500
+  | modelHubAnnotationQueuesItemsAnnotateDetailResponse503
   | modelHubAnnotationQueuesItemsAnnotateDetailResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -36679,24 +36963,151 @@ export const modelHubDevelopsAddUserEvalCreate = async (
   );
 };
 
-export type modelHubDevelopsDeleteColumnDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubDevelopsColumnRunsStatusListResponse200 = {
+  data: DatasetColumnRunsStatusResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponseSuccess =
+  modelHubDevelopsColumnRunsStatusListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsColumnRunsStatusListResponseError = (
+  | modelHubDevelopsColumnRunsStatusListResponse400
+  | modelHubDevelopsColumnRunsStatusListResponse403
+  | modelHubDevelopsColumnRunsStatusListResponse404
+  | modelHubDevelopsColumnRunsStatusListResponse409
+  | modelHubDevelopsColumnRunsStatusListResponse500
+  | modelHubDevelopsColumnRunsStatusListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse =
+  | modelHubDevelopsColumnRunsStatusListResponseSuccess
+  | modelHubDevelopsColumnRunsStatusListResponseError;
+
+export const getModelHubDevelopsColumnRunsStatusListUrl = (
+  datasetId: string,
+  params?: ModelHubDevelopsColumnRunsStatusListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/develops/${datasetId}/column-runs/status/?${stringifiedParams}`
+    : `/model-hub/develops/${datasetId}/column-runs/status/`;
+};
+
+/**
+ * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
+Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
+ * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
+ */
+export const modelHubDevelopsColumnRunsStatusList = async (
+  datasetId: string,
+  params?: ModelHubDevelopsColumnRunsStatusListParams,
+  options?: RequestInit,
+): Promise<modelHubDevelopsColumnRunsStatusListResponse> => {
+  return apiMutator<modelHubDevelopsColumnRunsStatusListResponse>(
+    getModelHubDevelopsColumnRunsStatusListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse200 = {
+  data: DevelopDatasetMessageResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsDeleteColumnDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubDevelopsDeleteColumnDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubDevelopsDeleteColumnDeleteResponseSuccess =
-  modelHubDevelopsDeleteColumnDeleteResponse204 & {
+  modelHubDevelopsDeleteColumnDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubDevelopsDeleteColumnDeleteResponseError =
-  modelHubDevelopsDeleteColumnDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubDevelopsDeleteColumnDeleteResponseError = (
+  | modelHubDevelopsDeleteColumnDeleteResponse400
+  | modelHubDevelopsDeleteColumnDeleteResponse403
+  | modelHubDevelopsDeleteColumnDeleteResponse404
+  | modelHubDevelopsDeleteColumnDeleteResponse409
+  | modelHubDevelopsDeleteColumnDeleteResponse500
+  | modelHubDevelopsDeleteColumnDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubDevelopsDeleteColumnDeleteResponse =
   | modelHubDevelopsDeleteColumnDeleteResponseSuccess
@@ -36807,24 +37218,55 @@ export const modelHubDevelopsDeleteTemplateEvalDelete = async (
   );
 };
 
-export type modelHubDevelopsDeleteUserEvalDeleteResponse204 = {
-  data: void;
-  status: 204;
+export type modelHubDevelopsDeleteUserEvalDeleteResponse200 = {
+  data: DevelopDatasetMessageResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsDeleteUserEvalDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsDeleteUserEvalDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsDeleteUserEvalDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsDeleteUserEvalDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsDeleteUserEvalDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
 };
 
 export type modelHubDevelopsDeleteUserEvalDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type modelHubDevelopsDeleteUserEvalDeleteResponseSuccess =
-  modelHubDevelopsDeleteUserEvalDeleteResponse204 & {
+  modelHubDevelopsDeleteUserEvalDeleteResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type modelHubDevelopsDeleteUserEvalDeleteResponseError =
-  modelHubDevelopsDeleteUserEvalDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubDevelopsDeleteUserEvalDeleteResponseError = (
+  | modelHubDevelopsDeleteUserEvalDeleteResponse400
+  | modelHubDevelopsDeleteUserEvalDeleteResponse403
+  | modelHubDevelopsDeleteUserEvalDeleteResponse404
+  | modelHubDevelopsDeleteUserEvalDeleteResponse409
+  | modelHubDevelopsDeleteUserEvalDeleteResponse500
+  | modelHubDevelopsDeleteUserEvalDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type modelHubDevelopsDeleteUserEvalDeleteResponse =
   | modelHubDevelopsDeleteUserEvalDeleteResponseSuccess
@@ -36840,6 +37282,7 @@ export const getModelHubDevelopsDeleteUserEvalDeleteUrl = (
 export const modelHubDevelopsDeleteUserEvalDelete = async (
   datasetId: string,
   evalId: string,
+  deleteUserEvalRequestApi: DeleteUserEvalRequestApi,
   options?: RequestInit,
 ): Promise<modelHubDevelopsDeleteUserEvalDeleteResponse> => {
   return apiMutator<modelHubDevelopsDeleteUserEvalDeleteResponse>(
@@ -36847,6 +37290,8 @@ export const modelHubDevelopsDeleteUserEvalDelete = async (
     {
       ...options,
       method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(deleteUserEvalRequestApi),
     },
   );
 };
@@ -41473,7 +41918,7 @@ export const modelHubExperimentsList = async (
 };
 
 export type modelHubExperimentsCreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentRunStartResponseApi;
   status: 200;
 };
 
@@ -41716,7 +42161,7 @@ export const modelHubExperimentsDeleteDelete = async (
 };
 
 export type modelHubExperimentsReRunCreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentRerunStartResponseApi;
   status: 200;
 };
 
@@ -41789,7 +42234,7 @@ export const modelHubExperimentsReRunCreate = async (
 };
 
 export type modelHubExperimentsV2CreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentRunStartResponseApi;
   status: 200;
 };
 
@@ -41965,7 +42410,7 @@ export const modelHubExperimentsV2ListList = async (
 };
 
 export type modelHubExperimentsV2ReRunCreateResponse200 = {
-  data: ExperimentStringResultResponseApi;
+  data: ExperimentRerunStartResponseApi;
   status: 200;
 };
 
@@ -47069,6 +47514,88 @@ export const modelHubKnowledgeBaseFilesDelete = async (
   );
 };
 
+export type modelHubKnowledgeBaseFilesRetryCreateResponse200 = {
+  data: KnowledgeBaseRetryResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseSuccess =
+  modelHubKnowledgeBaseFilesRetryCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseFilesRetryCreateResponseError = (
+  | modelHubKnowledgeBaseFilesRetryCreateResponse400
+  | modelHubKnowledgeBaseFilesRetryCreateResponse403
+  | modelHubKnowledgeBaseFilesRetryCreateResponse404
+  | modelHubKnowledgeBaseFilesRetryCreateResponse409
+  | modelHubKnowledgeBaseFilesRetryCreateResponse500
+  | modelHubKnowledgeBaseFilesRetryCreateResponse503
+  | modelHubKnowledgeBaseFilesRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse =
+  | modelHubKnowledgeBaseFilesRetryCreateResponseSuccess
+  | modelHubKnowledgeBaseFilesRetryCreateResponseError;
+
+export const getModelHubKnowledgeBaseFilesRetryCreateUrl = () => {
+  return `/model-hub/knowledge-base/files/retry/`;
+};
+
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreate = async (
+  knowledgeBaseRetryRequestApi: KnowledgeBaseRetryRequestApi,
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseFilesRetryCreateResponse> => {
+  return apiMutator<modelHubKnowledgeBaseFilesRetryCreateResponse>(
+    getModelHubKnowledgeBaseFilesRetryCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(knowledgeBaseRetryRequestApi),
+    },
+  );
+};
+
 export type modelHubKnowledgeBaseGetListResponse200 = {
   data: LegacyKnowledgeBaseTableResponseApi;
   status: 200;
@@ -47202,6 +47729,79 @@ export const modelHubKnowledgeBaseListList = async (
 ): Promise<modelHubKnowledgeBaseListListResponse> => {
   return apiMutator<modelHubKnowledgeBaseListListResponse>(
     getModelHubKnowledgeBaseListListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse200 = {
+  data: KnowledgeBaseReadinessResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseSuccess =
+  modelHubKnowledgeBaseReadinessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseReadinessListResponseError = (
+  | modelHubKnowledgeBaseReadinessListResponse400
+  | modelHubKnowledgeBaseReadinessListResponse403
+  | modelHubKnowledgeBaseReadinessListResponse404
+  | modelHubKnowledgeBaseReadinessListResponse409
+  | modelHubKnowledgeBaseReadinessListResponse500
+  | modelHubKnowledgeBaseReadinessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse =
+  | modelHubKnowledgeBaseReadinessListResponseSuccess
+  | modelHubKnowledgeBaseReadinessListResponseError;
+
+export const getModelHubKnowledgeBaseReadinessListUrl = () => {
+  return `/model-hub/knowledge-base/readiness/`;
+};
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const modelHubKnowledgeBaseReadinessList = async (
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseReadinessListResponse> => {
+  return apiMutator<modelHubKnowledgeBaseReadinessListResponse>(
+    getModelHubKnowledgeBaseReadinessListUrl(),
     {
       ...options,
       method: "GET",
@@ -64059,6 +64659,117 @@ export const modelHubSkillsContextsDraftCheckpointsCreate = async (
   );
 };
 
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsContextsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsContextsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/contexts/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsContextsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsContextsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsContextsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsContextsDraftCheckpointsDeleteUrl(
+      resourceId,
+      checkpointId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type modelHubSkillsContextsDraftCheckpointsRestoreCreateResponse200 = {
   data: SkillsCheckpointRestoredResponseApi;
   status: 200;
@@ -66991,7 +67702,7 @@ export const modelHubSkillsNativeAttemptsObservationsCreate = async (
 };
 
 export type modelHubSkillsPublishCreateResponse200 = {
-  data: SkillsPushResultResponseApi;
+  data: SkillsPushOutcomeResponseApi;
   status: 200;
 };
 
@@ -67036,7 +67747,7 @@ export type modelHubSkillsPublishCreateResponse413 = {
 };
 
 export type modelHubSkillsPublishCreateResponse422 = {
-  data: SkillsChecksErrorApi;
+  data: SkillsUnprocessableErrorApi;
   status: 422;
 };
 
@@ -67082,6 +67793,9 @@ export const getModelHubSkillsPublishCreateUrl = () => {
   return `/model-hub/skills/publish/`;
 };
 
+/**
+ * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+ */
 export const modelHubSkillsPublishCreate = async (
   skillsHubPushRequestApi: SkillsHubPushRequestApi,
   options?: RequestInit,
@@ -70019,6 +70733,114 @@ export const modelHubSkillsDraftCheckpointsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextCheckpointCreateApi),
+    },
+  );
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsDraftCheckpointsDeleteUrl(resourceId, checkpointId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -80075,6 +80897,11 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsVersionsRestoreCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -80082,7 +80909,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseSuccess =
@@ -80093,6 +80920,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponseError = (
   | simulateAgentDefinitionsVersionsRestoreCreateResponse400
   | simulateAgentDefinitionsVersionsRestoreCreateResponse403
   | simulateAgentDefinitionsVersionsRestoreCreateResponse404
+  | simulateAgentDefinitionsVersionsRestoreCreateResponse409
   | simulateAgentDefinitionsVersionsRestoreCreateResponse500
   | simulateAgentDefinitionsVersionsRestoreCreateResponseDefault
 ) & {
@@ -80902,6 +81730,11 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -80909,7 +81742,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
@@ -80919,6 +81752,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsUpdateResponse400
   | simulateApiAgentDefinitionOperationsUpdateResponse404
+  | simulateApiAgentDefinitionOperationsUpdateResponse409
   | simulateApiAgentDefinitionOperationsUpdateResponse500
   | simulateApiAgentDefinitionOperationsUpdateResponseDefault
 ) & {
@@ -80966,6 +81800,11 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsPartialUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -80973,7 +81812,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
@@ -80983,6 +81822,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse400
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse404
+  | simulateApiAgentDefinitionOperationsPartialUpdateResponse409
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse500
   | simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault
 ) & {
@@ -82464,7 +83304,7 @@ export const getSimulateApiAgentFixRunsContinueRunUrl = (id: string) => {
 };
 
 /**
- * Continue an out-of-budget Epoch with a higher total lineage budget.
+ * Resume a paused Epoch in place with added credits or time.
  */
 export const simulateApiAgentFixRunsContinueRun = async (
   id: string,
@@ -83562,6 +84402,11 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413 = {
+  data: ApiTextErrorResponseApi;
+  status: 413;
+};
+
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -83570,7 +84415,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 413 | 500>;
   };
 
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
@@ -83580,6 +84425,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseError = (
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse400
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404
+  | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault
 ) & {
@@ -83597,9 +84443,8 @@ export const getSimulateApiAlkSimulateCallExecutionsRecordingUploadUrl = (
 };
 
 /**
- * Accept a multipart audio upload and hand it to the shared voice
-storage helper (``upload_audio_to_s3``). Matches the pattern the
-LiveKit and Vapi voice services already use for their recordings.
+ * A request body above the file limit plus the multipart allowance returns 413.
+ * @summary Store one multipart recording from its temporary file.
  */
 export const simulateApiAlkSimulateCallExecutionsRecordingUpload = async (
   callExecutionId: string,
@@ -88823,20 +89668,27 @@ export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409 = {
+  data: EvidenceImportRefusalApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200>;
+    status: Exclude<HTTPStatusCodes, 200 | 409>;
   };
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess =
   simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError =
-  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError = (
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
   | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess
@@ -88850,7 +89702,9 @@ export const getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl = (
 };
 
 /**
- * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ * Restore rejected cases back to drafted (or blocked), all of them or none.
+When a rejection made another import's copy of any of the cases the one to
+draft, nothing is restored and the answer is 409 ``case_copy_promoted``.
  */
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCases = async (
   id: string,
@@ -89090,7 +89944,7 @@ export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
 
 export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -89112,11 +89966,12 @@ export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
 };
 
 /**
- * Which Observe source IDs are already added or drafted in this environment.
+ * Which Observe source IDs, or rows of a dataset, are already added or
+drafted in this environment.
  */
 export const simulateApiHarnessEnvironmentsImportedEvidenceSources = async (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
   options?: RequestInit,
 ): Promise<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse>(
@@ -89560,6 +90415,79 @@ export const simulateApiHarnessEnvironmentsNudgesStopNudge = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse200 = {
+  data: AgentDefinitionEditResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponseSuccess =
+  simulateApiHarnessEnvironmentsObservabilityResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsObservabilityResponseError = (
+  | simulateApiHarnessEnvironmentsObservabilityResponse400
+  | simulateApiHarnessEnvironmentsObservabilityResponse403
+  | simulateApiHarnessEnvironmentsObservabilityResponse404
+  | simulateApiHarnessEnvironmentsObservabilityResponse409
+  | simulateApiHarnessEnvironmentsObservabilityResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse =
+  | simulateApiHarnessEnvironmentsObservabilityResponseSuccess
+  | simulateApiHarnessEnvironmentsObservabilityResponseError;
+
+export const getSimulateApiHarnessEnvironmentsObservabilityUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/observability/`;
+};
+
+/**
+ * Toggle observability or link a tracing project for this environment's own agent.
+ */
+export const simulateApiHarnessEnvironmentsObservability = async (
+  id: string,
+  harnessEnvironmentObservabilityRequestApi: HarnessEnvironmentObservabilityRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsObservabilityResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsObservabilityResponse>(
+    getSimulateApiHarnessEnvironmentsObservabilityUrl(id),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentObservabilityRequestApi),
     },
   );
 };
@@ -90531,6 +91459,71 @@ export const simulateApiHarnessEnvironmentsReworkStartingRecord = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse200 = {
+  data: HarnessSecretCompareResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseSuccess =
+  simulateApiHarnessEnvironmentsSecretsSecretCompareResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponseError = (
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponse403
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSecretsSecretCompareResponse =
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseSuccess
+  | simulateApiHarnessEnvironmentsSecretsSecretCompareResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSecretsSecretCompareUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/secrets/compare/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsSecretsSecretCompare = async (
+  id: string,
+  harnessSecretCompareApi: HarnessSecretCompareApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSecretsSecretCompareResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSecretsSecretCompareResponse>(
+    getSimulateApiHarnessEnvironmentsSecretsSecretCompareUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessSecretCompareApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsSourcesResponse200 = {
   data: HarnessSourceSummaryApi;
   status: 200;
@@ -90812,6 +91805,61 @@ export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUpload =
       },
     );
   };
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse200 = {
+  data: HarnessEnvironmentSurfaceSitesResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess =
+  simulateApiHarnessEnvironmentsSurfaceSitesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponseError = (
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponse403
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSurfaceSitesResponse =
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseSuccess
+  | simulateApiHarnessEnvironmentsSurfaceSitesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSurfaceSitesUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/surface-sites/`;
+};
+
+/**
+ * Update allowed/simulated sites and Browser/CUA surface overrides on an environment.
+ */
+export const simulateApiHarnessEnvironmentsSurfaceSites = async (
+  id: string,
+  harnessEnvironmentSurfaceSitesApi: HarnessEnvironmentSurfaceSitesApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSurfaceSitesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSurfaceSitesResponse>(
+    getSimulateApiHarnessEnvironmentsSurfaceSitesUrl(id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentSurfaceSitesApi),
+    },
+  );
+};
 
 export type simulateApiHarnessEnvironmentsVerifyResponse202 = {
   data: HarnessVerifyCreateResponseApi;
@@ -91991,6 +93039,95 @@ export const simulateApiHarnessImageWorldsRead = async (
   );
 };
 
+export type simulateApiHarnessImageWorldsBuildResponse202 = {
+  data: HarnessJobReadApi;
+  status: 202;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    202 | 400 | 403 | 404 | 409 | 422 | 502 | 503
+  >;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponseSuccess =
+  simulateApiHarnessImageWorldsBuildResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsBuildResponseError = (
+  | simulateApiHarnessImageWorldsBuildResponse400
+  | simulateApiHarnessImageWorldsBuildResponse403
+  | simulateApiHarnessImageWorldsBuildResponse404
+  | simulateApiHarnessImageWorldsBuildResponse409
+  | simulateApiHarnessImageWorldsBuildResponse422
+  | simulateApiHarnessImageWorldsBuildResponse502
+  | simulateApiHarnessImageWorldsBuildResponse503
+  | simulateApiHarnessImageWorldsBuildResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsBuildResponse =
+  | simulateApiHarnessImageWorldsBuildResponseSuccess
+  | simulateApiHarnessImageWorldsBuildResponseError;
+
+export const getSimulateApiHarnessImageWorldsBuildUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/build/`;
+};
+
+export const simulateApiHarnessImageWorldsBuild = async (
+  id: string,
+  harnessImageWorldBuildRequestApi: HarnessImageWorldBuildRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsBuildResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsBuildResponse>(
+    getSimulateApiHarnessImageWorldsBuildUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldBuildRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessImageWorldsProveResponse200 = {
   data: HarnessImageWorldResponseApi;
   status: 200;
@@ -92330,6 +93467,65 @@ export const simulateApiHarnessJobsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessJobCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse201 = {
+  data: HarnessBundleUploadResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 403>;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponseSuccess =
+  simulateApiHarnessJobsBundleUploadResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessJobsBundleUploadResponseError = (
+  | simulateApiHarnessJobsBundleUploadResponse403
+  | simulateApiHarnessJobsBundleUploadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessJobsBundleUploadResponse =
+  | simulateApiHarnessJobsBundleUploadResponseSuccess
+  | simulateApiHarnessJobsBundleUploadResponseError;
+
+export const getSimulateApiHarnessJobsBundleUploadUrl = () => {
+  return `/simulate/api/harness-jobs/bundles/`;
+};
+
+/**
+ * Validates the v1.6 request contract and delegates execution to the public backend selected by
+``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
+selects its managed sandbox runtime.
+ * @summary Provider-neutral control plane for hosted ALK harness jobs.
+ */
+export const simulateApiHarnessJobsBundleUpload = async (
+  simulateApiHarnessJobsBundleUploadBody?: SimulateApiHarnessJobsBundleUploadBody,
+  options?: RequestInit,
+): Promise<simulateApiHarnessJobsBundleUploadResponse> => {
+  const formData = new FormData();
+  if (simulateApiHarnessJobsBundleUploadBody?.file !== undefined) {
+    formData.append(`file`, simulateApiHarnessJobsBundleUploadBody.file);
+  }
+
+  return apiMutator<simulateApiHarnessJobsBundleUploadResponse>(
+    getSimulateApiHarnessJobsBundleUploadUrl(),
+    {
+      ...options,
+      method: "POST",
+      body: formData,
     },
   );
 };
@@ -96501,6 +97697,57 @@ export const simulateApiPersonasDuplicate = async (
   );
 };
 
+export type simulateApiRlAccessReadResponse200 = {
+  data: RlAccessResponseApi;
+  status: 200;
+};
+
+export type simulateApiRlAccessReadResponse404 = {
+  data: RlAccessErrorApi;
+  status: 404;
+};
+
+export type simulateApiRlAccessReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiRlAccessReadResponseSuccess =
+  simulateApiRlAccessReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlAccessReadResponseError = (
+  | simulateApiRlAccessReadResponse404
+  | simulateApiRlAccessReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlAccessReadResponse =
+  | simulateApiRlAccessReadResponseSuccess
+  | simulateApiRlAccessReadResponseError;
+
+export const getSimulateApiRlAccessReadUrl = (environmentId: string) => {
+  return `/simulate/api/rl-access/${environmentId}/`;
+};
+
+/**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const simulateApiRlAccessRead = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlAccessReadResponse> => {
+  return apiMutator<simulateApiRlAccessReadResponse>(
+    getSimulateApiRlAccessReadUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlV1EvaluationsCreateResponse200 = {
   data: RlEvaluationApi;
   status: 200;
@@ -96596,6 +97843,67 @@ export const simulateApiRlV1EvaluationsRead = async (
   );
 };
 
+export type simulateApiRlV1RunsListResponse200 = {
+  data: RlRunsApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1RunsListResponseSuccess =
+  simulateApiRlV1RunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1RunsListResponseError =
+  simulateApiRlV1RunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsListResponse =
+  | simulateApiRlV1RunsListResponseSuccess
+  | simulateApiRlV1RunsListResponseError;
+
+export const getSimulateApiRlV1RunsListUrl = (
+  params?: SimulateApiRlV1RunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl/v1/runs/?${stringifiedParams}`
+    : `/simulate/api/rl/v1/runs/`;
+};
+
+/**
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
+ */
+export const simulateApiRlV1RunsList = async (
+  params?: SimulateApiRlV1RunsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsListResponse> => {
+  return apiMutator<simulateApiRlV1RunsListResponse>(
+    getSimulateApiRlV1RunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlV1RunsCreateResponse200 = {
   data: RlRunApi;
   status: 200;
@@ -96631,7 +97939,7 @@ export const getSimulateApiRlV1RunsCreateUrl = () => {
 };
 
 /**
- * Start a train-split run whose agent calls the trainer's model; the split is not a field.
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
  */
 export const simulateApiRlV1RunsCreate = async (
   rlRunRequestApi: RlRunRequestApi,
@@ -96644,6 +97952,52 @@ export const simulateApiRlV1RunsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(rlRunRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1RunsCancelCreateResponse200 = {
+  data: RlRunApi;
+  status: 200;
+};
+
+export type simulateApiRlV1RunsCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1RunsCancelCreateResponseSuccess =
+  simulateApiRlV1RunsCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1RunsCancelCreateResponseError =
+  simulateApiRlV1RunsCancelCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1RunsCancelCreateResponse =
+  | simulateApiRlV1RunsCancelCreateResponseSuccess
+  | simulateApiRlV1RunsCancelCreateResponseError;
+
+export const getSimulateApiRlV1RunsCancelCreateUrl = (runId: string) => {
+  return `/simulate/api/rl/v1/runs/${runId}/cancel/`;
+};
+
+/**
+ * Cancel a live path-B run; idempotent if already cancelling or terminal.
+ */
+export const simulateApiRlV1RunsCancelCreate = async (
+  runId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1RunsCancelCreateResponse> => {
+  return apiMutator<simulateApiRlV1RunsCancelCreateResponse>(
+    getSimulateApiRlV1RunsCancelCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -96671,16 +98025,36 @@ export type simulateApiRlV1RunsEpisodesListResponse =
   | simulateApiRlV1RunsEpisodesListResponseSuccess
   | simulateApiRlV1RunsEpisodesListResponseError;
 
-export const getSimulateApiRlV1RunsEpisodesListUrl = (runId: string) => {
-  return `/simulate/api/rl/v1/runs/${runId}/episodes/`;
+export const getSimulateApiRlV1RunsEpisodesListUrl = (
+  runId: string,
+  params?: SimulateApiRlV1RunsEpisodesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl/v1/runs/${runId}/episodes/?${stringifiedParams}`
+    : `/simulate/api/rl/v1/runs/${runId}/episodes/`;
 };
 
 export const simulateApiRlV1RunsEpisodesList = async (
   runId: string,
+  params?: SimulateApiRlV1RunsEpisodesListParams,
   options?: RequestInit,
 ): Promise<simulateApiRlV1RunsEpisodesListResponse> => {
   return apiMutator<simulateApiRlV1RunsEpisodesListResponse>(
-    getSimulateApiRlV1RunsEpisodesListUrl(runId),
+    getSimulateApiRlV1RunsEpisodesListUrl(runId, params),
     {
       ...options,
       method: "GET",
@@ -96871,6 +98245,12 @@ Query Parameters:
 - search: search string to filter run tests by name
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
+- simulation_type: filter by source type (RunTest.SourceTypes values:
+    'agent_definition' or 'prompt')
+- prompt_template_id: filter by prompt template ID (used when
+    simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateApiRunTestsList = async (
@@ -98211,6 +99591,8 @@ Query Parameters:
     'agent_definition' or 'prompt')
 - prompt_template_id: filter by prompt template ID (used when
     simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateRunTestsList = async (
@@ -99543,10 +100925,12 @@ export const getSimulateRunTestsExecutionsListUrl = (runTestId: string) => {
 Query Parameters:
 - search: search string to filter test executions by status or scenario name
 - status: filter by execution status
+- ids: optional comma-separated list of up to 100 run ids to include
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
-- summary: when true, each item carries only id, status and the pinned
-  versions, without reading the calls; search does not apply
+- summary: when true, each item carries id, status, agent version, stop,
+  status reason and the pinned versions, without reading the calls; search
+  does not apply
  */
 export const simulateRunTestsExecutionsList = async (
   runTestId: string,
@@ -100367,6 +101751,11 @@ export type simulateScenariosDeleteDeleteResponse200 = {
   status: 200;
 };
 
+export type simulateScenariosDeleteDeleteResponse400 = {
+  data: ScenarioErrorResponseApi;
+  status: 400;
+};
+
 export type simulateScenariosDeleteDeleteResponse404 = {
   data: ScenarioErrorResponseApi;
   status: 404;
@@ -100379,7 +101768,7 @@ export type simulateScenariosDeleteDeleteResponse500 = {
 
 export type simulateScenariosDeleteDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
 };
 
 export type simulateScenariosDeleteDeleteResponseSuccess =
@@ -100387,6 +101776,7 @@ export type simulateScenariosDeleteDeleteResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosDeleteDeleteResponseError = (
+  | simulateScenariosDeleteDeleteResponse400
   | simulateScenariosDeleteDeleteResponse404
   | simulateScenariosDeleteDeleteResponse500
   | simulateScenariosDeleteDeleteResponseDefault
@@ -101854,6 +103244,11 @@ export type simulateTestExecutionsRerunCallsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateTestExecutionsRerunCallsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateTestExecutionsRerunCallsCreateResponse404 = {
   data: ErrorResponseApi;
   status: 404;
@@ -101883,7 +103278,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
+    200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -101895,6 +103290,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
 };
 export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
+  | simulateTestExecutionsRerunCallsCreateResponse403
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
   | simulateTestExecutionsRerunCallsCreateResponse422
@@ -102496,6 +103892,55 @@ export const simulateV3TestExecutionAskCheck = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(askCheckRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse200 = {
+  data: AskEvaluationsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseSuccess =
+  simulateV3TestExecutionAskEvaluationsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskEvaluationsResponseError = (
+  | simulateV3TestExecutionAskEvaluationsResponse404
+  | simulateV3TestExecutionAskEvaluationsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse =
+  | simulateV3TestExecutionAskEvaluationsResponseSuccess
+  | simulateV3TestExecutionAskEvaluationsResponseError;
+
+export const getSimulateV3TestExecutionAskEvaluationsUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/evaluations/`;
+};
+
+export const simulateV3TestExecutionAskEvaluations = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskEvaluationsResponse> => {
+  return apiMutator<simulateV3TestExecutionAskEvaluationsResponse>(
+    getSimulateV3TestExecutionAskEvaluationsUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -103646,18 +105091,18 @@ export const tracerCustomEvalConfigCreate = async (
   );
 };
 
-export type tracerCustomEvalConfigCheckExistsResponse201 = {
-  data: CustomEvalConfigApi;
-  status: 201;
+export type tracerCustomEvalConfigCheckExistsResponse200 = {
+  data: CustomEvalConfigCheckExistsResponseApi;
+  status: 200;
 };
 
 export type tracerCustomEvalConfigCheckExistsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type tracerCustomEvalConfigCheckExistsResponseSuccess =
-  tracerCustomEvalConfigCheckExistsResponse201 & {
+  tracerCustomEvalConfigCheckExistsResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type tracerCustomEvalConfigCheckExistsResponseError =
@@ -103674,7 +105119,7 @@ export const getTracerCustomEvalConfigCheckExistsUrl = () => {
 };
 
 export const tracerCustomEvalConfigCheckExists = async (
-  customEvalConfigApi: NonReadonly<CustomEvalConfigApi>,
+  customEvalConfigCheckExistsRequestApi: CustomEvalConfigCheckExistsRequestApi,
   options?: RequestInit,
 ): Promise<tracerCustomEvalConfigCheckExistsResponse> => {
   return apiMutator<tracerCustomEvalConfigCheckExistsResponse>(
@@ -103683,7 +105128,7 @@ export const tracerCustomEvalConfigCheckExists = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(customEvalConfigApi),
+      body: JSON.stringify(customEvalConfigCheckExistsRequestApi),
     },
   );
 };
@@ -103731,7 +105176,7 @@ export const tracerCustomEvalConfigGetCustomEvalByName = async (
 };
 
 export type tracerCustomEvalConfigListCustomEvalConfigsResponse200 = {
-  data: TracerCustomEvalConfigListCustomEvalConfigs200;
+  data: CustomEvalConfigListResponseApi;
   status: 200;
 };
 
@@ -113470,19 +114915,26 @@ export type tracerObservabilityProviderUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderUpdateResponseSuccess =
   tracerObservabilityProviderUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderUpdateResponseError =
-  tracerObservabilityProviderUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderUpdateResponseError = (
+  | tracerObservabilityProviderUpdateResponse409
+  | tracerObservabilityProviderUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderUpdateResponse =
   | tracerObservabilityProviderUpdateResponseSuccess
@@ -113516,19 +114968,26 @@ export type tracerObservabilityProviderPartialUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderPartialUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderPartialUpdateResponseSuccess =
   tracerObservabilityProviderPartialUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderPartialUpdateResponseError =
-  tracerObservabilityProviderPartialUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderPartialUpdateResponseError = (
+  | tracerObservabilityProviderPartialUpdateResponse409
+  | tracerObservabilityProviderPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderPartialUpdateResponse =
   | tracerObservabilityProviderPartialUpdateResponseSuccess
@@ -113562,19 +115021,26 @@ export type tracerObservabilityProviderDeleteResponse204 = {
   status: 204;
 };
 
+export type tracerObservabilityProviderDeleteResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 204 | 409>;
 };
 
 export type tracerObservabilityProviderDeleteResponseSuccess =
   tracerObservabilityProviderDeleteResponse204 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderDeleteResponseError =
-  tracerObservabilityProviderDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderDeleteResponseError = (
+  | tracerObservabilityProviderDeleteResponse409
+  | tracerObservabilityProviderDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderDeleteResponse =
   | tracerObservabilityProviderDeleteResponseSuccess
@@ -116922,6 +118388,11 @@ export type tracerProjectDeleteResponse400 = {
   status: 400;
 };
 
+export type tracerProjectDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
 export type tracerProjectDeleteResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -116934,7 +118405,7 @@ export type tracerProjectDeleteResponse503 = {
 
 export type tracerProjectDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204 | 400 | 404 | 503>;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 503>;
 };
 
 export type tracerProjectDeleteResponseSuccess =
@@ -116943,6 +118414,7 @@ export type tracerProjectDeleteResponseSuccess =
   };
 export type tracerProjectDeleteResponseError = (
   | tracerProjectDeleteResponse400
+  | tracerProjectDeleteResponse403
   | tracerProjectDeleteResponse404
   | tracerProjectDeleteResponse503
   | tracerProjectDeleteResponseDefault
@@ -118522,8 +119994,25 @@ export type tracerSharedTracesReadResponse =
 export const getTracerSharedTracesReadUrl = (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
 ) => {
-  return `/tracer/shared/${token}/traces/${traceId}/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/shared/${token}/traces/${traceId}/?${stringifiedParams}`
+    : `/tracer/shared/${token}/traces/${traceId}/`;
 };
 
 /**
@@ -118533,10 +120022,11 @@ export const getTracerSharedTracesReadUrl = (
 export const tracerSharedTracesRead = async (
   token: string,
   traceId: string,
+  params?: TracerSharedTracesReadParams,
   options?: RequestInit,
 ): Promise<tracerSharedTracesReadResponse> => {
   return apiMutator<tracerSharedTracesReadResponse>(
-    getTracerSharedTracesReadUrl(token, traceId),
+    getTracerSharedTracesReadUrl(token, traceId, params),
     {
       ...options,
       method: "GET",
@@ -121659,6 +123149,11 @@ export type tracerTraceReadResponse400 = {
   status: 400;
 };
 
+export type tracerTraceReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
 export type tracerTraceReadResponse500 = {
   data: ApiErrorResponseApi;
   status: 500;
@@ -121671,7 +123166,7 @@ export type tracerTraceReadResponse503 = {
 
 export type tracerTraceReadResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
 };
 
 export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
@@ -121679,6 +123174,7 @@ export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
 };
 export type tracerTraceReadResponseError = (
   | tracerTraceReadResponse400
+  | tracerTraceReadResponse404
   | tracerTraceReadResponse500
   | tracerTraceReadResponse503
   | tracerTraceReadResponseDefault

@@ -21,6 +21,8 @@ export const RCA_FRAME = Object.freeze({
   SYNTHESIS: "rca_synthesis",
   DONE: "done",
   ERROR: "error",
+  // The server ended the run before it finished; nothing more follows.
+  CANCELLED: "cancelled",
 });
 
 // Follow-up (plain Falcon chat) frame types.
@@ -30,6 +32,7 @@ export const CHAT_FRAME = Object.freeze({
   TEXT_DELTA: "text_delta",
   DONE: "done",
   ERROR: "error",
+  CANCELLED: "cancelled",
 });
 
 // Persisted replay-trail frame types (rca trace cached on the cluster).

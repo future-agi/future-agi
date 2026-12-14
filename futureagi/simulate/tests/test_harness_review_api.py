@@ -297,3 +297,48 @@ def test_a_decision_must_name_exactly_one_change_kind_or_the_remaining_ones(
     assert [
         one["decision"] for one in _review(auth_client, environment)["changes"]
     ] == [None]
+
+
+def test_actors_added_beside_empty_saved_limits_are_reviewed_one_by_one(
+    user, workspace, storage, auth_client
+):
+    import json
+
+    from simulate.services.harness_actor_rules import ACTORS_FILE, actor_rules
+    from simulate.services.harness_versioning.versions import record_authoring
+    from simulate.tests.test_harness_actors import CRM_CONTRACT, NAMES
+    from simulate.tests.test_harness_versioning_record import _authoring
+
+    # A build saves `limits: {}` and `unresolved: []`; the actors writer leaves empty ones out.
+    saved = {
+        "schema": actor_rules({})["formats"][ACTORS_FILE],
+        "actors": [],
+        "limits": {},
+        "unresolved": [],
+    }
+    environment = _versioned(user, workspace, "review-empty-limits", storage)
+    record_authoring(
+        environment,
+        _authoring(
+            names=NAMES[:1],
+            contract=CRM_CONTRACT,
+            **{ACTORS_FILE: json.dumps(saved)},
+        ),
+        origin="manual",
+        user=user,
+    )
+    environment.refresh_from_db()
+    for actor in (MANAGER, AUDITOR):
+        added = _add(auth_client, environment, actor)
+        assert added.status_code == 200, added.content
+
+    changes = [
+        one
+        for one in _review(auth_client, environment)["changes"]
+        if one["kind"] == "actor" or one["key"] == ACTORS_FILE
+    ]
+    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
+        ("actor:auditor", "added", "Add actor auditor"),
+        ("actor:manager", "added", "Add actor manager"),
+    ]
+    assert changes[1]["patch"][0]["value"]["name"] == MANAGER["name"]

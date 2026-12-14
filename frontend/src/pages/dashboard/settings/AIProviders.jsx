@@ -4,7 +4,7 @@ import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
@@ -20,8 +20,10 @@ import {
   buttonStyles,
   getFilterOptions,
   filterAndSortProviders,
+  isVisibleProvider,
   normalizeProviderStatus,
   emptyStateContent,
+  DIRECT_PROVIDER_CALL_NOTICE,
 } from "src/components/custom-model-dropdown/KeysHelper";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import EmptyState from "src/components/empty-state";
@@ -33,6 +35,7 @@ import {
 } from "src/hooks/use-delete-api-key";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ProviderKeyAuthBanner from "src/sections/settings/ai-providers/ProviderKeyAuthBanner";
 
 const normalizeCustomModel = (model = {}) => {
   const userModelId =
@@ -92,7 +95,9 @@ const ConfigureProviders = () => {
     queryKey: ["api-key-status"],
     queryFn: () => axios.get(endpoints.develop.apiKey.status),
     select: (d) =>
-      (d.data?.result?.providers || []).map(normalizeProviderStatus),
+      (d.data?.result?.providers || [])
+        .map(normalizeProviderStatus)
+        .filter(isVisibleProvider),
   });
 
   const searchDebounce = useDebounce(searchQuery.trim(), 300);
@@ -265,6 +270,12 @@ const ConfigureProviders = () => {
     <Box sx={containerStyles}>
       <ShowComponent condition={!isLoading}>
         <Box sx={outerBoxStyles}>
+          {/* Unsearched list: a search or ?provider= link can't hide it */}
+          <ProviderKeyAuthBanner providers={data} />
+          <Alert severity="info" role="note" sx={{ mb: 2, flexShrink: 0 }}>
+            {DIRECT_PROVIDER_CALL_NOTICE}
+          </Alert>
+
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
               {filterOptions.map((button, index) => {

@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -181,6 +182,21 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.StatusCode = 408
 	}
 
+	// Client-initiated cancellation (stream or non-stream) logs 499 client_cancelled
+	// rather than 502/504 so aborts never inflate gateway error rates.
+	clientCancelled := rc.Metadata["call_end"] == "client_cancelled"
+	if !clientCancelled && len(rc.Errors) > 0 {
+		clientCancelled = errors.Is(rc.Errors[len(rc.Errors)-1], context.Canceled)
+	}
+	if clientCancelled && (rec.StatusCode == 0 || rec.StatusCode == 200 || rec.StatusCode == 408 || rec.StatusCode == 500 || rec.StatusCode == 502 || rec.StatusCode == 504) {
+		rec.StatusCode = 499
+		rec.Timeout = false
+		rec.ErrorCode = "client_cancelled"
+		if rec.ErrorMessage == "" {
+			rec.ErrorMessage = "client cancelled request"
+		}
+	}
+
 	// Copy timings.
 	if len(rc.Timings) > 0 {
 		rec.Timings = make(map[string]int64, len(rc.Timings))
@@ -189,19 +205,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	// Copy metadata (exclude internal keys).
-	if len(rc.Metadata) > 0 {
-		rec.Metadata = make(map[string]string, len(rc.Metadata))
-		for k, v := range rc.Metadata {
-			if k == "authorization" {
-				continue // Never log auth header value.
-			}
-			rec.Metadata[k] = v
-		}
-		if len(rec.Metadata) == 0 {
-			rec.Metadata = nil
-		}
-	}
+	// Copy metadata without credentials: the caller's gateway key is held
+	// under "authorization", and caller and key metadata are free-form.
+	rec.Metadata = models.ExportMetadata(rc.Metadata)
 
 	// Guardrail results.
 	if len(rc.GuardrailResults) > 0 {
@@ -214,6 +220,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.RequestBody = rc.Request
 		rec.ResponseBody = rc.Response
 		rec.RequestBodyJSON, rec.ResponseBodyJSON = payloads.ForEndpoint(rc)
+		if rc.EndpointType == "responses" && rec.StatusCode >= http.StatusBadRequest {
+			// A failed Responses call contributes metrics, not a response body.
+			rec.ResponseBody, rec.ResponseBodyJSON = nil, nil
+		}
 		if rc.RequestHeaders != nil {
 			rec.RequestHeaders = sanitizeHeaders(rc.RequestHeaders)
 		}
@@ -308,10 +318,12 @@ var sensitiveHeaderKeys = map[string]bool{
 	"x-webhook-secret":               true,
 }
 
+// sanitizeHeaders stars each header in sensitiveHeaderKeys, and any other
+// whose name is shaped like a credential (models.IsCredentialMetadataKey).
 func sanitizeHeaders(h map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(h))
 	for k, v := range h {
-		if sensitiveHeaderKeys[strings.ToLower(k)] {
+		if sensitiveHeaderKeys[strings.ToLower(k)] || models.IsCredentialMetadataKey(k) {
 			out[k] = []string{"***"}
 		} else {
 			out[k] = v

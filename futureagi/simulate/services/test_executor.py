@@ -27,6 +27,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.execution_metadata import (
+    append_tool_columns_to_execution_metadata,
+    replace_tool_columns_in_execution_metadata,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -249,6 +253,7 @@ except ImportError:
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
+from model_hub.utils.eval_input_validation import MissingEvalInputError
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils.helpers import _get_api_call_type
 from simulate.constants.persona_prompt_guides import (
@@ -287,7 +292,10 @@ from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import SimulationCallType
 from simulate.selectors.runs import user_executions
-from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+from simulate.services.branch_deviation_analyzer import (
+    BranchDeviationAnalyzer,
+    serialize_branch_analysis,
+)
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
     is_harness_run_test,
@@ -316,6 +324,7 @@ from simulate.temporal.activities.xl import (
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
+    record_missing_eval_input,
     set_processing_skip_metadata,
 )
 from simulate.utils.recording_sources import RECORDING_KEYS
@@ -329,6 +338,7 @@ from simulate.utils.verdicts import (
     has_stored_verdict,
     held_harness_result,
     store_eval_row,
+    top_up_payer,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
@@ -381,6 +391,8 @@ class TestExecutor:
     Original purpose: Service to execute test runs with multiple scenarios.
     Handles the orchestration of running scenarios, monitoring calls, and collecting results.
     """
+
+    __test__ = False
 
     def __init__(
         self,
@@ -3228,57 +3240,61 @@ class TestExecutor:
             transcript_data = transcript_object.get("transcripts")
 
             if transcript_data:
-                # Delete existing transcripts to avoid duplicates
-                CallTranscript.all_objects.filter(
-                    call_execution=call_execution
-                ).delete()
+                # Delete and recreate in one transaction so a concurrent
+                # reader sees the old transcript or the complete new one.
+                with transaction.atomic():
+                    # Delete existing transcripts to avoid duplicates
+                    CallTranscript.all_objects.filter(
+                        call_execution=call_execution
+                    ).delete()
 
-                # Store new transcripts
-                for item in transcript_data:
-                    try:
-                        # Use the actual timing data from Vapi
-                        start_time_ms = item.get("start_time_ms", 0)
-                        end_time_ms = item.get("end_time_ms", 0)
+                    # Store new transcripts
+                    for item in transcript_data:
+                        try:
+                            # Use the actual timing data from Vapi
+                            start_time_ms = item.get("start_time_ms", 0)
+                            end_time_ms = item.get("end_time_ms", 0)
 
-                        # Map speaker role to our choices
-                        speaker_role = item.get("speaker_role", "unknown")
-                        if speaker_role == "user":
-                            speaker_role = CallTranscript.SpeakerRole.USER
-                        elif speaker_role == "bot":
-                            speaker_role = CallTranscript.SpeakerRole.ASSISTANT
-                        elif speaker_role == "system":
-                            speaker_role = CallTranscript.SpeakerRole.SYSTEM
-                        elif speaker_role == "tool_calls":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
-                        elif speaker_role == "tool_call_result":
-                            speaker_role = CallTranscript.SpeakerRole.TOOL_CALL_RESULT
-                        else:
-                            speaker_role = CallTranscript.SpeakerRole.UNKNOWN
+                            # Map speaker role to our choices
+                            speaker_role = item.get("speaker_role", "unknown")
+                            if speaker_role == "user":
+                                speaker_role = CallTranscript.SpeakerRole.USER
+                            elif speaker_role == "bot":
+                                speaker_role = CallTranscript.SpeakerRole.ASSISTANT
+                            elif speaker_role == "system":
+                                speaker_role = CallTranscript.SpeakerRole.SYSTEM
+                            elif speaker_role == "tool_calls":
+                                speaker_role = CallTranscript.SpeakerRole.TOOL_CALLS
+                            elif speaker_role == "tool_call_result":
+                                speaker_role = (
+                                    CallTranscript.SpeakerRole.TOOL_CALL_RESULT
+                                )
+                            else:
+                                speaker_role = CallTranscript.SpeakerRole.UNKNOWN
 
-                        CallTranscript.objects.create(
-                            call_execution=call_execution,
-                            speaker_role=speaker_role,
-                            content=item.get("content", ""),
-                            start_time_ms=start_time_ms,
-                            end_time_ms=end_time_ms,
-                            confidence_score=item.get("confidence_score", 1.0),
-                        )
-                    except Exception as e:
-                        logger.error(f"Error creating transcript record: {str(e)}")
-                        traceback.print_exc()
+                            # Savepoint: a failed row must not abort the
+                            # outer transaction.
+                            with transaction.atomic():
+                                CallTranscript.objects.create(
+                                    call_execution=call_execution,
+                                    speaker_role=speaker_role,
+                                    content=item.get("content", ""),
+                                    start_time_ms=start_time_ms,
+                                    end_time_ms=end_time_ms,
+                                    confidence_score=item.get("confidence_score", 1.0),
+                                )
+                        except Exception as e:  # noqa: BLE001 - row skipped
+                            logger.error(f"Error creating transcript record: {str(e)}")
+                            traceback.print_exc()
 
-                # Perform branch analysis
+                # Perform branch analysis on the committed transcript; store it
+                # with the input fingerprint so later graph or transcript edits
+                # trigger a recompute.
                 analyzer = BranchDeviationAnalyzer()
+                input_fingerprint = analyzer.input_fingerprint_for_call(call_execution)
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 
-                # Format response
-                response_data = {
-                    "new_nodes": analysis.new_nodes,
-                    "new_edges": analysis.new_edges,
-                    "current_path": analysis.current_path,
-                    "expected_path": analysis.expected_path,
-                    "analysis_summary": analysis.analysis_summary,
-                }
+                response_data = serialize_branch_analysis(analysis, input_fingerprint)
 
                 # An unavailable analysis has no path; do not store it.
                 if analysis.current_path:
@@ -3734,14 +3750,34 @@ class TestExecutor:
                         )
                         # Continue without metrics if calculation fails
 
-                # Store metadata if available
+                # Store metadata if available, stripping backend-owned control keys
                 if call_data.metadata:
-                    # Merge with existing metadata
-                    existing_metadata = call_execution.call_metadata or {}
-                    existing_metadata |= call_data.metadata.get(provider_key, {})
-                    call_execution.call_metadata = (
-                        existing_metadata | call_data.metadata
+                    from simulate.services.alk_simulate_ingestion import (
+                        _RESERVED_CALL_METADATA_KEYS,
                     )
+
+                    existing_metadata = dict(call_execution.call_metadata or {})
+                    provider_meta = call_data.metadata.get(provider_key, {})
+                    filtered_provider_meta = (
+                        {
+                            k: v
+                            for k, v in provider_meta.items()
+                            if k not in _RESERVED_CALL_METADATA_KEYS
+                        }
+                        if isinstance(provider_meta, dict)
+                        else None
+                    )
+                    if filtered_provider_meta:
+                        existing_metadata |= filtered_provider_meta
+                    top_level = {}
+                    for k, v in call_data.metadata.items():
+                        if k in _RESERVED_CALL_METADATA_KEYS:
+                            continue
+                        if k == provider_key and filtered_provider_meta is not None:
+                            top_level[k] = filtered_provider_meta
+                        else:
+                            top_level[k] = v
+                    call_execution.call_metadata = existing_metadata | top_level
 
                 call_execution.transcript_available = call_data.transcript_available
                 call_execution.duration_seconds = int(call_data.duration_seconds)
@@ -4060,12 +4096,17 @@ class TestExecutor:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
+                from simulate.services.voice_billing import (
+                    billable_voice_sim_minutes,
+                )
 
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
                         event_type=BillingEventType.VOICE_CALL,
-                        amount=max(1, round(float(duration_minutes))),
+                        amount=float(
+                            billable_voice_sim_minutes(call_execution.duration_seconds)
+                        ),
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution.id),
@@ -4262,6 +4303,15 @@ class TestExecutor:
                 # when multiple async tasks complete simultaneously
                 try:
                     with transaction.atomic():
+                        # The run row before the call row, as the harness eval
+                        # queue and unstamp paths take them; the completion
+                        # check below updates the run while the call is held.
+                        (
+                            TestExecution.objects.select_for_update()
+                            .filter(id=call_execution.test_execution_id)
+                            .values_list("id", flat=True)
+                            .first()
+                        )
                         # Refresh again with select_for_update to get latest state
                         call_execution_locked = (
                             CallExecution.objects.select_for_update().get(
@@ -4545,7 +4595,10 @@ class TestExecutor:
     def _after_run_completed(self, test_execution_id):
         """Live update for a run the settle just completed."""
         try:
+            from simulate.models import AgentFixIssueJob, HostedHarnessJob
             from simulate.utils.websocket_notifications import (
+                notify_epoch_update,
+                notify_issue_epoch_update,
                 notify_simulation_update,
             )
 
@@ -4557,6 +4610,42 @@ class TestExecutor:
                 run_test_id=str(execution.run_test_id),
                 test_execution_id=str(execution.id),
             )
+            harness_job = (
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id=test_execution_id
+                )
+                .select_related("fix_run", "graded_for")
+                .first()
+            )
+            if harness_job is not None:
+                target = harness_job.graded_for or harness_job.fix_run
+                if target is not None and (
+                    harness_job.graded_for_id is not None
+                    or harness_job.graded_at is not None
+                ):
+                    notify_epoch_update(
+                        fix_run_id=target.id,
+                        organization_id=target.organization_id,
+                        environment_id=target.environment_id,
+                        workspace_id=target.workspace_id,
+                        event="eval_grading_updated",
+                        state=str(target.state),
+                        stage=str(target.stage or ""),
+                        step=str(target.step or ""),
+                    )
+                issue_job = AgentFixIssueJob.no_workspace_objects.filter(
+                    baseline_run_id=harness_job.id,
+                    fix_run__isnull=True,
+                    ending__isnull=True,
+                ).first()
+                if issue_job is not None:
+                    notify_issue_epoch_update(
+                        job_id=issue_job.id,
+                        organization_id=issue_job.organization_id,
+                        environment_id=issue_job.environment_id,
+                        workspace_id=issue_job.workspace_id,
+                        fix_run_id=issue_job.fix_run_id,
+                    )
         except Exception:
             logger.exception(
                 "simulate_run_completed_hooks_failed",
@@ -5686,6 +5775,10 @@ class TestExecutor:
             source = eval_source(call_execution.test_execution_id)
             # A fix's check run counts what its evals bill, and nobody reads its localizer.
             check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
+            # A later winner's top-up of another fix's run names its payer in the row it grades.
+            payer = top_up_payer(
+                (call_execution.eval_outputs or {}).get(str(eval_config.id))
+            )
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -5698,7 +5791,9 @@ class TestExecutor:
                 source=source,
                 call_context=_call_context,
                 on_billed=partial(
-                    accrue_run_eval_cost, call_execution.test_execution_id
+                    accrue_run_eval_cost,
+                    call_execution.test_execution_id,
+                    **({"top_up_for": payer} if payer else {}),
                 ),
             )
 
@@ -5794,6 +5889,15 @@ class TestExecutor:
         except EvaluationDenied as denial:
             record_evaluation_denial(call_execution, eval_config, denial)
             raise
+        except MissingEvalInputError as missing:
+            # An empty input on this call: not graded, and not an error.
+            record_missing_eval_input(call_execution, eval_config, missing)
+            logger.info(
+                "simulate_eval_input_missing",
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
+                fields=list(missing.fields),
+            )
         except Exception as e:
             logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
 
@@ -5845,16 +5949,6 @@ class TestExecutor:
             call_executions = CallExecution.objects.filter(
                 test_execution=test_execution
             )
-
-            # Initialize execution_metadata if not present
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-
-            # Step 1: Remove all tool_evaluation columns from column_order
-            column_order = test_execution.execution_metadata.get("column_order", [])
-            non_tool_columns = [
-                col for col in column_order if col.get("type") != "tool_evaluation"
-            ]
 
             # Step 2 & 3: Collect and consolidate tool columns by columnName
             # Map: columnName -> (canonical_id, canonical_column_def)
@@ -5949,16 +6043,14 @@ class TestExecutor:
                     )
                     calls_updated += 1
 
-            # Step 6: Append consolidated tool columns to column_order
-            # Sort by column name for consistent ordering
+            # Step 6: Replace tool_evaluation columns on the freshly locked row
+            # so concurrent metadata keys and non-tool columns stay intact.
             consolidated_tool_columns = [
                 col_def for (col_id, col_def) in column_name_to_canonical.values()
             ]
-            column_order = non_tool_columns + consolidated_tool_columns
-
-            # Save the updated column_order
-            test_execution.execution_metadata["column_order"] = column_order
-            test_execution.save(update_fields=["execution_metadata"])
+            replace_tool_columns_in_execution_metadata(
+                test_execution, consolidated_tool_columns
+            )
 
             if id_mappings or column_name_to_canonical:
                 logger.info(
@@ -6155,19 +6247,20 @@ class TestExecutor:
             # Hybrid approach: Update both test_execution (for immediate UI visibility)
             # AND call_execution.evaluation_data (for safety/aggregation later)
 
-            # Initialize test_execution metadata if needed
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-
-            # Create a copy of the list to avoid mutating the original reference
-            # This ensures Django's JSONField change detection works correctly
-            test_column_order = list(
-                test_execution.execution_metadata.get("column_order", [])
+            # Read stored column_order without mutating stale execution_metadata.
+            stored_meta = (
+                test_execution.execution_metadata
+                if isinstance(test_execution.execution_metadata, dict)
+                else {}
+            )
+            stored_order = stored_meta.get("column_order")
+            test_column_order = (
+                list(stored_order) if isinstance(stored_order, list) else []
             )
 
             call_column_order = []
             tool_eval_ids_map = {}  # Map idx to tool_eval_id for the second phase
-            columns_updated = False
+            new_tool_columns: list[dict[str, Any]] = []
             tool_name_counts = {}  # tool_name -> occurrence count (per-call) for stable column naming
 
             for idx, tool_call in enumerate(tool_calls_data):
@@ -6186,9 +6279,13 @@ class TestExecutor:
                     existing_col = None
                     tool_eval_id = None
                     for col in test_column_order:
-                        if col.get("type") == "tool_evaluation" and (
-                            col.get("column_name") == column_name
-                            or col.get("columnName") == column_name
+                        if (
+                            isinstance(col, dict)
+                            and col.get("type") == "tool_evaluation"
+                            and (
+                                col.get("column_name") == column_name
+                                or col.get("columnName") == column_name
+                            )
                         ):
                             existing_col = col
                             tool_eval_id = col["id"]
@@ -6211,7 +6308,7 @@ class TestExecutor:
                             "type": "tool_evaluation",
                         }
                         test_column_order.append(column_def)
-                        columns_updated = True
+                        new_tool_columns.append(column_def)
                     else:
                         column_def = existing_col
 
@@ -6242,10 +6339,12 @@ class TestExecutor:
                     )
                     traceback.print_exc()
 
-            # Update test_execution column_order if new columns were added (for immediate UI visibility)
-            if columns_updated:
-                test_execution.execution_metadata["column_order"] = test_column_order
-                test_execution.save(update_fields=["execution_metadata"])
+            # Merge new tool columns into the locked row's execution_metadata
+            # so concurrent keys and columns are never overwritten.
+            if new_tool_columns:
+                append_tool_columns_to_execution_metadata(
+                    test_execution, new_tool_columns
+                )
 
             # Store this call's column_order in evaluation_data (for verification/aggregation later)
             # Even if empty, we store it to track that this call was processed

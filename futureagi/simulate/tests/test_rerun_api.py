@@ -1970,7 +1970,9 @@ class TestTestExecutionRuntimeContracts:
             config={},
             mapping={"output": "transcript"},
         )
-        counts = queue_eval_for_finished_calls(test_execution, added)
+        counts = queue_eval_for_finished_calls(
+            test_execution, added, keep_replaced=True
+        )
         assert counts["queued"] == (1 if eval_completed_before else 0)
         assert counts["skipped_pending"] == (0 if eval_completed_before else 1)
 
@@ -2768,8 +2770,13 @@ class TestTestExecutionRuntimeContracts:
         call_metadata_before = dict(call_execution.call_metadata or {})
         metadata_before = dict(test_execution.execution_metadata or {})
 
+        manager = (
+            failing_write.all_objects
+            if failing_write is TestExecution
+            else failing_write.objects
+        )
         with patch.object(
-            failing_write.objects,
+            manager,
             "bulk_update",
             side_effect=OperationalError("statement timeout"),
         ):
@@ -3372,7 +3379,7 @@ def test_the_put_back_waits_for_a_writer_holding_the_call_and_keeps_its_verdict(
 
     from django.db import connection, transaction
 
-    from simulate.views.run_test import _restore_eval_only_rerun_state
+    from simulate.services.call_rerun import restore_eval_only_rerun_state
 
     # The call as an eval-only rerun leaves it: its platform slot emptied, the old row in the snapshot.
     CallExecutionSnapshot.objects.create(
@@ -3399,7 +3406,7 @@ def test_the_put_back_waits_for_a_writer_holding_the_call_and_keeps_its_verdict(
 
     def put_back():
         try:
-            _restore_eval_only_rerun_state(
+            restore_eval_only_rerun_state(
                 [str(call_execution.id)], "temporal dispatch timed out"
             )
         finally:

@@ -54,6 +54,12 @@ from ee.agenthub.cluster_rca.types import (
     ClusterFinding,
     ClusterSynthesis,
 )
+from ee.agenthub.cluster_rca.validation import (
+    ConfidenceCalibration,
+    ValidationTracker,
+    calibrate_confidence,
+    validate_fix_expressibility,
+)
 from ee.agenthub.untrusted_content import json_data_block
 from ee.usage.services.gateway_llm_client import call_llm_raw, get_gateway_client
 from tracer.models.trace_error_analysis import ErrorClusterTraces
@@ -83,7 +89,8 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 
 # Type alias for the streaming-events callback the caller can pass in.
 # Callable[(event_type: str, payload: dict)] → None
-EventCallback = Callable[[str, dict], None]
+# A tool_call callback may return False to decline dispatch of that step.
+EventCallback = Callable[[str, dict], bool | None]
 
 
 # Default model — Vertex Gemini 3.6 Flash, routed through agentcc-gateway.
@@ -129,6 +136,14 @@ _ERROR_MARKER_RE = re.compile(
 )
 _ERROR_WINDOW_CHARS = 240  # verbatim context kept around each marker
 _ERROR_BLOCK_BUDGET = 24_000  # cap on the total verbatim-error block
+# Claims about an evaluator's configuration on an eval-sourced cluster must be
+# grounded in a read(entity='eval_config') call. Negative lookbehind on ASCII
+# letters avoids false hits like "prevalence" matching "eval" while matching
+# snake_case ("eval_config", "pass_threshold") and hyphenated forms.
+_EVAL_CONFIG_DIAGNOSIS_RE = re.compile(
+    r"(?<![a-z])(?:eval|evaluator|judge|metric|threshold)|mapping",
+    re.IGNORECASE,
+)
 
 # Inline span I/O budgets for read(trace).
 #
@@ -383,6 +398,10 @@ logger = structlog.get_logger(__name__)
 class ClusterAnalysisAgent:
     """Agentic tool-loop agent that investigates a TraceErrorGroup."""
 
+    # Lazily initialized submit-time confidence/fix validation state.
+    _validation_tracker: ValidationTracker | None = None
+    _last_confidence_calibration: ConfidenceCalibration | None = None
+
     # Per-entity prefix for the agent-facing alias labels. UUIDs never reach
     # the LLM — every entity is referenced via a short stable label minted
     # per run (T01, Sp01, V01, ...). Reduces token cost and hallucination
@@ -415,6 +434,12 @@ class ClusterAnalysisAgent:
     # Set when the gate refuses the forced synthesis; ``run()`` then reports
     # ``workspace_unavailable``.
     _workspace_refused: bool = False
+    # Eval-config read gate state (class defaults keep __new__ test harnesses safe).
+    _cluster_source: str | None = None
+    _cluster_eval_config_uuid: str | None = None
+    _read_eval_config_uuids: set[str] | None = None
+    _eval_config_read: bool = False
+    _forcing_synthesis: bool = False
 
     def __init__(
         self,
@@ -520,15 +545,22 @@ class ClusterAnalysisAgent:
         # Public attribute — the LLM-facing identifier. UI / logs see this.
         self.cluster_id: str = self.cluster_label
         self.project_id: str = cluster_ctx["project_id"]
+        self._cluster_source = cluster_ctx.get("source")
+        self._cluster_eval_config_uuid = cluster_ctx.get("eval_config_id")
+        self._read_eval_config_uuids = set()
+        self._eval_config_read = False
+        self._forcing_synthesis = False
 
         # Pre-register the cluster alias both ways so any tool that receives
         # the label as filter.cluster_id can resolve it.
         self._alias_to_uuid[self.cluster_label] = self.cluster_uuid
         self._uuid_to_alias[self.cluster_uuid] = self.cluster_label
 
-        # Preload the project's schema (custom span attribute keys) into the
-        # system prompt so the agent doesn't burn turns enumerating.
-        self.project_schema_context: str = build_project_schema_context(self.project_id)
+        # Preload the project's schema (custom span attribute keys) plus Omega v20.9
+        # grounded origin -> symptom causal attributions into the system prompt.
+        self.project_schema_context: str = build_project_schema_context(
+            self.project_id, cluster_uuid=self.cluster_uuid
+        )
 
         self.model = model
         self.temperature = temperature
@@ -814,6 +846,15 @@ class ClusterAnalysisAgent:
     # PUBLIC ENTRY
     # ------------------------------------------------------------------------
 
+    def _stop_requested(self) -> bool:
+        return self._stop_event is not None and self._stop_event.is_set()
+
+    def _step_allowed(self, tool: str, args: dict, turn: int) -> bool:
+        if self._stop_requested():
+            return False
+        checked = self.on_event("tool_call", {"tool": tool, "args": args, "turn": turn})
+        return checked is not False and not self._stop_requested()
+
     def run(self) -> ClusterAnalysisResult:
         """Run the agentic investigation loop and return the aggregated result."""
         logger.info(
@@ -969,14 +1010,9 @@ class ClusterAnalysisAgent:
                         workspace_ended = True
                         break
 
-                    self.on_event(
-                        "tool_call",
-                        {
-                            "tool": tool_name,
-                            "args": tool_args,
-                            "turn": turn + 1,
-                        },
-                    )
+                    if not self._step_allowed(tool_name, tool_args, turn + 1):
+                        terminated_reason = "stopped"
+                        break
                     result = self._execute_tool(tool_name, tool_args)
                     self.on_event(
                         "tool_result",
@@ -999,6 +1035,8 @@ class ClusterAnalysisAgent:
                     )
                     break
 
+                if terminated_reason == "stopped":
+                    break
                 self._compact_old_tool_results(messages)
 
                 if self._investigation_complete:
@@ -1048,18 +1086,24 @@ class ClusterAnalysisAgent:
         # Resource-class termination backstop: a run must never end on dead-air.
         # If the loop exhausted its budget (or the model stopped) without a
         # synthesis, force one so the stream always closes on an answer.
-        if self.synthesis is None and terminated_reason in (
+        if self._stop_requested():
+            terminated_reason = "stopped"
+        elif self.synthesis is None and terminated_reason in (
             "max_turns",
             "stop",
             "converged",
             "error",
             "cost_ceiling",
         ):
-            self._force_synthesis(messages, turn + 1)
+            if terminated_reason in ("max_turns", "cost_ceiling"):
+                self._get_validation_tracker().budget_exhausted_forced = True
+            forced = self._force_synthesis(messages, turn + 1)
             if self._workspace_refused:
                 # The workspace check refused the forced synthesis: the run
                 # ends as one the check stopped mid-loop does.
                 terminated_reason = "workspace_unavailable"
+            elif forced is False:
+                terminated_reason = "stopped"
             elif self.synthesis is not None and terminated_reason != "error":
                 # Keep terminated_reason="error" even when synthesis was
                 # salvaged, so consumers still see the run failed
@@ -1089,7 +1133,7 @@ class ClusterAnalysisAgent:
             synthesis_is_last_resort=self._synthesis_is_last_resort,
         )
 
-    def _force_synthesis(self, messages: list[dict], turn: int) -> None:
+    def _force_synthesis(self, messages: list[dict], turn: int) -> bool:
         """Force a terminal synthesis when the loop ended without one.
 
         The Gemini path does not honor tool_choice, so we force the close by
@@ -1101,10 +1145,13 @@ class ClusterAnalysisAgent:
         The workspace check runs before the forced call and before either
         synthesis is written. When it fails nothing is written, not even the
         fallback, and ``_workspace_refused`` tells ``run()`` why.
+
+        Returns False when the run was asked to end or the workspace check
+        refused; ``run()`` then reports that reason instead of a forced one.
         """
         if not self._workspace_allows():
             self._workspace_refused = True
-            return
+            return False
         self.on_event(
             "reasoning",
             {
@@ -1137,6 +1184,8 @@ class ClusterAnalysisAgent:
             )
             if self.thinking_budget:
                 create_kwargs["extra_body"] = {"thinking_budget": self.thinking_budget}
+            if self._stop_requested():
+                return False
             _result = call_llm_raw(self._gateway_client, **create_kwargs)
             self.total_cost_usd += _result.cost_usd
             response = _result.response
@@ -1152,12 +1201,14 @@ class ClusterAnalysisAgent:
                     # No synthesis, not even the fallback: the workspace can
                     # no longer be used, and the bridge reports that instead.
                     self._workspace_refused = True
-                    return
-                self.on_event(
-                    "tool_call",
-                    {"tool": TERMINAL_TOOL_NAME, "args": tool_args, "turn": turn},
-                )
-                result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                    return False
+                if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
+                    return False
+                self._forcing_synthesis = True
+                try:
+                    result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                finally:
+                    self._forcing_synthesis = False
                 self.on_event(
                     "tool_result",
                     {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
@@ -1168,13 +1219,16 @@ class ClusterAnalysisAgent:
                 "cluster_rca_force_synthesis_failed", cluster_id=self.cluster_id
             )
 
+        if self._stop_requested():
+            return False
         if self.synthesis is None:
             # Access can end during the forced call, and the fallback is a
             # synthesis too: check again before writing it.
             if not self._workspace_allows():
                 self._workspace_refused = True
-                return
+                return False
             self._fallback_synthesis()
+        return True
 
     def _fallback_synthesis(self) -> None:
         """Deterministic last resort: synthesize from findings without an LLM
@@ -1252,6 +1306,129 @@ class ClusterAnalysisAgent:
             f"Start with: read(entity='cluster', id='{self.cluster_id}')"
         )
 
+    def _get_validation_tracker(self) -> ValidationTracker:
+        """Return the per-run submit-validation tracker, creating on demand."""
+        tracker = self._validation_tracker
+        if tracker is None:
+            tracker = ValidationTracker()
+            self._validation_tracker = tracker
+        return tracker
+
+    def _record_validation_evidence(
+        self, tool_name: str, args: dict[str, Any], result: Any
+    ) -> None:
+        """Record investigative tool telemetry for submit-time validation."""
+        if (
+            not isinstance(result, dict)
+            or result.get("is_error")
+            or tool_name in (TERMINAL_TOOL_NAME, "submit_finding")
+        ):
+            return
+        tracker = self._get_validation_tracker()
+        cluster_uuid = getattr(self, "cluster_uuid", None)
+        cached_uuids = (
+            self._cluster_trace_uuids_cache.get(str(cluster_uuid))
+            if cluster_uuid and hasattr(self, "_cluster_trace_uuids_cache")
+            else None
+        )
+        raw_spans: list[dict[str, Any]] | None = None
+        resolved_trace_uuid: str | None = None
+        resolved_succ_uuid: str | None = None
+        if tool_name == "read":
+            entity = args.get("entity")
+            if entity == "trace":
+                tid_raw = result.get("_uuid") or self._resolve_alias(
+                    str(args.get("id") or "")
+                )
+                if tid_raw:
+                    resolved_trace_uuid = str(tid_raw)
+                    spans_cache = getattr(self, "_trace_spans_cache", None)
+                    if isinstance(spans_cache, dict):
+                        raw_spans = spans_cache.get(resolved_trace_uuid)
+            elif entity == "span":
+                tid_label = result.get("trace_id")
+                if isinstance(tid_label, str) and tid_label:
+                    resolved = self._resolve_alias(tid_label)
+                    resolved_trace_uuid = str(resolved or tid_label)
+            elif entity == "cluster":
+                succ_label = result.get("success_trace_id")
+                if isinstance(succ_label, str) and succ_label:
+                    resolved = self._resolve_alias(succ_label)
+                    if resolved:
+                        resolved_succ_uuid = str(resolved)
+        tracker.record_tool_result(
+            tool_name,
+            args,
+            result,
+            raw_spans=raw_spans,
+            resolved_trace_uuid=resolved_trace_uuid,
+            resolved_success_trace_uuid=resolved_succ_uuid,
+            cluster_trace_uuids=cached_uuids,
+            alias_resolver=self._resolve_alias,
+        )
+
+    def _validate_fix_expressibility(self, fix_text: str) -> dict[str, Any] | None:
+        """Reject unsatisfiable eval-mapping or value-propagation fixes."""
+        tracker = self._get_validation_tracker()
+        project_id = str(getattr(self, "project_id", "") or "")
+        err_msg = validate_fix_expressibility(tracker, fix_text, project_id=project_id)
+        if err_msg is not None:
+            return tool_error(ERROR_CODE_INVALID_ARGS, err_msg)
+        return None
+
+    def _calibrate_synthesis_confidence(
+        self,
+        requested: Confidence,
+        synthesis_text: str,
+        fix_text: str,
+        *,
+        forced_fix_unverified: bool = False,
+    ) -> Confidence:
+        """Apply the submit-time confidence rubric and forced-answer caps."""
+        tracker = self._get_validation_tracker()
+        if (
+            requested == Confidence.HIGH
+            and not tracker.budget_exhausted_forced
+            and not forced_fix_unverified
+            and tracker.effective_member_count() is None
+        ):
+            cluster_uuid = getattr(self, "cluster_uuid", None)
+            if cluster_uuid:
+                from django.core.exceptions import ValidationError
+                from django.db import DatabaseError
+
+                try:
+                    uuids = self._cluster_trace_uuids(str(cluster_uuid))
+                except (
+                    DatabaseError,
+                    ValidationError,
+                    LookupError,
+                    RuntimeError,
+                    TypeError,
+                    ValueError,
+                ):
+                    uuids = []
+                if uuids:
+                    tracker.set_cluster_trace_uuids(uuids)
+
+        calibration = calibrate_confidence(
+            tracker,
+            requested,
+            synthesis_text,
+            fix_text,
+            forced_fix_unverified=forced_fix_unverified,
+        )
+        self._last_confidence_calibration = calibration
+        if calibration.was_capped:
+            logger.info(
+                "cluster_rca_confidence_capped",
+                cluster_id=getattr(self, "cluster_id", None),
+                requested=calibration.requested.value,
+                applied=calibration.applied.value,
+                reasons=list(calibration.reasons),
+            )
+        return calibration.applied
+
     # ------------------------------------------------------------------------
     # TOP-LEVEL TOOL DISPATCH
     # ------------------------------------------------------------------------
@@ -1319,6 +1496,23 @@ class ClusterAnalysisAgent:
                 tool_name=tool_name,
             )
             return tool_error(ERROR_CODE_UNAVAILABLE, f"{tool_name}: {exc}")
+
+        try:
+            self._record_validation_evidence(tool_name, args, result)
+        except (
+            AttributeError,
+            LookupError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            # A malformed evidence row must not discard a successful tool result.
+            logger.warning(
+                "cluster_rca_validation_evidence_failed",
+                cluster_id=self.cluster_id,
+                tool_name=tool_name,
+                error_type=type(exc).__name__,
+            )
 
         if debounced and not (isinstance(result, dict) and result.get("is_error")):
             self._call_history[call_key] = 1
@@ -2293,6 +2487,11 @@ class ClusterAnalysisAgent:
         group = selectors.get_cluster_for_read(uuid, self.project_id)
         if group is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"cluster '{id}' not found")
+        if str(group.id) == self.cluster_uuid:
+            self._cluster_source = group.source
+            self._cluster_eval_config_uuid = (
+                str(group.eval_config_id) if group.eval_config_id else None
+            )
 
         payload: dict[str, Any] = {
             # `id` is the LLM-facing label. _uuid is kept for client deep-links.
@@ -2900,7 +3099,19 @@ class ClusterAnalysisAgent:
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
         cfg = selectors.get_eval_config_for_read(cfg_uuid, self.project_id)
         if cfg is None:
+            if (
+                self._cluster_eval_config_uuid
+                and cfg_uuid == self._cluster_eval_config_uuid
+            ):
+                if self._read_eval_config_uuids is None:
+                    self._read_eval_config_uuids = set()
+                self._read_eval_config_uuids.add(cfg_uuid)
+                self._eval_config_read = True
             return tool_error(ERROR_CODE_NOT_FOUND, f"eval_config '{id}' not found")
+        if self._read_eval_config_uuids is None:
+            self._read_eval_config_uuids = set()
+        self._read_eval_config_uuids.add(str(cfg.id))
+        self._eval_config_read = True
         return {
             "id": self._mint_alias("eval_config", cfg.id),
             "_uuid": str(cfg.id),
@@ -2974,6 +3185,45 @@ class ClusterAnalysisAgent:
     # WRITE TOOLS — submit_finding / submit_synthesis (in-memory for now)
     # ------------------------------------------------------------------------
 
+    def _eval_config_gate_error(self, *texts: Any) -> dict[str, Any] | None:
+        """Gate eval-configuration claims on eval-sourced clusters until
+        ``read(entity='eval_config')`` has run.
+
+        Returns a ``tool_error`` naming the exact call to make when a
+        submission must be rejected, or ``None`` when it may proceed.
+        """
+        if self._forcing_synthesis or self._cluster_source != "eval":
+            return None
+        combined = "\n".join(str(t) for t in texts if t)
+        if not combined or not _EVAL_CONFIG_DIAGNOSIS_RE.search(combined):
+            return None
+        read_ids = self._read_eval_config_uuids or set()
+        if self._cluster_eval_config_uuid:
+            if self._cluster_eval_config_uuid in read_ids:
+                return None
+            cfg_alias = self._mint_alias("eval_config", self._cluster_eval_config_uuid)
+        else:
+            if self._eval_config_read:
+                return None
+            cfg_alias = next(
+                (
+                    label
+                    for label in self._alias_to_uuid
+                    if label.startswith(self._ALIAS_PREFIXES["eval_config"])
+                ),
+                None,
+            )
+            if cfg_alias is None:
+                return None
+        return tool_error(
+            ERROR_CODE_INVALID_ARGS,
+            "This is an eval-sourced cluster and your submission diagnoses "
+            "the evaluator or its configuration, but you have not read its "
+            f"eval_config yet. Call read(entity='eval_config', id='{cfg_alias}') "
+            "first to inspect the actual mapping, config, and thresholds "
+            "before submitting.",
+        )
+
     def _tool_submit_finding(self, **finding: Any) -> dict:
         try:
             finding_type = FindingType(finding["finding_type"])
@@ -2981,14 +3231,20 @@ class ClusterAnalysisAgent:
         except (KeyError, ValueError) as exc:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Invalid enum: {exc}")
 
+        title = finding.get("title", "")
+        description = finding.get("description", "")
+        gate_err = self._eval_config_gate_error(title, description)
+        if gate_err is not None:
+            return gate_err
+
         with self._counter_lock:
             self._finding_counter += 1
             finding_id = f"F{self._finding_counter:03d}"
 
         new_finding = ClusterFinding(
             finding_type=finding_type,
-            title=finding.get("title", ""),
-            description=finding.get("description", ""),
+            title=title,
+            description=description,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(finding.get("evidence_trace_ids")),
             evidence_span_ids=self._evidence_uuids(finding.get("evidence_span_ids")),
@@ -3006,6 +3262,21 @@ class ClusterAnalysisAgent:
         except (KeyError, ValueError) as exc:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Invalid confidence: {exc}")
 
+        candidate_synthesis = (payload.get("synthesis") or "").strip()
+        if candidate_synthesis:
+            candidate_fix = str(payload.get("fix") or "")
+            fix_err = self._validate_fix_expressibility(candidate_fix)
+            # Only a normal turn can retry a rejected fix. On the final forced
+            # call, retain the model's answer at low confidence instead.
+            if fix_err is not None and not self._forcing_synthesis:
+                return fix_err
+            confidence = self._calibrate_synthesis_confidence(
+                confidence,
+                candidate_synthesis,
+                candidate_fix,
+                forced_fix_unverified=fix_err is not None,
+            )
+
         # Reject an empty synthesis before marking complete: a truncated/lazy
         # call can set confidence with blank root-cause text, which would end the
         # run on an empty answer. Error out so the model retries.
@@ -3017,9 +3288,14 @@ class ClusterAnalysisAgent:
                 "2-sentence root cause (what is wrong + why).",
             )
 
+        fix_text = payload.get("fix", "")
+        gate_err = self._eval_config_gate_error(synthesis_text, fix_text)
+        if gate_err is not None:
+            return gate_err
+
         self.synthesis = ClusterSynthesis(
             synthesis=synthesis_text,
-            fix=payload.get("fix", ""),
+            fix=fix_text,
             confidence=confidence,
             evidence_trace_ids=self._evidence_uuids(payload.get("evidence_trace_ids")),
             suggested_questions=[

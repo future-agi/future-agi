@@ -8,6 +8,7 @@ import { statusColors } from "src/utils/runStatus";
 import axiosInstance from "src/utils/axios";
 import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
 import GuardrailManagementSection from "./GuardrailManagementSection";
+import { MASK_ACTION_WARNING } from "../settings/guardrailChecks";
 
 let mockOrgConfigReturn = {
   data: null,
@@ -158,6 +159,30 @@ describe("GuardrailManagementSection", () => {
     expect(screen.getByText("Action")).toBeInTheDocument();
     expect(screen.getByText("block")).toBeInTheDocument();
     expect(screen.queryByText("sync")).not.toBeInTheDocument();
+    expect(screen.queryByText(MASK_ACTION_WARNING)).not.toBeInTheDocument();
+  });
+
+  it("warns beside a saved Mask action in the overview", () => {
+    mockOrgConfigReturn = {
+      data: {
+        guardrails: {
+          rules: [
+            {
+              name: "pii-detector",
+              stage: "pre",
+              action: "mask",
+              enabled: true,
+            },
+          ],
+        },
+      },
+      isLoading: false,
+    };
+
+    render(<GuardrailManagementSection />);
+
+    expect(screen.getByText("mask")).toBeInTheDocument();
+    expect(screen.getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
   });
 
   it.each([403, 446])(

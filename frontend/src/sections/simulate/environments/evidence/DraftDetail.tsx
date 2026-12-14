@@ -428,6 +428,13 @@ const SHOWS_ROLE = {
   partial: "warning",
 } as const;
 
+// Transient builder/model failures are retried by importing again, not by
+// editing the environment's world.
+const TRANSIENT_BLOCK_CODES: ReadonlySet<string> = new Set([
+  "drafting_failed",
+  "timed_out",
+]);
+
 export default function DraftDetail({
   envId,
   review,
@@ -545,19 +552,21 @@ export default function DraftDetail({
           severity="warning"
           sx={{ mt: 1.5 }}
           action={
-            <Button
-              size="small"
-              color="inherit"
-              component="a"
-              href={paths.dashboard.simulate.environments.workspaceTab(
-                envId,
-                "world",
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {REVIEW_COPY.updateEnvironment}
-            </Button>
+            !TRANSIENT_BLOCK_CODES.has(row.reason_code) ? (
+              <Button
+                size="small"
+                color="inherit"
+                component="a"
+                href={paths.dashboard.simulate.environments.workspaceTab(
+                  envId,
+                  "world",
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {REVIEW_COPY.updateEnvironment}
+              </Button>
+            ) : undefined
           }
         >
           {reasonText(row.reason_code)}

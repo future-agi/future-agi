@@ -78,11 +78,20 @@ type PostParallel interface {
 // PostPriority is an optional interface for a plugin whose response-side work
 // must run at another point than its request-side check. Budgets check spend
 // early, before guardrails, but record it only after the cost plugin has
-// priced the request; the cache stores a response only after the output
-// guardrails have passed it. Sequential post-plugins run in PostPriority
-// order, and a plugin without it keeps its Priority.
+// priced the request. Sequential post-plugins run in PostPriority order, and a
+// plugin without it keeps its Priority.
 type PostPriority interface {
 	PostPriority() int
+}
+
+// PostCommit is an optional interface for a plugin whose response-side work
+// publishes the response for reuse by later requests, as the cache does. The
+// engine runs these plugins after every sequential post-plugin, whatever its
+// PostPriority, and only for a response all of them accepted on a request
+// that recorded no error. A handler's ResponseCommit runs before them, and the
+// PostParallel observers after them.
+type PostCommit interface {
+	IsPostCommit() bool
 }
 
 // AccessGate is an optional interface for a plugin whose request-side check
