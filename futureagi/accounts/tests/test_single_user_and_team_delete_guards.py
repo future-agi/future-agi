@@ -1,4 +1,4 @@
-"""Regression tests for rank, cross-organization, and dependents guards on
+"""Regression tests for rank, cross-organization, and linked-row guards on
 single-user delete (POST /accounts/user/delete/) and owner team delete
 (DELETE /accounts/team/users/<member_id>/).
 """
@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.models.workspace import OrganizationRoles, Workspace
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.django_db
@@ -49,52 +49,6 @@ def _account(
         invited_by=invited_by,
     )
     return user
-
-
-def _make_dependent(kind: str, org: Organization, target: User) -> None:
-    if kind == "invited_user":
-        _account(
-            org, "invitee", OrganizationRoles.MEMBER, Level.MEMBER, invited_by=target
-        )
-    elif kind == "invited_org_membership":
-        other = User.objects.create(
-            email=f"other-{uuid.uuid4().hex[:8]}@example.com",
-            name="other",
-            organization=org,
-            organization_role=OrganizationRoles.MEMBER,
-            is_active=True,
-        )
-        OrganizationMembership.objects.create(
-            user=other,
-            organization=org,
-            role=OrganizationRoles.MEMBER,
-            level=Level.MEMBER,
-            is_active=True,
-            invited_by=target,
-        )
-    elif kind == "created_workspace":
-        Workspace.no_workspace_objects.create(
-            name=f"ws-{uuid.uuid4().hex[:8]}",
-            organization=org,
-            created_by=target,
-            is_active=True,
-        )
-    elif kind == "invited_workspace_membership":
-        ws = Workspace.no_workspace_objects.create(
-            name=f"ws-{uuid.uuid4().hex[:8]}",
-            organization=org,
-            is_active=True,
-        )
-        other = _account(org, "ws-member", OrganizationRoles.MEMBER, Level.MEMBER)
-        WorkspaceMembership.no_workspace_objects.create(
-            workspace=ws,
-            user=other,
-            role=OrganizationRoles.MEMBER,
-            is_active=True,
-            invited_by=target,
-        )
-    else:
-        raise AssertionError(f"Unexpected dependent kind: {kind}")
 
 
 class TestDeleteUserRankAndGuards:
@@ -182,20 +136,19 @@ class TestDeleteUserRankAndGuards:
             user=target, organization=org_b, is_active=True
         ).exists()
 
-    @pytest.mark.parametrize(
-        "kind",
-        [
-            "invited_user",
-            "invited_org_membership",
-            "created_workspace",
-            "invited_workspace_membership",
-        ],
-    )
-    def test_delete_user_refused_when_account_has_dependents(self, kind):
-        org = _org("deps-single")
+    def test_delete_user_clears_linked_inviter_and_workspace_creator(self):
+        org = _org("linked-single")
         actor = _account(org, "owner", OrganizationRoles.OWNER, Level.OWNER)
         target = _account(org, "member", OrganizationRoles.MEMBER, Level.MEMBER)
-        _make_dependent(kind, org, target)
+        invitee = _account(
+            org, "invitee", OrganizationRoles.MEMBER, Level.MEMBER, invited_by=target
+        )
+        ws = Workspace.no_workspace_objects.create(
+            name=f"ws-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            created_by=target,
+            is_active=True,
+        )
 
         client = APIClient()
         client.force_authenticate(user=actor)
@@ -203,8 +156,12 @@ class TestDeleteUserRankAndGuards:
             DELETE_USER_URL, {"user_id": str(target.pk)}, format="json"
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert User.objects.filter(pk=target.pk).exists()
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert not User.objects.filter(pk=target.pk).exists()
+        invitee.refresh_from_db()
+        assert invitee.invited_by_id is None
+        ws.refresh_from_db()
+        assert ws.created_by_id is None
 
 
 class TestManageTeamDeleteGuards:
@@ -231,27 +188,30 @@ class TestManageTeamDeleteGuards:
             user=target, organization=org_b, is_active=True
         ).exists()
 
-    @pytest.mark.parametrize(
-        "kind",
-        [
-            "invited_user",
-            "invited_org_membership",
-            "created_workspace",
-            "invited_workspace_membership",
-        ],
-    )
-    def test_team_delete_refused_when_account_has_dependents(self, kind):
-        org = _org("deps-team")
+    def test_team_delete_clears_linked_inviter_and_workspace_creator(self):
+        org = _org("linked-team")
         actor = _account(org, "owner", OrganizationRoles.OWNER, Level.OWNER)
         target = _account(org, "member", OrganizationRoles.MEMBER, Level.MEMBER)
-        _make_dependent(kind, org, target)
+        invitee = _account(
+            org, "invitee", OrganizationRoles.MEMBER, Level.MEMBER, invited_by=target
+        )
+        ws = Workspace.no_workspace_objects.create(
+            name=f"ws-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            created_by=target,
+            is_active=True,
+        )
 
         client = APIClient()
         client.force_authenticate(user=actor)
         response = client.delete(f"/accounts/team/users/{target.pk}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert User.objects.filter(pk=target.pk).exists()
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert not User.objects.filter(pk=target.pk).exists()
+        invitee.refresh_from_db()
+        assert invitee.invited_by_id is None
+        ws.refresh_from_db()
+        assert ws.created_by_id is None
 
     def test_team_delete_succeeds_for_plain_member(self):
         org = _org("team-ok")

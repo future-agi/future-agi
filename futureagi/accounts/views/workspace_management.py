@@ -1785,7 +1785,7 @@ def _delete_org_account_guarded(
     *,
     deactivate_ws_deleted: bool,
 ) -> tuple[int, str] | None:
-    """Apply locked rank, last-owner, cross-org, and dependents checks before deleting an account."""
+    """Apply locked rank, last-owner, and cross-organization checks before deleting an account."""
     from functools import partial
 
     from accounts import key_cache
@@ -1810,7 +1810,9 @@ def _delete_org_account_guarded(
         if is_last_active_owner(target, organization):
             return (400, "Cannot delete the last owner")
 
-        error = _account_deletion_error(actor, target, organization)
+        error = _account_deletion_error(
+            actor, target, organization, check_dependents=False
+        )
         if error:
             if error == "You cannot delete a user at or above your own level.":
                 return (403, error)
