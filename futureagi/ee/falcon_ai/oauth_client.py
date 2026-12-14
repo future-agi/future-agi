@@ -17,10 +17,11 @@ from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
 import structlog
+from django.db import transaction
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
-from ee.falcon_ai.models import ConnectorChanged
+from ee.falcon_ai.models import ConnectorChanged, MCPConnector
 
 logger = structlog.get_logger(__name__)
 
@@ -447,6 +448,13 @@ def refresh_access_token(connector) -> dict:
     return token_data
 
 
+def _token_needs_refresh(connector) -> bool:
+    expires_at = connector.oauth_token_expires_at
+    if expires_at is None:
+        return False
+    return bool(timezone.now() >= expires_at - timedelta(seconds=60))
+
+
 def get_valid_access_token(connector) -> str:
     """Get a valid access token, refreshing if expired.
 
@@ -461,23 +469,51 @@ def get_valid_access_token(connector) -> str:
     if not access_token:
         raise RuntimeError("No OAuth access token; connector requires authorization")
 
-    # Check expiration (with 60-second buffer)
-    if connector.oauth_token_expires_at:
-        if timezone.now() >= connector.oauth_token_expires_at - timedelta(seconds=60):
-            logger.info("oauth_token_expired_refreshing", connector=connector.name)
-            try:
-                refresh_access_token(connector)
-                access_token = _decode_token(connector.oauth_access_token)
-            except ConnectorChanged:
-                raise
-            except Exception as e:
-                logger.error(
-                    "oauth_refresh_failed",
-                    connector=connector.name,
-                    error=str(e),
-                )
-                raise RuntimeError(
-                    f"OAuth token expired and refresh failed: {e}"
-                ) from e
+    if not _token_needs_refresh(connector):
+        return access_token
 
-    return access_token
+    lost = False
+    try:
+        with transaction.atomic():
+            # A competing refresh may have rotated the token while we waited.
+            locked = MCPConnector.no_workspace_objects.select_for_update().get(
+                pk=connector.pk
+            )
+            try:
+                if (locked.server_url, locked.transport) != (
+                    connector.server_url,
+                    connector.transport,
+                ):
+                    # Repointed since the caller loaded it: a token for the
+                    # new server must never go to the old one.
+                    raise ConnectorChanged()
+                if not locked.oauth_access_token:
+                    # Signed out (or repointed and back) since the caller
+                    # loaded it.
+                    raise ConnectorChanged()
+                if _token_needs_refresh(locked):
+                    logger.info("oauth_token_expired_refreshing", connector=locked.name)
+                    refresh_access_token(locked)
+            except ConnectorChanged:
+                # Leave the block normally: the losing refresh saved nothing,
+                # and raising here would roll back whatever else this
+                # connection wrote meanwhile.
+                lost = True
+    except MCPConnector.DoesNotExist:
+        lost = True
+    except Exception as e:
+        logger.error("oauth_refresh_failed", connector=connector.name, error=str(e))
+        raise RuntimeError(f"OAuth token expired and refresh failed: {e}") from e
+
+    if lost:
+        # No token, so no request goes out without an Authorization header,
+        # and nothing stale stays in memory.
+        connector.clear_credentials()
+        raise ConnectorChanged()
+
+    connector.oauth_access_token = locked.oauth_access_token
+    connector.oauth_refresh_token = locked.oauth_refresh_token
+    connector.oauth_token_expires_at = locked.oauth_token_expires_at
+    connector.last_error = locked.last_error
+    connector.updated_at = locked.updated_at
+    return _decode_token(connector.oauth_access_token)
