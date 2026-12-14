@@ -1,8 +1,10 @@
 from datetime import timedelta
+from importlib import import_module
 from unittest.mock import patch
 
 import pytest
 from django.db import connection
+from django.db.migrations.state import ProjectState
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
@@ -19,6 +21,37 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_scope_migration_retries_and_commits_before_backfill(monkeypatch):
+    module = import_module("accounts.migrations.0041_auth_scope_revision")
+    migration = module.Migration("0041_auth_scope_revision", "accounts")
+    attempts = []
+    backfills = []
+    with connection.schema_editor(atomic=migration.atomic) as editor:
+        execute = editor.execute
+
+        def observe(sql, *args, **kwargs):
+            if "CREATE TRIGGER" in sql:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT txid_current(), current_setting('lock_timeout')"
+                    )
+                    txid, timeout = cursor.fetchone()
+                assert timeout == "500ms"
+                attempts.append(txid)
+                if len(attempts) == 1:
+                    execute("DO $$ BEGIN RAISE lock_not_available; END $$")
+            elif sql.lstrip().startswith("INSERT INTO accounts_authscoperevision"):
+                backfills.append((len(attempts), connection.get_autocommit()))
+            return execute(sql, *args, **kwargs)
+
+        monkeypatch.setattr(editor, "execute", observe)
+        # Reapply over the existing table and triggers after a simulated lock failure.
+        migration.apply(ProjectState(), editor)
+
+    assert len(set(attempts)) == len(module.TABLES) + 1
+    assert backfills == [(len(module.TABLES) + 1, True)]
 
 
 @pytest.fixture

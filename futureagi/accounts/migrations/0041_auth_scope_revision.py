@@ -1,4 +1,7 @@
-from django.db import migrations, models
+from time import sleep
+
+from django.db import OperationalError, migrations, models, transaction
+from psycopg.errors import DeadlockDetected, LockNotAvailable
 
 TABLES = {
     "accounts_user": "id",
@@ -9,10 +12,27 @@ TABLES = {
 }
 
 
+def execute_trigger_ddl(schema_editor, sql):
+    for attempt in range(3):
+        try:
+            with transaction.atomic(using=schema_editor.connection.alias):
+                schema_editor.execute("SET LOCAL lock_timeout = '500ms'")
+                schema_editor.execute(sql)
+            return
+        except OperationalError as exc:
+            if attempt == 2 or not isinstance(
+                exc.__cause__, (LockNotAvailable, DeadlockDetected)
+            ):
+                raise
+            sleep(1)
+
+
 def install(apps, schema_editor):
     for table, field in TABLES.items():
-        schema_editor.execute(f"""
-            CREATE FUNCTION {table}_scope_changed() RETURNS trigger
+        execute_trigger_ddl(
+            schema_editor,
+            f"""
+            CREATE OR REPLACE FUNCTION {table}_scope_changed() RETURNS trigger
             LANGUAGE plpgsql AS $$
             BEGIN
                 INSERT INTO accounts_authscoperevision (subject, revision)
@@ -23,9 +43,11 @@ def install(apps, schema_editor):
                 RETURN NULL;
             END;
             $$;
+            DROP TRIGGER IF EXISTS auth_scope_changed ON {table};
             CREATE TRIGGER auth_scope_changed AFTER INSERT OR UPDATE OR DELETE
             ON {table} FOR EACH ROW EXECUTE FUNCTION {table}_scope_changed();
-        """)
+        """,
+        )
     schema_editor.execute("""
         INSERT INTO accounts_authscoperevision (subject, revision)
         SELECT id, gen_random_uuid()
@@ -36,18 +58,34 @@ def install(apps, schema_editor):
 
 def uninstall(apps, schema_editor):
     for table in TABLES:
-        schema_editor.execute(f"DROP TRIGGER auth_scope_changed ON {table}")
-        schema_editor.execute(f"DROP FUNCTION {table}_scope_changed()")
+        execute_trigger_ddl(
+            schema_editor,
+            f"""
+            DROP TRIGGER IF EXISTS auth_scope_changed ON {table};
+            DROP FUNCTION IF EXISTS {table}_scope_changed();
+        """,
+        )
 
 
 class Migration(migrations.Migration):
+    atomic = False
     dependencies = [("accounts", "0040_invited_by_and_user_organization_set_null")]
     operations = [
-        migrations.CreateModel(
-            name="AuthScopeRevision",
-            fields=[
-                ("subject", models.UUIDField(primary_key=True, serialize=False)),
-                ("revision", models.UUIDField()),
+        migrations.RunSQL(
+            "CREATE TABLE IF NOT EXISTS accounts_authscoperevision "
+            "(subject uuid PRIMARY KEY, revision uuid NOT NULL)",
+            "DROP TABLE IF EXISTS accounts_authscoperevision",
+            state_operations=[
+                migrations.CreateModel(
+                    name="AuthScopeRevision",
+                    fields=[
+                        (
+                            "subject",
+                            models.UUIDField(primary_key=True, serialize=False),
+                        ),
+                        ("revision", models.UUIDField()),
+                    ],
+                )
             ],
         ),
         migrations.RunPython(install, uninstall),
