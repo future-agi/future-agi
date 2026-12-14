@@ -2410,7 +2410,9 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
             body = signed_in_client.get(WORKSPACE_RUNS + params)
         assert body.status_code == 200
         shown = [
-            row for row in body.json()["results"] if row["run"] and row["run"]["held_out"]
+            row
+            for row in body.json()["results"]
+            if row["run"] and row["run"]["held_out"]
         ]
         return len(captured.captured_queries) - per_held_out * len(shown)
 
