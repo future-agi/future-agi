@@ -252,6 +252,28 @@ def _scoped_eval_template(organization, template_id):
     ).first()
 
 
+def _readable_eval_template_filter(
+    request, organization=None, field_prefix="template__"
+):
+    """Scope related eval templates to built-in or caller-readable org/workspace rows."""
+    built_in_filter = Q(
+        **{
+            f"{field_prefix}owner": OwnerChoices.SYSTEM.value,
+            f"{field_prefix}organization__isnull": True,
+            f"{field_prefix}workspace__isnull": True,
+        }
+    )
+    organization = organization or getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(request.user, "organization", None)
+    if organization is None:
+        return built_in_filter
+    return built_in_filter | (
+        Q(**{f"{field_prefix}organization": organization})
+        & _request_workspace_filter(request, f"{field_prefix}workspace")
+    )
+
+
 def _bounded_experiment_read_error(*, status_code, code, detail):
     return Response(
         {"status": False, "code": code, "detail": detail},
@@ -1629,7 +1651,11 @@ class DatasetExperimentsView(APIView):
             descriptions = {
                 str(eval.id): eval.template.description
                 for eval in experiment.user_eval_template_ids.select_related("template")
-                .filter(deleted=False, template__deleted=False)
+                .filter(
+                    _readable_eval_template_filter(request),
+                    deleted=False,
+                    template__deleted=False,
+                )
                 .all()
             }
             response_data = {
