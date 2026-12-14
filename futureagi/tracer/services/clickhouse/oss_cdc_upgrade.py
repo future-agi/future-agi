@@ -74,6 +74,13 @@ MIGRATIONS = {
             "",
         ),
     },
+    "cdc_004_call_execution_surface_measurement_status.sql": {
+        ("simulate_call_execution", "surface_measurement_status"): (
+            "Nullable(String)",
+            "",
+            "",
+        ),
+    },
 }
 
 

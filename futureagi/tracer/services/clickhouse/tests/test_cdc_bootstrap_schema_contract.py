@@ -130,3 +130,8 @@ def test_agent_version_pass_rate_preserves_postgres_precision():
     ddl = _ddl("CDC_SIMULATE_AGENT_VERSION")
     _assert_column(ddl, "pass_rate", "Nullable(Decimal(5, 2))")
     _assert_column(ddl, "score", "Nullable(Decimal(3, 1))")
+
+
+def test_call_execution_surface_measurement_status_remains_nullable():
+    ddl = _ddl("CDC_SIMULATE_CALL_EXECUTION")
+    _assert_column(ddl, "surface_measurement_status", "Nullable(String)")

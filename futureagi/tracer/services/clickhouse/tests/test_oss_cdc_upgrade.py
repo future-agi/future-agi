@@ -157,6 +157,7 @@ def test_exact_three_adds_have_a_unique_explicit_filename_outside_default_discov
         "cdc_001_catalog_target_fields.sql",
         "cdc_002_usage_eval_fields.sql",
         "cdc_003_agent_definition_fields.sql",
+        "cdc_004_call_execution_surface_measurement_status.sql",
     }
     default_names = {
         sf.path.name for sf in apply_schema.discover_files(default_dir, None)
@@ -516,3 +517,28 @@ def test_eval_migration_hash_drift_is_not_overwritten():
     with pytest.raises(upgrade.CDCUpgradeError, match="hash drift"):
         _exercise_caller_seam(client)
     assert client.writes == []
+
+
+def test_call_execution_surface_measurement_status_matches_fresh_schema():
+    from tracer.services.clickhouse import oss_cdc_bootstrap as core
+    from tracer.services.clickhouse import schema
+
+    migration = upgrade.migration_file(
+        "cdc_004_call_execution_surface_measurement_status.sql"
+    )
+    statements = apply_schema.split_statements(migration.path.read_text())
+    assert len(statements) == 1
+    expected, _, _ = core._table(schema.CDC_SIMULATE_CALL_EXECUTION)
+    tokens = core._tokens(statements[0])
+    assert tokens[:8] == (
+        "ALTER",
+        "TABLE",
+        "simulate_call_execution",
+        "ADD",
+        "COLUMN",
+        "IF",
+        "NOT",
+        "EXISTS",
+    )
+    assert tokens[8] == "surface_measurement_status"
+    assert core._column(tokens[9:]) == expected["surface_measurement_status"]

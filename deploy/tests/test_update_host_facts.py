@@ -171,6 +171,7 @@ class SelectionTests(pub.PublisherCase):
             'scripts/update_rehearsal_trace_reference.py', 'scripts/update_rehearsal_eval_task_reference.py',
             'scripts/update_rehearsal_usage_reference.py', 'scripts/update_rehearsal_investigation_reference.py',
             'scripts/update_rehearsal_call_snapshot_reference.py',
+            'scripts/update_rehearsal_call_execution_reference.py',
             'scripts/update_rehearsal_test_execution_reference.py', 'bin/update',
             'deploy/standalone/bin/start',
             'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',

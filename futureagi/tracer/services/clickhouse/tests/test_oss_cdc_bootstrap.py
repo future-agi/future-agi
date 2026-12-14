@@ -65,12 +65,21 @@ AGENT_FIELDS = {
         "",
     ),
 }
+CALL_EXECUTION_FIELDS = {
+    ("simulate_call_execution", "surface_measurement_status"): (
+        "Nullable(String)",
+        "",
+        "",
+    ),
+}
 EVAL_FIELDS = list(ADDS)[3:]
 ADDS.update(AGENT_FIELDS)
+ADDS.update(CALL_EXECUTION_FIELDS)
 MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
     "cdc_003_agent_definition_fields.sql",
+    "cdc_004_call_execution_surface_measurement_status.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
@@ -538,6 +547,8 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("RECORD", "cdc_002_usage_eval_fields.sql")]
         + [("ADD", t, c) for t, c in AGENT_FIELDS]
         + [("RECORD", MIGRATION_NAMES[2])]
+        + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS]
+        + [("RECORD", MIGRATION_NAMES[3])]
         + [("CREATE", n) for n in DEPENDENT_NAMES]
     )
     first_write = next(i for i, e in enumerate(client.events) if e[0] == "CREATE")
@@ -566,7 +577,7 @@ def test_known_old_columns_only_get_named_upgrade(ledger):
 def test_complete_physical_schema_with_no_record_is_recorded_once():
     client = MemoryClient(complete=True)
     assert run(client).upgrade_applied
-    assert len([w for w in client.writes if w[0] == "RECORD"]) == 3
+    assert len([w for w in client.writes if w[0] == "RECORD"]) == 4
     assert not run(client).upgrade_applied
 
 
@@ -1653,7 +1664,7 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
     new_adds = [event for event in client.writes[len(before) :] if event[0] == "ADD"]
     assert new_adds == ([] if stored else [("ADD", t, c) for t, c in EVAL_FIELDS]) + [
         ("ADD", t, c) for t, c in AGENT_FIELDS
-    ]
+    ] + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS]
 
 
 def source_client():
@@ -1677,7 +1688,12 @@ def source_client():
                 "target_speaks_first": "Nullable(Bool)",
                 "prompt_tokens": "Nullable(Int32)",
                 "pass_rate": "Nullable(Decimal(5,2))",
-            }.get(column, AGENT_FIELDS.get((name, column), ("String",))[0])
+            }.get(
+                column,
+                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS}.get(
+                    (name, column), ("String",)
+                )[0],
+            )
             fields.append((column, data_type))
         profiles[name] = core.SourceTable(tuple(fields), ("id",))
         # Actual metadata is separate from the production inspection generator.
@@ -1728,6 +1744,8 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
         ("RECORD", MIGRATION_NAMES[1]),
         *[("ADD", t, c) for t, c in AGENT_FIELDS],
         ("RECORD", MIGRATION_NAMES[2]),
+        *[("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS],
+        ("RECORD", MIGRATION_NAMES[3]),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert set(client.versions) == set(MIGRATION_NAMES[1:])
@@ -1978,6 +1996,27 @@ def test_incompatible_agent_source_type_blocks_all_writes(field):
     client = source_client()
     snapshot = client.inspect_source()
     name = "simulate_agent_definition"
+    table = snapshot.tables[name]
+    snapshot.tables[name] = core.SourceTable(
+        tuple((c, "String" if c == field else t) for c, t in table.columns),
+        table.primary_key,
+    )
+    del client.columns[name][field]
+    client.inspect_source = lambda: snapshot
+    before = copy.deepcopy((client.columns, client.versions))
+    with pytest.raises(
+        core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"
+    ):
+        run_source(client)
+    assert client.writes == []
+    assert (client.columns, client.versions) == before
+
+
+@pytest.mark.parametrize("field", [c for _, c in CALL_EXECUTION_FIELDS])
+def test_incompatible_call_execution_source_type_blocks_all_writes(field):
+    client = source_client()
+    snapshot = client.inspect_source()
+    name = "simulate_call_execution"
     table = snapshot.tables[name]
     snapshot.tables[name] = core.SourceTable(
         tuple((c, "String" if c == field else t) for c, t in table.columns),

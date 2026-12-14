@@ -1555,6 +1555,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                  'scripts/update_rehearsal_usage_reference.py',
                  'scripts/update_rehearsal_investigation_reference.py',
                  'scripts/update_rehearsal_call_snapshot_reference.py',
+                 'scripts/update_rehearsal_call_execution_reference.py',
                  'scripts/update_rehearsal_test_execution_reference.py',
                  'scripts/generate_update_manifest.py', 'deploy/standalone/bin/start',
                  'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',

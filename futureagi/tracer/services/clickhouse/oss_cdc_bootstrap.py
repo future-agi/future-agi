@@ -507,13 +507,17 @@ def _source_definitions(
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
         # Unlike derived fields, these ADDs must reproduce the inspected PG type.
-        for (target, column), (expected_type, _, _) in upgrade.MIGRATIONS[
-            "cdc_003_agent_definition_fields.sql"
-        ].items():
-            if target == name and columns[column] != expected_type:
-                raise BootstrapError(
-                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
-                )
+        for migration_name in (
+            "cdc_003_agent_definition_fields.sql",
+            "cdc_004_call_execution_surface_measurement_status.sql",
+        ):
+            for (target, column), (expected_type, _, _) in upgrade.MIGRATIONS[
+                migration_name
+            ].items():
+                if target == name and columns[column] != expected_type:
+                    raise BootstrapError(
+                        f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                    )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
@@ -900,7 +904,7 @@ def bootstrap_cdc(
     """One serialized apply, no retries/cleanup. Any failure stops subsequent DDL.
 
     With inspect_source, PeerDB-created tables are prerequisites, never CREATE or
-    ALTER targets except for the packaged agent fields and optional derived eval fields.
+    ALTER targets except for the packaged agent/call fields and optional derived eval fields.
     No cdc001 is applied or recorded. Without inspect_source the separately
     qualified canonical path is retained.
 

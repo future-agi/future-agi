@@ -44,6 +44,9 @@ from scripts.update_rehearsal_call_snapshot_reference import (
 from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
 )
+from scripts.update_rehearsal_call_execution_reference import (
+    CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -1280,12 +1283,23 @@ class ShippingRehearsal:
                     and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
                 return self.seed_call_snapshot_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_EXECUTION_REFERENCE_MODELS or entry.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_EXECUTION_REFERENCE_MODELS
+                    and entry.get('table')==CALL_EXECUTION_REFERENCE_MODELS[key]):
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_snapshot_reference(rows)
+                return self.seed_call_execution_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if key in TEST_EXECUTION_REFERENCE_MODELS or entry.get('table') in TEST_EXECUTION_REFERENCE_MODELS.values():
             if (entry.get('database')=='postgres' and key in TEST_EXECUTION_REFERENCE_MODELS
                     and entry.get('table')==TEST_EXECUTION_REFERENCE_MODELS[key]):
                 if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
                        for row in getattr(self, 'reference_registry', None) or ()):
                     self.seed_call_snapshot_reference(rows)
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_execution_reference(rows)
                 return self.seed_test_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
@@ -1308,6 +1322,9 @@ class ShippingRehearsal:
 
     def seed_call_snapshot_reference(self, rows):
         return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_execution_reference(self, rows):
+        return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_test_execution_reference(self, rows):
         return seed_test_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())

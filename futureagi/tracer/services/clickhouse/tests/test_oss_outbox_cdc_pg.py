@@ -50,6 +50,7 @@ pytestmark = pytest.mark.integration
 DERIVED = upgrade.MIGRATIONS["cdc_002_usage_eval_fields.sql"]
 TABLES = core.landing_tables(include_usage_schema=True)
 _PG_TYPES = {
+    "surface_measurement_status": "varchar(32) NULL",
     "tracer_project_id": "uuid NULL",
     "found_checked_at": "timestamptz NULL",
     "production_project_id": "uuid NULL",
@@ -417,12 +418,18 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
     assert set(ch.versions) == {
         "cdc_002_usage_eval_fields.sql",
         "cdc_003_agent_definition_fields.sql",
+        "cdc_004_call_execution_surface_measurement_status.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
     ] + [
         ("ADD", table, col)
         for table, col in upgrade.MIGRATIONS["cdc_003_agent_definition_fields.sql"]
+    ] + [
+        ("ADD", table, col)
+        for table, col in upgrade.MIGRATIONS[
+            "cdc_004_call_execution_surface_measurement_status.sql"
+        ]
     ]
     usage = ch.columns["usage_apicalllog"]
     assert usage["eval_score"][1] == "MATERIALIZED"
