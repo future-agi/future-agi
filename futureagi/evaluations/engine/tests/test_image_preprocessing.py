@@ -17,17 +17,16 @@ import base64
 import json
 import sys
 import types
-
 from unittest.mock import patch
 
 import pytest
 
 from evaluations.engine.preprocessing import (
-    PREPROCESSORS,
     _DEFAULT_FID_BATCH_SIZE,
     _FID_METRICS,
-    _fid_device,
+    PREPROCESSORS,
     _fid_batch_size,
+    _fid_device,
     _get_fid_metric,
     _preprocess_fid,
     _resolve_fid_input,
@@ -36,7 +35,6 @@ from evaluations.engine.preprocessing import (
     _update_fid_in_batches,
     preprocess_inputs,
 )
-
 
 # ---------------------------------------------------------------------------
 # Registration
@@ -428,11 +426,14 @@ def test_fid_device_uses_active_cuda_index():
 
 
 def test_fid_device_uses_real_cuda_index_when_available():
-    torch = pytest.importorskip("torch")
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA is not available")
+    # A stand-in torch module: CI has neither torch nor a GPU.
+    torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: True, current_device=lambda: 1)
+    )
+    assert _fid_device(torch) == "cuda:1"
 
-    assert _fid_device(torch) == f"cuda:{torch.cuda.current_device()}"
+    torch.cuda.is_available = lambda: False
+    assert _fid_device(torch) == "cpu"
 
 
 class _FakeInferenceMode:
