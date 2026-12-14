@@ -293,6 +293,23 @@ class TestListApiKeysTool:
         assert by_type.data["api_keys"] == []
         assert by_type.data["total"] == 0
 
+    @pytest.mark.parametrize("role_name", ["MEMBER", "VIEWER"])
+    def test_non_admin_roles_cannot_list_api_keys(self, tool_context, role_name):
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        role_map = {
+            "MEMBER": (OrganizationRoles.MEMBER, Level.MEMBER),
+            "VIEWER": (OrganizationRoles.OWNER, Level.VIEWER),
+        }
+        org_role, org_level = role_map[role_name]
+        ctx = _acting_context(tool_context, legacy_role=org_role, level=org_level)
+
+        result = run_tool("list_api_keys", {}, ctx)
+
+        assert result.is_error
+        assert result.error_code == "PERMISSION_DENIED"
+
 
 # ===================================================================
 # WRITE TOOLS: who may act
@@ -3246,6 +3263,8 @@ def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
     result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
 
     assert not result.is_error, result.content
+    assert "cannot be re-enabled" in result.content
+    assert "Disabled" not in result.content
     stored = OrgApiKey.all_objects.get(pk=key.pk)
     assert stored.enabled is False
     assert stored.deleted is True
@@ -3262,6 +3281,15 @@ def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
     stored.refresh_from_db()
     assert stored.enabled is False
     assert stored.deleted is True
+
+
+def test_the_revoke_tool_description_says_a_revoke_is_permanent():
+    from ai_tools.registry import registry
+
+    description = registry.get("revoke_api_key").description
+
+    assert "Permanently" in description
+    assert "cannot be re-enabled" in description
 
 
 def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):
