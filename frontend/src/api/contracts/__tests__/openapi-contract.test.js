@@ -1353,3 +1353,120 @@ describe("scenario list query contract", () => {
     expect(list({ "persona.shoe_size": ["9"] })).toMatchObject({ ok: false });
   });
 });
+
+describe("generated OpenAPI contract metadata stripping", () => {
+  it("preserves properties literally named title and description while stripping schema doc metadata", () => {
+    const createLinearIssueProperties =
+      OPENAPI_CONTRACT.definitions.CreateLinearIssue.properties;
+    expect(createLinearIssueProperties).toHaveProperty("title");
+    expect(createLinearIssueProperties).toHaveProperty("description");
+    expect(createLinearIssueProperties.title).toEqual({ type: "string" });
+    expect(createLinearIssueProperties.description).toEqual({ type: "string" });
+
+    const schemaArrayKeys = [
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "x-anyOf",
+      "x-oneOf",
+      "x-one-of",
+    ];
+    const collectMetadataViolations = (schema, schemaPath, violations) => {
+      if (!schema || typeof schema !== "object") return;
+      if (Array.isArray(schema)) {
+        schema.forEach((item, index) =>
+          collectMetadataViolations(
+            item,
+            `${schemaPath}[${index}]`,
+            violations,
+          ),
+        );
+        return;
+      }
+      if ("title" in schema) violations.push(`${schemaPath}.title`);
+      if ("description" in schema) violations.push(`${schemaPath}.description`);
+
+      if (
+        schema.properties &&
+        typeof schema.properties === "object" &&
+        !Array.isArray(schema.properties)
+      ) {
+        for (const [propertyName, propertySchema] of Object.entries(
+          schema.properties,
+        )) {
+          collectMetadataViolations(
+            propertySchema,
+            `${schemaPath}.properties.${propertyName}`,
+            violations,
+          );
+        }
+      }
+      if ("items" in schema) {
+        collectMetadataViolations(
+          schema.items,
+          `${schemaPath}.items`,
+          violations,
+        );
+      }
+      if (
+        schema.additionalProperties &&
+        typeof schema.additionalProperties === "object"
+      ) {
+        collectMetadataViolations(
+          schema.additionalProperties,
+          `${schemaPath}.additionalProperties`,
+          violations,
+        );
+      }
+      for (const arrayKey of schemaArrayKeys) {
+        if (Array.isArray(schema[arrayKey])) {
+          schema[arrayKey].forEach((subSchema, index) =>
+            collectMetadataViolations(
+              subSchema,
+              `${schemaPath}.${arrayKey}[${index}]`,
+              violations,
+            ),
+          );
+        }
+      }
+    };
+
+    const violations = [];
+    for (const [name, definition] of Object.entries(
+      OPENAPI_CONTRACT.definitions,
+    )) {
+      collectMetadataViolations(definition, `definitions.${name}`, violations);
+    }
+    for (const [route, methods] of Object.entries(OPENAPI_CONTRACT.endpoints)) {
+      for (const [method, operation] of Object.entries(methods)) {
+        if (operation.requestBody) {
+          collectMetadataViolations(
+            operation.requestBody,
+            `endpoints.${route}.${method}.requestBody`,
+            violations,
+          );
+        }
+        for (const [parameterName, parameter] of Object.entries(
+          operation.queryParameters || {},
+        )) {
+          collectMetadataViolations(
+            parameter.schema,
+            `endpoints.${route}.${method}.queryParameters.${parameterName}.schema`,
+            violations,
+          );
+        }
+        for (const [statusCode, responseSchema] of Object.entries(
+          operation.responses || {},
+        )) {
+          collectMetadataViolations(
+            responseSchema,
+            `endpoints.${route}.${method}.responses.${statusCode}`,
+            violations,
+          );
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+});
