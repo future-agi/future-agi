@@ -27,8 +27,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
-from clickhouse_driver.errors import Error as ClickHouseError
 from django.db.utils import ProgrammingError
 
 from model_hub.models.choices import QueueItemSourceType
@@ -297,14 +295,7 @@ class ScoreRecordingGate:
                         found = dict(
                             reader.scope_by_ids(unique_unscoped, project_ids=scope_pids)
                         )
-                except (
-                    ClickHouseError,
-                    DatabaseError,
-                    OperationalError,
-                    OSError,
-                    ReadDeadlineExceeded,
-                    RuntimeError,
-                ) as exc:
+                except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
                     logger.warning(
                         "score_recording_span_scope_unavailable",
                         error_type=type(exc).__name__,
@@ -326,14 +317,7 @@ class ScoreRecordingGate:
                     found_scoped = dict(
                         reader.scope_by_ids(unique_ids, project_ids=[project_id])
                     )
-            except (
-                ClickHouseError,
-                DatabaseError,
-                OperationalError,
-                OSError,
-                ReadDeadlineExceeded,
-                RuntimeError,
-            ) as exc:
+            except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
                 logger.warning(
                     "score_recording_span_scope_unavailable",
                     error_type=type(exc).__name__,
@@ -365,14 +349,7 @@ class ScoreRecordingGate:
                     found = dict(
                         reader.root_ids_by_trace_ids(missing, project_ids=scope_pids)
                     )
-            except (
-                ClickHouseError,
-                DatabaseError,
-                OperationalError,
-                OSError,
-                ReadDeadlineExceeded,
-                RuntimeError,
-            ) as exc:
+            except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
                 logger.warning(
                     "score_recording_trace_scope_unavailable",
                     error_type=type(exc).__name__,
