@@ -244,8 +244,6 @@ def migrate_and_seed(log: Callable[[str], None]) -> None:
     except Exception as exc:  # non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
-    # Releases the launch waitlist when this deploy turned its env switch off.
-    call("waitlist_reconcile", log)
     call("seed_system_evals", log)
     ready_environments(log)
 

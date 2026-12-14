@@ -217,14 +217,3 @@ class TestDeployWiring:
         # Fatal for the one-shot bootstrap, a warning for a backend.
         assert 'if [ "$SERVICE_TYPE" = "bootstrap" ]; then' in body
         assert "exit 1" in body[body.index("waitlist_reconcile") :]
-
-    def test_bootstrap_install_reconciles_after_migrate(self, monkeypatch):
-        from tfc.management.commands import bootstrap_install
-
-        ran: list[str] = []
-        monkeypatch.setattr(
-            bootstrap_install, "call", lambda name, log, **options: ran.append(name)
-        )
-        monkeypatch.setattr(bootstrap_install, "ready_environments", lambda log: None)
-        bootstrap_install.migrate_and_seed(lambda _: None)
-        assert ran.index("migrate") + 1 == ran.index("waitlist_reconcile")

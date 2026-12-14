@@ -248,7 +248,6 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     # createcachetable failing is logged and does not stop the bootstrap.
     assert [name for name, _ in ran] == [
         "migrate",
-        "waitlist_reconcile",
         "seed_system_evals",
         "seed_ready_environments",
     ]
