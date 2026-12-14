@@ -618,7 +618,11 @@ def user_signup(request):
 
         reserved_slots = []
         if _signup_rate_limit_enabled():
-            refused, reserved_slots = _reserve_signup_slots(request, email)
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+            )
             if refused is not None:
                 return refused
 
@@ -664,17 +668,6 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Local and OSS installs often serve their users from one address.
-        is_local = os.getenv("ENV_TYPE") == "local"
-        reserved_slots = []
-        if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(
-                request,
-                email,
-                recaptcha_verified=recaptcha_verified,
-            )
-            if refused is not None:
-                return refused
         try:
             user = first_signup(sanitized_data)
         except Exception:

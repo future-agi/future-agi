@@ -85,7 +85,15 @@ def test_discover_tools_sync_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Metadata-Flavor")
 
-    with patch.object(proxy, "_post_with_fallback") as post_mock:
+    def _fake_save(conn, changes, **_kwargs):
+        for k, v in changes.items():
+            setattr(conn, k, v)
+        return conn.save_if_target_unchanged(changes)
+
+    with (
+        patch.object(proxy, "_post_with_fallback") as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector", side_effect=_fake_save),
+    ):
         result = proxy.discover_tools_sync(connector)
 
     post_mock.assert_not_called()
@@ -100,7 +108,15 @@ def test_discover_tools_async_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Proxy-Authorization")
 
-    with patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock:
+    def _fake_save(conn, changes, **_kwargs):
+        for k, v in changes.items():
+            setattr(conn, k, v)
+        return conn.save_if_target_unchanged(changes)
+
+    with (
+        patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector", side_effect=_fake_save),
+    ):
         result = asyncio.run(proxy.discover_tools(connector))
 
     post_mock.assert_not_called()

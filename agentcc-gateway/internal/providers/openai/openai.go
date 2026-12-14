@@ -235,7 +235,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -287,7 +287,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -358,7 +358,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -451,7 +451,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("provider request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()

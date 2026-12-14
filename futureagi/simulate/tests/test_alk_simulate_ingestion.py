@@ -4988,6 +4988,7 @@ class TestHostedRerunHandsOverOnlyItsCalls:
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "result_digest": _HELD_DIGESTS[0],
+                    "allow_positional_mapping": True,
                 },
                 format="json",
             )
@@ -5158,6 +5159,7 @@ class TestHostedRerunHandsOverOnlyItsCalls:
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "result_digest": _HELD_DIGESTS[0],
+                    "allow_positional_mapping": True,
                 },
                 format="json",
             )

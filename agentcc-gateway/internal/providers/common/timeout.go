@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -81,6 +82,8 @@ func TransportCause(err error) string {
 		break
 	}
 	switch {
+	case errors.Is(err, bufio.ErrTooLong):
+		return err.Error()
 	case errors.Is(err, context.Canceled):
 		return "request canceled"
 	case timedOut(err):

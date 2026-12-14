@@ -377,10 +377,8 @@ def _queue_and_start(
     applied: AppliedBuildInputs | None = None
     orphan_key: str | None = None
 
-    from simulate.services.hosted_harness import (
-        _refuse_if_saved_telephony_paused,
-        require_harness_authoring,
-    )
+    from simulate.services.harness_usage import require_harness_authoring
+    from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
 
     require_harness_authoring(str(job.organization_id))
     if job.environment_id is None:
