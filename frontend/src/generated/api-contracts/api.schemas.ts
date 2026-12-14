@@ -14541,8 +14541,6 @@ export interface LegacyKnowledgeBaseMutationRequestApi {
   name?: string;
   kb_id?: string;
   files?: string[];
-  dataset_id?: string;
-  column_ids?: string[];
 }
 
 export interface LegacyKnowledgeBaseCreateResultApi {
