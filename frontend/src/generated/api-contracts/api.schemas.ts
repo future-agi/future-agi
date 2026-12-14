@@ -11385,6 +11385,7 @@ export interface PreviewRunEvalRequestApi {
 export interface StartEvalsProcessRequestApi {
   user_eval_ids: string[];
   experiment_id?: string;
+  /** Retry only failed cells. Requires experiment_id when true. */
   failed_only?: boolean;
 }
 

@@ -23636,7 +23636,8 @@ export const ModelHubDevelopsStartEvalsProcessCreateBody = zod.object({
   experiment_id: zod.string().uuid().optional(),
   failed_only: zod
     .boolean()
-    .default(modelHubDevelopsStartEvalsProcessCreateBodyFailedOnlyDefault),
+    .default(modelHubDevelopsStartEvalsProcessCreateBodyFailedOnlyDefault)
+    .describe("Retry only failed cells. Requires experiment_id when true."),
 });
 
 export const ModelHubDevelopsStartEvalsProcessCreateResponse = zod.object({

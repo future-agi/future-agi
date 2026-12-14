@@ -386,3 +386,49 @@ describe("useFetchProviderModels", () => {
     },
   );
 });
+
+describe("duplicate provider save", () => {
+  it("shows one toast, not two, when a duplicate provider is refused", async () => {
+    enqueueSnackbar.mockReset();
+    const message = 'A provider named "openai" already exists.';
+    const duplicate = Object.assign(new Error(message), {
+      statusCode: 409,
+      result: message,
+    });
+    post.mockRejectedValue(duplicate);
+    // Same app-wide mutation error handler as src/app.jsx.
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const appWrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateProvider(), {
+      wrapper: appWrapper,
+    });
+
+    // The caller (AddProviderDialog) toasts the failure in its own onError.
+    let caught;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync(
+          { gatewayId: "gw-1", name: "openai", config: { create_only: true } },
+          {
+            onError: (err) => enqueueSnackbar(err.result, { variant: "error" }),
+          },
+        );
+      } catch (err) {
+        caught = err;
+      }
+    });
+
+    expect(caught).toBe(duplicate);
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      'A provider named "openai" already exists.',
+      { variant: "error" },
+    );
+  });
+});

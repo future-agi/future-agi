@@ -926,6 +926,8 @@ const EvalsListView = () => {
               size="small"
               variant={isActive ? "filled" : "outlined"}
               color="default"
+              data-selected={isActive ? "true" : "false"}
+              aria-pressed={isActive}
               onClick={() => {
                 if (isActive) {
                   const toRemove = new Set(tagValues);
