@@ -2038,3 +2038,186 @@ class TestBootRetry:
         )
         assert len(provider.servers) == 1
         assert provider.deleted == ["sbx-0"]
+
+
+class TestRlExternalTrainingMintAndRollout:
+    """End-to-end contract for minting an rl_trainer key via generate_secret_key,
+    reading /simulate/api/rl-access/<id>/, and executing the documented Open Reward
+    Standard flow on the train split while refusing the held-out test split."""
+
+    def test_owner_mints_rl_trainer_key_and_runs_documented_open_reward_flow(
+        self, auth_client, lock, provider
+    ):
+        env_id = str(lock.environment_id)
+
+        # 1. Owner inspects RL access metadata for the locked environment.
+        access_resp = auth_client.get(f"/simulate/api/rl-access/{env_id}/")
+        assert access_resp.status_code == 200, access_resp.content
+        access = access_resp.json()
+        assert access["locked"] is True
+        assert access["lock"]["served_to_trainers"] is True
+        assert access["lock"]["env_name"] == ENV
+        assert access["lock"]["train_tasks"] > 0
+        assert access["lock"]["test_tasks"] > 0
+        assert access["lock"]["base_url"].endswith("/simulate/api/rl/v1")
+
+        # 2. The legacy wrong field name (`environment_id`) is rejected by strict validation.
+        bad_mint = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {
+                "key_name": "bad-rl-trainer",
+                "type": "rl_trainer",
+                "environment_id": env_id,
+            },
+            format="json",
+        )
+        assert bad_mint.status_code == 400
+
+        # 3. Minting with `simulation_environment_id` succeeds and returns api_key + secret_key.
+        mint_resp = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {
+                "key_name": "external-rl-trainer",
+                "type": "rl_trainer",
+                "simulation_environment_id": env_id,
+            },
+            format="json",
+        )
+        assert mint_resp.status_code == 200, mint_resp.content
+        mint_body = mint_resp.json()
+        key_payload = mint_body.get("result", mint_body)
+        api_key = key_payload["api_key"]
+        secret_key = key_payload["secret_key"]
+        assert api_key and secret_key
+
+        # 4. Authenticate with X-Api-Key + X-Secret-Key (the documented headers) and run the flow.
+        minted_client = _Client()
+        minted_client.credentials(
+            HTTP_X_API_KEY=api_key,
+            HTTP_X_SECRET_KEY=secret_key,
+        )
+        env_name = access["lock"]["env_name"]
+
+        # Open session via SSE create_session.
+        sid = _open(minted_client, env=env_name)
+        assert sid
+
+        # List train-split tasks via POST /tasks; test split must be refused.
+        train_resp = _call(
+            minted_client, "post", "/tasks", sid, {"split": "train"}, env=env_name
+        )
+        assert train_resp.status_code == 200, train_resp.content
+        assert len(train_resp.json()["tasks"]) == access["lock"]["train_tasks"]
+
+        test_refused = _call(
+            minted_client, "post", "/tasks", sid, {"split": "test"}, env=env_name
+        )
+        assert test_refused.status_code in (400, 403)
+
+        # Create episode on train task 0, inspect tools, execute tool + terminal tool, read SSE reward.
+        created = _create(
+            minted_client, sid, {"split": "train", "index": 0}, env=env_name
+        )
+        assert created.status_code == 200, created.content
+
+        tools = json.loads(
+            _content(_call(minted_client, "get", "/task_tools", sid, env=env_name))
+        )
+        terminal_name = tools["terminal_tool"]["name"]
+        step = _call(
+            minted_client,
+            "post",
+            "/call",
+            sid,
+            {"name": "lookup_order", "input": {}},
+            env=env_name,
+        )
+        assert step.status_code == 200
+        end = _call(
+            minted_client,
+            "post",
+            "/call",
+            sid,
+            {"name": terminal_name, "input": {}},
+            env=env_name,
+        )
+        assert end.status_code == 200
+        end_payload = json.loads(dict(_events(_content(end)))["end"])
+        assert end_payload["output"]["finished"] is True
+        assert end_payload["output"]["reward"] == 1.0
+
+        # Clean up episode and session.
+        assert (
+            _call(minted_client, "post", "/delete", sid, env=env_name).status_code
+            == 200
+        )
+        assert (
+            _call(
+                minted_client, "post", "/delete_session", sid, env=env_name
+            ).status_code
+            == 200
+        )
+
+    def test_second_mint_for_the_same_environment_needs_its_own_key_name(
+        self, auth_client, lock
+    ):
+        env_id = str(lock.environment_id)
+
+        def mint(name):
+            return auth_client.post(
+                "/accounts/key/generate_secret_key/",
+                {
+                    "key_name": name,
+                    "type": "rl_trainer",
+                    "simulation_environment_id": env_id,
+                },
+                format="json",
+            )
+
+        first = mint(f"rl-trainer-{env_id[:8]}-a1")
+        assert first.status_code == 200, first.content
+        # Key names are unique per organization: reusing one is refused, which is why
+        # the Train externally tab gives every mint its own suffix.
+        assert mint(f"rl-trainer-{env_id[:8]}-a1").status_code == 400
+        second = mint(f"rl-trainer-{env_id[:8]}-b2")
+        assert second.status_code == 200, second.content
+
+
+class TestRlAccessContract:
+    def test_train_my_model_row_has_no_session_id_and_fits_the_contract(self):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        body = {
+            "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
+            "locked": True,
+            "lock": None,
+            "sessions": [
+                {
+                    "kind": "train_my_model",
+                    "session_id": None,
+                    "run_id": "run-1",
+                    "episode_id": "ep-1",
+                    "task": "t1",
+                    "split": "train",
+                    "release": {"lock": "v1", "reward_version": "r1"},
+                    "reward_version": "r1",
+                    "status": "complete",
+                    "ended": None,
+                    "reward": 1.0,
+                    "scored": True,
+                    "grading": None,
+                    "cancel_reason": None,
+                    "opened_at": None,
+                    "finished_at": None,
+                    "ended_at": None,
+                }
+            ],
+        }
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+
+    def test_ready_rl_access_view_keeps_its_docstring(self):
+        from simulate.views.rl_front_door import ReadyRlAccessView
+
+        assert ReadyRlAccessView.__doc__
+        assert ReadyRlAccessView.swagger_schema is None

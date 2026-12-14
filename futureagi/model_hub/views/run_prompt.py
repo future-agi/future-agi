@@ -2530,7 +2530,13 @@ class RetrieveRunPromptColumnConfigView(APIView):
     def get(self, request):
         try:
             # Get the column and verify it's a run prompt column
-            column_id = request.query_params.get("column_id")
+            raw_column_id = request.query_params.get("column_id")
+            if raw_column_id is None or not str(raw_column_id).strip():
+                return self._gm.bad_request("column_id is required.")
+            try:
+                column_id = uuid.UUID(str(raw_column_id).strip())
+            except (ValueError, AttributeError, TypeError):
+                return self._gm.bad_request("column_id must be a valid UUID.")
             column = _request_column_queryset(request).filter(id=column_id).first()
             if not column:
                 return self._gm.not_found(

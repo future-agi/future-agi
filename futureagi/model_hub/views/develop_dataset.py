@@ -8076,14 +8076,15 @@ class GetEvalsListView(APIView):
                     deleted=False,
                 )
             user_evals = user_evals.filter(
+                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
                 template__deleted=False,
-                template__visible_ui=True,
             )
         else:
             # Filter by show_in_sidebar even when user_evals is provided
             user_evals = user_evals.filter(
-                show_in_sidebar=True, template__visible_ui=True
+                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
+                show_in_sidebar=True,
             )
 
         if search_text:
@@ -8287,7 +8288,9 @@ class GetEvalConfigView(APIView):
 
     def _get_preset_structure(self, template, organization):
         try:
-            final_config = template.config.get("config", {})
+            from copy import deepcopy
+
+            final_config = deepcopy(template.config.get("config", {}))
             function_params_schema, params = params_with_defaults_for_response(
                 template.config, {}
             )
@@ -8346,7 +8349,9 @@ class GetEvalConfigView(APIView):
 
     def _get_user_structure(self, template):
         try:
-            final_config = template.config.get("config", {})
+            from copy import deepcopy
+
+            final_config = deepcopy(template.config.get("config", {}))
             function_params_schema, params = params_with_defaults_for_response(
                 template.config, {"params": template.config.get("params", {})}
             )
@@ -8522,7 +8527,9 @@ class GetEvalStructureView(APIView):
         if corresponding_column_id:
             corresponding_column_id = corresponding_column_id[0]
 
-        final_config = template.config.get("config", {})
+        from copy import deepcopy
+
+        final_config = deepcopy(template.config.get("config", {}))
         normalized_runtime_config = normalize_eval_runtime_config(
             template.config,
             eval.config,
@@ -8536,11 +8543,15 @@ class GetEvalStructureView(APIView):
                 for key, value in final_config.items()
                 if key not in function_params_schema
             }
+        saved_inner = (
+            eval.config.get("config", {}) if isinstance(eval.config, dict) else {}
+        )
         for key in final_config:
-            if key in eval.config.get("config", {}):
-                final_config[key]["default"] = eval.config.get("config", {}).get(
-                    key, ""
-                )
+            if key in saved_inner and isinstance(final_config[key], dict):
+                saved_val = saved_inner.get(key, "")
+                if isinstance(saved_val, dict) and "default" in saved_val:
+                    saved_val = saved_val.get("default", "")
+                final_config[key]["default"] = saved_val
 
         eval_type_id = template.config.get("eval_type_id")
         final_mapping = {}
@@ -8632,11 +8643,17 @@ class StartEvalsProcess(APIView):
             if {str(metric.id) for metric in eval_metrics} != requested_eval_ids:
                 return self._gm.not_found("Eval not found")
 
+            from model_hub.utils.eval_validators import validate_metric_required_mapping
+
             for metric in eval_metrics:
                 if metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {metric.name}"
                     )
+                try:
+                    validate_metric_required_mapping(metric)
+                except ValueError as err:
+                    return self._gm.bad_request(str(err))
 
             # Update status for all specified evals
             updated = UserEvalMetric.objects.filter(
@@ -8916,6 +8933,19 @@ class DeleteTemplateEvalsView(APIView):
             if not eval_template:
                 return self._gm.not_found("Eval template not found")
 
+            from model_hub.views.separate_evals import (
+                _caller_may_delete_org_level_eval_template,
+            )
+
+            if eval_template.workspace_id is None and not (
+                _caller_may_delete_org_level_eval_template(
+                    request, _request_organization(request)
+                )
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
+
             eval_template.deleted = True
             eval_template.deleted_at = timezone.now()
             eval_template.save(update_fields=["deleted", "deleted_at"])
@@ -9097,22 +9127,12 @@ class EditAndRunUserEvalView(APIView):
                         mapping=new_config.get("mapping", {}),
                     )
                     from model_hub.utils.eval_validators import (
-                        get_required_mapping_keys_for_template,
-                        validate_required_key_mapping,
+                        validate_metric_required_mapping,
                     )
 
-                    required_mapping_keys = new_config.get("config", {}).get(
-                        "required_keys"
-                    ) or get_required_mapping_keys_for_template(eval_metric.template)
-                    missing_keys = validate_required_key_mapping(
-                        new_config.get("mapping", {}),
-                        required_mapping_keys,
+                    validate_metric_required_mapping(
+                        eval_metric, effective_config=new_config
                     )
-                    if missing_keys:
-                        # Raise so the template copy above rolls back.
-                        raise ValueError(
-                            f"Missing required mapping keys: {', '.join(missing_keys)}"
-                        )
 
                 # If the user explicitly switched to a DIFFERENT version, set it
                 # as the dedup baseline before calling maybe_pin_new_version.
@@ -9288,6 +9308,13 @@ class EditAndRunUserEvalView(APIView):
                 eval_metric.replace_column_id = (
                     corresponding_column_ids[0] if corresponding_column_ids else None
                 )
+
+                if run and not new_config:
+                    from model_hub.utils.eval_validators import (
+                        validate_metric_required_mapping,
+                    )
+
+                    validate_metric_required_mapping(eval_metric)
 
                 # Set status to NOT_STARTED
                 if run:
@@ -13170,6 +13197,14 @@ class SingleRowEvaluationView(APIView):
                 return self._gm.bad_request(
                     "All eval metrics must belong to the same dataset."
                 )
+            from model_hub.utils.eval_validators import validate_metric_required_mapping
+
+            for metric in eval_metrics:
+                try:
+                    validate_metric_required_mapping(metric)
+                except ValueError as err:
+                    return self._gm.bad_request(str(err))
+
             dataset = eval_metrics[0].dataset
 
             if not row_ids and not selected_all_rows:
@@ -13551,11 +13586,56 @@ def run_evaluation_task(evaluation_data):
             UserEvalMetric.objects.filter(id__in=failed_metric_ids).update(
                 status=StatusType.FAILED.value
             )
+        from django.db.models import Count, Q
+
+        str_metric_ids = [str(metric_id) for metric_id in metric_ids]
+        eval_cols = list(
+            Column.objects.filter(
+                source_id__in=str_metric_ids,
+                source=SourceChoices.EVALUATION.value,
+                deleted=False,
+            )
+        )
+        if eval_cols:
+            # Query via col.id / col.dataset_id directly so we never lazy-load Dataset rows after fan-out.
+            col_by_id = {col.id: col for col in eval_cols}
+            cell_counts = (
+                Cell.objects.filter(
+                    column_id__in=list(col_by_id.keys()),
+                    dataset_id__in={col.dataset_id for col in eval_cols},
+                    deleted=False,
+                )
+                .values("column_id")
+                .annotate(
+                    total=Count("id"),
+                    passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                    error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                )
+            )
+            counts_by_col = {row["column_id"]: row for row in cell_counts}
+            for col in eval_cols:
+                counts = counts_by_col.get(col.id)
+                if not counts:
+                    continue
+                total = counts["total"] or 0
+                passed = counts["passed"] or 0
+                error = counts["error"] or 0
+                if total > 0 and passed + error == total:
+                    if error == total:
+                        col_status = StatusType.FAILED.value
+                    elif error > 0:
+                        col_status = StatusType.PARTIAL_COMPLETED.value
+                    else:
+                        col_status = StatusType.COMPLETED.value
+                    if col.status != col_status:
+                        Column.objects.filter(id=col.id).update(status=col_status)
+
         completed_metric_ids = [
             metric_id
             for metric_id in metric_ids
             if str(metric_id) not in failed_metric_ids
         ]
+
         if completed_metric_ids:
             # This task set RUNNING when it started, so a FAILED seen now was
             # written by a run that overlapped it, such as a concurrent rerun
