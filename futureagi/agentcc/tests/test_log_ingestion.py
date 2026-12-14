@@ -1,4 +1,7 @@
-from agentcc.services.log_ingestion import _compute_cost
+import pytest
+
+from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.services.log_ingestion import _compute_cost, ingest_request_logs
 
 
 def test_compute_cost_uses_tts_input_characters():
@@ -128,3 +131,115 @@ def test_compute_cost_reprices_an_unusable_provider_reported_cost(monkeypatch):
         }
 
         assert _compute_cost(entry) == 0.42, cost
+
+
+def test_compute_cost_ignores_default_fallback_for_unpriced_speech():
+    for metadata in (
+        {"cost_source": "unpriced", "input_characters": "1000"},
+        {"input_characters": "1000"},
+    ):
+        entry = {
+            "model": "acme/unpriced-tts",
+            "cost": 0,
+            "metadata": metadata,
+        }
+        assert _compute_cost(entry) == 0, metadata
+
+
+def test_compute_cost_ignores_default_fallback_for_unpriced_chat_image_and_stt():
+    entries = [
+        {
+            "model": "acme/unpriced-chat",
+            "cost": 0,
+            "prompt_tokens": 1000,
+            "completion_tokens": 500,
+            "metadata": {"cost_source": "unpriced"},
+        },
+        {
+            "model": "acme/unpriced-image",
+            "cost": 0,
+            "metadata": {"cost_source": "unpriced", "images_generated": 2},
+        },
+        {
+            "model": "acme/unpriced-stt",
+            "cost": 0,
+            "metadata": {"cost_source": "unpriced", "audio_seconds": "30"},
+        },
+    ]
+    for entry in entries:
+        assert _compute_cost(entry) == 0, entry["model"]
+
+
+def test_compute_cost_skips_default_resolved_model_to_price_known_model():
+    entry = {
+        "resolved_model": "acme/unpriced-tts",
+        "model": "tts-1-hd",
+        "cost": 0,
+        "metadata": {"input_characters": "1000"},
+    }
+
+    assert _compute_cost(entry) == 0.03
+
+
+def test_compute_cost_keeps_positive_gateway_cost_for_custom_speech_model():
+    entry = {
+        "model": "acme/unpriced-tts",
+        "cost": 0.025,
+        "metadata": {
+            "cost_source": "org_custom",
+            "input_characters": "1000",
+        },
+    }
+
+    assert _compute_cost(entry) == 0.025
+
+
+@pytest.mark.django_db
+def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
+    AgentccAPIKey.objects.create(
+        gateway_key_id="test-key-unpriced-speech",
+        name="unpriced-speech-key",
+        organization=organization,
+    )
+    count = ingest_request_logs(
+        [
+            {
+                "request_id": "ingest-unpriced-speech",
+                "model": "acme/unpriced-tts",
+                "provider": "openai",
+                "cost": 0,
+                "status_code": 200,
+                "auth_key_id": "test-key-unpriced-speech",
+                "metadata": {
+                    "cost_source": "unpriced",
+                    "input_characters": "1000",
+                },
+            },
+            {
+                "request_id": "ingest-unpriced-chat",
+                "model": "acme/unpriced-chat",
+                "provider": "openai",
+                "prompt_tokens": 1000,
+                "completion_tokens": 500,
+                "total_tokens": 1500,
+                "cost": 0,
+                "status_code": 200,
+                "auth_key_id": "test-key-unpriced-speech",
+                "metadata": {
+                    "cost_source": "unpriced",
+                },
+            },
+        ]
+    )
+
+    assert count == 2
+    speech_row = AgentccRequestLog.no_workspace_objects.get(
+        request_id="ingest-unpriced-speech",
+    )
+    chat_row = AgentccRequestLog.no_workspace_objects.get(
+        request_id="ingest-unpriced-chat",
+    )
+    assert speech_row.cost == 0
+    assert speech_row.metadata["cost_source"] == "unpriced"
+    assert chat_row.cost == 0
+    assert chat_row.metadata["cost_source"] == "unpriced"

@@ -1,6 +1,7 @@
 import structlog
 from django.db import transaction
 from django.db.models import Max
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -13,6 +14,12 @@ from agentcc.services.config_push import (
     ROUTING_POLICY_NOT_SENT_WARNING,
     OrgConfigRejected,
     error_log_fields,
+)
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    lock_active_org_config,
+    org_config_versions,
+    push_active_org_config,
 )
 from agentcc.services.routing_policy_merge import (
     RoutingPolicyRejected,
@@ -27,6 +34,13 @@ _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 # Why a sync sent nothing: the organization has no active config.
 _NO_ACTIVE_CONFIG = object()
+# Why a sync sent nothing: the active config kept changing while waiting for
+# its row lock.
+_ACTIVE_VERSION_CONFLICT = object()
+_ACTIVE_VERSION_CONFLICT_WARNING = (
+    "Policy saved, but not sent to the gateway: the active gateway config "
+    "changed concurrently. Please retry syncing."
+)
 
 
 class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -162,6 +176,11 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             return self._gm.success_response(data)
         except (OrgConfigRejected, RoutingPolicyRejected) as e:
             return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "The active config version changed during the sync. Please retry.",
+            )
         except Exception as e:
             logger.exception("routing_policy_sync_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -171,7 +190,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
 
         ``synced`` is what ``_sync_routing_to_gateway`` returned. The warning
         says what happened: nothing was sent because the org has no active
-        config, or because an active policy or the config they make is not
+        config, or because the active config kept changing during lock
+        acquisition, or because an active policy or the config they make is not
         one the gateway accepts (with the reason), or the push did not reach
         every running gateway.
         """
@@ -182,6 +202,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
         not_sent = getattr(self, "_not_sent", None)
         if not_sent is _NO_ACTIVE_CONFIG:
             warning = ROUTING_POLICY_NO_CONFIG_WARNING
+        elif not_sent is _ACTIVE_VERSION_CONFLICT:
+            warning = _ACTIVE_VERSION_CONFLICT_WARNING
         elif isinstance(not_sent, (OrgConfigRejected, RoutingPolicyRejected)):
             warning = ROUTING_POLICY_NOT_SENT_WARNING.format(reason=str(not_sent))
         else:
@@ -193,7 +215,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
 
         Returns True on successful gateway push, False on failure or skip.
         Why nothing was sent, when nothing was, is kept on the view for
-        ``_sync_fields``. With reject, a contract rejection raises instead.
+        ``_sync_fields``. With reject, a contract rejection or active-version
+        conflict raises instead.
         """
         from agentcc.models import AgentccOrgConfig
         from agentcc.services.config_push import (
@@ -214,26 +237,16 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
                 merge_routing_policies(active_policies)
 
             with transaction.atomic():
-                config = (
-                    AgentccOrgConfig.no_workspace_objects.select_for_update()
-                    .filter(organization=org, is_active=True, deleted=False)
-                    .first()
-                )
+                versions = org_config_versions(org)
+                config = lock_active_org_config(org)
 
                 if not config:
                     self._not_sent = _NO_ACTIVE_CONFIG
                     return False
 
-                max_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    or 0
-                )
+                max_version = versions.aggregate(Max("version"))["version__max"] or 0
 
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 new_config = AgentccOrgConfig.no_workspace_objects.create(
                     organization=org,
@@ -260,7 +273,21 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(new_config)
 
-            return push_org_config(str(org.id), new_config)
+            try:
+                synced, pushed = push_active_org_config(org, push_org_config)
+            except ActiveVersionConflictError:
+                return False
+            return bool(synced and pushed == new_config.version)
+        except ActiveVersionConflictError:
+            self._not_sent = _ACTIVE_VERSION_CONFLICT
+            logger.warning(
+                "routing_sync_conflict",
+                org_id=str(org.id),
+                reason="active version changed during the write",
+            )
+            if reject:
+                raise
+            return False
         except (OrgConfigRejected, RoutingPolicyRejected) as e:
             # No version was written or it was rolled back, so nothing was
             # sent and the previous one stays active. The message names the
