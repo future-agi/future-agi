@@ -1357,6 +1357,21 @@ example for environments that were busy the first time. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
+**Agent provider keys.** Simulation agents now store their Vapi, Retell or
+Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
+this release stay readable as they are. Once every service runs the new
+release, encrypt them (in Standalone, use `app` in place of `backend`):
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py encrypt_agent_api_keys
+```
+
+Add `--dry-run` to only count the plaintext keys. The command is safe to run
+again and does nothing when every key is already encrypted. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py encrypt_agent_api_keys`.
+Keep `INTEGRATION_ENCRYPTION_KEY` unchanged: a key encrypted with a lost
+value cannot be read back.
+
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
 the backend and workers, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`,
