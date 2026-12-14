@@ -47,7 +47,7 @@ export async function createWithFreeName(create, base, scope) {
 }
 
 // The trainer's view of one lock: its names, each a placeholder until known, and key
-// placeholders, as the secret shows once, in the create dialog.
+// placeholders until a key is made in the drawer (the guide fills those in).
 // envName serves "your agent outside"; modelEnvName serves "only your model outside".
 export const snippetValues = (lock) => ({
   envName: lock?.envName || "<env_name>",
@@ -200,9 +200,6 @@ export const RL_COPY = {
     // When the backend refuses without a message.
     cantLock: "These versions can't be locked yet.",
     viewChecks: "View checks",
-    // The unlock confirmation's body here, after the design; elsewhere it keeps the product's.
-    unlockBody: (label) =>
-      `Training runs on ${label} stop, and attempts still running end Not scored. Scores stay; each scenario keeps its split.`,
   },
   steps: {
     install: {
@@ -245,7 +242,7 @@ export const RL_COPY = {
   dialog: {
     title: "Copy your key now",
     body: (scope, envName) =>
-      `You won't see the secret again. Copy both now; ${scopeLine(scope, envName)}.`,
+      `You won't see the secret again. Copy both now; ${scopeLine(scope, envName)}. Both are filled into the commands for this scope until you close this drawer.`,
     apiKey: "API key",
     secretKey: "Secret key",
     errorTitle: "Couldn't create a key",

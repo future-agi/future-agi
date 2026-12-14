@@ -8,8 +8,6 @@ export interface UnlockTarget {
   label: string;
   environmentLabel: string | null;
   suiteLabel: string | null;
-  // A caller's own body (RL training warns about its runs); the product's otherwise.
-  body?: string;
 }
 
 interface UnlockConfirmProps {
@@ -43,7 +41,7 @@ export default function UnlockConfirm({
             )
           : ""
       }
-      content={shown ? shown.body ?? LOCK_COPY.unlockBody(shown.label) : null}
+      content={shown ? LOCK_COPY.unlockBody(shown.label) : null}
       action={
         <Button
           size="small"

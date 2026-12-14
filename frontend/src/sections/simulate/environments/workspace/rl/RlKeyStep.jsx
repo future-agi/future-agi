@@ -47,6 +47,7 @@ export default function RlKeyStep({
   scope,
   loading,
   trainerKey = null,
+  onCreated = null,
 }) {
   const create = useCreateTrainerKey(envId);
   const [result, setResult] = useState(null);
@@ -62,6 +63,7 @@ export default function RlKeyStep({
     );
     setResult({ ...made, scope });
     setDialogOpen(true);
+    if (made.key) onCreated?.(made.key);
   };
 
   const keyRead = loading;
@@ -177,4 +179,6 @@ RlKeyStep.propTypes = {
   loading: PropTypes.bool,
   // rl-access's trainer_key, masked, or null when there is none.
   trainerKey: PropTypes.shape({ maskedApiKey: PropTypes.string }),
+  // The new key's api and secret key, for the guide's commands.
+  onCreated: PropTypes.func,
 };

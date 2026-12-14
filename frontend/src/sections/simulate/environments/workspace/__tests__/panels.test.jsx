@@ -92,8 +92,11 @@ const rlAccess = vi.hoisted(() => ({ value: {} }));
 vi.mock("src/api/rl-training/rlAccess", () => ({
   useRlAccess: () => rlAccess.value,
 }));
+const trainingRuns = vi.hoisted(() =>
+  vi.fn(() => ({ data: { count: 6, namedCount: 5 } })),
+);
 vi.mock("src/api/rl-training/trainingRuns", () => ({
-  useTrainingRuns: () => ({ data: { count: 6, namedCount: 5 } }),
+  useTrainingRuns: trainingRuns,
 }));
 
 const NO_FIXES = { fixes: [], count: 0, isLoading: false };
@@ -357,11 +360,21 @@ describe("WorkspacePanels", () => {
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
       ).toEqual(["Simulations2", "Training runs5"]);
+      // The group leaves the counting to its views.
+      expect(screen.getByRole("tab", { name: "Runs" })).toBeInTheDocument();
       expect(
         within(views).getByRole("img", { name: "Training run live" }),
       ).toBeInTheDocument();
       expect(screen.getByText("rl-training-body")).toBeInTheDocument();
       expect(screen.getByText("rl-tab-bar")).toBeInTheDocument();
+    });
+
+    it("reads training runs only while the Runs group is open", () => {
+      rlAccess.value = locked;
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "overview" });
+      expect(trainingRuns).toHaveBeenLastCalledWith(RL_ENV.id, {
+        enabled: false,
+      });
     });
 
     it("keeps the Simulations row as it was", () => {

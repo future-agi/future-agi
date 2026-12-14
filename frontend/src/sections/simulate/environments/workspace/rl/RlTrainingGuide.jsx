@@ -123,7 +123,17 @@ export default function RlTrainingGuide({
     ? (versions?.lockedVersions || []).find((one) => one.id === lock?.id) ??
       null
     : null;
-  const values = snippetValues(lock);
+  // Keys made here, one per scope, fill the commands while their scope is picked, until the
+  // drawer closes or New key replaces one; the secret isn't kept anywhere else.
+  const [createdKeys, setCreatedKeys] = useState({});
+  const createdKey = createdKeys[scope];
+  const values = {
+    ...snippetValues(lock),
+    ...(createdKey && {
+      apiKey: createdKey.apiKey,
+      secretKey: createdKey.secretKey,
+    }),
+  };
   const lockedLine =
     locked &&
     RL_COPY.lock.lockedLine(
@@ -176,6 +186,9 @@ export default function RlTrainingGuide({
             scope={scope}
             loading={loading}
             trainerKey={access?.trainerKey ?? null}
+            onCreated={(key) =>
+              setCreatedKeys((keys) => ({ ...keys, [scope]: key }))
+            }
           />
         </FormProvider>
       ),
@@ -290,7 +303,6 @@ export default function RlTrainingGuide({
                       environmentLabel: active.environmentLabel,
                       suiteLabel: active.suiteLabel,
                       id: active.id,
-                      body: RL_COPY.lock.unlockBody(active.label),
                     })
                   }
                 >

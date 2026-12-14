@@ -93,7 +93,7 @@ describe("RlTrainingGuide", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Unlock" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Training runs on 2026.12.1 stop, and attempts still running end Not scored.",
+      "If training runs are running on it, they stop, and their attempts still running end Not scored.",
     );
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -195,7 +195,7 @@ describe("RlTrainingGuide", () => {
     );
   });
 
-  it("shows the new secret once, in its dialog; the snippet keeps placeholders", async () => {
+  it("fills a new key into the commands, never the masked one", async () => {
     created.key = {
       apiKey: "fi-api-full",
       secretKey: "fi-secret-full",
@@ -205,23 +205,38 @@ describe("RlTrainingGuide", () => {
     renderGuide();
     await userEvent.click(screen.getByRole("button", { name: "Create key" }));
     await userEvent.click(await screen.findByRole("button", { name: "Done" }));
-    // The keys block, whole and still holding the placeholders.
     expect(
       screen.getByText(
         (_, el) =>
           el?.tagName === "PRE" &&
           el.textContent ===
             [
-              'export FI_API_KEY="<api key>"',
-              'export FI_SECRET_KEY="<secret key>"',
+              'export FI_API_KEY="fi-api-full"',
+              'export FI_SECRET_KEY="fi-secret-full"',
               `export FI_BASE_URL="${HOST_API}"`,
             ].join("\n"),
       ),
     ).toBeInTheDocument();
-    // The dialog's copy leaves with it, and no copyable code carries the masked key.
-    await waitFor(() =>
-      expect(screen.queryByText(/fi-secret-full/)).toBeNull(),
-    );
     expect(screen.queryByText(/fi-s\*{4}full|fi-a\*{4}full/)).toBeNull();
+
+    // Another scope isn't what the key was made for: back to placeholders.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Key works on" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /^Only / }),
+    );
+    expect(screen.queryByText(/fi-api-full/)).toBeNull();
+    expect(screen.getByText(/FI_API_KEY="<api key>"/)).toBeInTheDocument();
+
+    // Back to the first scope: its key is kept.
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Key works on" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /^All RL/ }),
+    );
+    expect(screen.getByText(/FI_API_KEY="fi-api-full"/)).toBeInTheDocument();
   });
 });
