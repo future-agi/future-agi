@@ -609,7 +609,7 @@ class InviteUsersTool(BaseTool):
                     )
                     invite.refresh_expiration()
                     if target_user.is_active:
-                        invite.accept(target_user)
+                        invite.accept(target_user, restore_removed=True)
                     else:
                         # As a Members page resend does (its invite create
                         # does not refresh the expiry): a fresh expiry
