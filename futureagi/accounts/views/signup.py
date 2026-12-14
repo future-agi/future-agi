@@ -824,7 +824,7 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
             if count > daily_limit:
                 return "daily_limit", email_hash
     except Exception as exc:
-        logger.warning(
+        logger.exception(
             "password_reset_rate_limit_cache_unavailable",
             email_hash=email_hash,
             error_type=type(exc).__name__,

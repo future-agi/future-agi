@@ -49,7 +49,7 @@ def _rehost_object_key_base(
     project_id: Optional[str],
     provider: Optional[str],
     provider_call_id: str | None = None,
-    organization_id: Optional[str] = None,
+    organization_id: str | None = None,
 ) -> str:
     """Return the deterministic extension-less key for a recording artifact.
 

@@ -90,7 +90,7 @@ def ch_source_exists(
                     reader.list_by_session(str(source_id), project_ids=project_ids)
                 )
     except Exception as exc:
-        logger.debug(
+        logger.exception(
             "clickhouse_source_exists_unavailable",
             scope=scope,
             source_id=str(source_id),
@@ -114,7 +114,7 @@ def ch_fetch_span(
         with get_reader() as reader:
             return reader.get(str(span_id), project_ids=project_ids)
     except Exception as exc:
-        logger.debug(
+        logger.exception(
             "clickhouse_fetch_span_unavailable",
             span_id=str(span_id),
             error=str(exc),
@@ -164,7 +164,7 @@ def ch_fetch_trace_and_spans(
             )
             return trace_obj, spans
     except Exception as exc:
-        logger.debug(
+        logger.exception(
             "clickhouse_fetch_trace_unavailable",
             trace_id=str(trace_id),
             error=str(exc),
@@ -207,7 +207,7 @@ def ch_fetch_session_traces(
             traces.append((trace_obj, tspans))
         return traces
     except Exception as exc:
-        logger.debug(
+        logger.exception(
             "clickhouse_fetch_session_unavailable",
             session_id=str(session_id),
             error=str(exc),

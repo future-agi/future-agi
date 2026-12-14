@@ -138,7 +138,7 @@ class PersistAudioInput(BaseModel):
     call_id: str
     audio_url: str
     url_type: str = "audio"
-    organization_id: Optional[str] = None
+    organization_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
