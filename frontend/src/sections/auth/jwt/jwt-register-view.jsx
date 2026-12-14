@@ -94,6 +94,7 @@ const isRecaptchaRejection = (error) =>
 const OTHER_ACCOUNT_DENIALS = new Set([
   OAUTH_DENIAL.accountExists,
   OAUTH_DENIAL.accountInactive,
+  OAUTH_DENIAL.accountAmbiguous,
 ]);
 
 // The next step for a refused Marketplace sign-up. An unverified address must
@@ -514,6 +515,9 @@ export default function JwtRegisterView() {
     setSocialLoading(provider);
     persistReturnTo();
     markAuthMethodPending(provider);
+    trackEvent(Events.ssoSignupClicked, {
+      [PropertyName.mode]: provider,
+    });
     try {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.

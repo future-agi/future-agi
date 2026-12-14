@@ -85,6 +85,21 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
 
     # -- Field-level validators --
 
+    def validate_contact_number(self, value):
+        """Allow blank/null to clear; validate E.164 format and dial policy when set."""
+        if value is None or not str(value).strip():
+            return value
+        from simulate.serializers.requests.agent_definition import (
+            validate_contact_number_value,
+        )
+
+        try:
+            return validate_contact_number_value(value)
+        except serializers.ValidationError as exc:
+            if isinstance(exc.detail, dict) and "contact_number" in exc.detail:
+                raise serializers.ValidationError(exc.detail["contact_number"]) from exc
+            raise
+
     def validate_agent_name(self, value):
         """Ensure agent_name is not empty or whitespace-only."""
         if value is not None and not value.strip():

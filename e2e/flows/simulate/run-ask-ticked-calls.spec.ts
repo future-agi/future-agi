@@ -53,7 +53,7 @@ const environmentDetail = (env: string) => `/simulate/api/harness-environments/$
 const NAV_ENVIRONMENT = 'Environment';
 // frontend/src/sections/simulate/environments/components/EnvironmentFilters.jsx:170: the list's search box. The
 // worker's org is shared with other specs, so the list is searched by the seeded name rather than paged.
-const ENV_SEARCH = 'Search by name, agent or status';
+const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 // frontend/src/sections/simulate/environments/workspace/workspace.constants.js:31-35: the Runs tab ("Runs" and a
 // count badge); workspace/runs/summary/SummaryTable.jsx:222 (a run's row opens the run), :254 and
 // workspace.constants.js:807 (its box "Select <run label>"), :295 (the label's text, clicked rather than the row's

@@ -610,7 +610,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
         "grading"
     ]
 
-    assert grading["reward_definition"] == "futureagi.reward.v1"
+    assert grading["reward_definition"] == "futureagi.reward.v2"
     assert grading["status"] == "passed"
     assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
@@ -790,6 +790,14 @@ def test_a_key_bound_to_another_environment_cannot_read_a_runs_episodes(
     assert client.get(f"{BASE}/runs/{run_id}/episodes").status_code == 200
 
 
+def test_a_receipt_scored_under_either_known_reward_definition_earns_its_reward():
+    # v2 (TH-12811) changed only which off-script trials ALK grades; a pass is 1 and a failure 0 under both,
+    # so a receipt ALK stamped v1 before it rolled forward keeps its reward.
+    assert rl_runs.reward("passed", 1, "futureagi.reward.v1") == (1.0, None)
+    assert rl_runs.reward("failed", 1, "futureagi.reward.v2") == (0.0, None)
+    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v2"
+
+
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
     trainer, chat_agent, started
 ):
@@ -801,7 +809,7 @@ def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
     executions = list(run.scenario_executions.order_by("trial_index"))
     for execution, definition in zip(
         executions,
-        ("futureagi.reward.v2", rl_runs.REWARD_DEFINITION, None),
+        ("futureagi.reward.v0", rl_runs.REWARD_DEFINITION, None),
         strict=True,
     ):
         _receipt(
@@ -822,7 +830,7 @@ def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
         (1.0, None),
     ]
     assert [one["grading"]["reward_definition"] for one in episodes] == [
-        "futureagi.reward.v2",
+        "futureagi.reward.v0",
         rl_runs.REWARD_DEFINITION,
         rl_runs.REWARD_DEFINITION,
     ]

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
@@ -87,8 +87,82 @@ def _enabled_tool_schemas(connector):
     # An empty selection means all currently discovered tools are enabled.
     enabled = set(connector.enabled_tool_names or [])
     for schema in connector.discovered_tools or []:
-        if not enabled or schema.get("name", "") in enabled:
+        if isinstance(schema, dict) and (
+            not enabled or schema.get("name", "") in enabled
+        ):
             yield schema
+
+
+def _caller_has_connector_access(
+    connector: Any, caller: Any, workspace: Any = None
+) -> bool:
+    """Whether ``caller`` can still use ``connector``'s organization and
+    workspace, and ``workspace`` when given."""
+    from accounts.models import Workspace
+    from accounts.models.user import User
+
+    caller_pk = getattr(caller, "pk", None)
+    if caller_pk is None:
+        return False
+    user = User.objects.filter(pk=caller_pk, is_active=True).first()
+    if user is None or not user.can_access_organization(connector.organization):
+        return False
+    workspace_ids = {connector.workspace_id, getattr(workspace, "id", None)}
+    for workspace_id in workspace_ids - {None}:
+        live = Workspace.no_workspace_objects.filter(
+            id=workspace_id,
+            organization_id=connector.organization_id,
+            is_active=True,
+        ).first()
+        if live is None or not user.can_access_workspace(live):
+            return False
+    return True
+
+
+def check_connector_tool_attempt(
+    connector_id: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    organization_id: Any = None,
+    expected_target: tuple[str, str] | None = None,
+) -> str | None:
+    """Return an unavailable message if ``connector_id``, ``tool_name``, or
+    ``caller`` access is no longer valid right now, else ``None``."""
+    from ee.falcon_ai.models import MCPConnector
+
+    qs = MCPConnector.objects.select_related("organization")
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+    if workspace is not None:
+        from model_hub.utils.workspace_scope import workspace_filter
+
+        qs = qs.filter(workspace_filter(workspace, field_name="workspace"))
+    try:
+        connector = qs.get(id=connector_id)
+    except MCPConnector.DoesNotExist:
+        return f"Tool '{tool_name}' is no longer available"
+
+    if (
+        expected_target is not None
+        and (connector.server_url, connector.transport) != expected_target
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    if not (
+        connector.is_active
+        and connector.is_verified
+        and any(
+            schema.get("name") == tool_name
+            for schema in _enabled_tool_schemas(connector)
+        )
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    if not _caller_has_connector_access(connector, caller, workspace):
+        return f"Tool '{tool_name}' is no longer available"
+
+    return None
 
 
 class MCPToolWrapper(BaseTool):
@@ -159,26 +233,11 @@ class MCPToolWrapper(BaseTool):
     def _caller_has_access(self, connector, context) -> bool:
         """Whether the turn's user can still use the connector's workspace
         and the turn's own workspace."""
-        from accounts.models import Workspace
-        from accounts.models.user import User
-
-        caller = getattr(context, "user", None)
-        if caller is None:
-            return False
-        user = User.objects.filter(pk=caller.pk, is_active=True).first()
-        if user is None or not user.can_access_organization(connector.organization):
-            return False
-        turn_workspace = getattr(context, "workspace", None)
-        workspace_ids = {connector.workspace_id, getattr(turn_workspace, "id", None)}
-        for workspace_id in workspace_ids - {None}:
-            live = Workspace.no_workspace_objects.filter(
-                id=workspace_id,
-                organization_id=connector.organization_id,
-                is_active=True,
-            ).first()
-            if live is None or not user.can_access_workspace(live):
-                return False
-        return True
+        return _caller_has_connector_access(
+            connector,
+            getattr(context, "user", None),
+            getattr(context, "workspace", None),
+        )
 
     def _connector_for_attempt(self, context):
         """The connector settings and the user's access, read now."""

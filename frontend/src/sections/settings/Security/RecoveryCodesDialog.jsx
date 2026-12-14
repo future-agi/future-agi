@@ -14,6 +14,8 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 const RecoveryCodesDialog = ({ open, onClose, codes }) => {
   const theme = useTheme();
@@ -140,6 +142,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
 
           {/* Recovery Codes Grid */}
           <Box
+            {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
             sx={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",

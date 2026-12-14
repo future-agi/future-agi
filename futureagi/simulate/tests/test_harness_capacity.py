@@ -337,7 +337,7 @@ def test_resolve_fixed_runtime_resources_clamps_without_upsizing_or_masking_inva
 
 
 def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
-    from simulate.services.harness_releases import _admitted_parallelism
+    from simulate.services.harness_releases import _composition_width
 
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
@@ -354,7 +354,7 @@ def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
         "scenario_count": 8,
         "agent": {"connector": "livekit"},
     }
-    assert _admitted_parallelism(payload) == 4
+    assert _composition_width(payload)[0] == 4
 
 
 def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkeypatch):
@@ -378,7 +378,7 @@ def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkey
     sandbox = provider.create.return_value
     sandbox.process.exec.return_value.exit_code = 0
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
-    sandbox.fs.download_file.return_value = archives.pack_archive(files)
+    sandbox.fs.download_file_stream.return_value = (archives.pack_archive(files),)
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
