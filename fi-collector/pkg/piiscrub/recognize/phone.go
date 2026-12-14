@@ -36,6 +36,48 @@ var (
 	phoneIPv4RE    = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$`)
 )
 
+// Scan protected spans independently of dial punctuation. Only digit runs
+// inside an exact UUID or emitted token are excluded, not nearby numbers.
+const signedIDPattern = `<(?:EMAIL_ADDRESS|PHONE_NUMBER|CREDIT_CARD|SSN|IP_ADDRESS|IBAN_CODE|CRYPTO|API_KEY|LONG_ID|UNSCANNABLE):[0-9a-f]{12}>`
+
+var (
+	signedIDRE    = regexp.MustCompile(signedIDPattern)
+	protectedIDRE = regexp.MustCompile(signedIDPattern + `|(?i:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`)
+)
+
+// contains advances monotonically with the digit runs (no list of matches).
+type idSpanCursor struct{ start, end int }
+
+func (c *idSpanCursor) contains(re *regexp.Regexp, text string, start, end int) bool {
+	for c.end <= start {
+		loc := re.FindStringIndex(text[c.end:])
+		if loc == nil {
+			c.start, c.end = len(text), len(text)
+			return false
+		}
+		c.start, c.end = c.end+loc[0], c.end+loc[1]
+		if text[c.start] != '<' { // UUID, not a signed token
+			left, _ := utf8.DecodeLastRuneInString(text[:c.start])
+			right, _ := utf8.DecodeRuneInString(text[c.end:])
+			if uuidAttached(left) || uuidAttached(right) {
+				c.start = c.end // advance past the match without protecting its digits
+			}
+		}
+	}
+	return c.start <= start && end <= c.end
+}
+
+// An underscore delimits a UUID in an ID such as user_<uuid>_2.
+func uuidAttached(r rune) bool { return unicode.IsLetter(r) || ('0' <= r && r <= '9') }
+
+// Only alphanumeric neighbours are glued to a run. Dial punctuation and
+// slug separators delimit digits whether they precede or follow a label.
+func idAttachedRun(text string, start, end int) bool {
+	left, _ := utf8.DecodeLastRuneInString(text[:start])
+	right, _ := utf8.DecodeRuneInString(text[end:])
+	return unicode.IsLetter(left) || unicode.IsDigit(left) || unicode.IsLetter(right) || unicode.IsDigit(right)
+}
+
 func phoneExcluded(text string, start, end int) bool {
 	part := text[start:end]
 	if phoneDateRE.MatchString(part) || (phoneIPv4RE.MatchString(part) && ipValid(part)) {

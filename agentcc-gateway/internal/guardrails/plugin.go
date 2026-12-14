@@ -119,6 +119,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && p.BlocksPreStage(rc) {
 		rc.Inspection.Require(models.InspectionInput)
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		return pipeline.ResultError(models.ErrGuardrailBlocked("input_guardrail_unsupported",
 			"input_guardrail_unsupported: "+rc.GuardrailInputUnsupported))
 	}
@@ -126,6 +127,8 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
 		if err != nil {
+			// No guardrail ran, so this is not a trigger for logs or analytics.
+			rc.Flags.GuardrailRefused = true
 			return pipeline.ResultError(err)
 		}
 
@@ -227,6 +230,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 			}
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			if len(result.Triggered) > 0 {
 				tg := result.Triggered[0]
 				rc.Metadata["guardrail_name"] = tg.Name
@@ -346,6 +350,7 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
 		}
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		rc.Metadata["guardrail_name"] = blocker
 		rc.Metadata["guardrail_action"] = "blocked"
 		if stage == StagePost && rc.Response != nil {
@@ -743,6 +748,7 @@ func mergePolicy(org, key *policy.Policy) *policy.Policy {
 func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *PipelineResult) pipeline.PluginResult {
 	if result.Blocked {
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		if len(result.Triggered) > 0 {
 			tg := result.Triggered[0]
 			rc.Metadata["guardrail_name"] = tg.Name
