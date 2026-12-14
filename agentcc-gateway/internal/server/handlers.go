@@ -1846,6 +1846,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			return result.Provider, model, nil
 		}
 		if rc.Request != nil {
+			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+				return nil, "", refusal
+			}
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
@@ -1856,7 +1859,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					if !ok || fbExcluded[id] {
 						break
 					}
-					refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
+					refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
 					if stop {
 						return nil, "", refusal
 					}
