@@ -418,6 +418,8 @@ describe("BillingPageV2", () => {
 
 
   it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
+
+  it("formats raw meter keys into readable invoice line descriptions", async () => {
     const { formatInvoiceLineDescription } = await import("../BillingPage");
     expect(
       formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
@@ -511,5 +513,24 @@ describe("BillingPageV2", () => {
     expect(
       await screen.findByTestId("invoice-proration-plans-inv-proration"),
     ).toHaveTextContent("Plan transition: Team → Business");
+
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({
+        description:
+          "observability (observe_ingest_gb): 26.00 GB (2026-12-01 to 2026-12-31)",
+      }),
+    ).toBe("Observe Trace Ingest: 26.00 GB (2026-12-01 to 2026-12-31)");
+    expect(formatInvoiceLineDescription({ description: "Business Plan" })).toBe(
+      "Business Plan",
+    );
+    expect(formatInvoiceLineDescription({ description: "" })).toBe(
+      "Usage charge",
+    );
+    // Never expose internal pricing multipliers in the invoice label.
+    expect(
+      formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
+    ).toBe("RL Environments");
   });
 });
