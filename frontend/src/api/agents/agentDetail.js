@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { isContractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -583,7 +583,9 @@ export function useEnvironmentObservability(
         if (input.confirmMove) body.confirm_move = true;
       }
       return axios.put(
-        `/simulate/api/harness-environments/${environmentId}/observability/`,
+        apiPath("/simulate/api/harness-environments/{id}/observability/", {
+          id: environmentId,
+        }),
         body,
       );
     },
