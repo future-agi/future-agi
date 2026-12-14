@@ -53,7 +53,14 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
 				continue
 			}
+			remediates := !monitor && stage == StagePre && mutatesInput(c.g)
 			c = keyPolicyRouteCheck(rc, c)
+			if remediates {
+				rc.Flags.InputRemediationRequired = true
+				if _, unsupported := c.g.(unsupportedRouteCheck); unsupported {
+					rc.Flags.InputRemediationUnavailable = true
+				}
+			}
 			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && parseAction(c.check.Action) == ActionBlock {
 				return p.refuseKeyPolicyRoute(rc, pol, c, unsupported)
 			}
@@ -76,6 +83,16 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			outcomes, blockIdx = p.runOrgChecksSequential(ctx, checks, input, timeout, cfg.FailOpen)
 		} else {
 			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, input, timeout, cfg.FailOpen)
+		}
+		if !monitor && stage == StagePre && input.InspectionOnly {
+			for i, outcome := range outcomes {
+				if outcome != nil && outcome.InputRewritten && mutatesInput(checks[i].g) {
+					// The selected view is a private copy of the original input.
+					// Its edits cannot be committed from the working projection.
+					rc.Flags.InputRemediationUnavailable = true
+					break
+				}
+			}
 		}
 		result := &PipelineResult{}
 		if blockIdx >= 0 {
@@ -362,8 +379,28 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 		Name: c.name, Score: cr.Score, Threshold: threshold, Action: action, Message: message,
 		PolicyID: pol.ID, PolicyName: pol.Name, PolicyScope: "key", Mode: map[bool]string{true: "monitor", false: "enforce"}[monitor],
 		Outcome: outcome, WouldAction: wouldAction,
+		WorkingInputRewritten: !monitor && cr.InputRewritten && action != ActionBlock && rc.Request != nil && !rc.GuardrailInspectionOnly,
 	})
 	if !monitor && action == ActionWarn {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", c.name, cr.Message))
+	}
+}
+
+// SettleNativeInputRewrite updates recorded guardrail audit rows after a native
+// route attempts to commit working-input edits onto the serialized wire body.
+// Only rows recorded from an actual working-input rewrite (WorkingInputRewritten)
+// are promoted to "redacted", and only when committed is true (after the
+// final-body scan passes). Read-only and inspection-only rows are never marked
+// "redacted". Retain the original notice for every unapplied edit.
+func SettleNativeInputRewrite(rc *models.RequestContext, committed bool) {
+	if rc == nil {
+		return
+	}
+	for i := range rc.GuardrailResults {
+		row := &rc.GuardrailResults[i]
+		if committed && row.WorkingInputRewritten {
+			row.Message = strings.TrimSuffix(row.Message, passThroughNote)
+			row.Outcome = "redacted"
+		}
 	}
 }
