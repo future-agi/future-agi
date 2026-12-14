@@ -90,6 +90,7 @@ def _signed_token(user):
         workspace_id=None,
         client_id="client-1",
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     return token
 
@@ -128,6 +129,7 @@ def _cached_refresh(user, token="refresh-1", *, workspace=None):
         scopes=["evaluations"],
         user_id=str(user.id),
         organization_id=str(user.organization_id),
+        session_hash=user.get_session_auth_hash(),
         workspace_id=str(workspace.id) if workspace is not None else None,
         connection_id=connection_id,
         connection_generation=connection_generation,
@@ -251,7 +253,7 @@ class TestAccountCheckConnections:
             oauth_provider, "close_old_connections", lambda: calls.append("close")
         )
 
-        def check(user_id, organization_id):
+        def check(user_id, organization_id, *_args):
             calls.append("check")
             return True
 
@@ -274,7 +276,7 @@ class TestAccountCheckConnections:
             oauth_provider, "close_old_connections", lambda: calls.append("close")
         )
 
-        def check(user_id, organization_id):
+        def check(user_id, organization_id, *_args):
             calls.append("check")
             raise OperationalError("server closed the connection unexpectedly")
 
@@ -798,6 +800,7 @@ async def test_refresh_after_original_registration_expires(
             user_id=str(user.id),
             organization_id=str(workspace.organization_id),
             workspace_id=str(workspace.id),
+            session_hash=user.get_session_auth_hash(),
         )
         cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
         issued = await provider.exchange_authorization_code(client, code)
@@ -822,7 +825,7 @@ class TestRefreshDuringAnOutage:
     async def test_the_token_endpoint_answers_5xx_and_keeps_the_token(
         self, monkeypatch
     ):
-        def check(user_id, organization_id):
+        def check(user_id, organization_id, *_args):
             raise OperationalError("server closed the connection unexpectedly")
 
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)

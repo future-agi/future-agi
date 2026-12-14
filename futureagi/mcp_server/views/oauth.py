@@ -3,6 +3,7 @@
 from urllib.parse import urlencode
 
 import structlog
+from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 from drf_yasg import openapi
@@ -35,6 +36,7 @@ from mcp_server.oauth_utils import (
     generate_oauth_token,
     generate_refresh_token,
     is_allowed_redirect_uri,
+    session_hash_matches,
     verify_client_secret,
 )
 from mcp_server.serializers.contracts import (
@@ -63,6 +65,8 @@ from mcp_server.throttles import (
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
+LEGACY_CODE_SESSION_PREFIX = "mcp_legacy_oauth_code_session:"
+LEGACY_CODE_SESSION_TTL = 600
 
 
 def _client_registry_unavailable_response(protocol="management"):
@@ -313,6 +317,11 @@ class MCPOAuthConsentView(APIView):
             redirect_uri=redirect_uri,
             scope=selected_groups,
             state=state,
+        )
+        cache.set(
+            f"{LEGACY_CODE_SESSION_PREFIX}{code_value}",
+            user.get_session_auth_hash(),
+            LEGACY_CODE_SESSION_TTL,
         )
         if existing_connection is not None:
             record_legacy_code_binding(auth_code.pk, existing_connection)
@@ -604,6 +613,18 @@ class MCPOAuthTokenView(APIView):
         # of two concurrent exchanges can flip the flag; `.update()` returns the number
         # of rows it changed. Without this compare-and-swap, two requests could both
         # pass the `used=False` read above and each mint a valid token (code replay).
+        bound_session_hash = cache.get(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        if not auth_code.user.is_active or not session_hash_matches(
+            auth_code.user, bound_session_hash
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="code_session_invalidated",
+                error_description="Authorize again to renew this grant",
+            )
+
         claimed = MCPOAuthCode.objects.filter(pk=auth_code.pk, used=False).update(
             used=True
         )
@@ -621,9 +642,11 @@ class MCPOAuthTokenView(APIView):
                 },
                 status=400,
             )
+        cache.delete(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        session_hash = bound_session_hash
 
         with transaction.atomic():
-            auth_code.user.refresh_from_db(fields=["is_active"])
+            auth_code.user.refresh_from_db(fields=["is_active", "password"])
             locked_workspace, locked_workspace_ok = resolve_accessible_workspace(
                 auth_code.user,
                 auth_code.organization,
@@ -631,6 +654,7 @@ class MCPOAuthTokenView(APIView):
             )
             if (
                 not auth_code.user.is_active
+                or not session_hash_matches(auth_code.user, session_hash)
                 or auth_code.user.get_membership_level(auth_code.organization) is None
                 or not locked_workspace_ok
                 or locked_workspace is None
@@ -686,6 +710,7 @@ class MCPOAuthTokenView(APIView):
                 workspace_id=str(locked_workspace.id),
                 client_id=client_id,
                 scope=auth_code.scope,
+                session_hash=session_hash,
                 connection_id=connection.pk,
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
@@ -696,6 +721,7 @@ class MCPOAuthTokenView(APIView):
                 org_id=auth_code.organization.id,
                 client_id=client_id,
                 scope=auth_code.scope,
+                session_hash=session_hash,
                 connection_id=connection.pk,
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
@@ -728,7 +754,6 @@ class MCPOAuthTokenView(APIView):
                 )
 
         clear_invalid_token_attempts(request)
-
         logger.info(
             "oauth_token_issued",
             client_id=client_id,
@@ -819,6 +844,17 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_connection_not_found",
             )
 
+        if not connection.user.is_active or not session_hash_matches(
+            connection.user, payload.get("session_hash")
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_session_invalidated",
+                error_description="Authorize again to renew this grant",
+            )
+
         # A malformed scope cannot be reconstructed from dashboard settings.
         scope = payload.get("scope")
         if not isinstance(scope, list) or not all(isinstance(s, str) for s in scope):
@@ -905,6 +941,7 @@ class MCPOAuthTokenView(APIView):
             workspace_id=str(workspace.id),
             client_id=client_id,
             scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
             connection_id=connection.pk,
             connection_generation=active_generation,
             api_key_id=active_api_key_id,
@@ -946,6 +983,7 @@ class MCPOAuthTokenView(APIView):
             )
             if (
                 not locked.user.is_active
+                or not session_hash_matches(locked.user, payload.get("session_hash"))
                 or locked.user.get_membership_level(locked.organization) is None
                 or not locked_workspace_ok
                 or locked_workspace is None
