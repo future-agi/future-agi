@@ -62,7 +62,24 @@ func ReadError(err error, status int, label string) *models.APIError {
 	if timedOut(err) {
 		return models.ErrGatewayTimeout(label + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, readCause(err)))
+}
+
+// readCause is the text of a read failure. A failure of the connection is
+// named by its category (TransportCause): its text can carry the upstream's
+// URL or address. Any other failure, such as an event over the size limit, a
+// short body or a canceled read, keeps its own text, which names neither.
+func readCause(err error) string {
+	var urlErr *url.Error
+	var netErr net.Error
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &urlErr) || errors.As(err, &netErr) || errors.As(err, &opErr) ||
+		errors.As(err, &dnsErr) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {
+		return TransportCause(err)
+	}
+	return err.Error()
 }
 
 // TransportCause maps a provider transport or read error to a fixed failure
