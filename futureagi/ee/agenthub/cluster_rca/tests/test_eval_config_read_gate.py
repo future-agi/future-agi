@@ -186,6 +186,7 @@ def _run_through_bridge(org, workspace, project, cluster, replies):
     return reply, frames, model_calls, posted
 
 
+@pytest.mark.django_db
 class TestEvalConfigReadGateEdgeCases:
     """Real-DB agent-loop edge cases for keyword coverage and guard safety."""
 
