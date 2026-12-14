@@ -37,9 +37,14 @@ ModuleRegistry.registerModules([
 // Loading is the product's table skeleton, not AG Grid's "Loading..." popup;
 // a grid that sets its own loadingOverlayComponent keeps it. Server-side rows still being fetched keep AG Grid's own loading cell: grids
 // such as Users and Tracing put status text in it through getLocaleText.
+// A server-side row block that fails to load says "Unable to load row" in its
+// cells, so a failed read never looks like data.
 provideGlobalGridOptions(
   {
-    localeText: { pageSizeSelectorLabel: "Rows per page:" },
+    localeText: {
+      pageSizeSelectorLabel: "Rows per page:",
+      loadingError: "Unable to load row",
+    },
     loadingOverlayComponent: AgGridLoadingOverlay,
   },
   "deep",
