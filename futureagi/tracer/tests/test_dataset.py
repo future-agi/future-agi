@@ -2577,6 +2577,7 @@ class TestExportChildSpansBelongToTheSourceOrganization:
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
         from temporalio.exceptions import ApplicationError
+
         from tracer.services.dataset_export_scope import DENIED_ERROR_TYPE
 
         with pytest.raises(ApplicationError) as exc_info:
