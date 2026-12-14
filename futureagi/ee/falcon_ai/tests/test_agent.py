@@ -914,7 +914,7 @@ class TestApiKeysAreNotCreatedFromFalcon:
 
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
-        assert "is not available in" in call["result_full"]
+        assert "not found." in call["result_full"]
         assert "create_api_key" not in {t.name for t in agent._all_tools}
         assert result["completion_card"] is None
         one_time_callback.assert_not_awaited()
