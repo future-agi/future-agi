@@ -35,6 +35,14 @@ type stubMutatingCheck struct {
 func (s *stubMutatingCheck) Name() string       { return s.name }
 func (s *stubMutatingCheck) Stage() Stage       { return StagePre }
 func (s *stubMutatingCheck) MutatesInput() bool { return s.mutates }
+
+// stubRewritingCheck is a stubMutatingCheck that is also a request rewriter,
+// as pii-detection is: on the request the static engine runs it on a copy
+// (isolate) and refuses a rewrite that did not finish.
+type stubRewritingCheck struct{ *stubMutatingCheck }
+
+func (s stubRewritingCheck) RewritesRequest() bool { return s.mutates }
+
 func (s *stubMutatingCheck) Check(ctx context.Context, input *CheckInput) *CheckResult {
 	s.calls.Add(1)
 	if s.mutateBeforeErr && input != nil && input.Request != nil && len(input.Request.Messages) > 0 {
@@ -85,7 +93,7 @@ func TestRemediatorFailurePolicyMatrixOrgAndKeyPolicy(t *testing.T) {
 							var cfg *tenant.GuardrailConfig
 							if scope == "org" {
 								cfg = &tenant.GuardrailConfig{
-									FailOpen:     failOpen,
+									FailOpen:     ptr(failOpen),
 									PipelineMode: pipelineMode,
 									TimeoutMs:    30,
 									Checks: map[string]*tenant.GuardrailCheck{
@@ -95,7 +103,7 @@ func TestRemediatorFailurePolicyMatrixOrgAndKeyPolicy(t *testing.T) {
 								}
 							} else {
 								cfg = &tenant.GuardrailConfig{
-									FailOpen:     failOpen,
+									FailOpen:     ptr(failOpen),
 									PipelineMode: pipelineMode,
 									TimeoutMs:    30,
 									KeyPolicies: []*tenant.KeyGuardrailPolicy{
@@ -163,7 +171,7 @@ func TestInspectionOnlyWarnAndLogContinueOnFailure(t *testing.T) {
 				mode:    stubFailError,
 			}
 			cfg := &tenant.GuardrailConfig{
-				FailOpen:     false,
+				FailOpen:     ptr(false),
 				PipelineMode: "sequential",
 				TimeoutMs:    30,
 				Checks: map[string]*tenant.GuardrailCheck{
@@ -188,7 +196,7 @@ func TestKeyPolicyMonitorModeDoesNotBlockOnRemediatorFailure(t *testing.T) {
 		mutateBeforeErr: true,
 	}
 	cfg := &tenant.GuardrailConfig{
-		FailOpen:     false,
+		FailOpen:     ptr(false),
 		PipelineMode: "sequential",
 		TimeoutMs:    30,
 		KeyPolicies: []*tenant.KeyGuardrailPolicy{
@@ -242,7 +250,7 @@ func TestStaticEngineRemediatorFailureBlocksAndPreservesInput(t *testing.T) {
 								Threshold: 0.5,
 							},
 						},
-					}, map[string]Guardrail{"static-rewriter": rem})
+					}, map[string]Guardrail{"static-rewriter": stubRewritingCheck{rem}})
 
 					raw, _ := json.Marshal("original-static-input")
 					input := &CheckInput{
@@ -256,14 +264,11 @@ func TestStaticEngineRemediatorFailureBlocksAndPreservesInput(t *testing.T) {
 					if got := string(input.Request.Messages[0].Content); got != `"original-static-input"` {
 						t.Fatalf("static mutating check left partial rewrite on input: got %s", got)
 					}
-					if !failOpen {
-						if !res.Blocked || !res.Unavailable {
-							t.Fatalf("expected static remediator failure to block with Unavailable=true, got %+v", res)
-						}
-					} else {
-						if res.Blocked {
-							t.Fatalf("expected static remediator fail_open=true not to block, got %+v", res)
-						}
+					// A request rewrite that did not finish is never applied, and
+					// the request is refused whatever fail_open says (isolate,
+					// refuseUnappliedRewrite).
+					if !res.Blocked || res.Unapplied != "static-rewriter" {
+						t.Fatalf("expected the unapplied rewrite to refuse the request, got %+v", res)
 					}
 				})
 			}
