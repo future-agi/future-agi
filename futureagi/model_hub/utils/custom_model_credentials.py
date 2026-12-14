@@ -21,6 +21,7 @@ Three layers use the helpers here:
 
 import json
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 import structlog
 
@@ -63,8 +64,8 @@ VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
 VERTEX_SIGN_IN_FAILED = (
-    "Vertex AI could not sign in with the saved service account. Check the key "
-    "in your Vertex AI credentials."
+    "Vertex AI service account token exchange failed. "
+    "Check the saved service account credentials."
 )
 VERTEX_LOCATION_INVALID = (
     "The saved Vertex AI location is not valid. Enter a Google Cloud region "
@@ -96,6 +97,105 @@ _SERVICE_ACCOUNT_FIELDS = (
     "universe_domain",
 )
 _SERVICE_ACCOUNT_REQUIRED = ("private_key", "client_email", "project_id")
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+_GOOGLE_TOKEN_URIS = frozenset(
+    (
+        GOOGLE_TOKEN_URI,
+        "https://accounts.google.com/o/oauth2/token",
+    )
+)
+GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+_GOOGLE_AUTH_PROVIDER_CERT_URL = "https://www.googleapis.com/oauth2/v1/certs"
+_GOOGLE_CLIENT_CERT_URL_PREFIX = "https://www.googleapis.com/robot/v1/metadata/x509/"
+GOOGLE_UNIVERSE_DOMAIN = "googleapis.com"
+VERTEX_TOKEN_EXCHANGE_FAILED = (
+    "Vertex AI service account token exchange failed. "
+    "Check the saved service account credentials."
+)
+
+
+def vertex_token_exchange_error(exc: BaseException | None) -> str | None:
+    """VERTEX_TOKEN_EXCHANGE_FAILED when a Google auth error is on ``exc``'s chain.
+
+    LiteLLM wraps a failed service account token exchange (for example
+    APIConnectionError around google.auth's RefreshError) and quotes the
+    token endpoint's response body. Callers show this fixed message
+    instead of that text; any other failure returns None.
+    """
+    from google.auth.exceptions import GoogleAuthError
+
+    cur = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, GoogleAuthError):
+            return VERTEX_TOKEN_EXCHANGE_FAILED
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
+def _is_valid_google_client_cert_url(value) -> bool:
+    if not isinstance(value, str) or not value.startswith(
+        _GOOGLE_CLIENT_CERT_URL_PREFIX
+    ):
+        return False
+    if any(ch.isspace() or ch == "\\" for ch in value):
+        return False
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "www.googleapis.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return False
+    suffix = value[len(_GOOGLE_CLIENT_CERT_URL_PREFIX) :]
+    if not suffix:
+        return False
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    return ".." not in segments and "." not in segments
+
+
+def valid_google_service_account_endpoints(info: Mapping) -> bool:
+    """True when every OAuth/endpoint field on ``info`` targets Google."""
+    token_uri = info.get("token_uri")
+    if token_uri is not None and (
+        not isinstance(token_uri, str) or token_uri not in _GOOGLE_TOKEN_URIS
+    ):
+        return False
+    universe_domain = info.get("universe_domain")
+    if universe_domain is not None and universe_domain != GOOGLE_UNIVERSE_DOMAIN:
+        return False
+    auth_uri = info.get("auth_uri")
+    if auth_uri is not None and auth_uri != GOOGLE_AUTH_URI:
+        return False
+    auth_cert_url = info.get("auth_provider_x509_cert_url")
+    if auth_cert_url is not None and auth_cert_url != _GOOGLE_AUTH_PROVIDER_CERT_URL:
+        return False
+    client_cert_url = info.get("client_x509_cert_url")
+    if client_cert_url is not None and not _is_valid_google_client_cert_url(
+        client_cert_url
+    ):
+        return False
+    return True
+
+
+def _raw_service_account_mapping(config):
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except ValueError:
+            return None
+    if not isinstance(config, Mapping):
+        return None
+    info = config.get("config_json")
+    if not isinstance(info, Mapping):
+        info = config
+    return info
+
+
 # Settings that pick the AWS identity from the platform's environment or
 # send the call somewhere other than the caller's own provider.
 _AMBIENT_AWS_FIELDS = (
@@ -327,6 +427,15 @@ def service_account_info(config):
     service_account["token_uri"] = GOOGLE_TOKEN_URI
     service_account["auth_uri"] = GOOGLE_AUTH_URI
     service_account["universe_domain"] = GOOGLE_UNIVERSE_DOMAIN
+    if "auth_provider_x509_cert_url" in service_account:
+        service_account["auth_provider_x509_cert_url"] = _GOOGLE_AUTH_PROVIDER_CERT_URL
+    if (
+        "client_x509_cert_url" in service_account
+        and not _is_valid_google_client_cert_url(
+            service_account["client_x509_cert_url"]
+        )
+    ):
+        del service_account["client_x509_cert_url"]
     return service_account
 
 
@@ -508,7 +617,10 @@ def custom_model_credential_error(provider, config):
         for layer in _credential_layers(config):
             if any(field in layer for field in _VERTEX_NON_CREDENTIAL_KEYS):
                 return VERTEX_CREDENTIALS_REQUIRED
-        if not service_account_info(config):
+        raw_sa = _raw_service_account_mapping(config)
+        if not service_account_info(config) or (
+            raw_sa is not None and not valid_google_service_account_endpoints(raw_sa)
+        ):
             return VERTEX_CREDENTIALS_REQUIRED
         try:
             vertex_location(config)
@@ -545,7 +657,10 @@ def custom_model_credential_error(provider, config):
 def _payload_credential_error(payload, effective):
     """The message when ``payload`` carries no credential for ``effective``."""
     if effective.startswith("vertex_ai"):
-        if service_account_info(payload.get("vertex_credentials")):
+        raw_vc = _raw_service_account_mapping(payload.get("vertex_credentials"))
+        if service_account_info(payload.get("vertex_credentials")) and (
+            raw_vc is None or valid_google_service_account_endpoints(raw_vc)
+        ):
             return None
         return VERTEX_CREDENTIALS_REQUIRED
     if effective == "bedrock":
@@ -598,7 +713,11 @@ def check_litellm_payload_credentials(
     if effective.startswith("vertex_ai"):
         credentials = payload.get("vertex_credentials")
         if credentials is not None:
-            if not service_account_info(credentials):
+            raw_vc = _raw_service_account_mapping(credentials)
+            if not service_account_info(credentials) or (
+                raw_vc is not None
+                and not valid_google_service_account_endpoints(raw_vc)
+            ):
                 raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
         elif payload.get("api_key") not in (None, ""):
             raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)

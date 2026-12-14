@@ -98,7 +98,7 @@ function versionFix(check, ctx) {
   if (state === null) {
     return newVersion
       ? {
-          text: `${label} was saved before versions were checked, so it can't be built. Make a new version.`,
+          text: `${label} has no checked settings to build from, so it can't be built. Make a new version.`,
           action: FIX.NEW_VERSION,
         }
       : { text: `${sentence(check.message)} ${CONTACT}`, action: null };

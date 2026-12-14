@@ -145,9 +145,19 @@ def stored_livekit_url(instance: Any) -> str:
 
 
 def validate_contact_number_value(contact_number: str) -> str:
+    from simulate.services.phone_telephony import (
+        PHONE_DESTINATION_NOT_ALLOWED,
+        dial_destination_error,
+    )
+
     cleaned = contact_number.strip()
     if not E164_PATTERN.fullmatch(cleaned):
         raise serializers.ValidationError({"contact_number": _E164_ERROR})
+    if destination_error := dial_destination_error(cleaned):
+        raise serializers.ValidationError(
+            {"contact_number": destination_error},
+            code=PHONE_DESTINATION_NOT_ALLOWED,
+        )
     return cleaned
 
 
@@ -160,13 +170,7 @@ def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
             except serializers.ValidationError as exc:
                 raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
 
-    effective_provider = str(
-        validated.get("provider") or getattr(agent, "provider", "") or ""
-    ).strip()
-    if (
-        effective_provider not in ("livekit", "livekit_bridge")
-        and "contact_number" in validated
-    ):
+    if "contact_number" in validated:
         cleaned_phone = str(validated.get("contact_number") or "").strip()
         stored_phone = str(getattr(agent, "contact_number", "") or "").strip()
         if cleaned_phone and (agent is None or cleaned_phone != stored_phone):
@@ -449,10 +453,6 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                         }
                     )
 
-                # Validate contact number format when provided
-                if contact_number and contact_number.strip():
-                    validate_contact_number_value(contact_number)
-
                 # Authentication method requirements
                 should_require_auth = provider != "others" and (
                     observability_enabled or not inbound
@@ -486,6 +486,11 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                                 )
                             }
                         )
+
+            # Validate contact number format and dial policy whenever non-blank,
+            # regardless of provider (including LiveKit).
+            if contact_number and contact_number.strip():
+                validate_contact_number_value(contact_number)
 
         # Observability enabled requires api_key and assistant_id
         # (only for non-"others" and non-livekit providers)

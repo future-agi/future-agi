@@ -2910,17 +2910,40 @@ def relay(
 def relay_buffered(
     session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
 ):
-    """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
-    string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=False, query=query)
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        raise _too_large()
-    return (
-        upstream.status_code,
-        upstream.content,
-        upstream.headers.get("Content-Type", "application/json"),
+    """A call whose answer names the session: read into memory up to the size limit, so the
+    caller can answer with the trainer's session id instead of the sandbox's. ``query`` is an
+    already-vetted query string (a test evaluation asks for its tools in one format)."""
+    # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
+    # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    upstream, prefix, prefix_eof = _send_upstream(
+        session, method, path, body, stream=True, query=query
     )
+    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
+    # 64 KiB chunk over it), so an oversized answer is never held whole.
+    try:
+        try:
+            declared = int(upstream.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        parts: list[bytes] = [prefix] if prefix else []
+        total = len(prefix)
+        if total > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        if not prefix_eof:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise _too_large()
+                parts.append(chunk)
+        return (
+            upstream.status_code,
+            b"".join(parts),
+            upstream.headers.get("Content-Type", "application/json"),
+        )
+    finally:
+        upstream.close()
 
 
 # --- the episode's record ----------------------------------------------------------------
@@ -3203,6 +3226,16 @@ def _answer_of(stream: bytes) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
+def _task_of(vetted: Mapping[str, Any], playable: Playable) -> str:
+    """The task a vetted `/create` names: its handle, or the train task at its index."""
+    task = str(vetted.get("task_spec") or "")
+    if task:
+        return task
+    tasks = playable.train_tasks()
+    index = vetted.get("index") or 0
+    return tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+
+
 def record_start(
     session: RlSession,
     vetted: Mapping[str, Any],
@@ -3212,14 +3245,54 @@ def record_start(
 ) -> None:
     """The task an episode plays, kept when the sandbox accepted the episode: a train task, or
     for a blind test evaluation's own session (``split="test"``) its test task."""
-    task = str(vetted.get("task_spec") or "")
-    if not task:
-        tasks = playable.train_tasks()
-        index = vetted.get("index") or 0
-        task = (
-            tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
-        )
-    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split=split)
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        task=_task_of(vetted, playable), split=split
+    )
+
+
+# What the ORS spec answers, with a 400, to a `/create` on a session that holds its episode.
+_EPISODE_EXISTS_DETAIL = "Session already exists"
+
+
+def episode_already_created(
+    session: RlSession,
+    status: int,
+    content: bytes,
+    vetted: Mapping[str, Any],
+    playable: Playable,
+) -> bool:
+    """Whether the sandbox refused a `/create` only because this session's episode is already
+    there and untouched: the same `/create` sent again (a proxy's replay, a client's retry
+    after a lost answer). An episode that took a move or finished, or that recorded another
+    task, is a second episode and stays the sandbox's refusal.
+
+    One case cannot be told apart: a first `/create` the sandbox took but whose answer never
+    reached here recorded no task, so a repeat naming a different task is answered as that
+    repeat. A client resending its own `/create` sends the identical body."""
+    if status != 400:
+        return False
+    try:
+        answer = json.loads(content)
+    except ValueError:
+        return False
+    if (
+        not isinstance(answer, Mapping)
+        or answer.get("detail") != _EPISODE_EXISTS_DETAIL
+    ):
+        return False
+    record = (
+        RlSession.no_workspace_objects.filter(id=session.id)
+        .values_list("task", "moves", "finished_at")
+        .first()
+    )
+    if record is None:
+        return False
+    task, moves, finished_at = record
+    return (
+        not moves
+        and finished_at is None
+        and (not task or task == _task_of(vetted, playable))
+    )
 
 
 def record_call(session_id, request_body: bytes, stream: bytes) -> None:

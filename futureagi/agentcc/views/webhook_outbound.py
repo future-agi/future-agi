@@ -19,6 +19,7 @@ from agentcc.services.url_safety import (
     build_ssrf_safe_session,
     ensure_public_http_url,
 )
+from agentcc.services.webhook_delivery import fixed_webhook_error
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -160,6 +161,7 @@ class AgentccWebhookViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     }
                 )
             except (http_requests.RequestException, ConnectionError, ValueError) as e:
+                fixed_err = fixed_webhook_error(e)
                 AgentccWebhookEvent.objects.create(
                     organization=instance.organization,
                     webhook=instance,
@@ -168,22 +170,22 @@ class AgentccWebhookViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     status=AgentccWebhookEvent.FAILED,
                     attempts=1,
                     last_attempt_at=timezone.now(),
-                    last_error=str(e),
+                    last_error=fixed_err,
                 )
                 return self._gm.success_response(
                     {
                         "status_code": None,
                         "success": False,
-                        "error": str(e),
+                        "error": fixed_err,
                     }
                 )
             finally:
                 http.close()
         except (ConnectionError, ValueError) as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(fixed_webhook_error(e))
         except Exception as e:
             logger.exception("webhook_test_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(fixed_webhook_error(e))
 
 
 class AgentccWebhookEventViewSet(

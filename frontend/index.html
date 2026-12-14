@@ -102,31 +102,86 @@
          address check. Decide before callback cleanup; don't retain the URL. -->
     <script id="analytics-url-policy">
       (function () {
-        var params = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth", "token", "code"];
-        var marketplaceParams = ["onboarding_token", "onboarding_gcp_token"];
+        // One-time sign-in names: copies of ONE_TIME_PARAMS and
+        // ONE_TIME_PARAM_PREFIXES in src/utils/analytics-url.js, which a test
+        // compares. Names are compared in lower case. A marketplace sign-up
+        // name (onboarding_*) also needs a fresh document.
+        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
+        var oneTimePrefixes = ["onboarding_"];
+        // Names that keep tags off on every page as well: a copy of
+        // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
+        var tagParams = ["oauth_provider", "auth", "token", "code"];
+        // Names that are one-time only on the pages that receive them: the id
+        // and params of each PAGE_PARAMS entry in analytics-url.js, with its
+        // pages as a path pattern. A test compares the ids and params, and
+        // checks each pattern against the entry's pages on sample paths.
+        var pageParams = [
+          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
+          { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
+          { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
+          { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },
+          { id: "github-install-return", path: /\/settings\/(?:workspace\/[^/]+\/)?integrations\/?$/i, params: ["code", "state"] }
+        ];
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;
+        function looksLikeNestedUrl(raw) {
+          if (!raw) return false;
+          return /^(?:\/|%2f|https?:\/\/|https?%3a%2f%2f|\/\/)/i.test(raw);
+        }
         function restriction(value, depth, base) {
           try {
             if (depth > 4) return "auth";
             // URLSearchParams decodes once; login/register also read an encoded path.
-            if (depth && /^%2f/i.test(value)) value = decodeURIComponent(value);
+            if (depth && /^(?:%2f|https?%3a%2f%2f)/i.test(value)) value = decodeURIComponent(value);
             var url = new URL(value, base || document.baseURI);
-            var fragment = new URLSearchParams(url.hash.slice(1));
-            function present(key) { return url.searchParams.has(key) || fragment.has(key); }
+            var rawHash = url.hash || "";
+            var hashRoute = rawHash.match(/^#(!?)(\/.*)$/);
+            var fragmentQuery = rawHash.slice(1);
+            if (!hashRoute) {
+              var qIdx = rawHash.indexOf("?");
+              if (qIdx >= 0 && !/[=&]/.test(rawHash.slice(1, qIdx))) {
+                fragmentQuery = rawHash.slice(qIdx + 1);
+              }
+            }
+            var fragment = hashRoute ? new URLSearchParams("") : new URLSearchParams(fragmentQuery);
+            // Query and fragment parameter names, in lower case.
+            var names = Array.from(url.searchParams.keys()).concat(Array.from(fragment.keys()))
+              .map(function (name) { return name.toLowerCase(); });
+            function present(list) {
+              return names.some(function (name) { return list.indexOf(name) >= 0; });
+            }
+            function marketplace() {
+              return names.some(function (name) {
+                return oneTimePrefixes.some(function (prefix) { return name.indexOf(prefix) === 0; });
+              });
+            }
             var path;
             try { path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, "/"); }
             catch (error) { /* An unclassifiable path is denied below. */ }
             // A return to another origin is not a handoff to this app's consent page.
             var local = !depth || url.origin === new URL(base).origin;
             if (consentPath.test(path)) return local ? "consent" : "document";
-            // A forwarding page inherits consent only from an actual consent
-            // destination. Other restricted or unclassifiable returns stay tag-free.
-            var next = url.searchParams.get("returnTo");
-            var forwarded = next && restriction(next, depth + 1, url.href);
+            // Check hash routes (#/path?query and #!/path?query) recursively.
+            var hashForwarded = hashRoute && restriction(hashRoute[2], depth + 1, url.href);
+            if (local && hashForwarded === "consent") return "consent";
+            // Check all query and fragment parameter values carrying nested URLs
+            // (including returnTo, ReturnTo, next, duplicate params, and fragment values).
+            var forwarded = hashForwarded || null;
+            var allEntries = Array.from(url.searchParams.entries()).concat(Array.from(fragment.entries()));
+            for (var i = 0; i < allEntries.length; i++) {
+              var key = allEntries[i][0].toLowerCase();
+              var val = allEntries[i][1];
+              if (!val) continue;
+              if (key === "returnto" || looksLikeNestedUrl(val)) {
+                var sub = restriction(val, depth + 1, url.href);
+                if (local && sub === "consent" && key === "returnto") return "consent";
+                if (sub && !forwarded) forwarded = sub;
+              }
+            }
             if (local && forwarded === "consent") return "consent";
-            if (forwarded || marketplaceParams.some(present)) return "document";
-            return path === undefined || paths.test(path) || params.some(present) ? "auth" : null;
+            if (forwarded || marketplace()) return "document";
+            if (path === undefined || paths.test(path) || present(oneTimeParams) || present(tagParams)) return "auth";
+            return pageParams.some(function (page) { return page.path.test(path) && present(page.params); }) ? "auth" : null;
           } catch (error) {
             return "auth";
           }

@@ -50,6 +50,40 @@ def gateway_loadable_keys(
     return _live_keys(org).exclude(key_hash="")
 
 
+BULK_KEY_VALUE_FIELDS = (
+    "id",
+    "gateway_key_id",
+    "name",
+    "owner",
+    "key_hash",
+    "key_prefix",
+    "allowed_models",
+    "allowed_providers",
+    "metadata",
+    "metadata_enforcement",
+    "expires_at",
+    "organization_id",
+    "user_id",
+)
+
+
+class BulkKeyRow:
+    """Lightweight attribute view over projected bulk-export values."""
+
+    __slots__ = BULK_KEY_VALUE_FIELDS
+
+    def __init__(self, **fields):
+        for field in BULK_KEY_VALUE_FIELDS:
+            setattr(self, field, fields[field])
+
+
+def has_live_hashless_keys(org: "Organization | None" = None) -> bool:
+    """Whether a live key has no stored hash. Such a key is left out of
+    gateway_loadable_keys, so a list of those is not every key the control
+    plane holds while one exists."""
+    return _live_keys(org).filter(key_hash="").order_by().exists()
+
+
 def gateway_key_payload(key):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 

@@ -34,10 +34,10 @@ func TestReadTimedOut(t *testing.T) {
 		{"wrapped context deadline", live, fmt.Errorf("body: %w", context.DeadlineExceeded), true, true, timeoutMessage},
 		{"wrapped OS deadline", live, fmt.Errorf("body: %w", os.ErrDeadlineExceeded), true, true, timeoutMessage},
 		{"wrapped net timeout on live context", live, fmt.Errorf("body: %w", timeoutErr{}), true, true, timeoutMessage},
-		{"wrapped cancellation", live, fmt.Errorf("body: %w", context.Canceled), false, false, "read: body: context canceled"},
-		{"ordinary error", live, errors.New("short body"), false, false, "read: short body"},
+		{"wrapped cancellation", live, fmt.Errorf("body: %w", context.Canceled), false, false, "read: request canceled"},
+		{"ordinary error", live, errors.New("short body"), false, false, "read: upstream connection failed"},
 		// TimedOut historically treats any done context as a call timeout; neither read helper does.
-		{"ordinary error on canceled context", canceled, errors.New("short body"), false, true, "read: short body"},
+		{"ordinary error on canceled context", canceled, errors.New("short body"), false, true, "read: upstream connection failed"},
 	}
 
 	for _, tc := range tests {
