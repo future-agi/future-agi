@@ -43,6 +43,10 @@ class AuthToken(BaseModel):
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
     refresh_family = models.UUIDField(null=True, blank=True)
+    # The last time this session's person re-proved a credential here (step-up:
+    # password, passkey or SSO). Set from the server clock, or a verified IdP
+    # auth_time, never from a client value. Null means never stepped up.
+    interactive_auth_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
