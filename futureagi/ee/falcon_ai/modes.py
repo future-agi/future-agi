@@ -63,10 +63,21 @@ MODES = {
     },
     "datasets": {
         "categories": ["context", "datasets", "annotations"],
+        # Dataset eval setup often needs a template made or read first.
+        "extra_tools": ["create_eval_template", "get_eval_template"],
         "description": "Dataset management",
     },
     "evaluations": {
         "categories": ["context", "evaluations", "web"],
+        # 'add evals' / 'run evals' lands here on any page (keyword match), and
+        # the prompt points those asks at dataset eval tools, which the catalog
+        # files under `datasets`. Tool calls resolve only from the mode's list.
+        "extra_tools": [
+            "configure_dataset_evaluation",
+            "run_dataset_evals",
+            "list_dataset_evaluations",
+            "list_datasets",
+        ],
         "description": "Evaluation analysis",
     },
     "tracing": {

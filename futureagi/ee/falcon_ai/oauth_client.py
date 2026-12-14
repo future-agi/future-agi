@@ -105,6 +105,31 @@ def _decode_token(value: str) -> str:
         return value
 
 
+def _origin_without_userinfo(server_url: str) -> str:
+    """Return ``scheme://host[:port]`` from ``server_url``, without userinfo."""
+    cleaned = server_url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return ""
+    host_port = parsed.netloc.rpartition("@")[2]
+    if not parsed.scheme or not host_port:
+        return ""
+    if "\\" in host_port or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host_port
+    ):
+        return ""
+    origin = f"{parsed.scheme}://{host_port}"
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        return ""
+    if not parts.hostname or port == 0:
+        return ""
+    return origin
+
+
 def discover_oauth_metadata(server_url: str) -> dict:
     """Fetch OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
@@ -114,27 +139,27 @@ def discover_oauth_metadata(server_url: str) -> dict:
 
     Returns the metadata dict or raises an exception.
     """
-    # Normalize the base URL
-    base_url = server_url.rstrip("/")
-    # Strip any path beyond the origin for well-known discovery
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = _origin_without_userinfo(server_url)
+    if not origin:
+        raise RuntimeError("Could not discover OAuth metadata: invalid server URL")
 
     well_known_paths = [
         "/.well-known/oauth-authorization-server",
         "/.well-known/openid-configuration",
     ]
 
-    last_error = None
+    last_error: Exception | None = None
     for path in well_known_paths:
         url = origin + path
         try:
             metadata = outbound.get_json(url, timeout=HTTP_TIMEOUT)
         except Exception as e:
             last_error = e
-            logger.debug("oauth_metadata_attempt_failed", url=url, error=str(e))
+            logger.debug(
+                "oauth_metadata_attempt_failed",
+                url=url,
+                error=outbound.failure_message(e),
+            )
             continue
         if metadata is None:
             continue

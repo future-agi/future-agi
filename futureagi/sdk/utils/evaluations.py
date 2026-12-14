@@ -4,6 +4,7 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -558,6 +559,7 @@ def _create_evaluation(
     *,
     workspace=None,
     on_created=None,
+    workspace_unpinned: bool = False,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
@@ -571,6 +573,11 @@ def _create_evaluation(
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
+    trace_data: dict[str, Any] | None = None
+    if trace_eval:
+        trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
     # The request's organization and workspace, as the async path stores: the
     # span check, result lookup and inline eval all use them.
@@ -591,11 +598,7 @@ def _create_evaluation(
         value=result.get("value"),
         status=status,
         error_localizer_enabled=error_localizer_enabled,
-        trace_data=(
-            {"span_id": span_id, "custom_eval_name": custom_eval_name}
-            if trace_eval
-            else None
-        ),
+        trace_data=trace_data,
     )
     if on_created is not None:
         on_created(evaluation)
@@ -636,6 +639,7 @@ def _run_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     result = _run_eval(
         eval_template,
@@ -665,6 +669,7 @@ def _run_standalone_eval(
             span_id,
             workspace=workspace,
             on_created=on_evaluation_created,
+            workspace_unpinned=workspace_unpinned,
         )
     except Exception:
         logger.exception(
@@ -734,6 +739,7 @@ def _run_batched_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -743,7 +749,7 @@ def _run_batched_standalone_eval(
     num_items = len(inputs[keys[0]])
     # Only passed when set, so callers without an Idempotency-Key see the
     # same call as before.
-    hook = {
+    hook: dict[str, Any] = {
         name: callback
         for name, callback in (
             ("on_evaluation_created", on_evaluation_created),
@@ -751,6 +757,8 @@ def _run_batched_standalone_eval(
         )
         if callback is not None
     }
+    if workspace_unpinned:
+        hook["workspace_unpinned"] = True
 
     for i in range(num_items):
         try:
@@ -848,13 +856,21 @@ def _run_protect(
         except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
             from model_hub.views.utils.evals import failed_evaluation_reason
 
-            # The judge's text can quote a provider's reply: log the class only.
-            logger.error(
-                "Protect Eval | Failed",
-                user_id=str(user.id),
-                error_type=type(e).__name__,
-                exception_traceback=sanitized_exception_traceback(e),
-            )
+            if isinstance(e, UpstreamUnavailableError):
+                # A gateway transport outage: not a server bug, so no
+                # error-level log (and no error alert) for it. Auth/4xx and
+                # a missing gateway client stay on the error path below.
+                logger.warning(
+                    "protect_eval_upstream_unavailable", user_id=str(user.id)
+                )
+            else:
+                # The judge's text can quote a provider's reply: log the class only.
+                logger.error(
+                    "Protect Eval | Failed",
+                    user_id=str(user.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -870,6 +886,9 @@ def _run_protect(
                 api_call_log_row.config = json.dumps(config_dict)
                 api_call_log_row.save()
 
+            if isinstance(e, UpstreamUnavailableError):
+                # Kept as is: the view answers 503, not a server error.
+                raise
             raise StandaloneEvaluationError(e)  # noqa: B904
 
         formatted = {
@@ -967,7 +986,7 @@ def _run_protect(
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted
-    except EvaluationDenied:
+    except (EvaluationDenied, UpstreamUnavailableError):
         raise
     except Exception as e:
         logger.error(
