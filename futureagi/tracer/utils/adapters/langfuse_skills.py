@@ -83,18 +83,25 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
                 kept[name] = value
     if not kept and NATIVE_AVAILABILITY not in attributes:
         return {}
-    kept = {key: sanitize_nonfinite_floats(value) for key, value in kept.items()}
+    try:
+        kept = {key: sanitize_nonfinite_floats(value) for key, value in kept.items()}
+    except RecursionError:
+        return {"fi.external.langfuse.skills_status": "invalid"}
     status = _metadata_status(kept)
     if status != "retained":
         return {"fi.external.langfuse.skills_status": status}
     if NATIVE_AVAILABILITY in attributes:
-        native = sanitize_nonfinite_floats(attributes[NATIVE_AVAILABILITY])
-        kept[NATIVE_AVAILABILITY] = native
-        status = _metadata_status(kept)
-        if status == "retained" and not _valid_availability(native):
+        try:
+            native = sanitize_nonfinite_floats(attributes[NATIVE_AVAILABILITY])
+        except RecursionError:
             status = "invalid"
-        if status != "retained":
-            del kept[NATIVE_AVAILABILITY]
+        else:
+            kept[NATIVE_AVAILABILITY] = native
+            status = _metadata_status(kept)
+            if status == "retained" and not _valid_availability(native):
+                status = "invalid"
+            if status != "retained":
+                del kept[NATIVE_AVAILABILITY]
     result: dict = {"fi.external.langfuse.skills_status": status}
     if kept:
         result[LANGFUSE_SKILLS] = kept
