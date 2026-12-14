@@ -78,8 +78,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=64, null=True, blank=True, editable=False
     )
     is_staff = models.BooleanField(default=False)
+    # Removing the inviter keeps the accounts they invited; only the link goes.
     invited_by = models.ForeignKey(
-        "self", on_delete=models.CASCADE, null=True, default=None
+        "self", on_delete=models.SET_NULL, null=True, default=None
     )
 
     organization_role = models.CharField(
@@ -90,9 +91,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    # The legacy primary organization. Removing it leaves the account, which
+    # may belong to other organizations through OrganizationMembership.
     organization = models.ForeignKey(
         Organization,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="members",
@@ -280,17 +283,22 @@ class User(AbstractBaseUser, PermissionsMixin):
         the source it has, so a later caller cannot claim it and turn it back
         on. Returns whether this call turned the account off.
         """
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
         with transaction.atomic():
-            locked = (
-                type(self)
-                .objects.select_for_update(no_key=True)
-                .filter(pk=self.pk, is_active=True)
-                .first()
-            )
-            if locked is not None:
-                locked.is_active = False
-                locked.deactivation_source = str(source)
-                locked.save(update_fields=["is_active", "deactivation_source"])
+            with cooperative_pg_response_writer():
+                locked = (
+                    type(self)
+                    .objects.select_for_update(no_key=True)
+                    .filter(pk=self.pk, is_active=True)
+                    .first()
+                )
+                if locked is not None:
+                    locked.is_active = False
+                    locked.deactivation_source = str(source)
+                    locked.save(update_fields=["is_active", "deactivation_source"])
         self.refresh_from_db(fields=["is_active", "deactivation_source"])
         return locked is not None
 

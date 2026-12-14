@@ -26,6 +26,14 @@ SCENARIO_FAILURE_CODES = frozenset({"actor_missing", "worker_limits_not_enforced
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
 HARNESS_SUB_GOAL_REASON_MAX_LENGTH = 2000
+# Kinds a complete Run needs as evidence; recordings and other media cannot use their protected share.
+EVIDENCE_ARTIFACT_KINDS = frozenset(
+    {"build", "transcript", "tool_trace", "world_state", "result", "log"}
+)
+
+
+def protected_evidence_bytes(max_artifact_bytes: int) -> int:
+    return max(0, max_artifact_bytes) // 10
 
 
 # Draft reasons a validation with the pairing's agent version settles: never proved there, not reached, ended or failed
