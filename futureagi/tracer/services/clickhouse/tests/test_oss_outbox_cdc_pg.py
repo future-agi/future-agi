@@ -420,7 +420,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
     assert set(ch.versions) == {
         "cdc_002_usage_eval_fields.sql",
         "cdc_003_agent_definition_fields.sql",
-        "cdc_004_call_execution_surface_measurement_status.sql",
+        "cdc_004_call_execution_fields.sql",
         "cdc_005_eval_logger_retry_fields.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
@@ -429,7 +429,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
         ("ADD", table, col)
         for name in (
             "cdc_003_agent_definition_fields.sql",
-            "cdc_004_call_execution_surface_measurement_status.sql",
+            "cdc_004_call_execution_fields.sql",
             "cdc_005_eval_logger_retry_fields.sql",
         )
         for table, col in upgrade.MIGRATIONS[name]

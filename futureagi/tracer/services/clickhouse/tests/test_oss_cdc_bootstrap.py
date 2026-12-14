@@ -92,7 +92,7 @@ MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
     "cdc_003_agent_definition_fields.sql",
-    "cdc_004_call_execution_surface_measurement_status.sql",
+    "cdc_004_call_execution_fields.sql",
     "cdc_005_eval_logger_retry_fields.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of

@@ -807,7 +807,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
+      "before_sha256": "24a6c0ab32695cc70109b23c24d006724dbd764c05b2fb43a6fc06030f360fbb",
       "after_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
       "declaration": {
         "schema_version": 1,
@@ -902,8 +902,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
-      "after_sha256": "03af2398ae61bbacd0dda22bc261a88b32b927e5b0e8d3433d19fd78f4d01f24",
+      "before_sha256": "18c038faef30c26fa8de9d342f90e30e10dbf44e93fc62a8d095355ae524d985",
+      "after_sha256": "a2578aa4c6079969b537e5176921b951c231a389de4e220cc77a3a80ae69d326",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -972,7 +972,7 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_surface_measurement_status.sql",
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_fields.sql",
       "before_sha256": null,
       "after_sha256": "e33e87a79ffbdc0e9f614a9a61a931dadda882f579f55fb53ea4e99a6ad758ab",
       "declaration": {

@@ -1350,7 +1350,6 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
 
     -- Status & timeline
     status LowCardinality(String),
-    surface_measurement_status Nullable(String),
     started_at Nullable(DateTime64(3)),
     completed_at Nullable(DateTime64(3)),
     ended_at Nullable(DateTime64(3)),
