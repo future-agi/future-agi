@@ -84,6 +84,33 @@ class TestGetUserTool:
         listed = {org["id"]: org for org in own_list.data["organizations"]}
         assert listed[str(other_org.id)]["role"] == OrganizationRoles.OWNER
 
+    def test_profile_leaves_out_seats_in_other_organizations(self, tool_context):
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        target = _member_in_the_organization(tool_context)
+        _, other_workspace = _second_organization_with_membership(
+            target, membership_active=True
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=target,
+            workspace=other_workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+
+        result = run_tool("get_user", {"user_id": str(target.id)}, tool_context)
+
+        assert not result.is_error, result.content
+        seats = result.data["user"]["workspace_memberships"]
+        seat_ids = {seat["workspace_id"] for seat in seats}
+        assert str(tool_context.workspace.id) in seat_ids
+        assert str(other_workspace.id) not in seat_ids
+        assert str(other_workspace.id) not in result.content
+        assert other_workspace.name not in result.content
+
 
 class TestGetOrganizationTool:
     def test_get_organization(self, tool_context):
@@ -175,6 +202,51 @@ class TestListOrganizationsTool:
         result = run_tool("list_organizations", {}, tool_context)
 
         assert not result.is_error
+
+    @pytest.mark.parametrize("bound_to", ["primary", "invited"])
+    def test_a_session_bound_to_one_organization_lists_only_that_one(
+        self, tool_context, bound_to
+    ):
+        from ai_tools.base import ToolContext
+
+        target = _member_in_the_organization(tool_context)
+        _, second_workspace = _second_organization_with_membership(
+            target, membership_active=True
+        )
+        home_org = tool_context.organization
+        second_org = second_workspace.organization
+
+        # Without a bound session the user sees both organizations.
+        unbound = ToolContext(
+            user=target, organization=home_org, workspace=tool_context.workspace
+        )
+        everything = run_tool("list_organizations", {}, unbound)
+        assert not everything.is_error, everything.content
+        unbound_ids = {entry["id"] for entry in everything.data["organizations"]}
+        assert str(home_org.id) in unbound_ids
+        assert str(second_org.id) in unbound_ids
+
+        if bound_to == "primary":
+            org, workspace, other = home_org, tool_context.workspace, second_org
+        else:
+            org, workspace, other = second_org, second_workspace, home_org
+        bound = ToolContext(
+            user=target,
+            organization=org,
+            workspace=workspace,
+            scoped_organization_id=org.id,
+        )
+
+        result = run_tool("list_organizations", {}, bound)
+
+        assert not result.is_error, result.content
+        listed = result.data["organizations"]
+        assert [entry["id"] for entry in listed] == [str(org.id)]
+        assert listed[0]["type"] == bound_to
+        assert listed[0]["is_current"] is True
+        assert result.data["total"] == 1
+        assert str(other.id) not in result.content
+        assert other.name not in result.content
 
 
 class TestListApiKeysTool:
@@ -810,8 +882,10 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
 @pytest.mark.parametrize("prefix", ["turned-off", "Turned-Off"])
 def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
-    tool_context, prefix
+    tool_context, prefix, mocker
 ):
+    from django.db.models.query import QuerySet
+
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
@@ -828,11 +902,22 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     account.save()
     assert account.is_deactivated
     email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
 
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
     result = run_tool(
         "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
+    assert written == []
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
@@ -842,6 +927,66 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
     account.refresh_from_db()
     assert account.is_active is False
+
+
+@pytest.mark.parametrize("by", ["staff", "organization"])
+def test_an_invite_through_the_assistant_refuses_a_turned_off_fallback_only_account(
+    tool_context, by, mocker
+):
+    from django.db.models.query import QuerySet
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.utils.error_codes import get_error_message
+
+    account = User.objects.create_user(
+        email=f"fallback-only-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Fallback Only",
+        organization=tool_context.organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=False,
+    )
+    source = (
+        DEACTIVATION_SOURCE_STAFF
+        if by == "staff"
+        else str(tool_context.organization.id)
+    )
+    User._base_manager.filter(pk=account.pk).update(
+        activated_at=None, deactivation_source=source
+    )
+    account.refresh_from_db()
+    # Active before activation was recorded: an organization and no inviter is
+    # the only proof it was ever on.
+    assert account.invited_by_id is None
+    assert account.activated_at is None
+    assert account.is_deactivated
+    email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
+
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
+    result = run_tool(
+        "invite_users", {"emails": [email], "role": "Member"}, tool_context
+    )
+
+    assert written == []
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    ]
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    account.refresh_from_db()
+    assert account.is_active is False
+    assert account.deactivation_source == source
 
 
 @pytest.mark.parametrize("home", ["foreign", "none"])
@@ -3074,6 +3219,8 @@ def test_a_revoke_keeps_a_deletion_committed_after_its_lookup(tool_context, mock
 def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     tool_context, mocker, django_capture_on_commit_callbacks
 ):
+    from accounts.models.user import OrgApiKey
+
     key = _someone_elses_key(tool_context)
     publish = mocker.patch("accounts.key_cache.publish_key_revocation")
 
@@ -3085,7 +3232,36 @@ def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     publish.assert_called_once_with(key.api_key, key.secret_key)
     key.refresh_from_db()
     assert key.enabled is False
-    assert key.deleted is False
+    assert key.deleted is True
+    assert key.deleted_at is not None
+    assert not OrgApiKey.no_workspace_objects.filter(pk=key.pk).exists()
+
+
+def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import OrgApiKey
+
+    key = _someone_elses_key(tool_context)
+    result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    stored = OrgApiKey.all_objects.get(pk=key.pk)
+    assert stored.enabled is False
+    assert stored.deleted is True
+    assert stored.deleted_at is not None
+
+    client = APIClient()
+    client.force_authenticate(user=tool_context.user)
+    resp = client.post(
+        "/accounts/key/enable_key/",
+        {"key_id": str(key.id)},
+        format="json",
+    )
+    assert resp.status_code == 400
+    stored.refresh_from_db()
+    assert stored.enabled is False
+    assert stored.deleted is True
 
 
 def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):

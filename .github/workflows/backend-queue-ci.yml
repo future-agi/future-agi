@@ -50,15 +50,15 @@ jobs:
       (vars.BACKEND_QUEUE_RUNNER == 'gce' || vars.BACKEND_QUEUE_RUNNER == 'overflow') &&
       github.repository == 'future-agi/future-agi' &&
       github.event.merge_group.base_ref == 'refs/heads/dev'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # Covers the script's per-operation timeouts (test_gce_route.py pins it):
     # CALL_CAPS["route"] calls at REQUEST_TIMEOUT_SECONDS (30) each, plus
     # LEDGER_READS ledger archive fetches at DOWNLOAD_TIMEOUT_SECONDS (60)
-    # each (17 x 30 + 2 x 60 = 630 s), plus the checkout; the ~90 s left is
+    # each (39 x 30 + 2 x 60 = 1290 s), plus the checkout; the ~150 s left is
     # deliberate headroom. Those are per-socket-operation timeouts, not a
     # wall clock (a trickling response or slow DNS can take longer); a job
     # timeout dispatches nothing and fails closed (hosted).
-    timeout-minutes: 12
+    timeout-minutes: 24
     permissions:
       contents: read
       actions: write # the one dispatch; the script makes no other write
@@ -112,7 +112,7 @@ jobs:
     if: always()
     # The called workflow's queue-pool answer (no extra API reads here). Empty
     # when that job skipped or wrote nothing, which keeps the hosted label.
-    runs-on: ${{ (needs.backend.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.backend.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     steps:
       - env:
           BACKEND_RESULT: ${{ needs.backend.result }}

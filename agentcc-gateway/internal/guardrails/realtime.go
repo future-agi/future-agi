@@ -40,9 +40,10 @@ var ErrRealtimeUnavailable = errors.New("realtime guardrail unavailable")
 // Changes to what the session does not bind from (another key's policies,
 // settings the binding does not read) leave it running.
 type RealtimePolicy struct {
-	rules    [2][]resolvedRule
-	metadata map[string]string
-	model    string
+	rules      [2][]resolvedRule
+	metadata   map[string]string
+	callerKeys []string // CheckInput.CallerMetadataKeys
+	model      string
 
 	// The bound revision, watched by Current: the snapshot the session bound
 	// from, the org checks of that snapshot that were unbuilt stand-ins, and
@@ -283,7 +284,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 	if err != nil {
 		return nil, err
 	}
-	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), model: rc.Model}
+	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), callerKeys: slices.Clone(rc.CustomMetadataKeys), model: rc.Model}
 	// Org checks, org settings and key policies all come from this one
 	// snapshot (the one resolvePolicy just took), and the session watches it.
 	snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
@@ -531,7 +532,7 @@ func (p *RealtimePolicy) CheckModel(ctx context.Context, stage Stage, model, tex
 		// keeps only the model, as a chat post check sees the text once. Checks
 		// that read only request messages receive it as a request message.
 		request := &models.ChatCompletionRequest{Model: model}
-		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata)}
+		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata), CallerMetadataKeys: slices.Clone(p.callerKeys)}
 		if _, requestOnly := rule.guardrail.(RequestTextChecker); stage == StagePost && !requestOnly {
 			input.Response = &models.ChatCompletionResponse{Model: model, Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: content}}}}
 		} else {
