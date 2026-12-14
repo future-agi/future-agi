@@ -596,7 +596,9 @@ def detect_input_type(input_item: Any) -> dict:
                         if response.status_code == 200:
                             content = _read_sniff_prefix(response)
                             kind = filetype.guess(content)
-                            header_type = response.headers.get("Content-Type", "").lower()
+                            header_type = response.headers.get(
+                                "Content-Type", ""
+                            ).lower()
 
                             if kind is not None:
                                 if kind.mime.startswith("audio/"):

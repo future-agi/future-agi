@@ -45,15 +45,15 @@ def test_url_sniff_reads_only_leading_bytes(monkeypatch):
     response = _FakeResponse()
 
     def fake_get(url, **kwargs):
-        calls.append(kwargs)
+        calls.append(url)
         return response
 
-    monkeypatch.setattr(functions_module.requests, "get", fake_get)
+    monkeypatch.setattr(functions_module, "_fetch_url_for_sniffing", fake_get)
 
     result = functions_module.detect_input_type("https://bucket.example/rec.wav")
 
     assert result == {"type": "audio"}
-    assert calls and calls[0].get("stream") is True
+    assert calls == ["https://bucket.example/rec.wav"]
     assert response.chunks_read <= 2
 
 
@@ -102,7 +102,7 @@ def test_url_sniff_reassembles_fragmented_magic_header(monkeypatch):
     response = _FragmentedResponse(body, fragment_size=2)
 
     monkeypatch.setattr(
-        functions_module.requests, "get", lambda url, **kwargs: response
+        functions_module, "_fetch_url_for_sniffing", lambda url, **kwargs: response
     )
 
     assert functions_module.detect_input_type("https://bucket.example/x") == {
@@ -118,7 +118,7 @@ def test_url_sniff_stops_at_the_byte_budget(monkeypatch):
     response = _FragmentedResponse(body, fragment_size=1024)
 
     monkeypatch.setattr(
-        functions_module.requests, "get", lambda url, **kwargs: response
+        functions_module, "_fetch_url_for_sniffing", lambda url, **kwargs: response
     )
 
     assert functions_module.detect_input_type("https://bucket.example/x") == {

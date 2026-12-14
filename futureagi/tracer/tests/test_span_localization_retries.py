@@ -693,16 +693,17 @@ class _MediaHost:
 
 @pytest.fixture
 def media_host(monkeypatch):
-    host = _MediaHost()
-    real_get = requests.get
+    from agentic_eval.core.utils import functions as eval_functions
 
-    def get(url, *args, **kwargs):
+    host = _MediaHost()
+    real_fetch = eval_functions._fetch_url_for_sniffing
+
+    def fetch(url, *args, **kwargs):
         if urlparse(str(url)).hostname == MEDIA_HOST:
             return host.get(url, *args, **kwargs)
-        # Plain text values also pass through requests.get and fail fast.
-        return real_get(url, *args, **kwargs)
+        return real_fetch(url, *args, **kwargs)
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(eval_functions, "_fetch_url_for_sniffing", fetch)
     return host
 
 
