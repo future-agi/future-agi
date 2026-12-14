@@ -1166,26 +1166,40 @@ class TestProviderKeyValidation:
         ):
             assert is_provider_key_valid("openai", "some-key") is True
 
-    def test_rejects_on_permission_denied_error(self):
-        # Some providers signal bad credentials as a 403 (PermissionDeniedError)
-        # rather than AuthenticationError's 401 — this used to fall through to
-        # the fail-open branch and silently accept a genuinely invalid key.
+    def test_fails_open_on_permission_denied_error(self):
+        # Providers return 403 (PermissionDeniedError) for valid keys too --
+        # e.g. a project key not allowed to use the probe model, a restricted
+        # region, or an API that is not enabled. That must not block saving a
+        # working key, so a 403 is inconclusive and fails open.
         response = httpx.Response(403, request=httpx.Request("POST", "https://example.test"))
         with patch(
             "model_hub.utils.provider_key_validation.litellm.completion",
             side_effect=PermissionDeniedError(
                 "forbidden",
-                llm_provider="anthropic",
-                model="anthropic/claude-haiku-4-5",
+                llm_provider="openai",
+                model="openai/gpt-4o-mini",
                 response=response,
             ),
         ):
-            assert is_provider_key_valid("anthropic", "wrong-key") is False
+            assert is_provider_key_valid("openai", "project-key") is True
+
+    def test_fails_open_on_generic_api_error_carrying_403(self):
+        exc = APIError(
+            status_code=403,
+            message="model not allowed for this project",
+            llm_provider="openai",
+            model="openai/gpt-4o-mini",
+        )
+        with patch(
+            "model_hub.utils.provider_key_validation.litellm.completion",
+            side_effect=exc,
+        ):
+            assert is_provider_key_valid("openai", "project-key") is True
 
     def test_rejects_on_generic_api_error_carrying_auth_status(self):
-        # Some litellm provider integrations wrap a 401/403 in the generic
-        # APIError (or a subclass) instead of AuthenticationError/
-        # PermissionDeniedError, but still carry the real status on
+        # Some litellm provider integrations wrap a 401 in the generic
+        # APIError (or a subclass) instead of AuthenticationError, but still
+        # carry the real status on
         # `.status_code`. That must still be treated as a definitive rejection,
         # not silently fail open.
         exc = APIError(

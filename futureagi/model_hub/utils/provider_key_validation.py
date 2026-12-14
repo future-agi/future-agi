@@ -31,7 +31,7 @@ still centralized on this module's side via ``validate_or_400`` in
 
 import litellm
 import structlog
-from litellm.exceptions import AuthenticationError, PermissionDeniedError
+from litellm.exceptions import AuthenticationError
 
 logger = structlog.get_logger(__name__)
 
@@ -71,25 +71,26 @@ _PROBE_MAX_TOKENS = 1
 # keeping a stuck provider from degrading the whole worker.
 _PROBE_TIMEOUT_SECONDS = 10
 
-# HTTP statuses that unambiguously mean "the provider authenticated the
-# request and rejected the credentials" -- never a transient/network/model
-# issue.
-_AUTH_REJECT_STATUS_CODES = {401, 403}
+# HTTP statuses that unambiguously mean "the provider rejected the
+# credentials" -- never a transient/network/model issue. 403 is deliberately
+# excluded: providers also return it for valid keys that may not use the probe
+# model, are region-restricted, or lack an enabled API, so a 403 fails open.
+_AUTH_REJECT_STATUS_CODES = {401}
 
 
 def _is_definitive_auth_rejection(exc: Exception) -> bool:
     """Return True only when ``exc`` is a definitive "bad credentials" signal.
 
     litellm normalizes most provider auth failures to ``AuthenticationError``
-    (401) or ``PermissionDeniedError`` (403), but some provider integrations
+    (401), but some provider integrations
     fall back to the generic ``APIError`` (or another ``APIError`` subclass,
     e.g. ``BadRequestError``) while still carrying the real HTTP status on
     ``.status_code`` or on the wrapped ``.response``. Checking both means a
-    provider that reports a 401/403 through one of those unmapped exception
+    provider that reports a 401 through one of those unmapped exception
     types is still treated as a rejection instead of silently falling through
     to the fail-open branch below.
     """
-    if isinstance(exc, (AuthenticationError, PermissionDeniedError)):
+    if isinstance(exc, AuthenticationError):
         return True
 
     if getattr(exc, "status_code", None) in _AUTH_REJECT_STATUS_CODES:
