@@ -1550,6 +1550,12 @@ values for these settings at startup. Deploy the backend and frontend together.
     setups = ["S", "D", "H"]
     text = "Where the sidebar's Help entry points."
 
+    [[part.section.row]]
+    keys = ["VITE_AG_GRID_LICENSE_KEY"]
+    default = "empty: AG Grid Community"
+    setups = ["S", "D"]
+    text = "Optional AG Grid Enterprise licence key, read when the UI container starts (or baked in at build time). Empty, the tables run on AG Grid Community (MIT): no trial watermark and no licence messages in the browser console. Set your own key to use AG Grid Enterprise; the key is sent to every browser, as AG Grid keys always are."
+
   [[part.section]]
   heading = "SQL workbench"
   body = '''
@@ -2795,8 +2801,9 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
 - **UI limits.** The `VITE_*` timeouts and page sizes listed in
   `frontend/docker-entrypoint.sh`, with defaults in `frontend/.env.example`,
   are read when the UI container starts. Standalone takes them from `.env`;
-  Distributed passes only `VITE_HOST_API` and `VITE_HELP_LINK` to the
-  `frontend` container, so set others in a compose override. Out-of-range
+  Distributed passes only `VITE_HOST_API`, `VITE_HELP_LINK` and
+  `VITE_AG_GRID_LICENSE_KEY` to the `frontend` container, so set others in a
+  compose override. Out-of-range
   values fall back to the default.
 '''
 

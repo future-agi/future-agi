@@ -1,6 +1,6 @@
 import SelectionBar from "src/components/selection-bar";
 import { Badge, Box, IconButton, Stack } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,

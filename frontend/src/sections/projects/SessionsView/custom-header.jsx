@@ -12,7 +12,8 @@ const CustomHeader = (props) => {
   const renderIcon = () => {
     if (
       props?.group ||
-      props?.column?.colDef?.col?.groupBy === "Evaluation Metrics"
+      (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)
+        ?.groupBy === "Evaluation Metrics"
     ) {
       return (
         <Box

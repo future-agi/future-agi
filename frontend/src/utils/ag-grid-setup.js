@@ -3,6 +3,12 @@
 // Imported by every file that renders an AgGridReact, not by main.jsx, so the
 // grid code (~400 KB gzipped) loads with the first grid instead of before the
 // first paint. ES modules run this once however many grids import it.
+//
+// Enterprise modules are registered only when an AG Grid licence key is
+// configured (VITE_AG_GRID_LICENSE_KEY, see ag-grid-license.js). Without a key
+// the grid runs AG Grid Community only, so it shows no trial watermark and
+// logs no licence banner; src/components/ag-grid/AgGridReact.jsx gives the
+// grids Community stand-ins for the Enterprise features they use.
 import {
   CellSelectionModule,
   LicenseManager,
@@ -20,9 +26,12 @@ import {
   provideGlobalGridOptions,
 } from "ag-grid-community";
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
+import {
+  getAgGridLicenseKey,
+  isAgGridEnterpriseEnabled,
+} from "src/utils/ag-grid-license";
 
-ModuleRegistry.registerModules([
-  AllCommunityModule,
+const ENTERPRISE_MODULES = [
   ServerSideRowModelModule,
   ServerSideRowModelApiModule,
   StatusBarModule,
@@ -31,7 +40,15 @@ ModuleRegistry.registerModules([
   MenuModule,
   ClipboardModule,
   CellSelectionModule,
-]);
+];
+
+export const AG_GRID_ENTERPRISE = isAgGridEnterpriseEnabled();
+
+ModuleRegistry.registerModules(
+  AG_GRID_ENTERPRISE
+    ? [AllCommunityModule, ...ENTERPRISE_MODULES]
+    : [AllCommunityModule],
+);
 
 // AG Grid's built-in pager says "Rows per page:", same as DataTablePagination.
 // Loading is the product's table skeleton, not AG Grid's "Loading..." popup;
@@ -45,4 +62,7 @@ provideGlobalGridOptions(
   "deep",
 );
 
-LicenseManager.setLicenseKey(import.meta.env.VITE_AG_GRID_LICENSE_KEY);
+const licenseKey = getAgGridLicenseKey();
+if (AG_GRID_ENTERPRISE && licenseKey) {
+  LicenseManager.setLicenseKey(licenseKey);
+}

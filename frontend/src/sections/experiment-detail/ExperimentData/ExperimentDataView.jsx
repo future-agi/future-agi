@@ -1,5 +1,5 @@
 import { Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
@@ -579,7 +579,8 @@ function ExperimentDataView() {
       const children = params.columnGroup.getLeafColumns();
       if (children && children.length > 0) {
         const firstChild = children[0];
-        const column = firstChild?.getColDef()?.col;
+        const column =
+          firstChild?.getColDef()?.context?.col ?? firstChild?.getColDef()?.col;
 
         const colOriginType = column?.origin_type || column?.originType;
         if (colOriginType === "Evaluation" || colOriginType === "evaluation") {
@@ -624,7 +625,8 @@ function ExperimentDataView() {
       return extraMenuItems;
     }
 
-    const column = params.column.colDef.col;
+    const column =
+      params.column.colDef?.context?.col ?? params.column.colDef.col;
 
     const colOriginType2 = column?.origin_type || column?.originType;
     if (colOriginType2 === "Evaluation" || colOriginType2 === "evaluation") {

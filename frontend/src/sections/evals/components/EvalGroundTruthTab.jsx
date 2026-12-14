@@ -28,7 +28,7 @@ import React, {
 } from "react";
 import { useDropzone } from "react-dropzone";
 import { useSnackbar } from "notistack";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgTheme } from "src/hooks/use-ag-theme";
 import Iconify from "src/components/iconify";
