@@ -105,6 +105,9 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const readingNote = (v) =>
+  v.checkStep === "reading" ? "being read" : "being checked";
+
 const isPendingStatus = (status) =>
   status === "pending" || status === "in_progress";
 
@@ -426,6 +429,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   );
   const versions = useMemo(
     () => allVersions.filter(readyToBuild),
+    [allVersions],
+  );
+  const readingVersions = useMemo(
+    () => allVersions.filter((v) => v.check === "pending"),
     [allVersions],
   );
   const newestPending = useMemo(() => {
@@ -868,7 +875,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               >
                 {options.length === 0 && (
                   <MenuItem value="" disabled>
-                    No ready version yet
+                    {readingVersions[0]
+                      ? `${readingVersions[0].label} ${readingNote(readingVersions[0])}`
+                      : "No ready version yet"}
                   </MenuItem>
                 )}
                 {options.map((v) => (
@@ -889,6 +898,29 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     )}
                   </MenuItem>
                 ))}
+                {options.length > 0 &&
+                  readingVersions.map((v) => (
+                    <MenuItem
+                      key={`reading-${v.id}`}
+                      value={`reading-${v.id}`}
+                      disabled
+                      data-testid="build-env-version-reading"
+                      sx={{ typography: "s2" }}
+                    >
+                      <Box
+                        component="span"
+                        sx={{ fontFamily: MONO, fontWeight: 600 }}
+                      >
+                        {v.label}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{ color: "text.subtitle", ml: 1 }}
+                      >
+                        {readingNote(v)}
+                      </Box>
+                    </MenuItem>
+                  ))}
                 {list.hasNextPage && (
                   <MenuItem
                     value={LOAD_OLDER}

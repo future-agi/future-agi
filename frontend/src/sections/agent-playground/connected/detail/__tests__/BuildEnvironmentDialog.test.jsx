@@ -1377,7 +1377,36 @@ describe("BuildEnvironmentDialog", () => {
     expect(card).not.toHaveTextContent("Verified");
   });
 
-  it("shows 'No ready version yet' instead of a blank combobox while reading, and Re-run refetches both preflight and versions", () => {
+  it("lists a version being read as disabled beside the ready ones", () => {
+    versionsPage.results = [
+      {
+        id: "v2",
+        version_number: 2,
+        version_name_display: "v2",
+        is_active: false,
+        preflight_status: "pending",
+        check_step: "reading",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+      {
+        id: "v1",
+        version_number: 1,
+        version_name_display: "v1",
+        is_active: true,
+        preflight_status: "passed",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+    renderDialog();
+
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    const reading = screen.getByTestId("build-env-version-reading");
+    expect(reading).toHaveTextContent("v2being read");
+    expect(reading).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: /v1/ })).toBeInTheDocument();
+  });
+
+  it("names the version being read instead of a blank combobox, and Re-run refetches both preflight and versions", () => {
     const preflightRefetch = vi.fn();
     versionsPage.results = [
       {
@@ -1417,9 +1446,7 @@ describe("BuildEnvironmentDialog", () => {
     );
     const { rerender } = render(ui());
 
-    expect(screen.getByRole("combobox")).toHaveTextContent(
-      "No ready version yet",
-    );
+    expect(screen.getByRole("combobox")).toHaveTextContent("v1 being checked");
     const rerunBtn = within(
       screen.getByTestId("build-env-preflight"),
     ).getByRole("button", { name: "Re-run" });
