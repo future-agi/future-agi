@@ -662,6 +662,10 @@ def _run(
         )
         environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
+        from simulate.services.harness_provider import _refuse_paused_run
+
+        # Before the suite changes: the baseline run it starts would be refused too.
+        _refuse_paused_run(environment)
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
@@ -864,6 +868,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

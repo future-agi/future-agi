@@ -9,7 +9,11 @@ from httpx import HTTPError
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_harness_gateway import _alk_source_overlay
-from simulate.services.hosted_sandbox import SandboxLaunchSpec, get_sandbox_provider
+from simulate.services.hosted_sandbox import (
+    SandboxLaunchSpec,
+    get_sandbox_provider,
+    read_file_head,
+)
 
 MAX_RESPONSE_BYTES = 512 * 1024 * 1024
 RESPONSE_VERSION = "environment-sources.response.v1"
@@ -117,12 +121,13 @@ def execute_source_request(payload: dict) -> dict:
         if run.exit_code not in {0, 1}:
             _log_processor_failure(run, "the processor exited with an error")
             raise ValueError("source processor exited with an error")
-        body = sandbox.fs.download_file("/work/source-response.json", 30)
+        # Guest code writes this file and sets its size: read no further than the cap.
+        body = read_file_head(
+            sandbox, "/work/source-response.json", MAX_RESPONSE_BYTES, timeout=30
+        )
         if not body or not body.strip():
             _log_processor_failure(run, "the processor wrote no response")
             raise ValueError("empty response")
-        if len(body) > MAX_RESPONSE_BYTES:
-            raise ValueError("response too large")
         try:
             response = json.loads(body)
         except ValueError:

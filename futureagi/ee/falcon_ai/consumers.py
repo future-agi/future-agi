@@ -361,7 +361,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     # An unresolved slug silently downgrades the turn to a plain
                     # chat, so a skill that failed to seed looks like a feature
                     # that quietly does nothing. Debug hides that in prod.
-                    logger.warning("unknown_slash_command", slug=slug)
+                    # Never log the raw token after "/": it is user-controlled
+                    # input and can carry URL credentials or tokens.
+                    logger.warning(
+                        "unknown_slash_command",
+                        slug="[REDACTED]",
+                        slug_len=len(slug),
+                    )
 
         # Every error below carries conversation_id: clients route inbound frames
         # by it, so an untagged error matches no handler and is dropped. The run
@@ -1027,11 +1033,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
         try:
-            # Build ToolContext
+            # Build ToolContext. Only the organization id of a bound
+            # credential is passed on, never the credential.
+            auth_scope = self.scope.get("auth_scope")
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                scoped_organization_id=(
+                    auth_scope.org_id if auth_scope is not None else None
+                ),
                 support_session=bool(self.scope.get("support_session")),
             )
 
@@ -1677,7 +1688,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 try:
                     import httpx
 
-                    resp = httpx.get(f.storage_url, timeout=10)
+                    from tfc.utils.redaction import http_client_span_url_scope
+
+                    with http_client_span_url_scope(redact_path=True):
+                        resp = httpx.get(f.storage_url, timeout=10)
                     if resp.status_code == 200:
                         img_b64 = base64.b64encode(resp.content).decode("utf-8")
                         images.append(

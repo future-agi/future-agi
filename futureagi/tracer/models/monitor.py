@@ -2,12 +2,13 @@ import uuid
 
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, router, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+from tracer.validators import validate_slack_webhook_url
 
 
 class ComparisonOperatorChoices(models.TextChoices):
@@ -153,6 +154,59 @@ class UserAlertMonitor(BaseModel):
     logs: ArrayField = ArrayField(
         models.JSONField(default=dict), default=list, blank=True, null=True
     )
+
+    def clean(self):
+        super().clean()
+        validate_slack_webhook_url(self.slack_webhook_url)
+
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        using = using or router.db_for_write(type(self), instance=self)
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        kwargs = {
+            "force_insert": force_insert,
+            "force_update": force_update,
+            "using": using,
+            "update_fields": update_fields,
+        }
+        fields = {"slack_webhook_url", "is_mute", "deleted"}
+        written = fields if update_fields is None else fields & update_fields
+        if not written:
+            return super().save(**kwargs)
+        if self._state.adding:
+            validate_slack_webhook_url(self.slack_webhook_url)
+            return super().save(**kwargs)
+
+        # Old destinations may remain on a rename, mute or soft delete. Check
+        # only a changed destination or a transition back to active delivery.
+        with transaction.atomic(using=using):
+            previous = (
+                type(self)
+                .all_objects.using(using)
+                .select_for_update(of=("self",))
+                .filter(pk=self.pk)
+                .only("slack_webhook_url", "is_mute", "deleted")
+                .first()
+            )
+            if previous is None:
+                validate_slack_webhook_url(self.slack_webhook_url)
+            else:
+                # Deferred fields and attributes omitted from a partial save
+                # keep the database value, not an unsaved value on the instance.
+                current = {field: getattr(previous, field) for field in fields}
+                for field in written.intersection(self.__dict__):
+                    current[field] = self.__dict__[field]
+                reactivating = (
+                    (previous.is_mute or previous.deleted)
+                    and not current["is_mute"]
+                    and not current["deleted"]
+                )
+                url = current["slack_webhook_url"]
+                if reactivating or url != previous.slack_webhook_url:
+                    validate_slack_webhook_url(url)
+            return super().save(**kwargs)
 
     def __str__(self):
         return self.name

@@ -222,6 +222,24 @@ def refuse_decision_model(model):
     )
 
 
+def _resolve_org_workspace_ids(eval_template, organization_id=None, workspace_id=None):
+    """Resolve organization and workspace IDs, preferring explicit scope."""
+    template_org = getattr(eval_template, "organization", None)
+    template_org_id = str(template_org.id) if template_org else None
+    org_id = str(organization_id) if organization_id else template_org_id
+
+    ws_id: str | None
+    if workspace_id:
+        ws_id = str(workspace_id)
+    elif not organization_id or str(organization_id) == template_org_id:
+        template_ws = getattr(eval_template, "workspace", None)
+        ws_id = str(template_ws.id) if template_ws else None
+    else:
+        ws_id = None
+
+    return org_id, ws_id
+
+
 def _get_credentials(model, organization_id, workspace_id=None):
     """
     The saved credentials for the model and the provider they belong to.
@@ -242,7 +260,11 @@ def _get_credentials(model, organization_id, workspace_id=None):
     )
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+
+        raise MissingProviderKeyError(model_manager.credential_provider or "")
     if not model_manager.credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
@@ -382,13 +404,8 @@ def prepare_eval_config(
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
         # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
+        config["organization_id"], config["workspace_id"] = _resolve_org_workspace_ids(
+            eval_template, organization_id, workspace_id
         )
 
     # CustomPromptEvaluator — LLM-as-judge
@@ -441,15 +458,8 @@ def prepare_eval_config(
             config["api_key"] = None
             config["provider"] = "turing"
         else:
-            org_id = organization_id or (
-                str(eval_template.organization.id)
-                if eval_template.organization
-                else None
-            )
-            ws_id = workspace_id or (
-                str(eval_template.workspace.id)
-                if getattr(eval_template, "workspace", None)
-                else None
+            org_id, ws_id = _resolve_org_workspace_ids(
+                eval_template, organization_id, workspace_id
             )
             config["api_key"], credential_provider = _get_credentials(
                 raw_model, org_id, ws_id
@@ -732,13 +742,9 @@ def create_eval_instance(
 
         if kb_id:
             config = {**config, "knowledge_base_id": str(kb_id)}
-        org_id = organization_id or (
-            str(effective_template.organization.id)
-            if effective_template.organization
-            else None
+        org_id, ws_id = _resolve_org_workspace_ids(
+            effective_template, organization_id, workspace_id
         )
-        ws = getattr(effective_template, "workspace", None)
-        ws_id = workspace_id or (str(ws.id) if ws is not None else None)
         # Validated first; the key is looked up only then and goes straight
         # to the evaluator.
         try:
@@ -845,7 +851,27 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id != "AgentEvaluator":
+    if eval_type_id == "DeterministicEvaluator":
+        if config is None:
+            config = {}
+        template_org = getattr(effective_template, "organization", None)
+        template_ws = getattr(effective_template, "workspace", None)
+        resolved_org = organization_id
+        if not resolved_org:
+            if template_org is not None:
+                resolved_org = template_org.id
+            else:
+                resolved_org = getattr(effective_template, "organization_id", None)
+        if organization_id is not None or workspace_id is not None:
+            resolved_ws = workspace_id
+        elif template_ws is not None:
+            resolved_ws = template_ws.id
+        else:
+            resolved_ws = getattr(effective_template, "workspace_id", None)
+        config["organization_id"] = str(resolved_org) if resolved_org else None
+        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
+        config.pop("user_id", None)
+    elif config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)

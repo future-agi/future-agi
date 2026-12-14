@@ -1320,26 +1320,22 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Provider locking — bypasses all routing if set.
-	var providerLocked bool
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		models.WriteError(w, lockErr)
+		return
+	}
+	providerLocked := lockTarget != ""
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
-				return
-			}
-			p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
-			if err != nil {
-				models.WriteErrorFromError(w, err)
-				return
-			}
-			providerLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.SetMetadata("provider_lock_target", lockTarget)
+	if providerLocked {
+		lockedProvider, err = h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+		if err != nil {
+			models.WriteErrorFromError(w, err)
+			return
 		}
+		rc.Provider = lockTarget
+		rc.SetMetadata("provider_locked", "true")
+		rc.SetMetadata("provider_lock_target", lockTarget)
 	}
 
 	// Keep the caller's model provenance before gateway retargeting (routing,
@@ -1443,6 +1439,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			}
 			prod = &routing.ProductionInfo{
 				RequestID:  rc.RequestID,
+				AuthKeyID:  rc.Metadata["auth_key_id"],
+				OrgID:      rc.Metadata["org_id"],
+				KeyOrgID:   rc.Metadata["key_org_id"],
 				Model:      rc.Model,
 				Response:   prodResponse,
 				LatencyMs:  time.Since(rc.StartTime).Milliseconds(),
@@ -1545,6 +1544,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 // to its org's providers is barred, including one whose type is unknown.
 func (h *Handlers) configuredProvidersBarred(ctx context.Context, rc *models.RequestContext) bool {
 	return h.orgProvidersOnly(ctx, rc) && rc.Metadata["key_type"] != "managed"
+}
+
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
 }
 
 // resolveLockedProvider returns the provider an accepted provider lock names.
@@ -1727,6 +1759,9 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		// candidate does not refuse the job. A key that is gone, changed or
 		// inactive refuses the job. This check passes every candidate of an
 		// ordinary request.
+		if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+			return nil, "", refusal
+		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			// The key's own model and provider limits are checked here. The
 			// pre-plugins have not run yet, so Engine.Process applies their
@@ -1741,7 +1776,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 				if !ok || excluded[id] {
 					break
 				}
-				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
+				refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
 				if stop {
 					return nil, "", refusal
 				}
@@ -1991,12 +2026,16 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
 	openStream := func(callCtx context.Context, callProvider providers.Provider, routed bool) error {
+		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
+			return routing.RejectDispatch(refusal)
+		}
 		if err := h.reAdmitChangedInspection(callCtx, rc); err != nil {
 			return routing.RejectDispatch(err)
 		}
 		attemptCtx, attemptCancel := context.WithCancel(ctx)
 		start := time.Now()
 		noteRouteDrops(w, rc, callProvider, rc.Request)
+		markScheduledDispatch(callCtx)
 		candidateChunks, candidateErrCh := callProvider.StreamChatCompletion(attemptCtx, rc.Request)
 		if candidateChunks == nil {
 			attemptCancel()
@@ -2054,6 +2093,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
+		originalOverride := rc.Flags.UpstreamOverride
 		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
@@ -2073,9 +2113,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				rc.Provider = id
 				if modelOverride != "" {
 					rc.Request.Model = modelOverride
+					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
 					rc.Flags.FallbackAccessGroupModel = ""
 				} else {
 					rc.Request.Model = originalModel
+					rc.Flags.UpstreamOverride = originalOverride
 					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 				return openStream(callCtx, p, true)
@@ -2227,6 +2269,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				outcome := closedStreamOutcome(ctx, errCh)
 				finish(outcome.err)
 				if outcome.err != nil {
+					markClientCancelled(ctx, rc)
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -2325,6 +2368,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			finish(outcome.err)
+			markClientCancelled(ctx, rc)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. streamCancel() in defer stops the
 			// guardrail goroutines. Drain remaining chunks to unblock the
@@ -2748,6 +2792,9 @@ func isBlockedMetadataKey(key string) bool {
 		// for the calling key. Budgets charge rbac_team when the key names no
 		// team, so it must come from the plugin and never from the caller.
 		"rbac_",
+		// License auth, inspection dispatch, and edge-cache headers/opt-in are
+		// reserved for server-managed request metadata.
+		"license_", "inspection_", "edge_cache",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
@@ -2767,6 +2814,12 @@ func isBlockedMetadataKey(key string) bool {
 		return true
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
+		return true
+	case "gateway_log_storage_mode", "gateway_logs_storage_mode", "gateway_log_storage_enabled":
+		// Owned by the organization retention/ZDR policy (OME-1480). Callers
+		// must never inject log-storage control flags through x-agentcc-metadata
+		// or request body metadata to bypass request logging, alerts, webhooks,
+		// or storage metering.
 		return true
 	case "model_alias":
 		// The access-group alias a request named. The server writes it after

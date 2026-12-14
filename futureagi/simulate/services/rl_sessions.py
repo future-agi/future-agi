@@ -26,6 +26,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import math
 import re
@@ -39,6 +40,7 @@ from typing import Any
 
 import requests
 import structlog
+import urllib3
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
@@ -82,6 +84,9 @@ from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RESPONSE_HEADERS_TO_SKIP,
+    RelayDeadlineExceededError,
+    RelayResponseTooLargeError,
+    read_bounded_response,
     sandbox_preview,
     target_url,
 )
@@ -1232,6 +1237,8 @@ def _fetch_sandbox_tools(
     token: str,
     fmt: str,
 ) -> tuple[int, bytes, str] | None:
+    deadline = time.monotonic() + sum(_TOOLS_FETCH_TIMEOUT)
+    upstream = None
     try:
         upstream = requests.get(
             target_url(preview.url, f"{name}/tools", f"format={fmt}"),
@@ -1243,14 +1250,29 @@ def _fetch_sandbox_tools(
             },
             timeout=_TOOLS_FETCH_TIMEOUT,
             allow_redirects=False,
+            stream=True,
         )
-    except requests.RequestException:
+        # Stop at the cap instead of buffering whatever the sandbox sends.
+        content = read_bounded_response(
+            upstream,
+            method="GET",
+            max_bytes=MAX_RESPONSE_BYTES,
+            deadline=deadline,
+        )
+    except (
+        requests.RequestException,
+        RelayResponseTooLargeError,
+        RelayDeadlineExceededError,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ):
         return None
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        return None
+    finally:
+        _close_upstream(upstream)
     return (
         upstream.status_code,
-        upstream.content,
+        content,
         upstream.headers.get("Content-Type", "application/json"),
     )
 
@@ -1905,10 +1927,16 @@ def _delete_sandbox(session_id) -> bool:
         ):
             return False
     except SandboxNotFoundError:
-        pass
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    else:
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
     )
@@ -2787,17 +2815,91 @@ def relay(
 def relay_buffered(
     session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
 ):
-    """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
-    string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=False, query=query)
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        raise _too_large()
+    """A call whose answer names the session: read into memory up to the size limit, so the
+    caller can answer with the trainer's session id instead of the sandbox's. ``query`` is an
+    already-vetted query string (a test evaluation asks for its tools in one format)."""
+    # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
+    # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    deadline = time.monotonic() + sum(_RELAY_TIMEOUT)
+    upstream, prefix, prefix_eof = _send_upstream(
+        session, method, path, body, stream=True, query=query
+    )
+    try:
+        content = _read_buffered(upstream, method, prefix, prefix_eof, deadline)
+    except RelayResponseTooLargeError as exc:
+        logger.warning("rl_relay_response_too_large", limit_bytes=MAX_RESPONSE_BYTES)
+        raise _too_large() from exc
+    except (
+        RelayDeadlineExceededError,
+        requests.RequestException,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ) as exc:
+        logger.warning(
+            "rl_relay_failed",
+            session_id=str(session.id),
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise HostedHarnessError(
+            "sandbox_unavailable",
+            "the session's sandbox could not be reached",
+            status_code=502,
+            retryable=True,
+        ) from exc
+    finally:
+        _close_upstream(upstream)
     return (
         upstream.status_code,
-        upstream.content,
+        content,
         upstream.headers.get("Content-Type", "application/json"),
     )
+
+
+def _close_upstream(upstream: Any) -> None:
+    close = getattr(upstream, "close", None)
+    if callable(close):
+        close()
+
+
+def _read_buffered(
+    upstream: requests.Response,
+    method: str,
+    prefix: bytes,
+    prefix_eof: bool,
+    deadline: float,
+) -> bytes:
+    """A streamed answer read whole, at most MAX_RESPONSE_BYTES, by ``deadline``. ``prefix``
+    is what the 503/504 inspection already read; ``prefix_eof`` means that was all of it."""
+    if prefix_eof:
+        if len(prefix) > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        return prefix
+    if not prefix:
+        return read_bounded_response(
+            upstream, method=method, max_bytes=MAX_RESPONSE_BYTES, deadline=deadline
+        )
+    # The inspection stopped part way through the body: refuse a declared oversized answer
+    # up front, then finish it the same way, counting.
+    try:
+        declared = int(upstream.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > MAX_RESPONSE_BYTES or len(prefix) > MAX_RESPONSE_BYTES:
+        raise RelayResponseTooLargeError("upstream response is too large")
+    chunks = [prefix]
+    received = len(prefix)
+    for chunk in upstream.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        received += len(chunk)
+        if received > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        if time.monotonic() > deadline:
+            raise RelayDeadlineExceededError("upstream response timed out")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 # --- the episode's record ----------------------------------------------------------------
@@ -2854,7 +2956,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         sent = json.loads(request_body or b"{}")
     except ValueError:
         sent = {}
-    output = answer.get("output") or {}
+    raw_output = answer.get("output")
+    # The answer is the sandbox's: a non-object output must not stop the move or the
+    # episode's charge from being recorded.
+    output: Mapping[str, Any] = raw_output if isinstance(raw_output, Mapping) else {}
     raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
     raw_answer_obs = answer.get("observation")
     observation: Mapping[str, Any] = (
@@ -2904,21 +3009,20 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             moves.append(move)
         fields: dict[str, Any] = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
-            metadata = output.get("metadata") or {}
-            grading = metadata.get("futureagi_grading") or {}
-            billable = bool(grading.get("graded")) or bool(
-                (session.grading or {}).get("customer_spoke")
-            )
+            metadata = output.get("metadata")
+            if not isinstance(metadata, Mapping):
+                metadata = {}
+            grading = metadata.get("futureagi_grading")
+            if not isinstance(grading, Mapping):
+                grading = {}
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
-                grading=grading,
+                grading=dict(grading),
             )
-            _emit_episode_usage(
-                session,
-                metadata.get("futureagi_usage"),
-                billable=billable,
-            )
+            # Charged whatever the answer says about grading: the relay carried this
+            # terminal answer itself, so the episode ran on the platform (OME-1938).
+            _emit_episode_usage(session, metadata.get("futureagi_usage"))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
@@ -2997,8 +3101,8 @@ def _usage_event_id(session: RlSession) -> uuid.UUID:
 
 
 def _judge_usage_record(session: RlSession) -> dict:
-    """Fallback single text_call usage record when a judge call or customer turn ran
-    without a positive simulator token count."""
+    """The one-unit text_call record a finished episode is charged when the sandbox's own
+    record is missing or refused, and an interrupted one after a customer turn ran."""
     return {
         "id": str(_usage_event_id(session)),
         "action": "text_call",
@@ -3011,26 +3115,43 @@ def _judge_usage_record(session: RlSession) -> dict:
     }
 
 
-def _emit_episode_usage(
-    session: RlSession, record: Any, *, billable: bool = False
-) -> None:
-    """Put the sandbox's usage record for a finished episode on the billing rail, as
-    ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
-    outcome, one event per session, nothing for a platform failure, an ungraded empty record, or
-    a record the simulation's own serializer refuses."""
-    if record is None:
-        if not billable:
-            return
-        valid = _valid_usage_record(session, _judge_usage_record(session))
-    else:
-        valid = _valid_usage_record(session, record)
+def _emit_episode_usage(session: RlSession, record: Any) -> None:
+    """Charge a finished episode once.
+
+    Only ``record_call`` calls this, for a terminal answer the relay carried itself
+    with a 200 status and an unbroken stream, so the episode ran on the platform.
+    A platform failure is what the relay sees: no 200, or a cut stream. In those
+    cases ``record_call`` never runs, and the sweep handles the session.
+
+    The sandbox runs the customer's code (a built environment's sealed handlers
+    import it), so its answer can never cancel or zero the charge:
+
+    * A record that is missing, or that the simulation's serializer refuses (a
+      completed record that names a failure domain, for example), is charged as
+      the one-unit judge record.
+    * A platform ``failure_domain`` in the record is dropped and logged.
+    * An amount of 0 becomes 1.
+
+    The record's amount is still the sandbox's own count above that floor.
+    Platform-side metering of the simulator's gateway usage is tracked separately
+    (OME-2660).
+    """
+    valid = _valid_usage_record(session, record) if record is not None else None
     if valid is None:
+        valid = _valid_usage_record(session, _judge_usage_record(session))
+    if valid is None:  # pragma: no cover - the platform's own record always passes
+        logger.error(
+            "rl_episode_usage_floor_record_rejected", session_id=str(session.id)
+        )
         return
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-        return
+        logger.warning(
+            "rl_episode_usage_sandbox_failure_domain_ignored",
+            session_id=str(session.id),
+            reported_failure_domain=valid.get("failure_domain"),
+        )
+        valid["failure_domain"] = None
     if not valid["amount"]:
-        if not billable:
-            return
         valid["amount"] = 1
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 

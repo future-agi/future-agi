@@ -64,6 +64,10 @@ export function toggleButton(theme) {
           [`&.${toggleButtonClasses.disabled}`]: {
             color: theme.palette.text.disabled,
           },
+          "@media (max-width: 600px) and (pointer: coarse)": {
+            minHeight: 44,
+            minWidth: 44,
+          },
         },
       },
     },
