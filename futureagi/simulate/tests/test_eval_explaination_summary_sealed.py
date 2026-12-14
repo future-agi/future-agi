@@ -53,7 +53,7 @@ def test_collect_keeps_real_verdicts() -> None:
     result = summary._collect_eval_data_by_call_execution([_eval_config()], calls)
 
     assert list(result) == ["call-real"]
-    assert result["call-real"]["Config"]["eval_reason"] == "Looks good."
+    assert result["call-real"]["config-1"]["eval_reason"] == "Looks good."
 
 
 def test_explanation_agent_never_sees_unsealed_reasons() -> None:

@@ -67,6 +67,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -109,32 +110,23 @@ func main() {
 	tenantStore := tenant.NewStore()
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
-	// budgets, credits, cluster). Non-fatal: if Redis is unavailable, the
-	// gateway operates in single-instance mode with in-memory state.
-	var redisClient *redisstate.Client
-	var redisBudgetStore *redisstate.BudgetStore
-	var redisCreditStore *redisstate.CreditStore
+	// budgets, credits, run charges, batches, cluster) and run one durability
+	// probe naming each dependent store. Defaults to warn-only unless
+	// redis.require_durable / --require-durable-state-store is enabled.
 	redisPrefix := cfg.Redis.Prefix
 	if redisPrefix == "" {
 		redisPrefix = "agentcc:"
 	}
-	if cfg.Redis.Enabled {
-		rc, err := redisstate.NewClient(redisstate.Config{
-			Address:  cfg.Redis.Address,
-			Password: cfg.Redis.Password,
-			DB:       cfg.Redis.DB,
-			PoolSize: cfg.Redis.PoolSize,
-			Timeout:  cfg.Redis.Timeout,
-		})
-		if err != nil {
-			slog.Warn("redis state unavailable, running in single-instance mode", "error", err)
-		} else {
-			redisClient = rc
-			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
-			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
-			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
-		}
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	sharedRedis, err := initSharedRedisState(context.Background(), cfg, requireDurable, redisstate.NewClient)
+	if err != nil {
+		slog.Error("shared redis state initialization failed", "error", err)
+		os.Exit(1)
 	}
+	redisClient := sharedRedis.client
+	redisBudgetStore := sharedRedis.budgetStore
+	redisCreditStore := sharedRedis.creditStore
+	redisDurability := sharedRedis.durability
 
 	// Create the keystore even when request auth is disabled. Admin key
 	// lifecycle routes still need a store, while /v1 auth remains controlled
@@ -593,6 +585,9 @@ func main() {
 		if guardrailPlugin != nil {
 			guardrailPlugin.SetMetrics(metricsRegistry)
 		}
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
+		}
 	}
 
 	// Create OTel plugin.
@@ -618,6 +613,9 @@ func main() {
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 
 	// Register onChange callback on tenantStore so that periodic sync (MergeBulk)
 	// evicts the OrgProviderCache for any org whose config changed. Without this,

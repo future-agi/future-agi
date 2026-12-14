@@ -1,5 +1,6 @@
 """Service layer for ``MemberRoleUpdateAPIView``."""
 
+from dataclasses import dataclass
 from typing import Any, Optional
 from uuid import UUID
 
@@ -14,6 +15,100 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
+
+
+@dataclass(frozen=True)
+class LockedMemberState:
+    """Rows locked in canonical order (accounts -> invites -> org memberships -> seats)."""
+
+    active_by_id: dict[UUID, bool]
+    checked_invite_levels: dict[UUID, int]
+    org_memberships: list[OrganizationMembership]
+    workspace_seats: list[WorkspaceMembership]
+
+
+def lock_member_role_rows(
+    *,
+    organization: Organization,
+    actor_id: UUID,
+    target_user_id: UUID,
+    lock_invites: bool = False,
+    lock_seats: bool = False,
+    include_owner_rows: bool = True,
+) -> LockedMemberState:
+    """Lock accounts, optional pending invites, organization memberships, and
+    optional workspace seats in canonical pk order inside a transaction.
+
+    Shared by ``update_member_role``, the legacy role route, and the assistant
+    member-management writers so concurrent operations serialize in one order:
+    account rows -> pending invites -> organization memberships -> workspace seats.
+    """
+    active_by_id = _lock_accounts(organization, actor_id, target_user_id)
+
+    checked_invite_levels: dict[UUID, int] = {}
+    if lock_invites:
+        checked_invite_levels = dict(
+            _pending_invites(organization, target_user_id)
+            .select_for_update()
+            .order_by("pk")
+            .values_list("id", "level")
+        )
+
+    user_ids = [uid for uid in {actor_id, target_user_id} if uid is not None]
+    membership_q = Q(organization=organization, user_id__in=user_ids)
+    if include_owner_rows:
+        owner_rows = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+        membership_q |= owner_rows & Q(
+            organization=organization, is_active=True, deleted=False
+        )
+    org_memberships = list(
+        OrganizationMembership.all_objects.select_for_update()
+        .filter(membership_q)
+        .order_by("pk")
+    )
+
+    workspace_seats: list[WorkspaceMembership] = []
+    if lock_seats:
+        workspace_seats = list(
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .filter(workspace__organization=organization, user_id__in=user_ids)
+            .order_by("pk")
+        )
+
+    return LockedMemberState(
+        active_by_id=active_by_id,
+        checked_invite_levels=checked_invite_levels,
+        org_memberships=org_memberships,
+        workspace_seats=workspace_seats,
+    )
+
+
+def locked_org_level(
+    user: User,
+    organization: Organization,
+    org_memberships: list[OrganizationMembership],
+    *,
+    include_inactive: bool = False,
+) -> int:
+    """Read a user's organization level from already-locked membership rows,
+    falling back to legacy ``User.organization_role`` only when the user has
+    no membership rows (not even deleted) in ``organization``."""
+    user_rows = [
+        row
+        for row in org_memberships
+        if row.user_id == user.pk and row.organization_id == organization.pk
+    ]
+    live_rows = [row for row in user_rows if not row.deleted]
+    for row in live_rows:
+        if row.is_active:
+            return int(row.level_or_legacy)
+    if include_inactive and live_rows:
+        return int(live_rows[0].level_or_legacy)
+    if user_rows:
+        return 0
+    if user.organization_id == organization.pk:
+        return int(Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", 0))
+    return 0
 
 
 class MemberRoleUpdateError(Exception):
@@ -81,23 +176,43 @@ def update_member_role(
 
     with transaction.atomic():
         # Lock order, as on every member-changing path: the account rows, then
-        # the target's pending invites (pk order), then the membership rows.
+        # the target's pending invites (pk order), then the membership rows
+        # (and workspace seats via join when modifying seats).
         # Read the actor's status while holding the account locks for the edit.
-        active_by_id = _lock_accounts(organization, actor.pk, target_user_id)
-        if not active_by_id.get(actor.pk):
+        locked_state = lock_member_role_rows(
+            organization=organization,
+            actor_id=actor.pk,
+            target_user_id=target_user_id,
+            lock_invites=org_level is not None,
+            lock_seats=bool(workspace_access)
+            or workspace_access_provided
+            or (ws_level is not None and workspace_id is not None),
+        )
+        if not locked_state.active_by_id.get(actor.pk):
             raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         # The account can stay on for another organization: the actor must
         # still be an active member of this one.
-        if not OrganizationMembership._base_manager.filter(
-            user_id=actor.pk, organization=organization, is_active=True, deleted=False
-        ).exists():
+        if not any(
+            row.user_id == actor.pk and row.is_active and not row.deleted
+            for row in locked_state.org_memberships
+        ):
             raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
-        checked_invite_levels = _lock_and_reread_target(
-            organization=organization,
-            target_user_id=target_user_id,
-            target_membership=target_membership,
-            lock_invites=org_level is not None,
+        checked_invite_levels = locked_state.checked_invite_levels
+        target_row = next(
+            (
+                row
+                for row in locked_state.org_memberships
+                if row.pk == target_membership.pk
+            ),
+            None,
         )
+        if target_row is None or target_row.deleted:
+            raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
+        target_membership.refresh_from_db(fields=["level", "role", "is_active"])
+        if not target_membership.is_active and not _has_pending_invite(
+            organization, target_user_id
+        ):
+            raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
 
         actor_membership = get_org_membership(actor, organization=organization)
         actor_level = actor_membership.level_or_legacy if actor_membership else 0
@@ -418,6 +533,12 @@ def _apply_org_level_change(
     if below_admin and (
         new_level != old_level
         or any(level != new_level for level in checked_invite_levels.values())
+    ):
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+    if (
+        actor_level < Level.OWNER
+        and old_level >= actor_level
+        and (not below_admin or new_level != old_level)
     ):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):

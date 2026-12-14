@@ -908,6 +908,10 @@ def build_compare_page(
                     "live_web_metrics": live_web_run_metrics_from_rows(
                         rows_by_run[execution.id], only_if_present=True
                     ),
+                    "has_step_trajectories": any(
+                        bool(row.get("result_has_step_trajectory"))
+                        for row in rows_by_run[execution.id]
+                    ),
                 },
                 "status_counts": (
                     summarize_call_values(
