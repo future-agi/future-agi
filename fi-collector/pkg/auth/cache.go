@@ -30,10 +30,18 @@ func (e *cacheEntry) isWarm(warmTTL time.Duration) bool {
 // — they always hit PG (deduplicated by singleflight). This prevents
 // unbounded memory growth from scanners sending random keys.
 type cache struct {
-	m           sync.Map
-	ttl         time.Duration
-	warmTTL     time.Duration
-	generations [64]keyGeneration
+	m                sync.Map
+	ttl              time.Duration
+	warmTTL          time.Duration
+	generations      [64]keyGeneration
+	projectGenMu     sync.Mutex
+	orgProjectGen    map[string]uint64
+	globalProjectGen uint64
+}
+
+type projectEpoch struct {
+	org    uint64
+	global uint64
 }
 
 func newCache(ttl, warmTTL time.Duration) *cache {
@@ -155,20 +163,112 @@ func (c *cache) addProjectPIIRedactionScoped(key string, expected *ResolveResult
 	return c.projectEntry(key, expected) == e
 }
 
+func (c *cache) projectEpoch(orgID string) projectEpoch {
+	if c == nil {
+		return projectEpoch{}
+	}
+	c.projectGenMu.Lock()
+	defer c.projectGenMu.Unlock()
+	return projectEpoch{
+		org:    c.orgProjectGen[orgID],
+		global: c.globalProjectGen,
+	}
+}
+
+func (c *cache) projectEpochMatchesLocked(orgID string, epoch projectEpoch) bool {
+	return c.orgProjectGen[orgID] == epoch.org && c.globalProjectGen == epoch.global
+}
+
+func (c *cache) projectEpochMatches(orgID string, epoch projectEpoch) bool {
+	if c == nil {
+		return false
+	}
+	c.projectGenMu.Lock()
+	defer c.projectGenMu.Unlock()
+	return c.projectEpochMatchesLocked(orgID, epoch)
+}
+
+// publishForProjectEpoch runs apply and verifies the cache entry only while the
+// organization's project generation (and legacy global fallback generation) still
+// match epoch. Because invalidateProjectIDs acquires projectGenMu around both the
+// generation bump and eviction, an in-flight lookup from before an invalidation
+// cannot repopulate a deleted or mutated project.
+func (c *cache) publishForProjectEpoch(key string, expected *ResolveResult, epoch projectEpoch, apply func() bool) bool {
+	if c == nil || expected == nil {
+		return false
+	}
+	c.projectGenMu.Lock()
+	defer c.projectGenMu.Unlock()
+	if !c.projectEpochMatchesLocked(expected.OrgID, epoch) {
+		return false
+	}
+	e := c.projectEntry(key, expected)
+	if e == nil {
+		return false
+	}
+	if apply != nil && !apply() {
+		return false
+	}
+	return c.projectEntry(key, expected) == e
+}
+
+// invalidateProjectIDs advances the project generation (for orgID when known,
+// or globally for legacy org-less payloads) and drops every name mapped to any
+// id in projectIDs from matching cached entries. Returns entries touched.
+func (c *cache) invalidateProjectIDs(orgID string, projectIDs []string) int {
+	if c == nil {
+		return 0
+	}
+	ids := make([]string, 0, len(projectIDs))
+	for _, pid := range projectIDs {
+		if pid != "" {
+			ids = append(ids, pid)
+		}
+	}
+	if len(ids) == 0 && orgID == "" {
+		return 0
+	}
+	c.projectGenMu.Lock()
+	defer c.projectGenMu.Unlock()
+	if orgID != "" {
+		if c.orgProjectGen == nil {
+			c.orgProjectGen = make(map[string]uint64)
+		}
+		c.orgProjectGen[orgID]++
+	} else {
+		c.globalProjectGen++
+	}
+	if len(ids) == 0 {
+		return 0
+	}
+	touched := 0
+	c.m.Range(func(_, val any) bool {
+		e, ok := val.(*cacheEntry)
+		if !ok || e.result == nil {
+			return true
+		}
+		if orgID != "" && e.result.OrgID != orgID {
+			return true
+		}
+		entryTouched := false
+		for _, pid := range ids {
+			if e.result.DeleteProjectByID(pid) {
+				entryTouched = true
+			}
+		}
+		if entryTouched {
+			touched++
+		}
+		return true
+	})
+	return touched
+}
+
 // evictProjectID drops every name mapped to projectID from all cached entries
 // so the next ingest re-resolves it from PG. Returns entries touched.
 func (c *cache) evictProjectID(projectID string) int {
 	if projectID == "" {
 		return 0
 	}
-	touched := 0
-	c.m.Range(func(_, val any) bool {
-		if e, ok := val.(*cacheEntry); ok && e.result != nil {
-			if e.result.DeleteProjectByID(projectID) {
-				touched++
-			}
-		}
-		return true
-	})
-	return touched
+	return c.invalidateProjectIDs("", []string{projectID})
 }
