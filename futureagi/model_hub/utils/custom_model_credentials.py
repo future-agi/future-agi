@@ -429,8 +429,11 @@ def service_account_info(config):
     service_account["universe_domain"] = GOOGLE_UNIVERSE_DOMAIN
     if "auth_provider_x509_cert_url" in service_account:
         service_account["auth_provider_x509_cert_url"] = _GOOGLE_AUTH_PROVIDER_CERT_URL
-    if "client_x509_cert_url" in service_account and not _is_valid_google_client_cert_url(
-        service_account["client_x509_cert_url"]
+    if (
+        "client_x509_cert_url" in service_account
+        and not _is_valid_google_client_cert_url(
+            service_account["client_x509_cert_url"]
+        )
     ):
         del service_account["client_x509_cert_url"]
     return service_account
