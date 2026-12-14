@@ -11,6 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import CopyButton from "src/sections/common/ux/CopyButton";
 import PublicLinkSection from "./PublicLinkSection";
 
@@ -61,7 +62,9 @@ export default function ShareDatasetDialog({ open, onClose, datasetId, name }) {
           />
           <CopyButton value={link} tooltip="Copy link" />
         </Box>
-        {queryClient && <PublicLinkSection datasetId={datasetId} />}
+        {queryClient && isSurfaceShown("dataset.share.publicLink") && (
+          <PublicLinkSection datasetId={datasetId} />
+        )}
       </DialogContent>
       <DialogActions>
         <Button variant="contained" onClick={onClose}>

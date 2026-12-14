@@ -792,8 +792,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     options: [
       "header:share",
       "share:policy",
-      "share:public",
-      "share:public-page",
       // Plan F62's access rows; access:gates is folders' (F41) and
       // access:api-key-scopes is keys.ingestScopes' (F78).
       "access:403-note",
@@ -806,6 +804,16 @@ export const LAUNCH_SURFACES = Object.freeze([
       "access:ws-level",
     ],
     entries: { verbs: ["dataset.share"] },
+  },
+  {
+    id: "dataset.share.publicLink",
+    label: "Share dialog: public read-only dataset link",
+    madeRealBy: "COLLAB",
+    ships: "hidden",
+    parent: "dataset.share",
+    gate: "DevelopBar/ShareDatasetDialog.jsx isSurfaceShown('dataset.share.publicLink')",
+    why: "The share-link API does not serve dataset links yet (no dataset resource type, no reissue action), so create and reissue fail. Shows once the backend routes dataset links.",
+    options: ["share:public", "share:public-page"],
   },
   {
     id: "dataset.audit",

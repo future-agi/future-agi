@@ -279,13 +279,141 @@ def positive_retry_after(value: Any) -> int | None:
             return None
 
 
+_IMAGE_CONTENT_TYPES = {
+    "jpeg": "image/jpeg",
+    "jpg": "image/jpg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
+
+
+def _image_bytes_of(value: Any) -> Any:
+    """The raw bytes of an image cell value (PIL image, bytes, a
+    ``{"bytes": ...}`` mapping, an http(s) URL or base64 text). Raises
+    ValueError for empty or unreadable input."""
+    import base64
+    import binascii
+    from io import BytesIO
+    from urllib.parse import urlparse
+
+    from PIL import Image
+
+    from tfc.utils import storage
+    from tfc.utils.error_codes import get_error_message
+
+    if value is None or (isinstance(value, (str, bytes, bytearray)) and not value):
+        raise ValueError(get_error_message("EMPTY_DATA"))
+    if isinstance(value, Image.Image):
+        buffer = BytesIO()
+        value.save(buffer, format=value.format or "PNG")
+        return buffer.getvalue()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, dict) and value.get("bytes"):
+        return bytes(value["bytes"])
+    if not isinstance(value, str):
+        raise ValueError(get_error_message("INVALID_IMAGE"))
+    if urlparse(value).scheme in ("http", "https"):
+        if not storage.is_valid_url(value):
+            raise ValueError(storage.get_storage_error_message("INVALID_URL"))
+        try:
+            return storage.download_image_from_url(value)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(
+                get_error_message("ERROR_IMAGE_UPLOAD").format(str(exc))
+            ) from exc
+    text = value.split(",", 1)[1] if value.startswith("data:") else value
+    try:
+        return base64.b64decode(text)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(get_error_message("INVALID_BASE64_STRING")) from exc
+
+
+def _prepare_image_upload(value: Any) -> Any:
+    """``(None, url)`` for one of our own stored objects (nothing to store),
+    else ``(bytes, content_type)`` of a supported image; other formats are
+    converted to JPEG. Raises ValueError for input that is not an image."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from tfc.utils import storage
+    from tfc.utils.error_codes import get_error_message
+
+    if isinstance(value, str) and storage.is_own_storage_url(
+        value, storage.UPLOAD_BUCKET_NAME
+    ):
+        return None, value
+    img_bytes = _image_bytes_of(value)
+    try:
+        image = Image.open(BytesIO(img_bytes))
+        kind = (image.format or "").lower()
+    except Exception as exc:
+        raise ValueError(get_error_message("INVALID_IMAGE")) from exc
+    if kind not in _IMAGE_CONTENT_TYPES:
+        buffer = BytesIO()
+        image.convert("RGB").save(buffer, format="JPEG")
+        img_bytes, kind = buffer.getvalue(), "jpeg"
+    return img_bytes, _IMAGE_CONTENT_TYPES[kind]
+
+
+def _put_image_bytes(img_bytes: Any, content_type: Any, key: Any) -> Any:
+    """Store the bytes under exactly ``key`` and return the object's URL."""
+    from io import BytesIO
+
+    from tfc.utils import storage
+    from tfc.utils.error_codes import get_error_message
+
+    bucket = storage.UPLOAD_BUCKET_NAME
+    try:
+        client = storage.get_storage_client()
+        storage.ensure_bucket(client, bucket)
+        client.put_object(
+            bucket_name=bucket,
+            object_name=key,
+            data=BytesIO(img_bytes),
+            length=len(img_bytes),
+            content_type=content_type,
+        )
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(
+            get_error_message("ERROR_IMAGE_UPLOAD").format(str(exc))
+        ) from exc
+    return storage.get_object_url(bucket, key)
+
+
+def _emit_image_usage(org_id: Any, amount: Any, event_id: Any) -> Any:
+    """One storage usage event for the stored bytes, idempotent on
+    ``event_id``. Nothing is emitted where usage billing is not installed."""
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return None
+    return emit(
+        UsageEvent(
+            event_id=str(event_id),
+            org_id=str(org_id),
+            event_type=BillingEventType.OBSERVE_ADD,
+            amount=amount,
+            properties={"source": "trace_image"},
+        )
+    )
+
+
 def emit_image_usage(*args: Any, **kwargs: Any):
     try:
         from tfc.utils.storage import emit_image_usage as _fn
 
         return _fn(*args, **kwargs)
     except ImportError:
-        return None
+        return _emit_image_usage(*args, **kwargs)
 
 
 def prepare_image_upload(*args: Any, **kwargs: Any):
@@ -294,7 +422,7 @@ def prepare_image_upload(*args: Any, **kwargs: Any):
 
         return _fn(*args, **kwargs)
     except ImportError:
-        return None
+        return _prepare_image_upload(*args, **kwargs)
 
 
 def put_image_bytes(*args: Any, **kwargs: Any):
@@ -303,7 +431,7 @@ def put_image_bytes(*args: Any, **kwargs: Any):
 
         return _fn(*args, **kwargs)
     except ImportError:
-        return None
+        return _put_image_bytes(*args, **kwargs)
 
 
 # --- tracer ---

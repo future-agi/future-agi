@@ -322,7 +322,11 @@ def session_rows(request, project, source):
     try:
         from tracer.views.dataset import _session_rows_for_request
     except ImportError:
-        from model_hub._compat.ext_symbols import _session_rows_for_request
+        # The session export is not in this build: refuse instead of
+        # previewing (and later importing) no rows.
+        raise ValidationError(
+            "Importing from sessions is not available in this build."
+        ) from None
 
     if source.get("session_ids"):
         ids = list(dict.fromkeys(str(value) for value in source["session_ids"]))
@@ -1219,24 +1223,41 @@ def commit_preview(request, data, *, dispatch_now=True):
 
 
 def write_rows(dataset, items, columns):
-    # Reuse the existing atomic import/copy writer, not a second Row/Cell writer.
-    try:
-        from tracer.views.dataset import create_new_session_cells
-    except ImportError:
-        from model_hub._compat.ext_symbols import create_new_session_cells
+    """Append one row per item after the dataset's last row, with one cell per
+    writable column (the item's value in the canonical text encoding, or
+    empty). Returns the created rows."""
+    from django.db.models import Max
 
-    encoded = [
-        {
-            c.name: None
-            if item["cells"][c.name] is None
-            else encode_value(item["cells"][c.name], c.data_type)
-            for c in columns
-        }
-        for item in items
+    from model_hub.models.choices import CellStatus
+
+    if not items:
+        return []
+    maximum = Row.all_objects.filter(dataset=dataset).aggregate(value=Max("order"))[
+        "value"
     ]
-    create_new_session_cells(
-        encoded, dataset, [{"column": c, "span_field": c.name} for c in columns]
+    start = 0 if maximum is None else maximum + 1
+    created = Row.no_workspace_objects.bulk_create(
+        [Row(dataset=dataset, order=start + i) for i in range(len(items))],
+        batch_size=1000,
     )
+    cells = []
+    for row, item in zip(created, items, strict=True):
+        values = item.get("cells") or {}
+        for column in columns:
+            value = values.get(column.name)
+            cells.append(
+                Cell(
+                    dataset=dataset,
+                    row=row,
+                    column=column,
+                    value=None
+                    if value is None
+                    else encode_value(value, column.data_type),
+                    status=CellStatus.PASS.value,
+                )
+            )
+    Cell.no_workspace_objects.bulk_create(cells, batch_size=1000)
+    return created
 
 
 def execute_import_job(job_id):

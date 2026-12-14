@@ -2246,14 +2246,14 @@ def platform_llm(
             operation=operation,
         )
     except ModelRouteUnavailable:
-        # Not managed-eligible: the existing transport, with the identity.
+        # Not managed-eligible: the existing transport, with the organization
+        # (LLM takes no workspace argument; the workspace was checked above).
         # Every other refusal (eligibility read failed, foreign workspace)
         # propagates.
         return llm_class(
             provider=provider,
             model_name=model_name,
             org_id=org_id,
-            workspace_id=ws_id,
             **llm_kwargs,
         )
     return llm_class(

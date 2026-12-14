@@ -1309,6 +1309,12 @@ export const endpoints = {
         }),
       experimentListPaginated: apiPath("/model-hub/experiments/v2/list/"),
       experimentList: apiPath("/model-hub/experiment-detail/"),
+      carryOverPreview: () =>
+        apiPath("/model-hub/experiments/v2/carry-over-preview/"),
+      ciSummary: (id) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/ci-summary/", {
+          experiment_id: id,
+        }),
       experimentDetail: (experimentId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/rows/", {
           experiment_id: experimentId,

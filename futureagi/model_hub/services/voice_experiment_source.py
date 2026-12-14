@@ -220,30 +220,31 @@ def cancel_call(call_execution_id):
     from simulate.models.run_test import CreateCallExecution
     from simulate.models.test_execution import CallExecution
 
-    try:
-        from simulate.utils.ended_reason import EndedReasonSource, end_calls_with_reason
-    except ImportError:
-        from model_hub._compat.ext_symbols import (
-            EndedReasonSource,
-            end_calls_with_reason,
-        )
-
+    reason = "The experiment row's time limit passed."
     open_states = [
         CallExecution.CallStatus.PENDING,
         CallExecution.CallStatus.REGISTERED,
         CallExecution.CallStatus.ONGOING,
         CallExecution.CallStatus.ANALYZING,
     ]
-    end_calls_with_reason(
-        CallExecution.objects.filter(pk=call_execution_id, status__in=open_states),
-        "The experiment row's time limit passed.",
-        EndedReasonSource.FIXED,
-        status=CallExecution.CallStatus.CANCELLED,
-    )
+    # The queued placement first: it is what would still bill a provider call.
     CreateCallExecution.objects.filter(
         call_execution_id=call_execution_id,
         status__in=[CreateCallExecution.CallStatus.PENDING],
     ).update(status=CreateCallExecution.CallStatus.CANCELLED)
+    calls = CallExecution.objects.filter(pk=call_execution_id, status__in=open_states)
+    try:
+        from simulate.utils.ended_reason import EndedReasonSource, end_calls_with_reason
+    except ImportError:
+        # No shared ending helper in this build: end the record directly.
+        calls.update(status=CallExecution.CallStatus.CANCELLED, ended_reason=reason)
+        return
+    end_calls_with_reason(
+        calls,
+        reason,
+        EndedReasonSource.FIXED,
+        status=CallExecution.CallStatus.CANCELLED,
+    )
 
 
 def _scope(organization, workspace, user):
