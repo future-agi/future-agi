@@ -13,6 +13,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -122,6 +123,8 @@ class DeterministicAgent:
         fewshots: Optional[List] = None,
         knowledge_base_id: Optional[str] = None,
         turing_api_url: Optional[str] = None,
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
         **kwargs,
     ) -> None:
         """
@@ -142,7 +145,7 @@ class DeterministicAgent:
             model_name = llm.model_name
         if model_name is None:
             # Use a safe default when the caller does not pass model/model_type.
-            model_name = ModelConfigs.VERTEX_GEMINI_2_5_PRO.model_name
+            model_name = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
 
         self.model_type = model_type
 
@@ -175,7 +178,7 @@ class DeterministicAgent:
 
         if not self.is_turing_model and selected_config is None:
             # Ensure non-turing flows always have a usable config.
-            selected_config = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+            selected_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
 
         self.model_config = selected_config
 
@@ -187,24 +190,27 @@ class DeterministicAgent:
         self.check_internet = check_internet
         self.fewshots = fewshots or []
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         self.criteria = criteria or ""
 
         self.turing_client: Optional[TuringClient] = None
         self.llm: Optional[LLM] = None
 
         if self.is_turing_model:
-            self.turing_client = TuringClient()
+            self.turing_client = TuringClient(is_judge=True)
         else:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
                 self.llm = LLM(
+                    is_judge=True,
                     model_name=self.model_config.model_name,
                     temperature=self.model_config.temperature,
                     max_tokens=self.model_config.max_tokens,
                     provider=self.model_config.provider,
                 )
             else:
-                self.llm = LLM(model_name=model_name)
+                self.llm = LLM(model_name=model_name, is_judge=True)
 
     def _is_turing_model(self, model_name: Optional[str]) -> bool:
         # Keep legacy turing_* model aliases working via prefix fallback.
@@ -219,6 +225,7 @@ class DeterministicAgent:
         response_format: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None,
         stage: str = "runtime",
+        retry_empty: bool = False,
     ) -> str:
         # Log request/response metadata for each internal stage.
         logger.debug(
@@ -265,6 +272,12 @@ class DeterministicAgent:
                     model=self.routing_model,
                     error=str(e),
                 )
+            if is_blank(result):
+                # A blank reply carries no verdict, as on the litellm path:
+                # only validation retries it, and nothing parses or repairs it.
+                if not retry_empty:
+                    raise EmptyCompletionError()
+                return ""
             logger.debug(
                 "deterministic_agent_stage_response",
                 stage=stage,
@@ -287,6 +300,12 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
+        except EmptyCompletionError as empty:
+            # Only validation retries an empty reply, and only one from the
+            # selected judge: an empty fallback reply must not rerun it.
+            if not retry_empty or empty.from_fallback:
+                raise
+            return ""
         except Exception as e:
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
@@ -328,6 +347,7 @@ class DeterministicAgent:
                 messages=validation_messages,
                 model=model,
                 stage=f"{stage}_retry_{attempt + 1}",
+                retry_empty=True,
             )
             retry_response = (
                 raw_response
@@ -400,7 +420,11 @@ class DeterministicAgent:
         seen_file_ids: Optional[set[str]] = None,
     ) -> List[Dict[str, Any]]:
         # Resolve knowledge-base document ids into provider file blocks.
-        urls = get_file_from_s3(str(kb_identifier))
+        urls = get_file_from_s3(
+            str(kb_identifier),
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
         if not urls:
             return []
 
@@ -837,6 +861,7 @@ Return ONLY the fixed JSON, nothing else.""",
             messages=validation_messages,
             model=(primary_llm.model_name if primary_llm else None),
             stage="validation",
+            retry_empty=True,
         )
 
         if not response or not response.strip():
@@ -847,7 +872,7 @@ Return ONLY the fixed JSON, nothing else.""",
             )
 
         if not response or not response.strip():
-            self._raise_user_facing_error(
+            logger.error(
                 "deterministic_agent_empty_validation_response_after_retry",
                 stage="validation",
                 model=str(primary_llm.model_name if primary_llm else self.model_name),
@@ -855,6 +880,7 @@ Return ONLY the fixed JSON, nothing else.""",
                 response_preview=self._preview_text(response),
                 **eval_context,
             )
+            raise EmptyCompletionError()
 
         try:
             # Parse and validate the model output contract.
@@ -928,6 +954,9 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
+        except EmptyCompletionError:
+            # An empty fallback reply in a parse retry is not a parse failure.
+            raise
         except Exception as e:
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(

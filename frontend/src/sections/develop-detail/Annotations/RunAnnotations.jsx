@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton } from "@mui/material";
 import {
   useInfiniteQuery,
   useMutation,
@@ -381,10 +382,9 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
   const onClose = () => {
     setOpenRunAnnotations(false);
   };
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openRunAnnotations}
       variant="persistent"
       PaperProps={{
@@ -392,10 +392,8 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
-          width: "640px",
         },
       }}
       ModalProps={{
@@ -408,13 +406,13 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
         onClick={onClose}
         sx={{ position: "absolute", top: "12px", right: "12px" }}
       >
-        <Iconify icon="mingcute:close-line" />
+        <Iconify icon="solar:close-linear" />
       </IconButton>
       <RunAnnotationsForm
         onClose={onClose}
         setRenderAnnotationTable={setRenderAnnotationTable}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

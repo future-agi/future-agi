@@ -2,6 +2,9 @@ from rest_framework import serializers
 
 from simulate.models.test_execution import CallTranscript
 from simulate.semantics import CallExecutionStatus, SupportedProviders
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkTrialArtifactsSerializer,
+)
 
 ALLOWED_INGESTION_STATUSES = (
     CallExecutionStatus.COMPLETED.value,
@@ -9,9 +12,16 @@ ALLOWED_INGESTION_STATUSES = (
     CallExecutionStatus.CANCELLED.value,
 )
 
+# The longest call a simulator agent can be set to run: its
+# ``max_call_duration_in_minutes`` allows at most 180 minutes.
+MAX_RESULT_DURATION_SECONDS = 180 * 60
+
 
 class ALKSimulateTranscriptSegmentSerializer(serializers.Serializer):
     speaker_role = serializers.ChoiceField(choices=CallTranscript.SpeakerRole.values)
+    speaker_name = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
     content = serializers.CharField(allow_blank=True)
     start_time_ms = serializers.IntegerField(required=False, default=0, min_value=0)
     end_time_ms = serializers.IntegerField(required=False, default=0, min_value=0)
@@ -48,6 +58,9 @@ class ALKSimulateResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=ALLOWED_INGESTION_STATUSES)
     started_at = serializers.DateTimeField(required=False, allow_null=True)
     ended_at = serializers.DateTimeField(required=False, allow_null=True)
+    # For an SDK caller the ingestion service holds the call's final duration,
+    # whatever supplied it, to MAX_RESULT_DURATION_SECONDS, after a retry of a
+    # result the call already holds has been answered.
     duration_seconds = serializers.IntegerField(
         required=False, allow_null=True, min_value=0
     )
@@ -56,6 +69,10 @@ class ALKSimulateResultSerializer(serializers.Serializer):
     )
     error_message = serializers.CharField(required=False, allow_blank=True)
     call_summary = serializers.CharField(required=False, allow_blank=True)
+    result_digest = serializers.RegexField(r"^sha256:[0-9a-f]{64}$", required=False)
+    artifact_manifest_digest = serializers.RegexField(
+        r"^sha256:[0-9a-f]{64}$", required=False
+    )
 
     transcript = ALKSimulateTranscriptSegmentSerializer(many=True, required=False)
 
@@ -70,6 +87,9 @@ class ALKSimulateResultSerializer(serializers.Serializer):
 
     provider_call_data = serializers.JSONField(required=False)
     call_metadata = serializers.JSONField(required=False)
+    benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+        required=False, allow_null=True
+    )
 
     def validate_provider_call_data(self, value):
         if value is None:
@@ -134,7 +154,16 @@ class ALKSimulateStartTestExecutionRequestSerializer(serializers.Serializer):
     scenario_ids = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=True
     )
+    scenario_selectors = serializers.ListField(
+        child=serializers.DictField(
+            child=serializers.CharField(max_length=255, allow_blank=True)
+        ),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+    )
     simulator_agent_id = serializers.UUIDField(required=False, allow_null=True)
+    harness_job_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class ALKSimulateStartTestExecutionResultSerializer(serializers.Serializer):
@@ -159,6 +188,11 @@ class ALKSimulateRecordingUploadRequestSerializer(serializers.Serializer):
 
     file = serializers.FileField()
     filename = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    sha256 = serializers.RegexField(r"^(?:sha256:)?[0-9a-fA-F]{64}$", required=False)
+    kind = serializers.ChoiceField(
+        choices=("combined", "stereo", "customer", "assistant"),
+        default="combined",
+    )
 
 
 class ALKSimulateRecordingUploadResultSerializer(serializers.Serializer):
@@ -173,6 +207,9 @@ class ALKSimulateRecordingUploadResponseSerializer(serializers.Serializer):
 
 class ALKSimulateProvisionPersonaSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    scenario_name = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
     role = serializers.CharField(required=False, allow_blank=True, max_length=255)
     situation = serializers.CharField(required=False, allow_blank=True)
     outcome = serializers.CharField(required=False, allow_blank=True)
@@ -188,15 +225,18 @@ class ALKSimulateProvisionRunTestRequestSerializer(serializers.Serializer):
     * ``scenario_ids`` — attach existing (natively generated) scenarios to a new
       RunTest. Nothing is fabricated or mutated; the scenarios render with their
       real datasets. Preferred.
-    * ``personas`` — a hand-built fallback: one COMPLETED persona-dataset scenario
-      per persona (see ``_build_persona_scenario_dataset``). Kept for the offline
-      self-contained path; the resulting dataset lacks the generated
+    * ``personas`` — a hand-built fallback: one COMPLETED scenario dataset with
+      one row per persona (see ``_build_persona_scenario_dataset``). Kept for the
+      offline self-contained path; the resulting dataset lacks the generated
       ``column_config`` the UI reads, so prefer ``scenario_ids``.
 
     Exactly one of the two must be supplied.
     """
 
     name = serializers.CharField(max_length=255)
+    modality = serializers.ChoiceField(
+        choices=("text", "chat", "voice"), required=False, default="text"
+    )
     description = serializers.CharField(required=False, allow_blank=True)
     personas = ALKSimulateProvisionPersonaSerializer(many=True, required=False)
     scenario_ids = serializers.ListField(
@@ -204,14 +244,21 @@ class ALKSimulateProvisionRunTestRequestSerializer(serializers.Serializer):
     )
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     agent_name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    # Off by default; the caller opts in explicitly.
+    enable_tool_evaluation = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
+        # ALK contracts call conversational text agents "chat" while the
+        # platform's persisted AgentDefinition vocabulary calls them "text".
+        # Accept both at this boundary and keep one canonical stored value.
+        if attrs.get("modality") == "chat":
+            attrs["modality"] = "text"
         has_personas = bool(attrs.get("personas"))
         has_scenarios = bool(attrs.get("scenario_ids"))
         if has_personas == has_scenarios:
             raise serializers.ValidationError(
                 "provide exactly one of 'scenario_ids' (reuse existing scenarios) "
-                "or 'personas' (fabricate a scenario per persona)"
+                "or 'personas' (fabricate one scenario dataset with a row per persona)"
             )
         return attrs
 

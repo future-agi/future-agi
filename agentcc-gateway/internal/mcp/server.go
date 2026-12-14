@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // ToolCallGuard validates MCP tool calls before and after execution.
@@ -177,21 +179,24 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 	// Per-key tool filtering: authenticate bearer token and inject allowed/denied tools into context.
 	req := r
 	if s.keyAuth != nil {
-		if rawKey := extractBearerToken(r); rawKey != "" {
-			allowed, denied, valid := s.keyAuth.AuthenticateKey(rawKey)
-			if !valid {
-				writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "invalid or inactive API key")
-				return
-			}
-			ctx := r.Context()
-			if len(allowed) > 0 {
-				ctx = context.WithValue(ctx, ctxKeyAllowedTools, allowed)
-			}
-			if len(denied) > 0 {
-				ctx = context.WithValue(ctx, ctxKeyDeniedTools, denied)
-			}
-			req = r.WithContext(ctx)
+		rawKey := extractBearerToken(r)
+		if rawKey == "" {
+			writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "missing API key")
+			return
 		}
+		allowed, denied, valid := s.keyAuth.AuthenticateKey(rawKey)
+		if !valid {
+			writeJSONRPCError(w, msg.ID, ErrCodeInvalidRequest, "invalid or inactive API key")
+			return
+		}
+		ctx := r.Context()
+		if len(allowed) > 0 {
+			ctx = context.WithValue(ctx, ctxKeyAllowedTools, allowed)
+		}
+		if len(denied) > 0 {
+			ctx = context.WithValue(ctx, ctxKeyDeniedTools, denied)
+		}
+		req = r.WithContext(ctx)
 	}
 
 	// Route by method.
@@ -427,9 +432,9 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, msg *Me
 			"tool", params.Name,
 			"server", regTool.Server,
 			"duration", duration,
-			"error", err,
+			"error", models.RedactSecrets(err.Error()),
 		)
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "tool call failed: "+err.Error())
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "tool call failed: "+models.RedactForCaller(err.Error()))
 		return
 	}
 
@@ -513,7 +518,7 @@ func (s *Server) handleResourcesRead(w http.ResponseWriter, r *http.Request, msg
 
 	result, err := client.ReadResource(ctx, params.URI)
 	if err != nil {
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "resources/read failed: "+err.Error())
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "resources/read failed: "+models.RedactForCaller(err.Error()))
 		return
 	}
 	writeJSONRPCResult(w, msg.ID, result)
@@ -568,7 +573,7 @@ func (s *Server) handlePromptsGet(w http.ResponseWriter, r *http.Request, msg *M
 
 	result, err := client.GetPrompt(ctx, origName, params.Arguments)
 	if err != nil {
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "prompts/get failed: "+err.Error())
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "prompts/get failed: "+models.RedactForCaller(err.Error()))
 		return
 	}
 	writeJSONRPCResult(w, msg.ID, result)
@@ -715,7 +720,7 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	result.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
 
 	if err != nil {
-		result.Error = "tool call failed: " + err.Error()
+		result.Error = "tool call failed: " + models.RedactForCaller(err.Error())
 		result.IsError = true
 		return result
 	}

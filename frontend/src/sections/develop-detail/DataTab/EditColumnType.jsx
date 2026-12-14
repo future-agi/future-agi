@@ -10,17 +10,14 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import {
   useDevelopFilterStoreShallow,
@@ -151,10 +148,11 @@ const EditColumnType = () => {
   return (
     <>
       {!isAlert && (
-        <Dialog
+        <ClosableDialog
           open={Boolean(editColumnType)}
           onClose={onCloseCallback}
-          maxWidth="sm"
+          maxWidth={false}
+          PaperProps={{ sx: { maxWidth: 720 } }}
           fullWidth
         >
           <DialogTitle
@@ -172,12 +170,9 @@ const EditColumnType = () => {
                 justifyContent: "space-between",
               }}
             >
-              <Typography fontWeight={700} fontSize="18px">
+              <Typography fontWeight={600} fontSize="16px">
                 Update Column Type
               </Typography>
-              <IconButton onClick={onCloseCallback}>
-                <Iconify icon="mdi:close" />
-              </IconButton>
             </Box>
           </DialogTitle>
           <form onSubmit={handleSubmit(onSubmit)}>
@@ -204,7 +199,7 @@ const EditColumnType = () => {
                 }}
               />
               {isError && (
-                <Alert severity="error" sx={{ py: 0.5 }}>
+                <Alert severity="error">
                   {error?.result?.message}{" "}
                   <b>You can also force update at your own risk</b>
                 </Alert>
@@ -239,7 +234,7 @@ const EditColumnType = () => {
               )}
             </DialogActions>
           </form>
-        </Dialog>
+        </ClosableDialog>
       )}
       {isAlert && (
         <ConfirmDialog
@@ -249,7 +244,6 @@ const EditColumnType = () => {
               variant="contained"
               color="error"
               size="small"
-              sx={{ px: 2.5 }}
               onClick={handleSubmit(forceUpdate)} // Ensure this triggers submission
             >
               Confirm

@@ -11,6 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "src/components/iconify";
 import {
   useInfiniteAnnotationLabelsList,
@@ -19,6 +20,8 @@ import {
 import {
   extractErrorMessage,
   useGetOrCreateDefaultQueue,
+  annotationQueueKeys,
+  useEditableQueueLabels,
   useAddLabelToQueue,
   useRemoveLabelFromQueue,
 } from "src/api/annotation-queues/annotation-queues";
@@ -27,6 +30,7 @@ import PropTypes from "prop-types";
 import CreateLabelDrawer from "src/sections/annotations/labels/create-label-drawer";
 import LabelTypeChip from "src/components/label-type-chip/LabelTypeChip";
 import { useDebounce } from "src/hooks/use-debounce";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const AddLabelDrawerContent = ({
   projectId,
@@ -37,9 +41,6 @@ const AddLabelDrawerContent = ({
 }) => {
   const [search, setSearch] = useState("");
   const [defaultQueue, setDefaultQueue] = useState(null);
-  const [queueLabelIds, setQueueLabelIds] = useState(new Set());
-  const [knownLabelsById, setKnownLabelsById] = useState(new Map());
-  const [saving, setSaving] = useState(false);
   const [createLabelOpen, setCreateLabelOpen] = useState(false);
   const [queueError, setQueueError] = useState("");
   const queryClient = useQueryClient();
@@ -53,10 +54,10 @@ const AddLabelDrawerContent = ({
     hasNextPage,
     fetchNextPage,
     refetch: retryLabels,
-  } = useInfiniteAnnotationLabelsList({
-    search: debouncedSearch,
-    limit: 50,
-  });
+  } = useInfiniteAnnotationLabelsList(
+    { search: debouncedSearch, limit: 50 },
+    { staleTime: 0 },
+  );
   const labels = labelsData?.results || [];
 
   const { mutate: getOrCreateDefault, isPending: isDefaultQueuePending } =
@@ -79,24 +80,16 @@ const AddLabelDrawerContent = ({
           onSuccess: (response) => {
             setQueueError("");
             const result = response.data?.result || response.data;
-            const queue = result?.queue;
-            if (queue) setDefaultQueue(queue);
-            const existingIds = new Set(
-              (result?.labels || []).map((l) => l.id),
-            );
-            setQueueLabelIds(existingIds);
-            setKnownLabelsById(
-              new Map(
-                (result?.labels || [])
-                  .filter((label) => label?.id)
-                  .map((label) => [label.id, label]),
-              ),
-            );
+            if (result?.queue) {
+              queryClient.setQueryData(
+                annotationQueueKeys.editableLabels(result.queue.id),
+                result.labels || [],
+              );
+              setDefaultQueue(result.queue);
+            }
           },
           onError: (error) => {
             setDefaultQueue(null);
-            setQueueLabelIds(new Set());
-            setKnownLabelsById(new Map());
             setQueueError(
               extractErrorMessage(error, "Failed to get default queue"),
             );
@@ -111,47 +104,31 @@ const AddLabelDrawerContent = ({
     datasetId,
     agentDefinitionId,
     getOrCreateDefault,
+    queryClient,
   ]);
 
-  const handleToggle = async (labelId) => {
-    if (!defaultQueue?.id) return;
+  // Queue membership is independent of the current catalog search and page.
+  const queueId = defaultQueue?.id;
+  const { data: selectedLabels = [] } = useEditableQueueLabels(queueId);
+  const queueLabelIds = new Set(selectedLabels.map((label) => label.id));
+  const saving = addLabelMutation.isPending || removeLabelMutation.isPending;
 
-    setSaving(true);
+  const handleToggle = async (labelId) => {
+    if (!queueId || saving) return;
+    const mutation = queueLabelIds.has(labelId)
+      ? removeLabelMutation
+      : addLabelMutation;
     try {
-      if (queueLabelIds.has(labelId)) {
-        await removeLabelMutation.mutateAsync({
-          queueId: defaultQueue.id,
-          labelId,
-        });
-        setQueueLabelIds((prev) => {
-          const next = new Set(prev);
-          next.delete(labelId);
-          return next;
-        });
-      } else {
-        await addLabelMutation.mutateAsync({
-          queueId: defaultQueue.id,
-          labelId,
-        });
-        setQueueLabelIds((prev) => new Set([...prev, labelId]));
-        const selectedLabel = labels.find((label) => label.id === labelId);
-        if (selectedLabel) {
-          setKnownLabelsById((prev) =>
-            new Map(prev).set(selectedLabel.id, selectedLabel),
-          );
-        }
-      }
-      onLabelsChanged?.();
-    } finally {
-      setSaving(false);
+      await mutation.mutateAsync({ queueId, labelId });
+    } catch {
+      // The mutation hook already reports the error.
+      return;
     }
+    // Next can unmount this drawer before the save finishes. The parent still
+    // needs to reload its labels, even when the mutation observer is gone.
+    onLabelsChanged?.();
   };
 
-  const visibleLabelsById = new Map(knownLabelsById);
-  labels.forEach((label) => visibleLabelsById.set(label.id, label));
-  const selectedLabels = Array.from(queueLabelIds)
-    .map((labelId) => visibleLabelsById.get(labelId))
-    .filter(Boolean);
   const isInitialLoading =
     isDefaultQueuePending || (isLabelsLoading && labels.length === 0);
 
@@ -187,7 +164,7 @@ const AddLabelDrawerContent = ({
           Add Labels
         </Typography>
         <IconButton onClick={onClose} size="small">
-          <Iconify icon="akar-icons:cross" width={18} />
+          <Iconify icon="solar:close-linear" width={20} />
         </IconButton>
       </Box>
 
@@ -219,7 +196,6 @@ const AddLabelDrawerContent = ({
                 label={label.name}
                 size="small"
                 onDelete={() => handleToggle(label.id)}
-                sx={{ borderRadius: 1 }}
               />
             ))}
           </Box>
@@ -236,7 +212,7 @@ const AddLabelDrawerContent = ({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="eva:search-fill"
+                  icon="solar:magnifier-linear"
                   sx={{ color: "text.disabled", width: 16, height: 16 }}
                 />
               </InputAdornment>
@@ -258,13 +234,9 @@ const AddLabelDrawerContent = ({
           }}
         >
           {isInitialLoading ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ p: 2, textAlign: "center" }}
-            >
-              Loading...
-            </Typography>
+            <Box sx={{ p: 2, display: "flex", justifyContent: "center" }}>
+              <ContentSkeleton variant="panel" />
+            </Box>
           ) : isLabelsError && labels.length === 0 ? (
             <Alert
               severity="error"
@@ -343,7 +315,6 @@ const AddLabelDrawerContent = ({
               size="small"
               disabled={isFetchingNextPage}
               onClick={() => fetchNextPage()}
-              sx={{ borderRadius: 0, py: 1 }}
             >
               {isFetchingNextPage ? "Loading more..." : "Load more labels"}
             </Button>
@@ -353,10 +324,10 @@ const AddLabelDrawerContent = ({
         {/* Create new label */}
         <Button
           size="small"
-          startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() => setCreateLabelOpen(true)}
           disabled={!defaultQueue?.id}
-          sx={{ alignSelf: "flex-start", fontSize: 12 }}
+          sx={{ alignSelf: "flex-start" }}
         >
           Create new label
         </Button>
@@ -407,13 +378,15 @@ const AddLabelDrawer = ({
   agentDefinitionId,
   onLabelsChanged,
 }) => {
+  const covered = useDrawerCovered(open);
   return (
     <Drawer
       anchor="right"
       open={open}
       onClose={onClose}
+      sx={coveredDrawerSx(covered)}
       PaperProps={{
-        sx: { width: 400, zIndex: 20 },
+        sx: { width: 480, zIndex: 20 },
       }}
       ModalProps={{
         BackdropProps: {

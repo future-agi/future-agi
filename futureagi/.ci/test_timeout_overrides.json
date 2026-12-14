@@ -1,0 +1,5 @@
+{
+    "accounts/tests/test_demo_seed_recovery.py::test_legacy_reseed_works_before_publication_table_exists": 1500,
+    "accounts/tests/test_demo_seed_recovery.py::test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists": 1500,
+    "tracer/tests/test_feed_escalation_migration.py::test_upgrade_keeps_legacy_statuses_and_automation_adopts_open_issues": 1500
+}

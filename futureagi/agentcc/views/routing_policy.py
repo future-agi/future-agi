@@ -1,23 +1,52 @@
 import structlog
 from django.db import transaction
 from django.db.models import Max
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.routing_policy import AgentccRoutingPolicy
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.routing_policy import AgentccRoutingPolicySerializer
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    ROUTING_POLICY_NO_CONFIG_WARNING,
+    ROUTING_POLICY_NOT_SENT_WARNING,
+    OrgConfigRejected,
+    error_log_fields,
+)
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    lock_active_org_config,
+    org_config_versions,
+    push_active_org_config,
+)
+from agentcc.services.routing_policy_merge import (
+    RoutingPolicyRejected,
+    merge_routing_policies,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+
+# Why a sync sent nothing: the organization has no active config.
+_NO_ACTIVE_CONFIG = object()
+# Why a sync sent nothing: the active config kept changing while waiting for
+# its row lock.
+_ACTIVE_VERSION_CONFLICT = object()
+_ACTIVE_VERSION_CONFLICT_WARNING = (
+    "Policy saved, but not sent to the gateway: the active gateway config "
+    "changed concurrently. Please retry syncing."
 )
 
 
-class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccRoutingPolicyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Routing policy management with version history. Org-scoped."""
 
     permission_classes = [IsAuthenticated]
@@ -28,6 +57,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
+            # Model order, not precedence (see merge_routing_policies).
             # Optionally filter to active only
             active_only = request.query_params.get("active_only")
             if active_only == "true":
@@ -84,9 +114,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             synced = self._sync_routing_to_gateway(org)
 
             data = AgentccRoutingPolicySerializer(policy).data
-            data["gateway_synced"] = synced
-            if not synced:
-                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            data.update(self._sync_fields(synced))
             return self._gm.success_response(data)
         except Exception as e:
             logger.exception("routing_policy_create_error", error=str(e))
@@ -103,9 +131,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             instance = self.get_object()
             instance.delete()
             synced = self._sync_routing_to_gateway(instance.organization)
-            data = {"deleted": True, "gateway_synced": synced}
-            if not synced:
-                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            data = {"deleted": True, **self._sync_fields(synced)}
             return self._gm.success_response(data)
         except Exception as e:
             logger.exception("routing_policy_delete_error", error=str(e))
@@ -119,6 +145,8 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
+            # Refused, naming the policy and field, before any version changes.
+            merge_routing_policies([instance])
 
             with transaction.atomic():
                 AgentccRoutingPolicy.no_workspace_objects.filter(
@@ -130,10 +158,10 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             synced = self._sync_routing_to_gateway(org)
 
             data = AgentccRoutingPolicySerializer(instance).data
-            data["gateway_synced"] = synced
-            if not synced:
-                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            data.update(self._sync_fields(synced))
             return self._gm.success_response(data)
+        except RoutingPolicyRejected as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("routing_policy_activate_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -145,58 +173,89 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
-            synced = self._sync_routing_to_gateway(org)
-            data = {"synced": True, "gateway_synced": synced}
-            if not synced:
-                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            # Strict: a rejected policy or config is a 400 naming it.
+            synced = self._sync_routing_to_gateway(org, reject=True)
+            data = {"synced": True, **self._sync_fields(synced)}
             return self._gm.success_response(data)
+        except (OrgConfigRejected, RoutingPolicyRejected) as e:
+            return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "The active config version changed during the sync. Please retry.",
+            )
         except Exception as e:
             logger.exception("routing_policy_sync_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    def _sync_routing_to_gateway(self, org):
-        """Merge active routing policies into org config and push to gateway.
+    def _sync_fields(self, synced):
+        """The gateway_synced and gateway_warning fields for a sync result.
+
+        ``synced`` is what ``_sync_routing_to_gateway`` returned. The warning
+        says what happened: nothing was sent because the org has no active
+        config, or because the active config kept changing during lock
+        acquisition, or because an active policy or the config they make is not
+        one the gateway accepts (with the reason), or the push did not reach
+        every running gateway.
+        """
+        if synced:
+            return {"gateway_synced": True}
+        # Set by the sync on this request's view instance; absent when the
+        # sync never ran to that point.
+        not_sent = getattr(self, "_not_sent", None)
+        if not_sent is _NO_ACTIVE_CONFIG:
+            warning = ROUTING_POLICY_NO_CONFIG_WARNING
+        elif not_sent is _ACTIVE_VERSION_CONFLICT:
+            warning = _ACTIVE_VERSION_CONFLICT_WARNING
+        elif isinstance(not_sent, (OrgConfigRejected, RoutingPolicyRejected)):
+            warning = ROUTING_POLICY_NOT_SENT_WARNING.format(reason=str(not_sent))
+        else:
+            warning = _GATEWAY_SYNC_WARNING
+        return {"gateway_synced": False, "gateway_warning": warning}
+
+    def _sync_routing_to_gateway(self, org, reject=False):
+        """Push the org config with the active routing policies laid over it.
 
         Returns True on successful gateway push, False on failure or skip.
+        Why nothing was sent, when nothing was, is kept on the view for
+        ``_sync_fields``. With reject, a contract rejection or active-version
+        conflict raises instead.
         """
-        try:
-            from agentcc.models import AgentccOrgConfig
-            from agentcc.services.config_push import push_org_config
+        from agentcc.models import AgentccOrgConfig
+        from agentcc.services.config_push import (
+            push_org_config,
+            validate_org_config,
+        )
 
+        self._not_sent = None
+        try:
             active_policies = AgentccRoutingPolicy.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).order_by("name")
 
-            merged_routing = {}
-            for policy in active_policies:
-                merged_routing[policy.name] = policy.config
+            # An explicit sync refuses a policy the gateway cannot apply,
+            # naming it, before any version is written; any other push
+            # skips that policy (merge_routing_policies, non-strict).
+            if reject:
+                merge_routing_policies(active_policies)
 
             with transaction.atomic():
-                config = (
-                    AgentccOrgConfig.no_workspace_objects.select_for_update()
-                    .filter(organization=org, is_active=True, deleted=False)
-                    .first()
-                )
+                versions = org_config_versions(org)
+                config = lock_active_org_config(org)
 
                 if not config:
+                    self._not_sent = _NO_ACTIVE_CONFIG
                     return False
 
-                max_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    or 0
-                )
+                max_version = versions.aggregate(Max("version"))["version__max"] or 0
 
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 new_config = AgentccOrgConfig.no_workspace_objects.create(
                     organization=org,
                     version=max_version + 1,
                     guardrails=config.guardrails,
-                    routing={"policies": merged_routing},
+                    routing=config.routing,
                     cache=config.cache,
                     rate_limiting=config.rate_limiting,
                     budgets=config.budgets,
@@ -213,12 +272,40 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
                     is_active=True,
                     change_description="Routing policy sync",
                 )
+                # Fail closed: a version the gateway contract rejects must not
+                # become active. Raising here rolls the whole save back.
+                validate_org_config(new_config)
 
-            return push_org_config(str(org.id), new_config)
+            try:
+                synced, pushed = push_active_org_config(org, push_org_config)
+            except ActiveVersionConflictError:
+                return False
+            return bool(synced and pushed == new_config.version)
+        except ActiveVersionConflictError:
+            self._not_sent = _ACTIVE_VERSION_CONFLICT
+            logger.warning(
+                "routing_sync_conflict",
+                org_id=str(org.id),
+                reason="active version changed during the write",
+            )
+            if reject:
+                raise
+            return False
+        except (OrgConfigRejected, RoutingPolicyRejected) as e:
+            # No version was written or it was rolled back, so nothing was
+            # sent and the previous one stays active. The message names the
+            # policy or fields, which the response repeats.
+            self._not_sent = e
+            logger.warning(
+                "routing_sync_rejected", org_id=str(org.id), **error_log_fields(e)
+            )
+            if reject:
+                raise
+            return False
         except Exception as e:
             logger.warning(
                 "routing_sync_push_failed",
                 org_id=str(org.id),
-                error=str(e),
+                **error_log_fields(e),
             )
             return False

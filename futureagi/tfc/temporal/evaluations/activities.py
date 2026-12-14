@@ -13,10 +13,25 @@ from tfc.temporal.evaluations.types import (
     RunSingleEvaluationInput,
     RunSingleEvaluationOutput,
 )
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 # =============================================================================
 # Synchronous Helper Functions
 # =============================================================================
+
+
+def _failure_message(error: BaseException) -> str:
+    """The reason a failed run records and returns, never the judge's text.
+
+    The SDK wraps the run's error as its first argument; a setup error or a
+    missing input inside it keeps its own text, anything else the fixed reason.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    cause = error.args[0] if error.args else None
+    return failed_evaluation_reason(
+        cause if isinstance(cause, BaseException) else error
+    )
 
 
 def _run_single_evaluation_sync(evaluation_id: str) -> dict:
@@ -27,6 +42,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
     refactored to work as a Temporal activity.
     """
     close_old_connections()
+    evaluation = None
 
     try:
         from model_hub.models.evaluation import Evaluation, StatusChoices
@@ -40,6 +56,12 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
+        # Skip a run that is already settled (e.g. a retry after the result
+        # was saved). This is a read-then-act check, not an atomic claim.
+        if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+            settled, evaluation = evaluation.status, None  # nothing to save
+            return {"evaluation_id": evaluation_id, "status": settled}
+
         # Mark as processing
         evaluation.status = StatusChoices.PROCESSING
         evaluation.save(update_fields=["status"])
@@ -52,6 +74,9 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             user=evaluation.user,
             workspace=evaluation.workspace,
             eval_config=evaluation.eval_config,
+            # The organization stored with the evaluation, the request's when
+            # it was queued: a worker has no request to resolve one from.
+            organization=evaluation.organization,
         )
 
         # Update evaluation with results
@@ -87,24 +112,57 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "status": evaluation.status,
         }
 
-    except Exception as e:
-        # Mark as failed on any error (matches original behavior)
+    except EvaluationDenied as denial:
+        if evaluation is None:
+            raise
         evaluation.status = StatusChoices.FAILED
-        evaluation.error_message = str(e)
-        # Don't return here - let finally block save and return
+        evaluation.error_message = str(denial)
+        evaluation.value = None
+        evaluation.reason = str(denial)
+        evaluation.metadata = {"denial": denial.as_dict()}
+        evaluation.runtime = 0  # No evaluator executed; SDK runtime is non-nullable.
+        return {
+            "evaluation_id": evaluation_id,
+            "status": "failed",
+            "error": str(denial),
+        }
+
+    except Exception as e:
+        if evaluation is None:
+            raise  # Let the activity report the original lookup failure.
+        from evaluations.engine.refusals import (
+            INPUT_TOO_LARGE_NOT_SENT,
+            input_too_large_refusal,
+        )
+        from tfc.ee_gates import describe_jev_error
+
+        # The same typed code and text the sync response gives, so a poll can
+        # tell a refused input or a Jev failure from any other error.
+        refusal = input_too_large_refusal(e)
+        described = None if refusal is not None else describe_jev_error(e)
+        if refusal is not None:
+            code, message = INPUT_TOO_LARGE_NOT_SENT, str(refusal)
+        elif described:
+            code, message = described["code"], described["message"]
+        else:
+            code, message = None, _failure_message(e)
+        evaluation.status = StatusChoices.FAILED
+        evaluation.error_message = message
+        if code and isinstance(evaluation.metadata, (dict, type(None))):
+            evaluation.metadata = {**(evaluation.metadata or {}), "error_code": code}
 
         return {
             "evaluation_id": evaluation_id,
             "status": "FAILED",
-            "error": str(e),
+            "error": message,
         }
 
     finally:
-        # Always save (matches original finally block behavior)
-        try:
-            evaluation.save()
-        except Exception:
-            pass  # evaluation might not be defined if initial get() failed
+        if evaluation is not None:
+            try:
+                evaluation.save()
+            except Exception:
+                pass
         close_old_connections()
 
 
@@ -147,14 +205,17 @@ async def run_single_evaluation_activity(
         )
 
     except Exception as e:
-        activity.logger.exception(
-            f"Error running evaluation {input.evaluation_id}: {e}"
+        # The error class only: the text can quote a judge's reply.
+        activity.logger.error(
+            "Error running evaluation %s: %s",
+            input.evaluation_id,
+            type(e).__name__,
         )
 
         return RunSingleEvaluationOutput(
             evaluation_id=input.evaluation_id,
             status="FAILED",
-            error=str(e),
+            error=_failure_message(e),
         )
 
 

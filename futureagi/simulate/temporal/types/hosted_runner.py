@@ -47,6 +47,31 @@ class BuildRunnerJobOutput:
     run_id: str
     mode: str
     job_json: str
+    # The child's own deadline (D15); the parent derives its timeout from
+    # this instead of imposing a separate cap. Optional with a None
+    # default so a payload recorded by an older (pre-field) worker still
+    # decodes during replay; the loud-failure guard moved to the
+    # workflow/activity call sites instead of living in the shape itself.
+    run_seconds: int | None = None
+
+
+@dataclass
+class AcquireRunnerSlotInput:
+    job_id: str
+    org_id: str
+    test_execution_id: str
+
+
+@dataclass
+class AcquireRunnerSlotOutput:
+    admitted: bool
+    reason: str = ""
+
+
+@dataclass
+class ReleaseRunnerSlotInput:
+    job_id: str
+    org_id: str
 
 
 @dataclass
@@ -55,6 +80,12 @@ class RunHostedJobInput:
     run_id: str
     mode: str
     job_json: str
+    # See BuildRunnerJobOutput.run_seconds — same replay-decode reason.
+    run_seconds: int | None = None
+    # Patched workflows pass org_id + requeue_on_busy=True so waiting never spends
+    # the run activity's start_to_close budget and busy pods yield to idle workers.
+    org_id: str | None = None
+    requeue_on_busy: bool = False
 
 
 @dataclass
@@ -70,3 +101,4 @@ class RunHostedJobOutput:
 class FinalizeRunnerInput:
     test_execution_id: str
     job_phase: str
+    status_reason: str | None = None

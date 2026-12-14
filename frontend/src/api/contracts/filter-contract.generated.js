@@ -4,6 +4,16 @@
 
 export const FILTER_CONTRACT = Object.freeze({
   version: 1,
+  limits: {
+    maxItems: 32,
+    maxValues: 64,
+    maxDepth: 8,
+    stringMaxUtf8Bytes: 4096,
+    typedStringMaxUtf8Bytes: 16384,
+    totalStringMaxUtf8Bytes: 229376,
+    serializedMaxUtf8Bytes: 1441792,
+    configMaxUtf8Bytes: 131072,
+  },
   operators: {
     noValue: ["is_null", "is_not_null"],
     list: ["in", "not_in"],
@@ -147,6 +157,7 @@ export const FILTER_CONTRACT = Object.freeze({
     allowed: [
       "SYSTEM_METRIC",
       "SPAN_ATTRIBUTE",
+      "SKILL",
       "EVAL_METRIC",
       "ANNOTATION",
       "ANNOTATION_RUNS",
@@ -155,6 +166,7 @@ export const FILTER_CONTRACT = Object.freeze({
       "NORMAL",
       "PROMPT_METRIC",
       "PROMPT_METRIC_RUNS",
+      "METRIC_FIELD",
     ],
     aliases: {
       attribute: "SPAN_ATTRIBUTE",
@@ -163,6 +175,7 @@ export const FILTER_CONTRACT = Object.freeze({
       evaluation: "EVAL_METRIC",
       annotation: "ANNOTATION",
       custom_column: "CUSTOM_COLUMN",
+      metric: "METRIC_FIELD",
     },
   },
 });

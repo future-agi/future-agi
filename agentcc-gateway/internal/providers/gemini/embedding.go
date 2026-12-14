@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Gemini embedding native types ---
@@ -92,24 +93,27 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 		return nil, models.ErrInternal(fmt.Sprintf("gemini: creating embed request: %v", err))
 	}
 
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: embed request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: embed request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: reading embed response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading embed response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiEmbedResponse
@@ -151,24 +155,27 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 		return nil, models.ErrInternal(fmt.Sprintf("gemini: creating batch embed request: %v", err))
 	}
 
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: batch embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: batch embed request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: batch embed request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: reading batch embed response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading batch embed response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiBatchEmbedResponse
@@ -184,25 +191,19 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 // buildModelURL constructs the URL for Gemini model-scoped API calls.
 // Uses the same URL patterns as buildNativeURL but adds API key for non-Vertex.
 func (p *Provider) buildModelURL(model string, action string) string {
-	base := p.buildNativeURL(model, action)
-	if !p.vertexAI && p.apiKey != "" {
-		base += "?key=" + p.apiKey
-	}
-	return base
+	return p.buildNativeURL(model, action)
 }
 
-// setAuthHeaders sets Content-Type and authentication headers for Gemini requests.
-func (p *Provider) setAuthHeaders(req *http.Request) {
+// setAuthHeaders sets Content-Type and authentication headers for Gemini
+// requests and returns the bearer token on the wire after all provider headers
+// are applied.
+func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
-	if p.vertexAI {
-		if tok := p.bearerToken(); tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
-	}
-	// For non-Vertex, API key is passed in the URL query string.
+	p.setAPIKey(req)
 	for k, v := range p.headers {
 		req.Header.Set(k, v)
 	}
+	return sentToken(req)
 }
 
 // --- Input parsing ---

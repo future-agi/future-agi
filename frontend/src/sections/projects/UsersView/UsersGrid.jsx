@@ -1,12 +1,14 @@
 import React, {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Box, useTheme, Typography } from "@mui/material";
+import { Box, useTheme } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -16,7 +18,7 @@ import {
   buildUsersRequestFilters,
 } from "./common";
 import { mergeCellStyle } from "../LLMTracing/common";
-import axios, { endpoints } from "src/utils/axios";
+import { readQuery, endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
 import PropTypes from "prop-types";
@@ -25,6 +27,7 @@ import { APP_CONSTANTS } from "src/utils/constants";
 import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
+  LIST_CURSOR_CONTINUATION_NOTICE,
   LIST_CURSOR_MODES,
   loadExactListPage,
   retryServerSideCursorLoad,
@@ -45,7 +48,7 @@ import {
   sanitizeUserSortModel,
 } from "./userSortContract";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
-import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import { isGridApiLive } from "src/utils/gridApi";
 import {
   OBSERVE_GRID_MAX_BLOCKS_IN_CACHE,
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
@@ -60,12 +63,12 @@ const getUsersGridThemeParams = (theme) => ({
   headerColumnBorder: false,
   wrapperBorder: { width: 0 },
   wrapperBorderRadius: 0,
-  rowBorder: { width: 1, color: "rgba(0,0,0,0.06)" },
+  rowBorder: { width: 1, color: theme.palette.border.subtle },
   headerFontSize: "13px",
   headerFontWeight: theme.typography.fontWeightMedium,
   headerBackgroundColor: "transparent",
   headerTextColor: theme.palette.text.primary,
-  rowHoverColor: "rgba(120,87,252,0.04)",
+  rowHoverColor: theme.palette.action.hover,
 });
 
 const userRowIdentity = (row) => {
@@ -73,14 +76,11 @@ const userRowIdentity = (row) => {
   return id ? `${row?.project_id || ""}:${id}` : null;
 };
 
-const UsersGrid = React.memo(
-  ({
-    hasActiveFilter,
-    setHasData,
-    setIsLoading,
-    setSearchState,
-    cellHeight,
-  }) => {
+const UsersGrid = React.forwardRef(
+  (
+    { hasActiveFilter, setHasData, setIsLoading, setSearchState, cellHeight },
+    ref,
+  ) => {
     const theme = useTheme();
     const gridThemeParams = useMemo(
       () => getUsersGridThemeParams(theme),
@@ -88,22 +88,78 @@ const UsersGrid = React.memo(
     );
     const agTheme = useAgThemeWith(gridThemeParams);
     const gridApiRef = useRef(null);
-    const activeListReadsRef = useRef(0);
+    const activeListReadsRef = useRef(new Set());
+    const refreshPagesRef = useRef(null);
     const cursorPagination = useRef(
       createListCursorPagination({
         pageParam: "current_page_index",
         pageOffset: 0,
       }),
     );
+    const hasActiveListReads = useCallback(
+      () =>
+        Array.from(activeListReadsRef.current).some(({ generation }) =>
+          cursorPagination.current.isCurrent(generation),
+        ),
+      [],
+    );
     const cursorQueryKeyRef = useRef(null);
     const [readError, setReadError] = useState(null);
-    const [continuationNotice, setContinuationNotice] = useState(null);
-    const continueCursorSearch = useCallback(() => {
-      if (!continuationNotice) return;
-      if (retryServerSideCursorLoad(gridApiRef.current?.api)) {
-        setContinuationNotice(null);
+    const [continuationNotice, setContinuationNoticeState] = useState(false);
+    // Per generation: the largest row count published to AG Grid, and the
+    // start rows of blocks paused at a continuation checkpoint.
+    const gridBlocksRef = useRef({
+      generation: null,
+      rowCount: null,
+      paused: new Set(),
+    });
+    const gridBlocksFor = useCallback((generation) => {
+      if (gridBlocksRef.current.generation !== generation) {
+        gridBlocksRef.current = {
+          generation,
+          rowCount: null,
+          paused: new Set(),
+        };
       }
-    }, [continuationNotice]);
+      return gridBlocksRef.current;
+    }, []);
+    const hasPausedBlocks = useCallback(() => {
+      const { generation, paused } = gridBlocksRef.current;
+      return cursorPagination.current.isCurrent(generation) && paused.size > 0;
+    }, []);
+    const syncContinuationNotice = useCallback(() => {
+      setContinuationNoticeState(hasPausedBlocks());
+    }, [hasPausedBlocks]);
+    const getGridLocaleText = useCallback(
+      ({ key, defaultValue }) => {
+        // AG Grid creates its failed-load renderer synchronously in
+        // params.fail(), before React commits the banner. Read the paused
+        // blocks directly so its copy matches that pause.
+        if (
+          hasPausedBlocks() &&
+          (key === "loadingError" || key === "ariaSkeletonCellLoadingFailed")
+        ) {
+          return LIST_CURSOR_CONTINUATION_NOTICE;
+        }
+        return defaultValue;
+      },
+      [hasPausedBlocks],
+    );
+    const continueCursorSearch = useCallback(() => {
+      const api = gridApiRef.current?.api;
+      if (!hasPausedBlocks() || !isGridApiLive(api)) return;
+      // Resume the earliest paused block. Its success removes it, so the next
+      // Continue targets the next paused block.
+      const startRow = Math.min(...gridBlocksRef.current.paused);
+      // A retry only loads failed stubs in the rendered range. Bring the
+      // paused block into view, even when a pagination page spans many blocks.
+      const pageSize = api.paginationGetPageSize?.();
+      if (pageSize > 0) {
+        api.paginationGoToPage?.(Math.floor(startRow / pageSize));
+      }
+      api.ensureIndexVisible?.(startRow, "top");
+      retryServerSideCursorLoad(api);
+    }, [hasPausedBlocks]);
     const {
       setGridApi,
       searchQuery,
@@ -121,6 +177,9 @@ const UsersGrid = React.memo(
 
     const { observeId } = useParams();
     const updatedObserveId = observeId;
+    // Without a project in the route this is the cross-project Users page:
+    // rows from several projects share the grid, so each names its project.
+    const includeProject = !observeId;
     const sortStorageKey = `ag-grid-sort-model-${updatedObserveId}`;
     const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
@@ -131,26 +190,60 @@ const UsersGrid = React.memo(
 
     const navigate = useNavigate();
 
+    const refreshRows = useCallback(() => {
+      const api = gridApiRef.current?.api;
+      if (!isGridApiLive(api)) return;
+      const pendingReads = Array.from(
+        activeListReadsRef.current,
+        (read) => read.settled,
+      );
+      cursorPagination.current.reset();
+      const generation = cursorPagination.current.generation();
+      refreshPagesRef.current = {
+        generation,
+        lastReachablePage: 0,
+        deferredPages: new Set(),
+      };
+      gridBlocksFor(generation);
+      syncContinuationNotice();
+      const refresh = () => {
+        if (
+          !cursorPagination.current.isCurrent(generation) ||
+          !isGridApiLive(api)
+        ) {
+          return;
+        }
+        api.paginationGoToFirstPage?.();
+        api.refreshServerSide?.({ purge: false });
+      };
+      // AG Grid ignores refreshes of a block still loading. Let the obsolete
+      // read call fail first so the cache can re-queue that block.
+      if (pendingReads.length) {
+        Promise.allSettled(pendingReads).then(refresh);
+      } else {
+        refresh();
+      }
+    }, [gridBlocksFor, syncContinuationNotice]);
+    useImperativeHandle(ref, () => ({ refresh: refreshRows }), [refreshRows]);
+
     useEffect(() => {
-      const refreshRows = () => {
+      const autoRefresh = () => {
         const currentPage =
           Number(gridApiRef.current?.api?.paginationGetCurrentPage?.()) + 1;
         if (Number.isSafeInteger(currentPage) && currentPage > 1) {
           dispatchObservePageChanged(currentPage);
           return;
         }
-        if (activeListReadsRef.current > 0) return;
-        withLiveGridApi(gridApiRef.current?.api, (api) =>
-          api.refreshServerSide?.({ purge: false }),
-        );
+        if (hasActiveListReads()) return;
+        refreshRows();
       };
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, refreshRows);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
       return () =>
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, refreshRows);
-    }, []);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+    }, [hasActiveListReads, refreshRows]);
 
     useEffect(() => {
-      const initial = getUsersColumnConfig();
+      const initial = getUsersColumnConfig({ includeProject });
 
       const transformed = initial.map((col) => ({
         id: col.field,
@@ -161,10 +254,10 @@ const UsersGrid = React.memo(
       }));
 
       setColumns(transformed);
-    }, []);
+    }, [includeProject, setColumns]);
 
     const userColumnDefs = useMemo(() => {
-      const baseConfig = getUsersColumnConfig();
+      const baseConfig = getUsersColumnConfig({ includeProject });
 
       // If columns from store isn't ready, use baseConfig directly
       if (!columns || !Array.isArray(columns)) {
@@ -230,7 +323,7 @@ const UsersGrid = React.memo(
       }
 
       return result;
-    }, [columns]);
+    }, [columns, includeProject]);
 
     const requestedProjection = useMemo(() => {
       // Zustand starts with an empty list and is hydrated in an effect. AG Grid
@@ -240,7 +333,7 @@ const UsersGrid = React.memo(
       const projectionColumns =
         Array.isArray(columns) && columns.length > 0
           ? columns
-          : getUsersColumnConfig().map((column) => ({
+          : getUsersColumnConfig({ includeProject }).map((column) => ({
               id: column.field,
               isVisible: column.hide !== true,
               groupBy: null,
@@ -258,7 +351,7 @@ const UsersGrid = React.memo(
           .map((column) => column.id)
           .filter(Boolean),
       };
-    }, [columns]);
+    }, [columns, includeProject]);
 
     const dataSource = useMemo(() => {
       cursorPagination.current.reset();
@@ -266,14 +359,34 @@ const UsersGrid = React.memo(
 
       return {
         getRows: async (params) => {
+          let requestCompleted = false;
+          let loadingOwner = null;
+          const finishRequest = (result) => {
+            if (requestCompleted) return;
+            requestCompleted = true;
+            try {
+              if (result) params.success(result);
+              else params.fail();
+            } finally {
+              if (loadingOwner) {
+                activeListReadsRef.current.delete(loadingOwner);
+                loadingOwner.release();
+              }
+            }
+          };
           let pageNumber = 0;
           let requestGeneration = null;
           let continuationPending = false;
           try {
             if (!isGridApiLive(params.api)) return;
-            activeListReadsRef.current += 1;
+            loadingOwner = {
+              generation: cursorPagination.current.generation(),
+            };
+            loadingOwner.settled = new Promise((resolve) => {
+              loadingOwner.release = resolve;
+            });
+            activeListReadsRef.current.add(loadingOwner);
             setIsLoading(true);
-            params.api.hideOverlay();
             const { request } = params;
             const pageSize = request.endRow - request.startRow;
             pageNumber = Math.floor(request.startRow / pageSize);
@@ -358,6 +471,26 @@ const UsersGrid = React.memo(
               cursorQueryKeyRef.current = queryKey;
             }
             requestGeneration = cursorPagination.current.generation();
+            loadingOwner.generation = requestGeneration;
+            const refreshPages = refreshPagesRef.current;
+            const rebuildingPages =
+              refreshPages?.generation === requestGeneration;
+            if (
+              rebuildingPages &&
+              pageNumber > refreshPages.lastReachablePage
+            ) {
+              // The old cache can ask for a later block while its predecessor
+              // is paused. Release the loader slot without sending a numbered
+              // request or replacing the predecessor's error/Continue notice.
+              refreshPages.deferredPages.add(pageNumber);
+              return;
+            }
+            // A new generation starts without paused blocks. A paused block
+            // stays paused until its own success: scheduling a retry doesn't
+            // mean the grid requested it.
+            const gridBlocks = gridBlocksFor(requestGeneration);
+            syncContinuationNotice();
+            params.api.hideOverlay();
 
             const buildBaseParams = () => ({
               // Omit project_id when there's no project context — the
@@ -386,7 +519,7 @@ const UsersGrid = React.memo(
                 pageNumber,
                 targetRowCount: pageSize,
                 loadResponse: (signal) =>
-                  axios.get(endpoints.project.getUsersList(), {
+                  readQuery(endpoints.project.getUsersList(), {
                     params: buildParams(pageNumber),
                     signal,
                   }),
@@ -403,15 +536,16 @@ const UsersGrid = React.memo(
                 isCurrent: () =>
                   cursorPagination.current.isCurrent(requestGeneration),
                 nextResponse: (_cursor, signal) =>
-                  axios.get(endpoints.project.getUsersList(), {
+                  readQuery(endpoints.project.getUsersList(), {
                     params: buildParams(pageNumber),
                     signal,
                   }),
               });
               results = exactPage.response;
             } else {
-              results = await axios.get(endpoints.project.getUsersList(), {
+              results = await readQuery(endpoints.project.getUsersList(), {
                 params: buildParams(pageNumber),
+                signal: cursorPagination.current.cancellationSignal(),
               });
             }
             if (!isGridApiLive(params.api)) return;
@@ -426,11 +560,11 @@ const UsersGrid = React.memo(
               resumePendingListPage({
                 page: exactPage,
                 resume: () => {
+                  finishRequest();
                   if (
                     cursorPagination.current.isCurrent(requestGeneration) &&
                     isGridApiLive(params.api)
                   ) {
-                    params.fail();
                     if (params.api?.retryServerSideLoads) {
                       params.api.retryServerSideLoads();
                     } else {
@@ -470,15 +604,27 @@ const UsersGrid = React.memo(
               res?.total_count_is_lower_bound === true;
             const exactTotal = countIsLowerBound ? null : total;
             const lowerBoundTotal = countIsLowerBound ? total : null;
+            // AG Grid drops every block at or beyond a published rowCount. A
+            // revisited earlier block must not shrink this generation's count,
+            // or it would drop later loaded and paused blocks. Only a last
+            // page publishes an exact, possibly smaller count.
             const gridRowCount = isLastPage
               ? request.startRow + userData.length
-              : useCursorPagination &&
-                  cursorPagination.current.mode() === LIST_CURSOR_MODES.CURSOR
-                ? request.endRow + 1
-                : Math.max(total, request.endRow + 1);
+              : Math.max(
+                  gridBlocks.rowCount ?? 0,
+                  useCursorPagination &&
+                    cursorPagination.current.mode() === LIST_CURSOR_MODES.CURSOR
+                    ? request.endRow + 1
+                    : Math.max(total, request.endRow + 1),
+                );
+            gridBlocks.rowCount = gridRowCount;
+            gridBlocks.paused.delete(request.startRow);
+            gridBlocks.paused.forEach((startRow) => {
+              if (startRow >= gridRowCount) gridBlocks.paused.delete(startRow);
+            });
+            syncContinuationNotice();
 
             setReadError(null);
-            setContinuationNotice(null);
 
             if (pageNumber === 0 && !hasResults) {
               params.api.showNoRowsOverlay();
@@ -518,10 +664,29 @@ const UsersGrid = React.memo(
               clearSelection();
             }
 
-            params.success({
+            finishRequest({
               rowData: userData,
               rowCount: gridRowCount,
             });
+            if (
+              rebuildingPages &&
+              cursorPagination.current.isCurrent(requestGeneration) &&
+              pageNumber === refreshPages.lastReachablePage
+            ) {
+              const numbered =
+                cursorPagination.current.mode() === LIST_CURSOR_MODES.NUMBERED;
+              const nextPage = pageNumber + 1;
+              // Cursor mode reports only one row beyond this block. The grid
+              // discards every more distant stub when it applies rowCount.
+              const retryDeferred = numbered
+                ? refreshPages.deferredPages.size > 0
+                : refreshPages.deferredPages.has(nextPage);
+              refreshPages.deferredPages.clear();
+              if (!isLastPage) {
+                refreshPages.lastReachablePage = numbered ? Infinity : nextPage;
+                if (retryDeferred) retryServerSideCursorLoad(params.api);
+              }
+            }
           } catch (error) {
             if (isExpectedRequestCancellation(error)) {
               return;
@@ -537,9 +702,17 @@ const UsersGrid = React.memo(
               // Keep existing rows and the exact signed checkpoint. The user
               // can explicitly retry without seeing a false empty or error
               // state, and the client never drains an unbounded cursor chain.
+              // A paused first page has not established whether this query
+              // has users, so a previous query's confirmed-empty result must
+              // not bring the empty screen back over the Continue search
+              // control.
+              if (pageNumber === 0) setHasData(null);
               setReadError(null);
-              setContinuationNotice(true);
-              params.fail();
+              gridBlocksFor(requestGeneration).paused.add(
+                params.request.startRow,
+              );
+              syncContinuationNotice();
+              finishRequest();
               return;
             }
             if (
@@ -550,20 +723,36 @@ const UsersGrid = React.memo(
             ) {
               cursorPagination.current.disableCursor();
               setReadError(null);
-              params.fail();
+              finishRequest();
               params.api?.refreshServerSide?.({ purge: true });
               return;
             }
-            setContinuationNotice(null);
+            if (requestGeneration !== null) {
+              // This block failed outright; it's no longer a paused block.
+              gridBlocksFor(requestGeneration).paused.delete(
+                params.request.startRow,
+              );
+              syncContinuationNotice();
+            }
             setReadError(QUERY_FAILED_RETRY_MESSAGE);
             setSearchState("error");
-            failServerSideGridRead(params);
+            failServerSideGridRead({ ...params, fail: finishRequest });
           } finally {
-            activeListReadsRef.current = Math.max(
-              0,
-              activeListReadsRef.current - 1,
-            );
-            if (!continuationPending) setIsLoading(false);
+            // AG Grid releases its shared loader slot only via a callback,
+            // even when the obsolete cache ignores the result. A scheduled
+            // continuation owns completion until its resume callback runs.
+            if (!continuationPending) finishRequest();
+            if (loadingOwner) {
+              // Obsolete reads cannot release loading during a filter handoff,
+              // and callbacks that never acquired ownership cannot release it.
+              if (
+                cursorPagination.current.isCurrent(loadingOwner.generation) &&
+                !continuationPending &&
+                !hasActiveListReads()
+              ) {
+                setIsLoading(false);
+              }
+            }
           }
         },
       };
@@ -575,6 +764,9 @@ const UsersGrid = React.memo(
       setHasData,
       setIsLoading,
       setSearchState,
+      gridBlocksFor,
+      syncContinuationNotice,
+      hasActiveListReads,
       hasActiveFilter,
       sortStorageKey,
       requestedProjection,
@@ -589,7 +781,7 @@ const UsersGrid = React.memo(
         suppressHeaderContextMenu: true,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "14px",
+          fontSize: "12px",
           height: "100%",
           display: "flex",
           alignItems: "center",
@@ -766,7 +958,7 @@ const UsersGrid = React.memo(
     return (
       <Box sx={containerStyle}>
         <ListCursorContinuationNotice
-          pending={Boolean(continuationNotice)}
+          pending={continuationNotice}
           onContinue={continueCursorSearch}
         />
         <Box
@@ -783,8 +975,9 @@ const UsersGrid = React.memo(
               onColumnMoved={onColumnMoved}
               columnDefs={userColumnDefs}
               serverSideDatasource={dataSource}
+              getLocaleText={getGridLocaleText}
               getRowId={({ data }) => userRowIdentity(data)}
-              headerHeight={40}
+              headerHeight={32}
               rowHeight={userTraceRowHeightMapping[cellHeight]?.height ?? 40}
               theme={agTheme}
               rowSelection={{ mode: "multiRow", enableClickSelection: false }}
@@ -820,14 +1013,9 @@ const UsersGrid = React.memo(
                 continuationNotice
                   ? null
                   : NoRowsOverlay(
-                      <Typography
-                        role={readError ? "alert" : undefined}
-                        typography="m3"
-                        color="text.primary"
-                        fontWeight="fontWeightMedium"
-                      >
+                      <span role={readError ? "alert" : undefined}>
                         {readError || "No active users for current filters"}
-                      </Typography>,
+                      </span>,
                     )
               }
             />
@@ -848,4 +1036,4 @@ UsersGrid.propTypes = {
   cellHeight: PropTypes.string,
 };
 
-export default UsersGrid;
+export default React.memo(UsersGrid);

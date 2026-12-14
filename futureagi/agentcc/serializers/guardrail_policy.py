@@ -1,15 +1,35 @@
 import copy
+import uuid
+from collections.abc import Mapping
 
 import structlog
 from rest_framework import serializers
 
-from integrations.services.credentials import CredentialManager
+from agentcc.guardrail_config_validation import (
+    BUILTIN_CONFIG_NAMES,
+    builtin_config_error,
+    colliding_check_names,
+    duplicate_check_identity,
+    guardrails_remediation_error,
+    remediation_error,
+)
+from agentcc.guardrail_settings import ambiguous_check_names, same_destination
+from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.outbound_settings import (
+    ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
+    guardrail_env_reference_error,
+    guardrail_settings_error,
+)
+from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
 
-SENSITIVE_KEYS = {"api_key", "secret_key", "access_key", "password"}
-ENCRYPTED_SENTINEL = "__encrypted__"
+# Identity token supplied only by the org-config view, never request data. The
+# exception also requires the original and effective row to remain global.
+_ORG_CONFIG_EDITOR_CONTEXT = object()
 
 
 def _extract_secrets(checks):
@@ -71,27 +91,448 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             "priority",
             "applied_keys",
             "applied_projects",
+            "runs_on_gateway",
             "created_at",
             "updated_at",
         ]
         read_only_fields = [
             "id",
             "organization",
+            # Set by the policy API on every save; a key policy saved before
+            # the gateway ran them stays dormant until saved again.
+            "runs_on_gateway",
             "created_at",
             "updated_at",
         ]
 
-    def validate_checks(self, value):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so a policy saved before stays loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            {"checks": data.get("checks")}, path="checks"
+        )
+        return data
+
+    def validate_name(self, value):
+        if value.startswith("__"):
+            raise serializers.ValidationError("Names starting with __ are reserved")
+        return value
+
+    def _preserved_out_of_scope_key_ids(self, org, request):
+        """Stored live org key IDs on this policy that the caller cannot see.
+
+        Guardrail policies are organization-scoped, while the API key list is
+        scoped to the caller's workspace. Merging back live out-of-scope IDs on
+        update prevents a save from workspace A from silently dropping guardrail
+        coverage on keys in workspace B.
+        """
+        if self.instance is None or org is None or request is None:
+            return []
+        initial_data = getattr(self, "initial_data", None)
+        initial_scope = (
+            initial_data.get("scope") if isinstance(initial_data, Mapping) else None
+        )
+        effective_scope = (
+            initial_scope if initial_scope is not None else self.instance.scope
+        )
+        if effective_scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            return []
+
+        stored = []
+        for key_id in getattr(self.instance, "applied_keys", None) or []:
+            try:
+                parsed = str(uuid.UUID(key_id)) if isinstance(key_id, str) else None
+            except (ValueError, AttributeError):
+                parsed = None
+            if parsed is not None and parsed not in stored:
+                stored.append(parsed)
+        if not stored:
+            return []
+
+        stored_org_keys = AgentccAPIKey.no_workspace_objects.filter(
+            organization=org, deleted=False, id__in=stored
+        )
+        live_ids = {
+            str(key_id) for key_id in stored_org_keys.values_list("id", flat=True)
+        }
+        if not live_ids:
+            return []
+        visible_ids = {
+            str(key_id)
+            for key_id in scope_api_keys_for_request(
+                stored_org_keys, request
+            ).values_list("id", flat=True)
+        }
+        return [
+            key_id
+            for key_id in stored
+            if key_id in live_ids and key_id not in visible_ids
+        ]
+
+    def validate_applied_keys(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("applied_keys must be a list")
+        normalized = []
+        malformed = []
+        for key_id in value:
+            try:
+                parsed = str(uuid.UUID(key_id)) if isinstance(key_id, str) else None
+            except (ValueError, AttributeError):
+                parsed = None
+            if parsed is None:
+                malformed.append(str(key_id))
+            elif parsed not in normalized:
+                normalized.append(parsed)
+        org = self.context.get("organization")
+        request = self.context.get("request")
+        preserved = self._preserved_out_of_scope_key_ids(org, request)
+        known = set(preserved)
+        if org is not None and normalized:
+            keys = AgentccAPIKey.no_workspace_objects.filter(
+                organization=org, deleted=False, id__in=normalized
+            )
+            if request is not None:
+                keys = scope_api_keys_for_request(keys, request)
+            known |= {str(key_id) for key_id in keys.values_list("id", flat=True)}
+        invalid = malformed + [key_id for key_id in normalized if key_id not in known]
+        if invalid:
+            raise serializers.ValidationError(
+                f"Unknown or unauthorized key IDs: {invalid}"
+            )
+        for key_id in preserved:
+            if key_id not in normalized:
+                normalized.append(key_id)
+        return normalized
+
+    def validate(self, attrs):
+        self._validate_reserved_transition(attrs)
+        self._validate_stored_checks_before_running(attrs)
+        self._validate_one_entry_per_global_check(attrs)
+        if "checks" in attrs:
+            self._validate_builtin_checks_before_running(attrs, attrs["checks"])
+        if self.instance is not None and not ({"scope", "applied_keys"} & attrs.keys()):
+            # A change that leaves scope and keys alone (Active, mode, checks)
+            # is not refused for a pairing an older version saved.
+            return attrs
+        scope = attrs.get("scope", self.instance.scope if self.instance else "global")
+        keys = attrs.get(
+            "applied_keys", self.instance.applied_keys if self.instance else []
+        )
+        if scope == AgentccGuardrailPolicy.SCOPE_KEY and not keys:
+            raise serializers.ValidationError(
+                {"applied_keys": "Key policies require at least one applied key"}
+            )
+        if scope != AgentccGuardrailPolicy.SCOPE_KEY and keys:
+            raise serializers.ValidationError(
+                {"applied_keys": "Only key policies may have applied keys"}
+            )
+        # Project policies are persisted but not evaluated by the gateway yet.
+        return attrs
+
+    def _validate_reserved_transition(self, attrs):
+        instance = self.instance
+        if (
+            instance is not None
+            and instance.name.startswith("__")
+            and instance.scope != AgentccGuardrailPolicy.SCOPE_KEY
+            and (
+                attrs.get("scope", instance.scope) != instance.scope
+                or attrs.get("name", instance.name) != instance.name
+            )
+        ):
+            # Check the original identity, including simultaneous rename/repair.
+            # Refuse rename alone too, so it cannot erase that identity before a
+            # second request changes scope. Already-key legacy rows can recover.
+            raise serializers.ValidationError(
+                {"scope": "Reserved policies cannot be renamed or reassigned"}
+            )
+
+    def _validate_stored_checks_before_running(self, attrs):
+        # Every save through this API makes an active key policy run on the
+        # gateway. A row saved before checks were validated can hold values
+        # this API refuses (a threshold of 50 never fires, as scores stop at
+        # 1), so a save that leaves its checks alone must not activate them.
+        instance = self.instance
+        if instance is None or "checks" in attrs:
+            return
+        scope = attrs.get("scope", instance.scope)
+        active = attrs.get("is_active", instance.is_active)
+        if not active:
+            return
+        # Saving any active policy pushes its stored checks (a global one
+        # through the global sync), so outbound addresses and environment
+        # values are checked for every scope, the org config row included.
+        # A stored check turned off does not run, and every turn-on checks it
+        # again, so it never blocks this save, a secret key in it included.
+        # This API refuses a "${NAME}" secret key when it is submitted.
+        if reason := guardrail_settings_error(
+            instance.checks,
+            path="checks",
+            lookups=self.context.get("lookups"),
+            submitted=False,
+        ):
+            raise serializers.ValidationError(
+                {"checks": self._stored_checks_message(reason)}
+            )
+        if self._is_org_config_row():
+            return
+        if scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            # The global sync pushes these checks as stored, and the checks
+            # below run for key policies only.
+            self._validate_stored_remediation(instance.checks)
+        if scope != AgentccGuardrailPolicy.SCOPE_KEY:
+            return
+        try:
+            self.validate_checks(instance.checks, stored=True)
+            self._validate_builtin_checks_before_running(attrs, instance.checks)
+        except serializers.ValidationError as e:
+            details = (
+                e.detail.get("checks", []) if isinstance(e.detail, dict) else e.detail
+            )
+            if not isinstance(details, list):
+                details = [details]
+            reasons = "; ".join(str(d) for d in details)
+            raise serializers.ValidationError(
+                {"checks": self._stored_checks_message(reasons)}
+            ) from e
+
+    def _validate_stored_remediation(self, checks):
+        # A remediation the gateway does not read leaves detected content as
+        # is. A check turned off does not run, so it is not checked.
+        if not isinstance(checks, list):
+            return
+        for i, check in enumerate(checks):
+            if not isinstance(check, dict) or not check.get("enabled", True):
+                continue
+            config = check.get("config")
+            if isinstance(config, list):
+                try:
+                    config = dict(config)  # The push reads key/value pairs as a map.
+                except (TypeError, ValueError):
+                    continue
+            name = check.get("name")
+            if isinstance(name, str) and (reason := remediation_error(name, config)):
+                message = self._stored_checks_message(f"Check at index {i}: {reason}")
+                raise serializers.ValidationError({"checks": message})
+
+    def _validate_one_entry_per_global_check(self, attrs):
+        # The global sync merges checks by their raw name, so a later entry of
+        # the same check in one policy would silently replace an earlier one
+        # before any collision is seen. Refuse it here instead. Across
+        # different global policies the later policy still wins, as the sync
+        # documents.
+        instance = self.instance
+        scope = attrs.get("scope", instance.scope if instance else "global")
+        if scope != AgentccGuardrailPolicy.SCOPE_GLOBAL or self._is_org_config_row():
+            return
+        if "checks" in attrs:
+            checks = attrs["checks"]
+        elif instance is not None and attrs.get("is_active", instance.is_active):
+            checks = instance.checks
+        else:
+            return
+        if not isinstance(checks, list):
+            return
+        pairs = colliding_check_names(
+            check.get("name") for check in checks if isinstance(check, dict)
+        )
+        if not pairs:
+            return
+        named = "; ".join(
+            f"'{first}'" if first == later else f"'{first}' and '{later}'"
+            for first, later in pairs
+        )
+        raise serializers.ValidationError(
+            {
+                "checks": (
+                    f"A policy names one check twice ({named}). "
+                    "Keep one entry per check."
+                )
+            }
+        )
+
+    def _stored_checks_message(self, reasons):
+        # Apply only accepts assignments, so checks must be saved separately.
+        guidance = (
+            "PATCH the policy with corrected checks, scope='key', "
+            "and intended applied_keys, then retry apply."
+            if getattr(self.context.get("view"), "action", None) == "apply"
+            else "Send corrected checks with this save."
+        )
+        return f"The stored checks cannot run on the gateway ({reasons}). {guidance}"
+
+    def _validate_builtin_checks_before_running(self, attrs, checks):
+        # Validate effective state, not just the submitted field: operators must
+        # still be able to deactivate a legacy row or disable its broken check.
+        instance = self.instance
+        scope = attrs.get("scope", instance.scope if instance else "global")
+        active = attrs.get("is_active", instance.is_active if instance else True)
+        if (
+            self._is_org_config_row()
+            or scope != AgentccGuardrailPolicy.SCOPE_KEY
+            or not active
+        ):
+            return
+        if duplicate_check_identity(checks):
+            raise serializers.ValidationError(
+                {
+                    "checks": (
+                        "Duplicate canonical check identities cannot run on the gateway. "
+                        "Remove duplicates or deactivate the policy."
+                    )
+                }
+            )
+        for i, check in enumerate(checks):
+            if not check.get("enabled", True):
+                continue
+            name = check["name"]
+            if name != "keyword-blocklist":
+                reason = builtin_config_error(
+                    name,
+                    check.get("config", {}),
+                    check.get("threshold", check.get("confidence_threshold", 0.8)),
+                )
+                if reason:
+                    raise serializers.ValidationError(
+                        {"checks": f"Check at index {i} ({name}): {reason}"}
+                    )
+                continue
+            config = check.get("config")
+            reason = None
+            if not isinstance(config, dict):
+                reason = "config must be a JSON object with words"
+            else:
+                words = config.get("words")
+                if (
+                    not isinstance(words, list)
+                    or not words
+                    or any(
+                        not isinstance(word, str) or not word.strip() for word in words
+                    )
+                ):
+                    reason = "words must be a non-empty array of non-blank strings"
+                elif "whole_word" in config and not isinstance(
+                    config["whole_word"], bool
+                ):
+                    reason = "whole_word must be a boolean"
+                elif "max_matches" in config:
+                    maximum = config["max_matches"]
+                    # Gateway JSON numbers become float64 before conversion to
+                    # a 64-bit int. Reject values that round beyond that range.
+                    if (
+                        isinstance(maximum, bool)
+                        or not isinstance(maximum, (int, float))
+                        or not 0 < maximum < 2**63
+                        or maximum != int(maximum)
+                        or float(maximum) >= 2**63
+                    ):
+                        reason = "max_matches must be a positive integer below 2^63"
+            if reason:
+                raise serializers.ValidationError(
+                    {"checks": f"Check at index {i} (keyword-blocklist): {reason}"}
+                )
+
+    def _is_org_config_row(self):
+        # The org config editor (views/org_config.py) stores org-wide checks in
+        # the reserved __ui_guardrails__ row, and re-sends every org check on
+        # each settings save, including values the Overview tab and the
+        # update-guardrail API wrote (any action, a threshold such as 50).
+        # Those writers are not bounded like this API, so refusing such a
+        # value here would block every later settings save. The gateway
+        # contract still validates that row's checks before they go live.
+        instance = self.instance
+        data = getattr(self, "initial_data", {})
+        return (
+            self.context.get("org_config_editor") is _ORG_CONFIG_EDITOR_CONTEXT
+            and isinstance(instance, AgentccGuardrailPolicy)
+            and instance.name == "__ui_guardrails__"
+            and instance.scope == AgentccGuardrailPolicy.SCOPE_GLOBAL
+            and data.get("scope", instance.scope) == AgentccGuardrailPolicy.SCOPE_GLOBAL
+            and data.get("name", instance.name) == instance.name
+        )
+
+    def validate_checks(self, value, *, stored: bool = False):
+        # With ``stored``, ``value`` is the row's saved checks, whose outbound
+        # settings _validate_stored_checks_before_running has checked already,
+        # leaving out the checks turned off.
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
+        data = getattr(self, "initial_data", {})
+        inactive = False
+        if not stored:
+            # An inactive policy's checks do not run. A save that makes the
+            # policy active again checks its stored checks then. Secret keys
+            # are stored encrypted, so that later check cannot see a "${NAME}"
+            # value: under a secret key it is refused here, active or not, in
+            # a check turned off too. Other keys of a check turned off are not
+            # checked, as guardrail_settings_error says.
+            inactive = (
+                data.get(
+                    "is_active", self.instance.is_active if self.instance else True
+                )
+                is False
+            )
+            if inactive:
+                reason = guardrail_env_reference_error(value, "checks")
+            else:
+                reason = guardrail_settings_error(
+                    value, path="checks", lookups=self.context.get("lookups")
+                )
+            if reason:
+                raise serializers.ValidationError(reason)
+        strict = not self._is_org_config_row()
+        scope = data.get("scope", self.instance.scope if self.instance else "global")
         for i, check in enumerate(value):
             if not isinstance(check, dict):
                 raise serializers.ValidationError(
                     f"Check at index {i} must be a JSON object"
                 )
-            if "name" not in check:
+            if not isinstance(check.get("name"), str) or not check["name"].strip():
                 raise serializers.ValidationError(
-                    f"Check at index {i} must have a 'name' field"
+                    f"Check at index {i} must have a non-empty name"
+                )
+            if not strict:
+                continue
+            if "action" in check and check["action"] not in ("block", "warn", "log"):
+                raise serializers.ValidationError(
+                    f"Check at index {i} has invalid action"
+                )
+            for field in ("threshold", "confidence_threshold"):
+                if field in check and (
+                    isinstance(check[field], bool)
+                    or not isinstance(check[field], (int, float))
+                    or not 0 <= check[field] <= 1
+                ):
+                    raise serializers.ValidationError(
+                        f"Check at index {i} has invalid {field}"
+                    )
+            if "enabled" in check and not isinstance(check["enabled"], bool):
+                raise serializers.ValidationError(
+                    f"Check at index {i} has invalid enabled"
+                )
+            # Skipped for a save that leaves the policy inactive. A later save that
+            # makes it run checks the stored value, so turning off is never blocked.
+            if (
+                not inactive
+                and check.get("enabled", True)
+                and (reason := remediation_error(check["name"], check.get("config")))
+            ):
+                raise serializers.ValidationError(f"Check at index {i}: {reason}")
+            # Defer selected builtin config to effective-state validation so
+            # malformed config cannot block deactivation/disable recovery. Keep
+            # nonselected public envelope rules (and the existing keyword rule).
+            deferred_config = check["name"] == "keyword-blocklist" or (
+                scope == AgentccGuardrailPolicy.SCOPE_KEY
+                and check["name"] in BUILTIN_CONFIG_NAMES
+            )
+            if (
+                not deferred_config
+                and "config" in check
+                and not isinstance(check["config"], dict)
+            ):
+                raise serializers.ValidationError(
+                    f"Check at index {i} has invalid config"
                 )
         return value
 
@@ -131,10 +572,23 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             # this BEFORE _extract_secrets, which sanitizes everything to
             # sentinel and would otherwise make every key look preserved.
             preserve = {}  # {check_name: set(keys)}
+            # A kept secret stays with the destination it was saved for: a
+            # check whose destination changes must send its credential again.
+            # A name used more than once, before or after the edit, is
+            # ambiguous and keeps no secret.
+            ambiguous = ambiguous_check_names(instance.checks)
+            ambiguous |= ambiguous_check_names(checks)
+            saved = {
+                check.get("name"): check.get("config")
+                for check in (instance.checks or [])
+                if isinstance(check, dict) and check.get("name")
+            }
             for check in checks:
                 name = check.get("name")
                 cfg = check.get("config")
-                if not name or not isinstance(cfg, dict):
+                if not name or not isinstance(cfg, dict) or name in ambiguous:
+                    continue
+                if not same_destination(cfg, saved.get(name)):
                     continue
                 for key, value in cfg.items():
                     if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:

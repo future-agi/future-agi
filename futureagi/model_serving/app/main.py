@@ -22,6 +22,11 @@ def _init_opentelemetry():
     if not otel_enabled:
         return
 
+    otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+    if not otlp_endpoint:
+        logger.warning("otel_disabled_no_endpoint")
+        return
+
     try:
         from opentelemetry import trace
         from opentelemetry.baggage.propagation import W3CBaggagePropagator
@@ -53,9 +58,6 @@ def _init_opentelemetry():
         set_global_textmap(propagator)
 
         service_name = os.getenv("OTEL_SERVICE_NAME", "model-serving")
-        otlp_endpoint = os.getenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"
-        )
         otlp_protocol = os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
         sample_rate = float(os.getenv("OTEL_TRACES_SAMPLER_ARG", "1.0"))
 
@@ -348,10 +350,13 @@ async def validation_error_handler(request, exc):
         error=str(exc),
     )
 
+    from app.utils.request_params import validation_error_detail
+
     return JSONResponse(
         status_code=422,
         content={
-            "detail": "Validation error",
+            # A model refusal keeps its reason, so the caller can act on it.
+            "detail": validation_error_detail(exc),
             "path": request.url.path,
             "timestamp": time.time(),
         },

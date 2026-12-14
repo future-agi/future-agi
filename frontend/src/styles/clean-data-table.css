@@ -41,6 +41,15 @@
   visibility: hidden;
 }
 
+/*
+ * A failed cell is a skeleton container holding only text. A loading cell adds
+ * an effect inside the same container, so a retried block keeps its skeleton
+ * while the banner stays up (including while another block is still paused).
+ */
+.clean-data-table.ag-grid-cursor-paused .ag-skeleton-effect {
+  visibility: visible;
+}
+
 .ipop-cell,
 .session-cell-text > div {
   width: 100%;
@@ -48,7 +57,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .json-display-string {

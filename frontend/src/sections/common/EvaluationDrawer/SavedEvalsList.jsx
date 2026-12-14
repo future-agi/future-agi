@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -11,6 +11,7 @@ import {
   Stack,
   Tooltip,
   Typography,
+  ButtonBase,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
@@ -24,19 +25,19 @@ import { canonicalEntries, canonicalValues } from "src/utils/utils";
 const TYPE_CFG = {
   code: {
     label: "Code",
-    icon: "mdi:code-braces",
-    color: "#f59e0b",
-    bg: "rgba(245,158,11,0.1)",
+    icon: "solar:code-linear",
+    color: "status.warning.fg",
+    bg: "status.warning.bg",
   },
   agent: {
     label: "Agent",
-    icon: "mdi:robot-outline",
+    icon: "solar:bot-linear",
     color: "accent.pass",
     bg: "rgba(22,163,74,0.1)",
   },
   llm: {
     label: "LLM",
-    icon: "mdi:brain",
+    icon: "solar:brain-linear",
     color: "accent.brand",
     bg: "rgba(120,87,252,0.1)",
   },
@@ -85,18 +86,32 @@ const EvalRow = ({
   onDelete,
   showRun,
   hideStatus,
+  hideRunStatus,
   isProjectEvals,
   allColumns,
   disableDelete,
   disableDeleteReason,
+  disabledReason,
+  confirmText,
+  confirmRun = true,
 }) => {
   const [open, setOpen] = useState(false);
+  // Optional per-row gate: a non-empty reason turns that control off and is
+  // its tooltip. Lists that don't pass one keep every control on.
+  const reasonFor = (action) => disabledReason?.(item, action) || "";
+  const selectReason = reasonFor("select");
+  const runReason = reasonFor("run");
+  const editReason = reasonFor("edit");
+  const deleteReason = disableDelete
+    ? disableDeleteReason || "Delete disabled"
+    : reasonFor("delete");
   const [confirmAction, setConfirmAction] = useState(null); // "run" | "delete" | null
+  const deleteLabel = confirmText?.deleteLabel || "Delete";
   const isComposite = (item.template_type || item.templateType) === "composite";
   const t = isComposite
     ? {
         label: "Composite",
-        icon: "mdi:layers-outline",
+        icon: "solar:layers-linear",
         color: "accent.violet",
         bg: "rgba(139,92,246,0.1)",
       }
@@ -119,6 +134,12 @@ const EvalRow = ({
     (v) => v && resolveColumnName(v, allColumns),
   );
   const rc = item.run_config || {};
+  const hasOwner = Boolean(
+    item.owner ||
+      item.eval_owner ||
+      item.template_name ||
+      item.eval_template_tags,
+  );
   const isSystem =
     (item.owner || item.eval_owner) === "system" ||
     (!isComposite && item.template_name && item.eval_template_tags); // heuristic fallback
@@ -139,25 +160,35 @@ const EvalRow = ({
       }}
     >
       {/* ── Main clickable row ── */}
-      <Box
+      <ButtonBase
+        component="div"
         onClick={() => setOpen((p) => !p)}
         sx={{
           display: "flex",
+          justifyContent: "flex-start",
+          textAlign: "left",
           alignItems: "center",
           gap: 0.75,
           px: 1.25,
           py: 0.85,
-          cursor: "pointer",
         }}
       >
         {showRun && !isProjectEvals && (
-          <Checkbox
-            size="small"
-            checked={selected}
-            onClick={(e) => e.stopPropagation()}
-            onChange={() => onToggle(item)}
-            sx={{ p: 0 }}
-          />
+          <Tooltip title={selectReason} arrow>
+            <span
+              style={{ display: "flex" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Checkbox
+                size="small"
+                checked={selected}
+                disabled={Boolean(selectReason)}
+                onChange={() => onToggle(item)}
+                inputProps={{ "aria-label": `Select ${item.name}` }}
+                sx={{ p: 0 }}
+              />
+            </span>
+          </Tooltip>
         )}
 
         {/* Type icon (replaces status dot) */}
@@ -172,7 +203,7 @@ const EvalRow = ({
           variant="body2"
           fontWeight={600}
           noWrap
-          sx={{ fontSize: "13px", flex: 1, minWidth: 0 }}
+          sx={{ fontSize: "12px", flex: 1, minWidth: 0 }}
         >
           {item.name}
         </Typography>
@@ -186,8 +217,8 @@ const EvalRow = ({
             px: 0.6,
             py: 0.15,
             borderRadius: "4px",
-            fontSize: "10px",
-            fontWeight: 700,
+            fontSize: "12px",
+            fontWeight: 600,
             color: t.color,
             bgcolor: t.bg,
             flexShrink: 0,
@@ -208,42 +239,44 @@ const EvalRow = ({
                 width={14}
                 sx={{
                   color:
-                    rawStatus === "notstarted" ? "#f59e0b" : "primary.main",
+                    rawStatus === "notstarted"
+                      ? "status.warning.fg"
+                      : "primary.main",
                   flexShrink: 0,
                 }}
               />
             </Box>
           </Tooltip>
         )}
-        {isCompleted && (
+        {!hideStatus && !hideRunStatus && isCompleted && (
           <Tooltip title="Completed" arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
-                icon="mdi:check-circle"
+                icon="solar:check-circle-bold"
                 width={14}
                 sx={{ color: "accent.pass", flexShrink: 0 }}
               />
             </Box>
           </Tooltip>
         )}
-        {isError && (
+        {!hideStatus && !hideRunStatus && isError && (
           <Tooltip title="Error" arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
-                icon="mdi:alert-circle"
+                icon="solar:danger-circle-linear"
                 width={14}
                 sx={{ color: "accent.fail", flexShrink: 0 }}
               />
             </Box>
           </Tooltip>
         )}
-        {isStopped && (
+        {!hideStatus && !hideRunStatus && isStopped && (
           <Tooltip title="User stopped evaluation" arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
-                icon="mdi:stop-circle"
+                icon="solar:stop-circle-linear"
                 width={14}
-                sx={{ color: "#f59e0b", flexShrink: 0 }}
+                sx={{ color: "status.warning.fg", flexShrink: 0 }}
               />
             </Box>
           </Tooltip>
@@ -264,62 +297,75 @@ const EvalRow = ({
                   sx={{ p: 0.4 }}
                 >
                   <Iconify
-                    icon="mdi:stop-circle-outline"
-                    width={17}
+                    icon="solar:stop-circle-linear"
+                    width={16}
                     sx={{ color: "error.main" }}
                   />
                 </IconButton>
               </Tooltip>
             ) : (
-              <Tooltip title={isCompleted ? "Re-run" : "Run"} arrow>
-                <IconButton
-                  size="small"
-                  onClick={() => setConfirmAction("run")}
-                  sx={{ p: 0.4 }}
-                >
-                  <Iconify
-                    icon={
-                      isCompleted ? "mdi:refresh" : "mdi:play-circle-outline"
+              <Tooltip
+                title={runReason || (isCompleted ? "Re-run" : "Run")}
+                arrow
+              >
+                <span>
+                  <IconButton
+                    size="small"
+                    aria-label={`Run ${item.name}`}
+                    disabled={Boolean(runReason)}
+                    onClick={() =>
+                      confirmRun ? setConfirmAction("run") : onRun?.(item)
                     }
-                    width={17}
-                    sx={{ color: "primary.main" }}
-                  />
-                </IconButton>
+                    sx={{ p: 0.4 }}
+                  >
+                    <Iconify
+                      icon={
+                        isCompleted
+                          ? "solar:refresh-linear"
+                          : "solar:play-circle-linear"
+                      }
+                      width={16}
+                      sx={{
+                        color: runReason ? "text.disabled" : "primary.main",
+                      }}
+                    />
+                  </IconButton>
+                </span>
               </Tooltip>
             ))}
           {!isProjectEvals && (
-            <Tooltip title="Edit mapping & config" arrow>
-              <IconButton
-                size="small"
-                onClick={() => onEdit?.(item)}
-                sx={{ p: 0.4 }}
-              >
-                <Iconify
-                  icon="mdi:pencil-outline"
-                  width={15}
-                  sx={{ color: "text.secondary" }}
-                />
-              </IconButton>
+            <Tooltip title={editReason || "Edit mapping & config"} arrow>
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label={`Edit ${item.name}`}
+                  disabled={Boolean(editReason)}
+                  onClick={() => onEdit?.(item)}
+                  sx={{ p: 0.4 }}
+                >
+                  <Iconify
+                    icon="solar:pen-linear"
+                    width={16}
+                    sx={{
+                      color: editReason ? "text.disabled" : "text.secondary",
+                    }}
+                  />
+                </IconButton>
+              </span>
             </Tooltip>
           )}
-          <Tooltip
-            title={
-              disableDelete
-                ? disableDeleteReason || "Delete disabled"
-                : "Delete"
-            }
-            arrow
-          >
+          <Tooltip title={deleteReason || deleteLabel} arrow>
             <span>
               <IconButton
                 size="small"
+                aria-label={`${deleteLabel} ${item.name}`}
                 onClick={() => setConfirmAction("delete")}
-                disabled={disableDelete}
+                disabled={Boolean(deleteReason)}
                 sx={{ p: 0.4, "&:hover": { color: "error.main" } }}
               >
                 <Iconify
-                  icon="mdi:trash-can-outline"
-                  width={15}
+                  icon="solar:trash-bin-trash-linear"
+                  width={16}
                   sx={{ color: "text.disabled" }}
                 />
               </IconButton>
@@ -328,11 +374,13 @@ const EvalRow = ({
         </Box>
 
         <Iconify
-          icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
+          icon={
+            open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+          }
           width={16}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
-      </Box>
+      </ButtonBase>
 
       {/* ── Subtitle: mapping + time ── */}
       <Box
@@ -354,7 +402,7 @@ const EvalRow = ({
             <Typography
               key={variable}
               variant="caption"
-              sx={{ fontSize: "11px", color: "text.secondary" }}
+              sx={{ fontSize: "12px", color: "text.secondary" }}
             >
               <Box
                 component="span"
@@ -362,7 +410,7 @@ const EvalRow = ({
                   fontFamily: "monospace",
                   fontWeight: 600,
                   color: "text.primary",
-                  fontSize: "11px",
+                  fontSize: "12px",
                 }}
               >
                 {variable}
@@ -386,7 +434,7 @@ const EvalRow = ({
         {item.updated_at && (
           <Typography
             variant="caption"
-            sx={{ fontSize: "10px", color: "text.disabled", ml: "auto" }}
+            sx={{ fontSize: "12px", color: "text.disabled", ml: "auto" }}
           >
             {ago(item.updated_at)}
           </Typography>
@@ -407,29 +455,30 @@ const EvalRow = ({
               confirmAction === "delete" ? "error.main" : "primary.main",
             bgcolor:
               confirmAction === "delete"
-                ? "rgba(220,38,38,0.04)"
-                : "rgba(124,77,255,0.04)",
+                ? "status.danger.bg"
+                : "status.discovery.bg",
           }}
         >
           <Typography
             variant="caption"
-            sx={{ fontSize: "11.5px", flex: 1, color: "text.secondary" }}
+            sx={{ fontSize: "12px", flex: 1, color: "text.secondary" }}
           >
             {confirmAction === "delete"
-              ? "Delete this evaluation and its results?"
-              : isCompleted
-                ? "Re-run? This will overwrite previous results."
-                : "Run this evaluation on all rows?"}
+              ? (typeof confirmText?.delete === "function"
+                  ? confirmText.delete(item)
+                  : confirmText?.delete) ||
+                "Delete this evaluation and its results?"
+              : confirmText?.run ||
+                (isCompleted
+                  ? "Re-run? This will overwrite previous results."
+                  : "Run this evaluation on all rows?")}
           </Typography>
           <Button
             size="small"
             variant="text"
             onClick={() => setConfirmAction(null)}
             sx={{
-              textTransform: "none",
-              fontSize: "11px",
               minWidth: 0,
-              px: 1,
               color: "text.secondary",
             }}
           >
@@ -439,6 +488,9 @@ const EvalRow = ({
             size="small"
             variant="contained"
             color={confirmAction === "delete" ? "error" : "primary"}
+            // A removal is already on its way: a second one would replace
+            // the first call's callbacks and lose its error.
+            disabled={confirmAction === "delete" && Boolean(deleteReason)}
             onClick={() => {
               if (confirmAction === "delete")
                 onDelete?.(isProjectEvals ? undefined : item);
@@ -446,15 +498,11 @@ const EvalRow = ({
               setConfirmAction(null);
             }}
             sx={{
-              textTransform: "none",
-              fontSize: "11px",
               minWidth: 0,
-              px: 1.5,
-              borderRadius: "4px",
             }}
           >
             {confirmAction === "delete"
-              ? "Delete"
+              ? deleteLabel
               : isCompleted
                 ? "Re-run"
                 : "Run"}
@@ -475,10 +523,7 @@ const EvalRow = ({
             py: 1,
             borderTop: "1px solid",
             borderColor: "divider",
-            bgcolor: (th) =>
-              th.palette.mode === "dark"
-                ? "rgba(255,255,255,0.02)"
-                : "rgba(0,0,0,0.012)",
+            bgcolor: "background.neutral",
           }}
         >
           <Stack spacing={1.25}>
@@ -499,7 +544,7 @@ const EvalRow = ({
                     >
                       <Tag label={v} mono />
                       <Iconify
-                        icon="mdi:arrow-right-thin"
+                        icon="solar:arrow-right-linear"
                         width={14}
                         sx={{ color: "text.disabled" }}
                       />
@@ -515,12 +560,12 @@ const EvalRow = ({
               <Sec title="Composite">
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
                   <CChip
-                    icon="mdi:layers-outline"
+                    icon="solar:layers-linear"
                     label={`${item.aggregation_function?.replace(/_/g, " ") || "weighted avg"}`}
                   />
                   {item.children_count != null && (
                     <CChip
-                      icon="mdi:format-list-numbered"
+                      icon="solar:list-ordered-linear"
                       label={`${item.children_count} children`}
                     />
                   )}
@@ -529,10 +574,12 @@ const EvalRow = ({
             ) : (
               <Sec title="Model & Runtime">
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                  {item.model && <CChip icon="mdi:chip" label={item.model} />}
+                  {item.model && (
+                    <CChip icon="solar:cpu-linear" label={item.model} />
+                  )}
                   {rc.agent_mode && (
                     <CChip
-                      icon="mdi:robot-outline"
+                      icon="solar:bot-linear"
                       label={
                         rc.agent_mode === "agent"
                           ? "Agent"
@@ -546,10 +593,10 @@ const EvalRow = ({
                     <CChip
                       icon={
                         item.output_type === "pass_fail"
-                          ? "mdi:check-decagram"
+                          ? "solar:check-circle-bold"
                           : item.output_type === "percentage"
                             ? "mdi:percent"
-                            : "mdi:format-list-bulleted"
+                            : "solar:list-linear"
                       }
                       label={
                         item.output_type === "pass_fail"
@@ -571,17 +618,17 @@ const EvalRow = ({
               <Sec title="Advanced">
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
                   {rc.check_internet && (
-                    <CChip icon="mdi:web" label="Internet" hl />
+                    <CChip icon="solar:global-linear" label="Internet" hl />
                   )}
                   {rc.summary && rc.summary !== "concise" && (
                     <CChip
-                      icon="mdi:text-short"
+                      icon="solar:notes-linear"
                       label={`Summary: ${rc.summary}`}
                     />
                   )}
                   {rc.pass_threshold != null && rc.pass_threshold !== 0.5 && (
                     <CChip
-                      icon="mdi:target"
+                      icon="solar:target-linear"
                       label={`Threshold: ${rc.pass_threshold}`}
                     />
                   )}
@@ -592,13 +639,15 @@ const EvalRow = ({
             {/* ── Meta ── */}
             <Sec title="Details">
               <Box sx={{ display: "flex", flexDirection: "column", gap: 0.3 }}>
-                <Row
-                  label="Template"
-                  value={
-                    item.template_name || item.eval_template_name || item.name
-                  }
-                />
-                <Row label="Owner" value={isSystem ? "System" : "User"} />
+                {(item.template_name || item.eval_template_name) && (
+                  <Row
+                    label="Template"
+                    value={item.template_name || item.eval_template_name}
+                  />
+                )}
+                {hasOwner && (
+                  <Row label="Owner" value={isSystem ? "System" : "User"} />
+                )}
                 {item.evalGroup && <Row label="Group" value={item.evalGroup} />}
                 {item.description && (
                   <Row label="About" value={item.description} />
@@ -609,26 +658,17 @@ const EvalRow = ({
             {/* ── Tags ── */}
             {item.eval_template_tags?.length > 0 && (
               <Sec title="Tags">
-                <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.4 }}>
-                  {item.eval_template_tags.slice(0, 8).map((tag) => (
-                    <Chip
-                      key={tag}
-                      label={tag}
-                      size="small"
-                      variant="outlined"
-                      sx={{ height: 18, fontSize: "10px", borderRadius: "4px" }}
-                    />
-                  ))}
+                <Typography sx={{ fontSize: "12px", color: "text.primary" }}>
+                  {item.eval_template_tags.slice(0, 8).join(" · ")}
                   {item.eval_template_tags.length > 8 && (
-                    <Typography
-                      variant="caption"
-                      color="text.disabled"
-                      sx={{ fontSize: "10px", lineHeight: "18px" }}
+                    <Box
+                      component="span"
+                      sx={{ color: "text.tertiary", ml: 0.75 }}
                     >
                       +{item.eval_template_tags.length - 8}
-                    </Typography>
+                    </Box>
                   )}
-                </Box>
+                </Typography>
               </Sec>
             )}
           </Stack>
@@ -644,9 +684,9 @@ const Sec = ({ title, children }) => (
   <Box>
     <Typography
       sx={{
-        fontSize: "9px",
-        fontWeight: 700,
-        textTransform: "uppercase",
+        fontSize: "12px",
+        fontWeight: 600,
+        textTransform: "none",
         letterSpacing: "0.6px",
         color: "text.disabled",
         mb: 0.3,
@@ -659,32 +699,12 @@ const Sec = ({ title, children }) => (
 );
 
 const Tag = ({ label, mono, outlined }) => (
-  <Box
-    sx={{
-      px: 0.6,
-      py: 0.1,
-      borderRadius: "3px",
-      fontSize: "11px",
-      fontWeight: 500,
-      lineHeight: "16px",
-      ...(mono
-        ? {
-            fontFamily: "monospace",
-            bgcolor: "action.selected",
-            color: "text.primary",
-          }
-        : {}),
-      ...(outlined
-        ? {
-            border: "1px solid",
-            borderColor: "divider",
-            color: "text.secondary",
-          }
-        : {}),
-    }}
-  >
-    {label}
-  </Box>
+  <Chip
+    size="small"
+    variant={outlined ? "outlined" : "filled"}
+    label={label}
+    sx={mono ? { fontFamily: "monospace" } : undefined}
+  />
 );
 
 const CChip = ({ icon, label, hl }) => (
@@ -693,14 +713,9 @@ const CChip = ({ icon, label, hl }) => (
     icon={<Iconify icon={icon} width={12} />}
     label={label}
     sx={{
-      height: 20,
-      fontSize: "10px",
-      fontWeight: 500,
-      borderRadius: "4px",
-      bgcolor: hl ? "rgba(33,150,243,0.08)" : "background.neutral",
-      color: hl ? "info.main" : "text.secondary",
+      bgcolor: hl ? "status.info.bg" : "background.neutral",
+      color: hl ? "status.info.fg" : "text.secondary",
       "& .MuiChip-icon": {
-        fontSize: 12,
         ml: 0.25,
         color: hl ? "info.main" : "text.secondary",
       },
@@ -713,7 +728,7 @@ const Row = ({ label, value }) => (
   <Box sx={{ display: "flex", gap: 0.75 }}>
     <Typography
       sx={{
-        fontSize: "11px",
+        fontSize: "12px",
         color: "text.disabled",
         width: 55,
         flexShrink: 0,
@@ -721,7 +736,7 @@ const Row = ({ label, value }) => (
     >
       {label}
     </Typography>
-    <Typography sx={{ fontSize: "11px", color: "text.primary" }} noWrap>
+    <Typography sx={{ fontSize: "12px", color: "text.primary" }} noWrap>
       {value}
     </Typography>
   </Box>
@@ -739,13 +754,24 @@ const SavedEvalsList = ({
   isProjectEvals = false,
   showRun = true,
   hideStatus = false,
+  hideRunStatus = false,
   hideHeader = false,
   allColumns,
   onClose,
   disableDelete = false,
   disableDeleteReason,
+  autoSelectRequests,
+  onAutoSelectApplied,
+  disabledReason,
+  onRunSelected,
+  confirmText,
+  confirmRun = true,
 }) => {
   const { setVisibleSection, setCurrentTab } = useEvaluationContext();
+  // "select" | "run" | "edit" | "delete" for a row; "add", "runAll" and
+  // "bulkDelete" (item null) for the header and footer buttons. Empty means allowed.
+  const reasonFor = (item, action) => disabledReason?.(item, action) || "";
+  const pickable = evals.filter((e) => !reasonFor(e, "select"));
   const handleAddClick = () => {
     if (onAddClick) {
       onAddClick();
@@ -755,6 +781,24 @@ const SavedEvalsList = ({
     setVisibleSection("config");
   };
   const [sel, setSel] = useState(new Set());
+  useEffect(() => {
+    if (!autoSelectRequests?.length) return;
+    // Rows can arrive out of order. Acknowledge only the saves whose rows are
+    // present, leaving every other save pending until a later refresh.
+    const rowsByName = new Map(
+      evals.map((evalItem) => [evalItem.name, evalItem]),
+    );
+    const applied = autoSelectRequests.filter(({ name }) =>
+      rowsByName.has(name),
+    );
+    if (!applied.length) return;
+    setSel((prev) => {
+      const next = new Set(prev);
+      applied.forEach(({ name }) => next.add(rowsByName.get(name).id));
+      return next;
+    });
+    onAutoSelectApplied(applied.map(({ token }) => token));
+  }, [evals, autoSelectRequests, onAutoSelectApplied]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const toggle = (item) =>
     setSel((p) => {
@@ -764,10 +808,23 @@ const SavedEvalsList = ({
     });
   const toggleAll = () =>
     setSel(
-      sel.size === evals.length ? new Set() : new Set(evals.map((e) => e.id)),
+      pickable.length > 0 && pickable.every((e) => sel.has(e.id))
+        ? new Set()
+        : new Set(pickable.map((e) => e.id)),
     );
-  const selected = evals.filter((e) => sel.has(e.id));
-  const hasSel = sel.size > 0;
+  // A row whose select is off can't stay ticked (it may have changed since).
+  const selected = pickable.filter((e) => sel.has(e.id));
+  const hasSel = selected.length > 0;
+  const toRun = (hasSel ? selected : evals).filter((e) => !reasonFor(e, "run"));
+  const runAllReason =
+    reasonFor(null, "runAll") ||
+    (disabledReason && toRun.length === 0 ? "Nothing here can run" : "");
+  const bulkDeleteReason = selected
+    .map((e) => reasonFor(e, "delete"))
+    .find(Boolean);
+  const addReason = reasonFor(null, "add");
+  // A non-empty reason for "bulkDelete" hides the footer Delete altogether.
+  const bulkDeleteHidden = Boolean(reasonFor(null, "bulkDelete"));
 
   const handleBulkDelete = async () => {
     try {
@@ -802,36 +859,41 @@ const SavedEvalsList = ({
           {showRun && !isProjectEvals && evals.length > 0 && (
             <Checkbox
               size="small"
-              checked={sel.size === evals.length && evals.length > 0}
-              indeterminate={hasSel && sel.size < evals.length}
+              checked={
+                pickable.length > 0 && selected.length === pickable.length
+              }
+              indeterminate={hasSel && selected.length < pickable.length}
+              disabled={pickable.length === 0}
               onChange={toggleAll}
+              inputProps={{ "aria-label": `Evals (${evals.length})` }}
               sx={{ p: 0 }}
             />
           )}
           <Typography
             variant="body2"
             fontWeight={600}
-            sx={{ fontSize: "13px", flex: 1 }}
+            sx={{ fontSize: "12px", flex: 1 }}
           >
             {hasSel
-              ? `${sel.size} of ${evals.length} selected`
+              ? `${selected.length} of ${evals.length} selected`
               : `Evals (${evals.length})`}
           </Typography>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
-            onClick={handleAddClick}
-            sx={{
-              textTransform: "none",
-              fontSize: "12px",
-              fontWeight: 500,
-              borderRadius: "6px",
-              flexShrink: 0,
-            }}
-          >
-            Add
-          </Button>
+          <Tooltip title={addReason} arrow>
+            <span tabIndex={addReason ? 0 : undefined}>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                onClick={handleAddClick}
+                disabled={Boolean(addReason)}
+                sx={{
+                  flexShrink: 0,
+                }}
+              >
+                Add
+              </Button>
+            </span>
+          </Tooltip>
         </Box>
       )}
 
@@ -857,10 +919,14 @@ const SavedEvalsList = ({
             onDelete={onDeleteEvalClick}
             showRun={showRun}
             hideStatus={hideStatus}
+            hideRunStatus={hideRunStatus}
             isProjectEvals={isProjectEvals}
             allColumns={allColumns}
             disableDelete={disableDelete}
             disableDeleteReason={disableDeleteReason}
+            disabledReason={disabledReason}
+            confirmText={confirmText}
+            confirmRun={confirmRun}
           />
         ))}
       </Box>
@@ -881,49 +947,58 @@ const SavedEvalsList = ({
             px: 1.25,
           }}
         >
-          {hasSel && (
+          {hasSel && !bulkDeleteHidden && (
             <>
               <Typography
                 variant="caption"
                 sx={{ fontSize: "12px", color: "text.secondary", flex: 1 }}
               >
-                {sel.size} selected
+                {selected.length} selected
               </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                startIcon={<Iconify icon="mdi:trash-can-outline" width={14} />}
-                onClick={() => setConfirmBulkDelete(true)}
-                sx={{
-                  textTransform: "none",
-                  fontSize: "12px",
-                  borderRadius: "6px",
-                }}
-              >
-                Delete
-              </Button>
+              <Tooltip title={bulkDeleteReason || ""} arrow>
+                <span>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    startIcon={
+                      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                    }
+                    disabled={Boolean(bulkDeleteReason)}
+                    onClick={() => setConfirmBulkDelete(true)}
+                  >
+                    Delete
+                  </Button>
+                </span>
+              </Tooltip>
             </>
           )}
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<Iconify icon="mdi:play-circle-outline" width={16} />}
-            onClick={async () => {
-              const toRun = hasSel ? selected : evals;
-              await Promise.all(toRun.map((e) => onRunEvalClick?.(e)));
-              onClose?.();
-            }}
-            sx={{
-              textTransform: "none",
-              fontSize: "12px",
-              borderRadius: "6px",
-            }}
-          >
-            {hasSel
-              ? `Run Selected (${sel.size})`
-              : `Run All (${evals.length})`}
-          </Button>
+          <Tooltip title={runAllReason} arrow>
+            <span>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={
+                  <Iconify icon="solar:play-circle-linear" width={16} />
+                }
+                disabled={Boolean(runAllReason)}
+                onClick={async () => {
+                  // A list that grades in one request (a run's re-grade)
+                  // takes them together; otherwise each eval runs alone.
+                  if (onRunSelected) {
+                    onRunSelected(toRun);
+                    return;
+                  }
+                  await Promise.all(toRun.map((e) => onRunEvalClick?.(e)));
+                  onClose?.();
+                }}
+              >
+                {hasSel
+                  ? `Run Selected (${toRun.length})`
+                  : `Run All (${toRun.length})`}
+              </Button>
+            </span>
+          </Tooltip>
         </Box>
       )}
 
@@ -931,8 +1006,8 @@ const SavedEvalsList = ({
         open={confirmBulkDelete}
         onClose={() => setConfirmBulkDelete(false)}
         title="Delete evaluations"
-        content={`Delete ${sel.size} selected evaluation${
-          sel.size === 1 ? "" : "s"
+        content={`Delete ${selected.length} selected evaluation${
+          selected.length === 1 ? "" : "s"
         } and their results? This action cannot be undone.`}
         action={
           <Button
@@ -940,7 +1015,6 @@ const SavedEvalsList = ({
             color="error"
             size="small"
             onClick={handleBulkDelete}
-            sx={{ paddingX: "24px" }}
           >
             Delete
           </Button>
@@ -960,11 +1034,37 @@ SavedEvalsList.propTypes = {
   isProjectEvals: PropTypes.bool,
   showRun: PropTypes.bool,
   hideStatus: PropTypes.bool,
+  // Hides only the Completed / Error / Stopped marks (keeps Running).
+  hideRunStatus: PropTypes.bool,
   hideHeader: PropTypes.bool,
   allColumns: PropTypes.array,
   onClose: PropTypes.func,
   disableDelete: PropTypes.bool,
   disableDeleteReason: PropTypes.string,
+  autoSelectRequests: PropTypes.arrayOf(
+    PropTypes.shape({
+      name: PropTypes.string.isRequired,
+      token: PropTypes.number.isRequired,
+    }),
+  ),
+  onAutoSelectApplied: PropTypes.func,
+  // (item, "select" | "run" | "edit" | "delete") or
+  // (null, "add" | "runAll" | "bulkDelete"; a reason for "bulkDelete" hides
+  // the footer Delete)
+  // → a reason that turns that control off, shown as its tooltip; "" or
+  // nothing keeps it on.
+  disabledReason: PropTypes.func,
+  // Runs the footer's evals in one call instead of one call per eval.
+  onRunSelected: PropTypes.func,
+  // false when the caller confirms a run itself, so it isn't asked twice.
+  confirmRun: PropTypes.bool,
+  confirmText: PropTypes.shape({
+    run: PropTypes.string,
+    // A sentence, or (item) => sentence to name the eval.
+    delete: PropTypes.oneOfType([PropTypes.string, PropTypes.func]),
+    // The delete action's name on the row button, tooltip and confirm.
+    deleteLabel: PropTypes.string,
+  }),
 };
 
 export default SavedEvalsList;
