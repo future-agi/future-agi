@@ -39,6 +39,7 @@ vi.mock("src/utils/logger", () => ({
   },
 }));
 
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { useFalconSocket } from "../hooks/useFalconSocket";
 import useFalconStore from "../store/useFalconStore";
 
@@ -116,14 +117,18 @@ describe("useFalconSocket token handling", () => {
     mocks.workspaceId = "ws-1";
     useFalconStore.getState().resetAll();
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
+    // The signed-in tab knows its account, so its sockets open at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
   });
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
     vi.useRealTimers();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("connects with the stored token the REST client refreshed, not the stale context token", () => {
@@ -139,6 +144,7 @@ describe("useFalconSocket token handling", () => {
     expect(lastSocket().protocols).toEqual([
       "fi.auth.v1",
       "bearer.refreshed-token",
+      "uid.u1",
     ]);
   });
 
@@ -148,7 +154,11 @@ describe("useFalconSocket token handling", () => {
     refreshStoresNewTokens();
 
     renderHook(() => useFalconSocket());
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-1",
+      "uid.u1",
+    ]);
 
     await act(async () => {
       lastSocket().acceptThenReject();
@@ -160,7 +170,11 @@ describe("useFalconSocket token handling", () => {
     });
 
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("backs off on transient refresh failures without reopening the rejected socket", async () => {
@@ -183,7 +197,11 @@ describe("useFalconSocket token handling", () => {
     }
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("stops when refresh definitively refuses the credential", async () => {
@@ -373,7 +391,11 @@ describe("useFalconSocket token handling", () => {
 
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("still does not retry on the other auth close codes", async () => {
