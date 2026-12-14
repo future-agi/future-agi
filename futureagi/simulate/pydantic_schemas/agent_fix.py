@@ -2,7 +2,7 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, overload
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -52,6 +52,14 @@ def legacy_cent_credits_to_usd_credits(value: Any) -> int:
     if cents <= 0:
         return cents
     return max(1, cents // LEGACY_CENTS_PER_CREDIT)
+
+
+@overload
+def stored_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@overload
+def stored_budget_in_usd_credits(raw: Any) -> Any: ...
 
 
 def stored_budget_in_usd_credits(raw: Any) -> Any:
