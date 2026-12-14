@@ -361,7 +361,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     # An unresolved slug silently downgrades the turn to a plain
                     # chat, so a skill that failed to seed looks like a feature
                     # that quietly does nothing. Debug hides that in prod.
-                    logger.warning("unknown_slash_command", slug=slug)
+                    # Never log the raw token after "/": it is user-controlled
+                    # input and can carry URL credentials or tokens.
+                    logger.warning(
+                        "unknown_slash_command",
+                        slug="[REDACTED]",
+                        slug_len=len(slug),
+                    )
 
         # Every error below carries conversation_id: clients route inbound frames
         # by it, so an untagged error matches no handler and is dropped. The run
