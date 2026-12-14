@@ -110,6 +110,7 @@ export default function TraceTable({
   runActive = false,
   renderEvalHeaderAction = null,
   selection = null,
+  fitContent = false,
 }) {
   // A parent that unmounts this table (a filter's loading or empty state)
   // passes the open/closed groups in, so they survive the remount. Without
@@ -284,7 +285,14 @@ export default function TraceTable({
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-        <Table size="small" sx={lastRowDividersSx}>
+        <Table
+          size="small"
+          sx={
+            fitContent
+              ? { ...lastRowDividersSx, width: "max-content" }
+              : lastRowDividersSx
+          }
+        >
           <TableHead>
             {bandSegments.length > 0 && (
               <TableRow>
@@ -443,6 +451,8 @@ TraceTable.propTypes = {
   subGoalEvals: PropTypes.array,
   // The head of the first column: the axis the rows are grouped by.
   firstColumnLabel: PropTypes.string,
+  // Columns keep their own widths instead of stretching to fill the box.
+  fitContent: PropTypes.bool,
   onOpen: PropTypes.func,
   columns: PropTypes.instanceOf(Set),
   activeCallId: PropTypes.string,
