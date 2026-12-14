@@ -1026,6 +1026,45 @@ the real key never has to live in the file, but treat it as a secret anyway.
 The gateway runs as uid 65532 in Distributed, so a mounted config must be
 readable by that user (mode `0644`).
 
+### Gateway response cache
+
+The gateway's response cache is **off by default** on a self-hosted install,
+and the console cannot turn it on. Caching needs two switches: the
+gateway-level `cache.enabled` key in the gateway config file, and the
+organization's own cache opt-in.
+
+1. If you have not already, copy the example config and point `.env` at it
+   (steps 1 and 3 above):
+   ```bash
+   cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
+   ```
+   ```bash
+   AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml
+   ```
+2. In `agentcc-gateway/config.yaml`, uncomment the `cache:` block and set
+   `enabled: true`:
+   ```yaml
+   cache:
+     enabled: true
+     backend: memory        # memory (default), disk, redis, s3, azure-blob, gcs
+     default_ttl: 5m
+     max_entries: 10000
+     # semantic:            # optional similarity cache, off by default
+     #   enabled: true
+     #   threshold: 0.95
+   ```
+   The [gateway README](agentcc-gateway/README.md) describes every cache key and
+   the per-request cache headers.
+3. Apply it. If you just set `AGENTCC_CONFIG_PATH`, run `docker compose up -d`
+   (a restart does not re-read `.env`). Otherwise run
+   `docker compose restart app` (Distributed: `agentcc-gateway`).
+4. Opt the organization in: **AI Gateway > Providers > Cache > Configure
+   Cache** (or **AI Gateway > Settings > Org Config > Edit Config > Cache**), turn
+   caching on and save.
+
+The Cache tab then shows **Enabled: Yes**, and a second identical
+non-streaming request returns the `X-Agentcc-Cache: hit_exact` header.
+
 ### Gateway video job state
 
 Video generation is off by default. Before enabling it, configure the gateway's
