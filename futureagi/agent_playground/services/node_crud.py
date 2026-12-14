@@ -452,9 +452,9 @@ def _resolve_ref_graph_version(
 
 
 def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
-    qs = PromptTemplate.no_workspace_objects.all()
-    if organization is not None:
-        qs = qs.filter(organization=organization)
+    if organization is None:
+        return PromptTemplate.no_workspace_objects.none()
+    qs = PromptTemplate.no_workspace_objects.filter(organization=organization)
     if workspace is not None:
         if getattr(workspace, "is_default", False):
             qs = qs.filter(

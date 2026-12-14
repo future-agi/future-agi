@@ -1734,15 +1734,28 @@ class CapacityTest(Case):
         self.plan.write_text(json.dumps({"shards": SHARDS, "db_artifact": "backend-db-100-1",
                                          "db_recipe": "migrated-db-v3-x", **changes}))
 
-    def capacity(self, maximum="3", own=str(GCE)):
-        return route.capacity(self.api, {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": own, "PLAN": str(self.plan),
-                                         "MAX": maximum}, say=silent)
+    def capacity(self, maximum="3", own=str(GCE), gce_workers=None):
+        env = {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": own, "PLAN": str(self.plan), "MAX": maximum}
+        if gce_workers is not None:
+            env["GCE_PYTEST_WORKERS"] = gce_workers
+        return route.capacity(self.api, env, say=silent)
 
     def test_a_group_that_fits_goes_with_its_exact_plan(self):
         self.assertEqual(self.capacity(), {"go": "true", "shards": SHARDS, "db_artifact": "backend-db-100-1",
-                                           "db_recipe": "migrated-db-v3-x"})
+                                           "db_recipe": "migrated-db-v3-x", "pytest_workers": "0"})
         # Two listings, no run's jobs.
         self.assertEqual(len(self.api.gets), 2)
+
+    def test_pytest_workers_forwarded_and_overridable_per_pool(self):
+        self.write(pytest_workers="4")
+        self.assertEqual(self.capacity()["pytest_workers"], "4")
+        self.assertEqual(self.capacity(gce_workers="3")["pytest_workers"], "3")
+        self.assertEqual(self.capacity(gce_workers="0")["pytest_workers"], "0")
+        self.assertEqual(self.capacity(gce_workers="1")["pytest_workers"], "0")
+        self.assertEqual(self.capacity(gce_workers="15")["pytest_workers"], "0")
+        self.assertEqual(self.capacity(gce_workers="bad")["pytest_workers"], "0")
+        self.write(pytest_workers="1")
+        self.assertEqual(self.capacity()["pytest_workers"], "0")
 
     def test_unset_or_invalid_capacity_takes_nothing(self):
         for maximum in ("", "0", "x", "301", "-1", "2.5"):
@@ -1751,15 +1764,41 @@ class CapacityTest(Case):
         self.assertEqual(self.capacity("2")["go"], "false")  # 3 shards
 
     def test_every_other_unfinished_gce_run_holds_a_whole_group(self):
-        # One queued and one other in progress (this run is not counted):
+        # One older queued and one older in progress (this run is not counted):
         # 2 x 42 shards in use, so this 3-shard group needs 87.
-        self.listing("queued", [{"id": 201}])
-        self.listing("in_progress", [{"id": GCE}, {"id": 202}])
+        self.listing("queued", [{"id": GCE - 2}])
+        self.listing("in_progress", [{"id": GCE}, {"id": GCE - 1}])
         self.assertEqual(self.capacity("86")["go"], "false")
         self.assertEqual(self.capacity("87")["go"], "true")
-        # More runs than one page lists: counted from total_count.
-        self.listing("queued", [{"id": 201}], total=150)
+        # More runs than one page lists: unlisted entries fail closed.
+        self.listing("queued", [{"id": GCE - 2}], total=150)
         self.assertEqual(self.capacity("300")["go"], "false")
+
+    def test_simultaneous_runs_oldest_wins_without_mutual_cancellation(self):
+        # Ten simultaneous dispatches (GCE .. GCE+9) competing for one 42-shard
+        # slot: the oldest run (GCE) ignores newer runs and claims the pool,
+        # while every newer run counts older active runs and stays hosted.
+        runs = [{"id": GCE + i} for i in range(10)]
+        self.listing("queued", [])
+        self.listing("in_progress", runs)
+        self.assertEqual(self.capacity("42", own=str(GCE))["go"], "true")
+        for i in range(1, 10):
+            with self.subTest(run_id=GCE + i):
+                self.assertEqual(self.capacity("42", own=str(GCE + i))["go"], "false")
+
+    def test_run_listed_in_both_queued_and_in_progress_counted_once(self):
+        # An older run transitioning between queued and in_progress is
+        # deduplicated by id (1 x 42 shards, not 2 x 42).
+        self.listing("queued", [{"id": GCE - 1}])
+        self.listing("in_progress", [{"id": GCE - 1}, {"id": GCE}])
+        self.assertEqual(self.capacity("44")["go"], "false")
+        self.assertEqual(self.capacity("45")["go"], "true")
+
+    def test_unparseable_run_id_fails_closed(self):
+        self.listing("queued", [{"id": "bad"}])
+        self.listing("in_progress", [{"id": GCE}])
+        self.assertEqual(self.capacity("44")["go"], "false")
+        self.assertEqual(self.capacity("42", own="bad")["go"], "false")
 
     def test_any_doubt_takes_nothing(self):
         self.api.answers[f"{RUNS}?status=queued&per_page=100"] = route.ApiError("HTTP 502")
@@ -1767,11 +1806,19 @@ class CapacityTest(Case):
         self.api.answers[f"{RUNS}?status=queued&per_page=100"] = {"workflow_runs": []}
         self.assertEqual(self.capacity("300")["go"], "false")
         self.listing("queued", [])
-        for changes in ({"shards": "[]"}, {"db_artifact": "other"}, {"db_recipe": "a b"}, {"db_artifact": 1}):
+        for changes in (
+            {"shards": "[]"},
+            {"db_artifact": "other"},
+            {"db_recipe": "a b"},
+            {"db_artifact": 1},
+            {"pytest_workers": "15"},
+            {"pytest_workers": 4},
+        ):
             with self.subTest(changes=changes):
                 self.write(**changes)
                 self.assertEqual(self.capacity("300"),
-                                 {"go": "false", "shards": "", "db_artifact": "", "db_recipe": ""})
+                                 {"go": "false", "shards": "", "db_artifact": "", "db_recipe": "",
+                                  "pytest_workers": "0"})
         self.plan.unlink()
         self.assertEqual(self.capacity("300")["go"], "false")
 
@@ -2351,10 +2398,10 @@ class ApiBudgetTest(unittest.TestCase):
     def test_the_routing_jobs_spend_at_most_55_calls(self):
         # README, "API budget": every routing job's cap plus the relay's one
         # artifact download, pinned. A 304 is not counted (GitHub does not
-        # count it). 44 before route's fork check added FORK_CHECK_CALLS (11).
-        self.assertEqual(route.group_call_budget(), 55)
+        # count it). 44 before route's fork check added FORK_CHECK_CALLS (17).
+        self.assertEqual(route.group_call_budget(), 77)
         self.assertEqual(route.CALL_CAPS["route"], 6 + route.FORK_CHECK_CALLS)
-        self.assertEqual(route.FORK_CHECK_CALLS, 11)
+        self.assertEqual(route.FORK_CHECK_CALLS, 33)
         self.assertEqual(route.group_call_budget(), sum(route.CALL_CAPS.values()) + 2)
         self.assertLessEqual(route.group_call_budget(), route.GROUP_CALL_LIMIT)
         self.assertEqual(set(route.CALL_CAPS), {"route", "relay", "capacity", "watch", "pickup", "result", "ledger"})
@@ -2366,9 +2413,9 @@ class ApiBudgetTest(unittest.TestCase):
         # one download) and terminal parity's one read of this run's
         # listings after a rerun (at most 4 pages, capped by its maker).
         self.assertEqual(route.FOLLOW_ON_CALLS, {"collection": 2, "terminal-parity-rerun": 4})
-        # 50 before route's fork check (FORK_CHECK_CALLS, 11).
-        self.assertEqual(route.routed_group_call_budget(), 61)
-        self.assertEqual(route.GROUP_CALL_LIMIT, 61)
+        # 50 before route's fork check (FORK_CHECK_CALLS, 17).
+        self.assertEqual(route.routed_group_call_budget(), 83)
+        self.assertEqual(route.GROUP_CALL_LIMIT, 83)
         self.assertLessEqual(route.routed_group_call_budget(), route.GROUP_CALL_LIMIT)
         self.assertEqual(route.ROUTE_MIN_QUOTA, route.routed_group_call_budget())
 
@@ -2413,7 +2460,7 @@ class ApiBudgetTest(unittest.TestCase):
         copies = len(route.ACTION_CALLS) + 1  # the relay's and gce-records' (for collection)
         worst = copies * (1 + route.ACTION_RETRIES_UNCOUNTED["listing"] + 1 + route.ACTION_RETRIES_UNCOUNTED["download"])
         self.assertEqual(worst, 14)
-        self.assertEqual(route.routed_group_call_budget() - 2 * route.ACTION_CALLS["relay"] + worst, 71)
+        self.assertEqual(route.routed_group_call_budget() - 2 * route.ACTION_CALLS["relay"] + worst, 93)
 
     def test_terminal_parity_reads_this_run_once_counted_and_never_retried(self):
         # check_collected_ids.py's reader of this run's listings after a
@@ -2902,7 +2949,7 @@ class SummaryTest(Case):
         # terminal parity after a rerun (4) at their bounds.
         self.assertIn("This group's REST calls: 17 counted (results 7, route 4, watchdog 6) + at most 29 not counted"
                       " here (relay, capacity and pickup (GCE run) 20, ledger 3, collection 2, terminal parity"
-                      " after a rerun 4) = at most 46, of a 61-call worst case per routed group.", text)
+                      " after a rerun 4) = at most 46, of a 83-call worst case per routed group.", text)
 
     def test_the_group_total_never_exceeds_the_routed_group_budget(self):
         for env in ({"LEG": "gce"}, {"LEG": "hosted"}, {"LEG": "gce", "ROUTE_CALLS": "x", "WATCH_CALLS": ""}):

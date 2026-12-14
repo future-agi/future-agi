@@ -1,12 +1,30 @@
+import hashlib
+import hmac
 import json
 import time
 import uuid
+from typing import cast
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
 
 logger = structlog.get_logger(__name__)
+
+
+def hashed_user_id(user_id) -> str:
+    """Return a keyed, non-reversible 16-hex-char digest of a user id for logs."""
+    if user_id is None:
+        return ""
+    raw = str(user_id)
+    if not raw:
+        return ""
+    secret = cast("str | bytes", settings.SECRET_KEY)
+    key = secret if isinstance(secret, bytes) else secret.encode()
+    return hmac.digest(key, f"2fa-challenge-user:{raw}".encode(), hashlib.sha256).hex()[
+        :16
+    ]
+
 
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
@@ -113,7 +131,9 @@ def validate_challenge(challenge_id, count_attempt=True):
     for limit, window in ACCOUNT_LIMITS:
         if _count(_account_key(user_id, window), window) > limit:
             logger.warning(
-                "2fa_account_rate_limited", user_id=user_id, window_seconds=window
+                "2fa_account_rate_limited",
+                user_id_hash=hashed_user_id(user_id),
+                window_seconds=window,
             )
             return None
 
