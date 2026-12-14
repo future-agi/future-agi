@@ -17,7 +17,8 @@ const CREDIT_ERROR_CODES = [
 export function isCreditExhaustionError(error) {
   if (!error) return false;
   return (
-    error.statusCode === 402 || CREDIT_ERROR_CODES.includes(error.error_code)
+    error.statusCode === 402 ||
+    CREDIT_ERROR_CODES.includes(error.error_code)
   );
 }
 
