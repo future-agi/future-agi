@@ -35,6 +35,7 @@ logger = structlog.get_logger(__name__)
 
 Status = HarnessAgentVersionRuntime.PreflightStatus
 SourceKind = HarnessAgentVersionRuntime.SourceKind
+Trigger = HarnessAgentVersionRuntime.Trigger
 CODE_KINDS = (SourceKind.GITHUB, SourceKind.ARCHIVE)
 
 STEP_SNAPSHOT = "snapshot"
@@ -44,6 +45,7 @@ STEP_DONE = "done"
 # A reading that cannot be had after its retries; the version can be retried by hand.
 UNAVAILABLE = "agent_reading_unavailable"
 SUPERSEDED = "superseded"
+NO_PRIOR_READING = "no_prior_reading"
 
 
 @dataclass(frozen=True)
@@ -60,12 +62,14 @@ def reading_enabled() -> bool:
 
 def workflow_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
     """Whether a version goes through the workflow: a code version of an Agents-page
-    agent while readings are on. Every other version keeps the plain check."""
+    agent while readings are on, unless a credentials-only change has no parent
+    reading to reuse. Every other version keeps the plain check."""
     return (
         reading_enabled()
         and runtime is not None
         and runtime.source_kind in CODE_KINDS
         and (runtime.agent_payload or {}).get("definition_owner") == CONNECTED_OWNER
+        and not _skips_unread_credentials_reading(runtime)
     )
 
 
@@ -75,14 +79,16 @@ def workflow_applies_to(version_id: Any) -> bool:
 
 def document_reading_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
     """Whether a version is read only for its document: a later code version of an
-    agent made with its environment, while readings are on. Its first version takes
-    the document its environment's build writes."""
+    agent made with its environment, while readings are on, unless a credentials-only
+    change has no parent reading to reuse. Its first version takes the document its
+    environment's build writes."""
     return (
         reading_enabled()
         and runtime is not None
         and runtime.parent_id is not None
         and runtime.source_kind in CODE_KINDS
         and (runtime.agent_payload or {}).get("definition_owner") != CONNECTED_OWNER
+        and not _skips_unread_credentials_reading(runtime)
     )
 
 
@@ -232,6 +238,27 @@ def _same_code(
     )
 
 
+def _same_source(
+    runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
+) -> bool:
+    if _same_code(runtime, parent):
+        return True
+    if (
+        runtime.source_kind != SourceKind.GITHUB
+        or parent.source_kind != SourceKind.GITHUB
+    ):
+        return False
+    mine, theirs = runtime.source or {}, parent.source or {}
+    if mine.get("commit_sha") or theirs.get("commit_sha"):
+        return False
+    return (
+        bool(mine.get("repository"))
+        and mine.get("repository") == theirs.get("repository")
+        and (mine.get("ref") or "") == (theirs.get("ref") or "")
+        and (mine.get("subfolder") or "") == (theirs.get("subfolder") or "")
+    )
+
+
 def _reuse_parent_reading(
     runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
 ) -> bool:
@@ -276,6 +303,36 @@ def _has_stored_document(version_id: Any) -> bool:
     ).exists()
 
 
+def _skips_unread_credentials_reading(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> bool:
+    """Whether a credentials-only change on the same code as a passing parent
+    should skip reading because that parent has no stored reading to reuse."""
+    if (
+        runtime is None
+        or getattr(runtime, "trigger", None) != Trigger.CREDENTIALS
+        or not runtime.parent_id
+        or runtime.source_kind not in CODE_KINDS
+    ):
+        return False
+    parent = (
+        HarnessAgentVersionRuntime.no_workspace_objects.defer("credential_blob")
+        .filter(id=runtime.parent_id)
+        .first()
+    )
+    if (
+        parent is None
+        or parent.preflight_status not in (Status.PASSED, Status.LEGACY)
+        or not _same_source(runtime, parent)
+    ):
+        return False
+    return not _has_stored_document(parent.agent_version_id)
+
+
+def skips_unread_credentials_reading(version_id: Any) -> bool:
+    return _skips_unread_credentials_reading(_side_row(version_id))
+
+
 def reuse_parent_reading(version_id: Any) -> str | None:
     """Give a version without a document its parent's reading when both stand on
     the same code; the parent's version id when that happened, else None and the
@@ -298,16 +355,20 @@ def reuse_parent_reading(version_id: Any) -> str | None:
 
 
 def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
-    """Read the version's agent, unless it already has a document or its parent's
-    reading stands for the same code. A failure the next attempt may outlive is
-    raised; any other is returned. ``check_id`` names the check, the same on every
-    retry of this step; the reading's charge is keyed by it."""
+    """Read the version's agent, unless it already has a document, its parent's
+    reading stands for the same code, or a credentials-only change has no parent
+    reading to reuse. A failure the next attempt may outlive is raised; any other
+    is returned. ``check_id`` names the check, the same on every retry of this
+    step; the reading's charge is keyed by it."""
     runtime = _side_row(version_id)
     if runtime is None or runtime.preflight_status != Status.PENDING:
         return StepOutcome("skipped", code="not_pending")
     if _has_stored_document(version_id):
         _note(version_id, reading={"status": "stored"})
         return StepOutcome("skipped", code="already_read")
+    if _skips_unread_credentials_reading(runtime):
+        _note(version_id, reading={"status": "skipped", "code": NO_PRIOR_READING})
+        return StepOutcome("skipped", code=NO_PRIOR_READING)
     _note(version_id, step=STEP_READING)
     reused_from = reuse_parent_reading(version_id)
     if reused_from is not None:
