@@ -10,7 +10,6 @@ import structlog
 from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
-from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
@@ -561,12 +560,9 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                # With an override, both active and deferred tools come from
-                # the caller. Only ordinary runs consult the shared registry.
-                tool = tool_registry.get(tool_name) if tools_override is None else None
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
-                    tool = next((t for t in self.tools if t.name == tool_name), None)
+                # Resolve only from this turn's allowed active/deferred tools so
+                # calls outside the current mode or override list cannot run.
+                tool = next((t for t in self.tools if t.name == tool_name), None)
                 # Deferred tool loading: if not in active tools, check full list
                 if not tool and hasattr(self, "_all_tools"):
                     tool = next(

@@ -420,6 +420,12 @@ def _apply_org_level_change(
         or any(level != new_level for level in checked_invite_levels.values())
     ):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+    if (
+        actor_level < Level.OWNER
+        and old_level >= actor_level
+        and (not below_admin or new_level != old_level)
+    ):
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
 
