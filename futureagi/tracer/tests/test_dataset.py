@@ -1373,7 +1373,9 @@ class TestProcessSpansChunkTask:
         assert "Output 0" in values[str(dataset_columns[1].id)]
 
 
-@pytest.mark.django_db
+# The task closes old connections before it reads, as the chunk task tests
+# above do; a transaction test keeps the database reachable after that.
+@pytest.mark.django_db(transaction=True)
 def test_process_spans_chunk_task_records_trace_span_lineage(
     monkeypatch, organization, workspace, user, dataset, dataset_columns, observe_spans
 ):
