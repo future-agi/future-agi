@@ -43,7 +43,10 @@ def _code_executor_allowed_callers(docs: list[dict[str, Any]]) -> set[str]:
             expr.get("key") == "app.kubernetes.io/component"
             and expr.get("operator") == "In"
         ):
-            return set(expr.get("values", []))
+            values = set(expr.get("values", []))
+            # The `helm test` pod (component test) always checks code-executor's health.
+            assert "test" in values, values
+            return values - {"test"}
     raise AssertionError("code-executor NetworkPolicy missing component In expression")
 
 

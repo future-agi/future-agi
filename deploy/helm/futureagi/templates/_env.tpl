@@ -88,11 +88,9 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- /* ALLOWED_HOSTS: an explicit list (plus the names the probes and the
 in-cluster callers use, and the pod's IP, the Host of load balancers that
 health-check pods directly: an AWS ALB with target-type ip, GKE), an explicit
-"*", or, when empty, the API host once the API has a public URL ("*" while it
-is only port-forwarded). */ -}}
+"*", or, when empty, those names plus the API host: never "*" by default, even
+while the API is only port-forwarded. */ -}}
 {{- $allowedHosts := $v.config.allowedHosts | toString -}}
-{{- $apiPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
-{{- if not $allowedHosts }}{{ $allowedHosts = ternary "" "*" $apiPublic }}{{ end -}}
 {{- if ne $allowedHosts "*" -}}
 {{- /* [$(POD_IP)]: on an IPv6 pod Django matches the bracketed address. */ -}}
 {{- $extraHosts := list "localhost" "127.0.0.1" "$(POD_IP)" "[$(POD_IP)]" $backend (printf "%s.%s" $backend $root.Release.Namespace) (printf "%s.%s.svc" $backend $root.Release.Namespace) (printf "%s.%s.svc.cluster.local" $backend $root.Release.Namespace) -}}
@@ -180,11 +178,19 @@ is only port-forwarded). */ -}}
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty allows the UI's origin (and extraCsrfOrigins) once the UI has
-a public URL, and every origin while it is only port-forwarded. */ -}}
+origin); empty allows the UI's origin and extraCsrfOrigins, never every origin
+by default. The UI's origin is its public URL, else the port-forwarded
+localhost:3000: http, plus https when the frontend serves TLS (an HTTPS-only
+frontend is forwarded from its https port, see NOTES.txt). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
-{{- if and (not $cors) $appUrl (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
-{{- $origins := list (include "futureagi.urlOrigin" $appUrl) -}}
+{{- if not $cors -}}
+{{- $origins := list -}}
+{{- if $appUrl -}}
+{{- $origins = append $origins (include "futureagi.urlOrigin" $appUrl) -}}
+{{- else -}}
+{{- $origins = append $origins "http://localhost:3000" -}}
+{{- if $v.frontend.tls.enabled }}{{ $origins = append $origins "https://localhost:3000" }}{{ end -}}
+{{- end -}}
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}

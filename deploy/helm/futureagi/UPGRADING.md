@@ -27,6 +27,15 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Check network defaults
+
+`networkPolicy.enabled` now defaults to `true`, and `ALLOWED_HOSTS` and
+`CORS_ALLOWED_ORIGINS` are never `*` unless you ask for it. Before upgrading,
+confirm that nothing outside the release namespace calls a bundled datastore
+or a ClusterIP gateway directly, and that every Host your clients send is
+`urls.api` or listed in `config.allowedHosts`. See
+[Secure network defaults](README.md#secure-network-defaults).
+
 ### Check the collector admin address
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's

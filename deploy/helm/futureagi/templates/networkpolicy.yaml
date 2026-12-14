@@ -3,8 +3,8 @@
 {{- $releasePods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name)) -}}
 {{- /* Internal datastores and services: exclude code-executor so untrusted eval code has no ingress path even if egress is relaxed. */ -}}
 {{- $nonExecutorPods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name) "matchExpressions" (list (dict "key" "app.kubernetes.io/component" "operator" "NotIn" "values" (list "code-executor")))) -}}
-{{- /* Only backend and Temporal workers (all-queues, exact-aggregation, sql-workbench, and dedicated queue Deployments) invoke code-executor. */ -}}
-{{- $codeExecutorCallerComponents := list "backend" -}}
+{{- /* Only backend and Temporal workers (all-queues, exact-aggregation, sql-workbench, and dedicated queue Deployments) invoke code-executor; `helm test` (component test) checks its health. */ -}}
+{{- $codeExecutorCallerComponents := list "backend" "test" -}}
 {{- if $v.worker.allQueues.enabled -}}
 {{- $codeExecutorCallerComponents = append $codeExecutorCallerComponents "worker" -}}
 {{- end -}}
