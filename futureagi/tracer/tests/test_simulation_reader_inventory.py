@@ -148,7 +148,11 @@ _NEVER_WALKED = {"node_modules", "__pycache__", "site-packages", "venv"}
 
 
 def reads_a_table(text):
-    return bool(READS_A_TABLE.search(text)) or HOURLY_ROLLUP_SOURCE in text
+    return (
+        bool(READS_A_TABLE.search(text))
+        or HOURLY_ROLLUP_SOURCE in text
+        or ("_dedup_sql(" in text and "include_heavy=" in text)
+    )
 
 
 def is_test_file(relative):

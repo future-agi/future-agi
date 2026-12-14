@@ -22,7 +22,7 @@ Design goals:
     authoritative store; the read path is meant to be pure).
   • Single small query per call (no N+1 joins). The CH schema denormalizes
     trace_session_id / org_id / project_version_id onto each span row, so
-    most eval reads need exactly one row from `spans FINAL`.
+    most eval reads need exactly one row from `spans`.
 
 CRITICAL non-goal: write back. Eval results (EvalLogger rows) still go to
 PG until that's also migrated to CH (separate task). This reader is
@@ -391,6 +391,7 @@ def _dedup_sql(
     include_heavy: bool,
     read: tuple[str, ...] | None = None,
     latest_where: str = "",
+    extra_inner: tuple[str, ...] = (),
 ) -> str:
     """ReplacingMergeTree resolved without ``FINAL``. Same column shape/order as
     the FINAL read, so ``_row_to_chspan`` decodes it unchanged.
@@ -409,7 +410,10 @@ def _dedup_sql(
     projection = ", ".join(_output_name(col) for col in outer_read)
     latest = f" AND {latest_where}" if latest_where else ""
     aliases = ", ".join(
-        f"{col} AS {alias}" for col, alias in _DEDUP_KEY_ALIASES.items()
+        [
+            *(f"{col} AS {alias}" for col, alias in _DEDUP_KEY_ALIASES.items()),
+            *extra_inner,
+        ]
     )
     return (
         f"SELECT {projection} FROM ("
@@ -771,7 +775,8 @@ class _ReadScope:
 
 
 class CHSpanReader:
-    """Read-only span fetcher backed by ClickHouse `spans FINAL`.
+    """Read-only span fetcher over the ClickHouse `spans` ReplacingMergeTree
+    (resolved via FINAL or, per read, the non-FINAL `_dedup_sql` LIMIT 1 BY).
 
     Thread-safe. Holds a clickhouse-connect HTTP client; safe to share between
     threads but each `query` call holds the connection briefly. For concurrent
@@ -1161,18 +1166,18 @@ class CHSpanReader:
         ``project_ids`` the most recently written live copy wins, the rule
         the trace-detail read (``read_span_detail``) applies.
 
-        ``id`` is below the primary-key prefix, so a bare ``id =`` read prunes
-        only via the ``idx_id`` bloom — which CH 25.3 disables under FINAL by
-        default. Without it a point-read does a full in-order merge over every
-        part and the fat ``attributes_extra`` granule buffers blow the memory
-        limit on a wide (voice) span. Re-enable skip indexes; ``id`` is stable
-        across a row's ReplacingMergeTree versions, so the bloom is safe."""
+        Non-FINAL: a FINAL point-read merge-reads every active part covering
+        the project's key range, so its cost tracks the partition's part count,
+        not the one target row — ~90 unmerged parts turned this lookup into a
+        multi-GiB code-241 OOM. ``_dedup_sql`` resolves the ReplacingMergeTree
+        via ``LIMIT 1 BY`` instead; without FINAL the ``idx_id`` bloom skip
+        index prunes unaided."""
         pids = _scope_project_ids(project_ids)
         _require_scope("get", project_id=project_id, project_ids=pids)
-        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["id = %(span_id)s"]
         params: dict[str, Any] = {"span_id": span_id}
-        order_by = ""
+        order_by = "LIMIT 1"
+        extra_inner: tuple[str, ...] = ()
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
@@ -1181,15 +1186,19 @@ class CHSpanReader:
             if not params["pids"]:
                 return None
             where.append("project_id IN %(pids)s")
+            extra_inner = ("_version AS _dedup_version",)
             order_by = (
-                " ORDER BY _version DESC, toString(project_id) DESC,"
-                " trace_id DESC, start_time DESC"
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1"
             )
         rows = self._client.query(
-            f"SELECT {_active_select_sql(True)} FROM spans FINAL "
-            f"WHERE {' AND '.join(where)}{order_by} LIMIT 1",
+            _dedup_sql(
+                " AND ".join(where),
+                order_by,
+                include_heavy=True,
+                extra_inner=extra_inner,
+            ),
             parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
         if not rows:
             return None
