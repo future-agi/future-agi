@@ -7,6 +7,7 @@ import re
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlparse
 
@@ -56,10 +57,26 @@ _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
 _URL_SNIFF_BYTES = 8192
 
 
+@contextmanager
+def _fetch_url_for_sniffing(url: str):
+    """Stream-fetch a user-supplied URL through an IP-pinned outbound client."""
+    from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
+
+    check_outbound_url(url, allow_private=False)
+    with pinned_client(
+        allow_private=False,
+        follow_redirects=True,
+        max_redirects=5,
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+    ) as client:
+        with client.stream("GET", url) as response:
+            yield response
+
+
 def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
     """Return the first ``limit`` bytes of a streamed response.
 
-    ``iter_content`` yields transport chunks of *at most* ``chunk_size``: a
+    Streaming iterators yield transport chunks of *at most* ``chunk_size``: a
     chunked or content-encoded body can hand back a few bytes at a time, so
     reading a single yield would leave ``filetype`` sniffing a fragmented
     magic header (and silently falling through to ``Content-Type``, which is
@@ -67,8 +84,13 @@ def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
     stopping at ``limit`` bytes or EOF — whichever comes first — so this still
     never pulls the whole object.
     """
+    chunk_iter = (
+        response.iter_bytes(chunk_size=limit)
+        if hasattr(response, "iter_bytes")
+        else response.iter_content(chunk_size=limit)
+    )
     buffer = bytearray()
-    for chunk in response.iter_content(chunk_size=limit):
+    for chunk in chunk_iter:
         if not chunk:
             continue
         buffer.extend(chunk)
@@ -566,39 +588,45 @@ def detect_input_type(input_item: Any) -> dict:
                 # hundred bytes of header; pulling the whole object here made
                 # every eval entry download its full media just to learn the
                 # type (the actual media fetch happens later, once).
-                with requests.get(item, timeout=100, stream=True) as response:
-                    if response.status_code == 200:
-                        content = _read_sniff_prefix(response)
-                        kind = filetype.guess(content)
-                        header_type = response.headers.get("Content-Type", "").lower()
+                from tfc.utils.ssrf_guard import SsrfBlocked
 
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            elif kind.mime.startswith("video/"):
-                                # Video is not an eval modality; retain the URL as text.
-                                return "text"
-                            else:
-                                return "file"
-                        elif header_type:
-                            if header_type.startswith("audio/"):
-                                return "audio"
-                            elif header_type.startswith("image/"):
-                                return "image"
-                            elif header_type.startswith("application/pdf"):
-                                return "pdf"
-                            elif header_type.startswith("video/"):
-                                return "text"
-                            else:
-                                return "file"
-                        logger.info(" ----- KIND IS NONE ----- ")
-                        return None
-                    else:
-                        return "file"
+                try:
+                    with _fetch_url_for_sniffing(item) as response:
+                        if response.status_code == 200:
+                            content = _read_sniff_prefix(response)
+                            kind = filetype.guess(content)
+                            header_type = response.headers.get("Content-Type", "").lower()
+
+                            if kind is not None:
+                                if kind.mime.startswith("audio/"):
+                                    return "audio"
+                                elif kind.mime.startswith("image/"):
+                                    return "image"
+                                elif kind.mime.startswith("application/pdf"):
+                                    return "pdf"
+                                elif kind.mime.startswith("video/"):
+                                    # Video is not an eval modality; retain the URL as text.
+                                    return "text"
+                                else:
+                                    return "file"
+                            elif header_type:
+                                if header_type.startswith("audio/"):
+                                    return "audio"
+                                elif header_type.startswith("image/"):
+                                    return "image"
+                                elif header_type.startswith("application/pdf"):
+                                    return "pdf"
+                                elif header_type.startswith("video/"):
+                                    return "text"
+                                else:
+                                    return "file"
+                            logger.info(" ----- KIND IS NONE ----- ")
+                            return None
+                        else:
+                            return "file"
+                except SsrfBlocked:
+                    logger.warning("Blocked disallowed URL in detect_input_type")
+                    return "text"
                 # Handle string representation of dictionary
 
             if (

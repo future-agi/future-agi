@@ -929,10 +929,11 @@ class TestMultiImageInputs:
         ]
 
         # Mock the HTTP requests since we're testing detection logic
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions._fetch_url_for_sniffing") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"  # PNG magic bytes
+            mock_response.iter_bytes.return_value = [mock_response.content]
             mock_response.headers = {"Content-Type": "image/png"}
             mock_response.__enter__ = Mock(return_value=mock_response)
             mock_response.__exit__ = Mock(return_value=False)
@@ -953,10 +954,11 @@ class TestMultiImageInputs:
         )
 
         # Mock the HTTP requests
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions._fetch_url_for_sniffing") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"  # PNG magic bytes
+            mock_response.iter_bytes.return_value = [mock_response.content]
             mock_response.headers = {"Content-Type": "image/png"}
             mock_response.__enter__ = Mock(return_value=mock_response)
             mock_response.__exit__ = Mock(return_value=False)
@@ -979,7 +981,7 @@ class TestMultiImageInputs:
         """Single-item image list should return 'images' type."""
         from agentic_eval.core.utils.functions import detect_input_type
 
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions._fetch_url_for_sniffing") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"

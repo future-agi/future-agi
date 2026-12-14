@@ -74,12 +74,27 @@ async def run_template_async(
         variable_names = execution.variable_names or {}
         max_len = max((len(values) for values in variable_names.values()), default=1)
 
+        if run_index is not None and (run_index < 0 or run_index >= max_len):
+            raise ValueError(
+                f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
+            )
+
         indices_to_process = [run_index] if run_index is not None else range(max_len)
 
-        responses = list(execution.output) if execution.output else [None] * max_len
-        value_infos = (
-            list(execution.metadata) if execution.metadata else [None] * max_len
+        responses = (
+            list(execution.output)
+            if isinstance(execution.output, list)
+            else ([execution.output] if execution.output else [])
         )
+        value_infos = (
+            list(execution.metadata)
+            if isinstance(execution.metadata, list)
+            else ([execution.metadata] if execution.metadata else [])
+        )
+        while len(responses) < max_len:
+            responses.append(None)
+        while len(value_infos) < max_len:
+            value_infos.append(None)
 
         for i in indices_to_process:
             variable_combination = {

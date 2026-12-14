@@ -2034,17 +2034,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
                     )
 
-            # Initialize responses and value_infos with existing data if run_index is specified
-            if run_index is not None and execution.output:
+            # Initialize responses and value_infos padded to max_len whenever run_index is specified,
+            # even when execution.output is empty on a first run.
+            if run_index is not None:
                 responses = (
                     list(execution.output)
                     if isinstance(execution.output, list)
-                    else [execution.output]
+                    else ([execution.output] if execution.output else [])
                 )
                 value_infos = (
                     list(execution.metadata)
                     if isinstance(execution.metadata, list)
-                    else [execution.metadata]
+                    else ([execution.metadata] if execution.metadata else [])
                 )
                 # Ensure lists are long enough
                 while len(responses) < max_len:
