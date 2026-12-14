@@ -2242,6 +2242,45 @@ def _other_workspace(user, organization):
     return other
 
 
+def _other_organization():
+    """The owner of another organization and its default workspace."""
+    other_org = Organization.objects.create(name="Other Organization")
+    other_user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Other",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    other_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    foreign_ws = Workspace.objects.create(
+        name="Other Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        workspace=foreign_ws,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": other_mem,
+        },
+    )
+    return other_user, foreign_ws
+
+
 def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     signed_in_client, user, workspace, lock, storage
 ):
@@ -2552,40 +2591,7 @@ def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
     assert neighbour.get(locks_url).status_code == 404
 
     # Another organization.
-    other_org = Organization.objects.create(name="Other Organization")
-    other_user = User.objects.create_user(
-        email=f"other-{uuid.uuid4().hex[:8]}@futureagi.com",
-        password="testpassword123",
-        name="Other",
-        organization=other_org,
-        organization_role=OrganizationRoles.OWNER,
-    )
-    other_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
-        user=other_user,
-        organization=other_org,
-        defaults={
-            "role": OrganizationRoles.OWNER,
-            "level": Level.OWNER,
-            "is_active": True,
-        },
-    )
-    foreign_ws = Workspace.objects.create(
-        name="Other Workspace",
-        organization=other_org,
-        is_default=True,
-        is_active=True,
-        created_by=other_user,
-    )
-    WorkspaceMembership.no_workspace_objects.get_or_create(
-        user=other_user,
-        workspace=foreign_ws,
-        defaults={
-            "role": "Workspace Owner",
-            "level": Level.OWNER,
-            "is_active": True,
-            "organization_membership": other_mem,
-        },
-    )
+    other_user, foreign_ws = _other_organization()
     outsider = password_sign_in(other_user, foreign_ws)
     assert outsider.get(WORKSPACE_RUNS).json()["results"] == []
     missing = outsider.get(locks_url)
@@ -2594,6 +2600,115 @@ def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
     # The owner still reads both.
     assert signed_in_client.get(WORKSPACE_RUNS).json()["count"] == 1
     assert len(signed_in_client.get(locks_url).json()["results"]) == 1
+
+
+def test_workspace_runs_never_show_another_org_or_workspace(
+    signed_in_client, user, workspace, lock, storage
+):
+    """The batched list reads every environment's runs together, so it must keep each
+    environment's rows to its own organization: rows another organization holds against
+    this environment's keys never show, and neither do other workspaces' environments."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    def read(client):
+        # Warm once: the first read after a change fills per-process caches.
+        assert client.get(WORKSPACE_RUNS).status_code == 200
+        with CaptureQueriesContext(connection) as captured:
+            resp = client.get(f"{WORKSPACE_RUNS}?page_size=200")
+        assert resp.status_code == 200
+        return resp.json(), len(captured.captured_queries)
+
+    # Organization A, workspace W1: E1 with a named run and its attempt.
+    e1 = lock.environment
+    key_a = _key(e1.organization, workspace, user, kind="rl_trainer")
+    run = _training_run(e1, key_a, "w1-run")
+    _make_session(lock, api_key=key_a, training_run=run, round_num=1)
+    _, alone = read(signed_in_client)
+
+    # Organization A, workspace W2: E2 with an attempt.
+    w2 = _other_workspace(user, e1.organization)
+    e2_lock = _locked_environment(user, w2, storage, "w2-env")
+    _make_session(e2_lock, api_key=_key(e1.organization, w2, user), reward=0.0)
+
+    # Organization B: E3 with an attempt.
+    b_user, b_ws = _other_organization()
+    b_org = b_ws.organization
+    key_b = _key(b_org, b_ws, b_user, kind="rl_trainer")
+    e3_lock = _locked_environment(b_user, b_ws, storage, "org-b-env")
+    e3_session = _make_session(e3_lock, api_key=key_b)
+
+    # Organization B rows forced in against E1's keys.
+    now = timezone.now()
+    b_session = RlSession.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        locked_version=lock,
+        api_key=key_b,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task="task-1",
+        split="train",
+        state=RlSession.State.CLOSED,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "ended": "end_conversation"},
+    )
+    b_run = RlTrainingRun.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        environment=e1,
+        target_key=f"env:{e1.id}",
+        name="org-b-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_b,
+    )
+    b_eval = RlEvaluation.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="org-b",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key_b,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=20,
+        failed=0,
+        training_run=b_run,
+        request_digest="org-b",
+    )
+
+    body, with_others = read(signed_in_client)
+    # Only E1, and only its own run with its one attempt.
+    assert [row["environment_id"] for row in body["results"]] == [str(e1.id)]
+    assert [row["run"]["run_ref"] for row in body["results"]] == [f"tr_{run.id}"]
+    assert body["results"][0]["run"]["attempts"] == 1
+    shown = json.dumps(body)
+    for foreign in (b_session, b_run, b_eval, e3_session, e2_lock, e3_lock):
+        assert str(foreign.id) not in shown, foreign
+    for environment_id in (e2_lock.environment_id, e3_lock.environment_id):
+        assert str(environment_id) not in shown
+    # The same rows as E1's own runs list.
+    own = signed_in_client.get(_ui_url(e1.id, "runs/?page_size=200")).json()
+    assert [row["run"] for row in body["results"]] == own["results"]
+    # Other tenants' environments and rows cost no extra query.
+    assert with_others == alone
+
+    # W2 reads E2 only.
+    w2_body = password_sign_in(user, w2).get(f"{WORKSPACE_RUNS}?page_size=200").json()
+    assert [row["environment_id"] for row in w2_body["results"]] == [
+        str(e2_lock.environment_id)
+    ]
+    w2_shown = json.dumps(w2_body)
+    for foreign in (run, b_session, b_run, b_eval, e3_session, lock, e3_lock):
+        assert str(foreign.id) not in w2_shown, foreign
 
 
 @pytest.mark.parametrize(

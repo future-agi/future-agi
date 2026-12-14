@@ -583,12 +583,15 @@ def _fetch_workspace_run_inputs(
         environment_id: locks[0].environment
         for environment_id, locks in locks_by_environment.items()
     }
-    # Each read keeps only rows of the environment's own organization, as one target's does.
+    # Each read keeps only rows of the environment's own organization, as one target's does:
+    # the query loads no other organization's rows, and each row is matched to its own.
     org_of = {eid: env.organization_id for eid, env in environments.items()}
+    organizations = set(org_of.values())
 
     sessions_by_env: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     for s in (
         RlSession.no_workspace_objects.filter(
+            organization__in=organizations,
             test_evaluation__isnull=True,
             split=TaskSplit.TRAIN,
             locked_version__environment_id__in=environments.keys(),
@@ -605,7 +608,10 @@ def _fetch_workspace_run_inputs(
     jobs_by_env: dict[uuid.UUID, list[HostedHarnessJob]] = defaultdict(list)
     for j in (
         _train_hosted_jobs()
-        .filter(locked_version__environment_id__in=environments.keys())
+        .filter(
+            organization__in=organizations,
+            locked_version__environment_id__in=environments.keys(),
+        )
         .select_related("locked_version")
         .order_by("created_at")
     ):
@@ -616,7 +622,7 @@ def _fetch_workspace_run_inputs(
     env_of_run_key = {f"env:{eid}": eid for eid in environments}
     training_runs_by_env: dict[uuid.UUID, list[RlTrainingRun]] = defaultdict(list)
     for tr in RlTrainingRun.no_workspace_objects.filter(
-        target_key__in=env_of_run_key.keys()
+        organization__in=organizations, target_key__in=env_of_run_key.keys()
     ).order_by("-created_at"):
         environment_id = env_of_run_key[tr.target_key]
         if tr.organization_id == org_of[environment_id]:
@@ -633,7 +639,7 @@ def _fetch_workspace_run_inputs(
     }
     evals_by_env: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        target_key__in=env_of_eval_key.keys()
+        organization__in=organizations, target_key__in=env_of_eval_key.keys()
     ).order_by("-created_at"):
         environment_id = env_of_eval_key[ev.target_key]
         if ev.organization_id == org_of[environment_id]:
