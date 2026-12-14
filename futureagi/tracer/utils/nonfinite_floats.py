@@ -3,6 +3,11 @@
 import math
 from typing import Any
 
+# Internal attribute key an adapter sets when a prompt or completion token count
+# was dropped, popped before PII scrubbing or storage so pricing treats cost as
+# unknown instead of pricing from a partial count.
+DROPPED_TOKEN_COUNT_KEY = "_fi_dropped_token_count"
+
 
 def sanitize_nonfinite_floats(value: Any) -> Any:
     """Recursively replace NaN/+-Infinity floats with ``None``.

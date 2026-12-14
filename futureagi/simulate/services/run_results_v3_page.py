@@ -96,9 +96,10 @@ CALL_VALUE_FIELDS = (
     "result_actors",
     "surface_measurement_status",
     "result_harness_passed",
+    "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v10"
+ROWS_SHAPE = "calls:v11"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -157,6 +158,17 @@ def _call_values(
         result_harness_passed=Case(
             When(
                 call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_has_step_trajectory=Case(
+            When(
+                call_metadata__alk_visual_artifacts__has_any_keys=(
+                    "rlds_trajectory",
+                    "timeline",
+                ),
                 then=Value(True),
             ),
             default=Value(False),
