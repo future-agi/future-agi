@@ -197,6 +197,7 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
     if not test_execution_id:
         return None
     try:
+        from django.core.exceptions import ValidationError
         from django.db import DatabaseError
 
         row = (
@@ -210,7 +211,14 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
             org_pk = row[0] or row[1]
             if org_pk:
                 return str(org_pk)
-    except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
+    except (
+        DatabaseError,
+        ValidationError,
+        ImportError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
         return None
     return None
 

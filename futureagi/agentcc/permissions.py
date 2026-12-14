@@ -122,7 +122,7 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
 
     def get_permissions(self):
         permissions = list(super().get_permissions())
-        if getattr(self.request, "method", "") in SAFE_METHODS:
+        if getattr(getattr(self, "request", None), "method", "") in SAFE_METHODS:
             return permissions
         other = [p for p in permissions if not isinstance(p, IsAuthenticated)]
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]
