@@ -479,12 +479,61 @@ def monitor_chat_test_executions():
         return
 
 
+CHAT_MONITOR_PENDING_KEY_PREFIX = "simulate:chat_monitor:pending:"
+CHAT_MONITOR_DEBOUNCE_SECONDS = int(
+    os.environ.get("SIMULATE_CHAT_MONITOR_DEBOUNCE_SECONDS", "30")
+)
+
+
+def _chat_monitor_pending_key(test_execution_id: str) -> str:
+    return f"{CHAT_MONITOR_PENDING_KEY_PREFIX}{test_execution_id}"
+
+
+def enqueue_monitor_test_execution_for_chat(
+    test_execution_id: str, *, force: bool = False
+) -> bool:
+    """Enqueue ``monitor_test_execution_for_chat`` with per-execution debouncing.
+
+    During high-throughput ingestion bursts, at most one pending monitor task
+    is queued per ``test_execution_id`` within the debounce window. Callers
+    pass ``force=True`` once all calls have reached a terminal state so the
+    final settlement pass is never skipped by an earlier non-terminal window.
+    """
+    exec_id = str(test_execution_id)
+    if not force:
+        try:
+            acquired = cache.add(
+                _chat_monitor_pending_key(exec_id),
+                "1",
+                timeout=CHAT_MONITOR_DEBOUNCE_SECONDS,
+            )
+            if not acquired:
+                return False
+        except Exception as e:  # noqa: BLE001 - fail open if cache is unreachable
+            logger.warning(
+                "chat_monitor_debounce_cache_error",
+                test_execution_id=exec_id,
+                error=str(e),
+            )
+    monitor_test_execution_for_chat.apply_async(args=(exec_id,))
+    return True
+
+
 @temporal_activity(
     time_limit=1800,
     queue="tasks_s",
 )
 def monitor_test_execution_for_chat(test_execution_id: str):
     try:
+        try:
+            cache.delete(_chat_monitor_pending_key(str(test_execution_id)))
+        except Exception as e:  # noqa: BLE001 - cache clear is best-effort
+            logger.warning(
+                "chat_monitor_debounce_clear_failed",
+                test_execution_id=str(test_execution_id),
+                error=str(e),
+            )
+
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
         # A stopped run is finished by the settle once its scoring is closed,
@@ -495,12 +544,34 @@ def monitor_test_execution_for_chat(test_execution_id: str):
         ):
             return None
 
-        call_executions = CallExecution.objects.filter(
-            test_execution=test_execution
-        ).exclude(status=CallExecution.CallStatus.CANCELLED)
+        counts = (
+            CallExecution.objects.filter(test_execution=test_execution)
+            .exclude(status=CallExecution.CallStatus.CANCELLED)
+            .aggregate(
+                total=Count("id"),
+                non_terminal=Count(
+                    "id",
+                    filter=~Q(
+                        status__in=[
+                            CallExecution.CallStatus.COMPLETED,
+                            CallExecution.CallStatus.FAILED,
+                            CallExecution.CallStatus.CANCELLED,
+                        ]
+                    ),
+                ),
+                completed=Count(
+                    "id",
+                    filter=Q(status=CallExecution.CallStatus.COMPLETED),
+                ),
+                failed=Count(
+                    "id",
+                    filter=Q(status=CallExecution.CallStatus.FAILED),
+                ),
+            )
+        )
 
         if (
-            not call_executions.exists()
+            counts["total"] == 0
             and test_execution.status != TestExecution.ExecutionStatus.CANCELLED
         ):
             test_execution.status = TestExecution.ExecutionStatus.COMPLETED
@@ -515,23 +586,9 @@ def monitor_test_execution_for_chat(test_execution_id: str):
 
             return
 
-        all_terminal = True
-        has_any_completed = False
-        has_any_failed = False
-
-        for call_execution in call_executions:
-            if call_execution.status not in [
-                CallExecution.CallStatus.COMPLETED,
-                CallExecution.CallStatus.FAILED,
-                CallExecution.CallStatus.CANCELLED,
-            ]:
-                all_terminal = False
-
-            if call_execution.status == CallExecution.CallStatus.FAILED:
-                has_any_failed = True
-
-            if call_execution.status == CallExecution.CallStatus.COMPLETED:
-                has_any_completed = True
+        all_terminal = counts["non_terminal"] == 0
+        has_any_completed = counts["completed"] > 0
+        has_any_failed = counts["failed"] > 0
 
         if all_terminal and has_any_completed:
             # Every call has left transport, but scoring may still be open: the

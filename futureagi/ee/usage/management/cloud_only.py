@@ -10,6 +10,14 @@ from __future__ import annotations
 from django.core.management.base import CommandError
 
 
+def cloud_only_error(command_name: str) -> CommandError:
+    return CommandError(
+        f"{command_name} is a cloud-only billing command and requires "
+        "the ee.cloud package from Future AGI Cloud (ee-billing-v2 mounted at "
+        "futureagi/ee/cloud), which is not installed in this build."
+    )
+
+
 def _is_missing_ee_cloud(exc: ModuleNotFoundError) -> bool:
     missing = exc.name or ""
     return missing == "ee.cloud" or missing.startswith("ee.cloud.")
@@ -22,9 +30,5 @@ def import_stripe_service(command_name: str):
     except ModuleNotFoundError as exc:
         if not _is_missing_ee_cloud(exc):
             raise
-        raise CommandError(
-            f"{command_name} is cloud-only: it needs the private ee.cloud package "
-            "(ee-billing-v2 mounted at futureagi/ee/cloud), which is not installed "
-            "in this build."
-        ) from exc
+        raise cloud_only_error(command_name) from exc
     return StripeService

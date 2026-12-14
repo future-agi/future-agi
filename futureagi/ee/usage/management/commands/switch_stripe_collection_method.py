@@ -3,10 +3,16 @@ subscriptions from send_invoice to charge_automatically and backfill
 card display fields (network logo, last 4). Orgs whose Stripe customer
 has no default payment method are skipped and keep send_invoice."""
 
-import stripe
 from django.core.management.base import BaseCommand
 
-from ee.usage.management.cloud_only import import_stripe_service
+from ee.usage.management.cloud_only import cloud_only_error
+
+try:
+    from tfc.stripe_client import configure_stripe_module
+except ImportError:
+
+    def configure_stripe_module() -> None:
+        return None
 
 
 class Command(BaseCommand):
@@ -20,8 +26,19 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        StripeService = import_stripe_service("switch_stripe_collection_method")
+        try:
+            import stripe
+
+            from ee.cloud.billing.stripe_service import StripeService
+        except ModuleNotFoundError as exc:
+            if not exc.name or not (
+                exc.name in ("ee.cloud", "stripe") or exc.name.startswith("ee.cloud.")
+            ):
+                raise
+            raise cloud_only_error("switch_stripe_collection_method") from exc
         from ee.usage.models.usage import OrganizationSubscription
+
+        configure_stripe_module()
 
         qs = (
             OrganizationSubscription.objects.filter(deleted=False)
