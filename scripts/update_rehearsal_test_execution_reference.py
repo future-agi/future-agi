@@ -376,6 +376,11 @@ CALL_EXECUTION_FIELDS = [
     "avg_stop_time_after_interruption_ms",
     "conversation_metrics_data",
 ]
+# Fields a pending migration adds after the latest-stable release: simulate/0171
+# adds surface_measurement_status, which a v1.66.0 source does not have yet. The
+# payloads never write them, so PREPARE accepts the reviewed inventory with or
+# without them.
+CALL_EXECUTION_TARGET_ONLY_FIELDS = ("surface_measurement_status",)
 CALL_COHORTS = tuple(
     f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
 )
@@ -534,6 +539,8 @@ CALL_PREPARE = (
     CALL_COMMON
     + "\nCALL_EXECUTION_FIELDS = "
     + repr(CALL_EXECUTION_FIELDS)
+    + "\nCALL_EXECUTION_TARGET_ONLY_FIELDS = "
+    + repr(CALL_EXECUTION_TARGET_ONLY_FIELDS)
     + """
 # Refuse a mismatched model, schema or missing parent fixture. Unlike the test
 # execution PREPARE, this program writes nothing.
@@ -550,7 +557,9 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
         if kind=='Call':
-            assert {f.name for f in fields}==set(CALL_EXECUTION_FIELDS) and mapped==columns, 'call_execution_reference: call source inventory drift'
+            reviewed=set(CALL_EXECUTION_FIELDS)
+            assert ({f.name for f in fields} in (reviewed,reviewed-set(CALL_EXECUTION_TARGET_ONLY_FIELDS))
+                and mapped==columns), 'call_execution_reference: call source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind
 for name,target in [('test_execution','Test'),('scenario','Scenario')]:
