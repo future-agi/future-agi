@@ -501,7 +501,10 @@ def test_r02_c19_detail_and_version_readback_under_denial():
         updated_at=timezone.now(),
     )
     with (
-        patch.object(EvalTemplate.no_workspace_objects, "get", return_value=template),
+        patch(
+            "model_hub.views.separate_evals._get_accessible_eval_template_for_request",
+            return_value=template,
+        ),
         patch.object(EvalTemplateVersion.objects, "filter") as versions,
         patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
