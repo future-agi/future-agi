@@ -239,8 +239,7 @@ if ($NoTelemetry) {
   } catch {
     Die "$($_.Exception.Message)"
   }
-  $env:FUTURE_AGI_TELEMETRY_DISABLED = 'true'
-  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
+  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env"
 }
 # .env files made from an older .env.example turned this on.
 if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
