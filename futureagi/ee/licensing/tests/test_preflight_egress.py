@@ -159,11 +159,19 @@ def test_licensed_preflight_controls(transport, monkeypatch):
     assert len(transport) == 2
     activation, checkin = transport
     assert activation.url.path.endswith("/v1/self-hosted/activations")
-    assert json.loads(activation.content) == {
+    body = json.loads(activation.content)
+    # The control plane activates on the key itself, bound to this instance
+    # by a timestamped proof; the stored verifier is not sent.
+    assert body == {
         "instance_id": keyless_tests.INSTANCE_ID,
         "version": "1.8.0",
-        "license_key_hash": activation_client.hash_key("fixture-license"),
+        "license_key": "fixture-license",
+        "activation_timestamp": body["activation_timestamp"],
+        "activation_proof": activation_client.compute_activation_proof(
+            "fixture-license", keyless_tests.INSTANCE_ID, body["activation_timestamp"]
+        ),
     }
+    assert isinstance(body["activation_timestamp"], int)
     assert checkin.url.path.endswith("/v1/enterprise/heartbeats")
     assert json.loads(checkin.content)["license_id"] == "fixture-id"
     assert "X-FutureAGI-Heartbeat-Signature" in checkin.headers

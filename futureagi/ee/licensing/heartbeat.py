@@ -92,6 +92,19 @@ def collect_heartbeat_usage() -> dict:
         return {}
 
 
+def derive_heartbeat_key(license_key: str) -> bytes:
+    """Derive a domain-separated heartbeat signing key from the raw license key.
+
+    Never equals ``hash_key(license_key)`` so possessing the stored verifier
+    cannot authenticate heartbeats.
+    """
+    return hmac.new(
+        license_key.encode("utf-8"),
+        b"futureagi-heartbeat-v2",
+        hashlib.sha256,
+    ).digest()
+
+
 def _configured_license_key() -> str | None:
     from ee.licensing.activation_client import _get_configured_license_key
 
@@ -113,7 +126,6 @@ def send_heartbeat() -> bool:
 
         from ee.licensing.activation_client import get_heartbeat_secret
         from ee.licensing.state import get_snapshot
-        from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -126,10 +138,8 @@ def send_heartbeat() -> bool:
         if not snapshot.license_id:
             return False
 
-        license_key = _configured_license_key()
-        if not license_key:
+        if not _configured_license_key():
             return False
-        heartbeat_secret = derive_heartbeat_key(license_key)
 
         payload = build_heartbeat_payload(
             instance_id=str(state.instance_id),
@@ -150,10 +160,10 @@ def send_heartbeat() -> bool:
             heartbeat_secret = instance_secret
             key_scheme = "instance-secret"
         else:
-            # Domain-separated key from the raw license key, so the stored
-            # sha256 verifier can never be used to forge heartbeats.
+            # Domain-separated fallback derived from the raw license key so the
+            # stored sha256 verifier can never be used to forge heartbeats.
             heartbeat_secret = derive_heartbeat_key(license_key)
-            key_scheme = "hmac-v2"
+            key_scheme = "derived-v2"
 
         import httpx
 

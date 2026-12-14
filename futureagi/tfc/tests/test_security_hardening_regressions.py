@@ -610,16 +610,12 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
 
 def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     from ee.licensing import activation_client, heartbeat
-    from ee.licensing.validator import (
-        derive_activation_proof,
-        derive_heartbeat_key,
-        hash_key,
-        verify_hmac_constant_time,
-    )
+    from ee.licensing.validator import hash_key, verify_hmac_constant_time
 
     raw_key = "FA-TEST-LICENSE-KEY-1234"
     stored_hash = hash_key(raw_key)
-    hb_key = derive_heartbeat_key(raw_key)
+    hb_key = heartbeat.derive_heartbeat_key(raw_key)
+    assert hb_key != stored_hash.encode()
     assert hb_key != stored_hash
     assert hb_key != raw_key
 
@@ -633,6 +629,8 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     monkeypatch.setenv("FUTURE_AGI_LICENSE_KEY", raw_key)
     with (
         patch.object(heartbeat, "is_heartbeat_enabled", return_value=True),
+        # No per-instance secret cached: the derived fallback key signs.
+        patch.object(activation_client, "get_heartbeat_secret", return_value=None),
         patch(
             "ee.licensing.activation_client._get_configured_license_key",
             return_value=raw_key,
@@ -663,7 +661,7 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     ):
         assert heartbeat.send_heartbeat() is True
 
-    assert hb_captured["headers"]["X-FutureAGI-Heartbeat-Key-Scheme"] == "hmac-v2"
+    assert hb_captured["headers"]["X-FutureAGI-Heartbeat-Key-Scheme"] == "derived-v2"
     expected_hb_sig = hmac.new(hb_key, hb_captured["content"], "sha256").hexdigest()
     assert (
         verify_hmac_constant_time(
@@ -714,7 +712,13 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
         tok = activation_client._activate()
 
     assert tok is not None
-    ts = act_captured["headers"]["X-FutureAGI-Activation-Timestamp"]
-    proof = act_captured["headers"]["X-FutureAGI-Activation-Proof"]
-    expected_proof = derive_activation_proof(raw_key, "inst-1", ts)
+    assert act_captured["headers"] is None
+    body = act_captured["json"]
+    assert "license_key_hash" not in body
+    assert body["license_key"] == raw_key
+    ts = body["activation_timestamp"]
+    assert isinstance(ts, int)
+    proof = body["activation_proof"]
+    expected_proof = activation_client.compute_activation_proof(raw_key, "inst-1", ts)
     assert verify_hmac_constant_time(proof, expected_proof) is True
+    assert proof != stored_hash

@@ -753,9 +753,16 @@ def safe_fetch(
         if not host:
             logger.warning("outbound_fetch_blocked", reason="missing_host")
             raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
-        if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+        normalized_host = host.rstrip(".").lower()
+        if normalized_host in METADATA_HOSTNAMES:
             logger.warning(
                 "outbound_fetch_blocked", reason="metadata_hostname", host=host
+            )
+            raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
+        # Refused by name before DNS: a local resolver may map these anywhere.
+        if normalized_host == "localhost" or normalized_host.endswith(".localhost"):
+            logger.warning(
+                "outbound_fetch_blocked", reason="localhost_hostname", host=host
             )
             raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
         try:

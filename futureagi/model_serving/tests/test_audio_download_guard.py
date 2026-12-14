@@ -23,13 +23,17 @@ def _storage_endpoint(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("url", "named_metadata"),
+    ("url", "refused_by_name"),
     [
         ("http://metadata.google.internal/computeMetadata/v1/token", True),
         ("http://metadata.google.internal./computeMetadata/v1/token", True),
         ("http://metadata.goog/computeMetadata/v1/", True),
         ("http://metadata/latest/meta-data/", True),
         ("http://instance-data.ec2.internal/latest/meta-data/", True),
+        # localhost names are refused by name, before any DNS lookup.
+        ("http://localhost/local.mp3", True),
+        ("http://LOCALHOST./local.mp3", True),
+        ("http://api.localhost:8000/local.mp3", True),
         ("http://169.254.169.254/latest/meta-data/?token=meta_secret", False),
         ("http://[fd00:ec2::254]/latest/meta-data/", False),
         ("http://10.0.0.5/private.mp3", False),
@@ -38,13 +42,15 @@ def _storage_endpoint(monkeypatch):
     ],
 )
 def test_download_audio_from_url_blocks_metadata_and_private_targets(
-    url, named_metadata
+    url, refused_by_name
 ):
     def _forbid_dns(host, *args, **kwargs):
         if host == STORAGE_HOST:
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (STORAGE_IP, 0))]
-        if named_metadata:
-            raise AssertionError(f"DNS lookup attempted for metadata host {host!r}")
+        if refused_by_name:
+            raise AssertionError(
+                f"DNS lookup attempted for a host refused by name {host!r}"
+            )
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host.strip("[]"), 0))]
 
     with (
