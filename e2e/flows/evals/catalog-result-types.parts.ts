@@ -25,6 +25,10 @@ const UI_READY = 60_000; // README: first-paint budget; step ceilings bound chai
 // shorter, so a task or mirror row that is ready is seen within 1-2 s instead of up to 5 s.
 const EVAL_DONE = { ...POLL.EVAL_RESULT, intervals: [1000, 2000] };
 const CDC_DONE = { ...POLL.CDC_VISIBLE, intervals: [1000, 2000] };
+// Same condition and intervals as POLL.SPAN_VISIBLE; only the timeout is wider. This flow seeds
+// OTLP traces while the shard's other workers ingest too, and the collector's ClickHouse insert can
+// land after 15 s under that load.
+const SEED_VISIBLE = { ...POLL.SPAN_VISIBLE, timeout: 90_000 };
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
 // stack/mock-llm/server.mjs: echo of the last user message, fixed token usage.
 
@@ -150,12 +154,12 @@ export async function runCatalogResultTypes(
   },
   testInfo: TestInfo,
 ) {
-  test.setTimeout(3_780_000);
-  // Approved ceiling: source 30 + valid task 90 + CDC 180 + UI edit 60 +
+  test.setTimeout(4_020_000);
+  // Approved ceiling: source 180 + valid task 90 + CDC 180 + UI edit 60 +
   // 5*(discovery + 2 detail inspections + 4 filters)*60 + graph selection 120 +
   // invalid tasks 180 + invalid CDC 180 + invalid UI (60 malformed detail +
   // 60 malformed filter + 60 API replays + 2 seeds * 5 families * 60 detail
-  // inspections = 780) + setup/source-invalid headroom 60.
+  // inspections = 780) + invalid source 90 + setup headroom 60.
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
   let extraContext: BrowserContext | undefined;
@@ -307,11 +311,11 @@ export async function runCatalogResultTypes(
       await Promise.all([
         expect.poll(async () => (await probe.ch<{ id: string }>(
           `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
-          sourceStrings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          sourceStrings.params)).map(r => r.id), SEED_VISIBLE)
           .toEqual(seeds.flatMap(s => s.spanIds).sort()),
         expect.poll(async () => (await probe.ch<{ id: string }>(
           `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
-          sourceUUIDs.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          sourceUUIDs.params)).map(r => r.id), SEED_VISIBLE)
           .toEqual(seeds.map(s => s.traceId).sort()),
       ]);
       const projects = await probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
@@ -972,7 +976,7 @@ export async function runCatalogResultTypes(
         const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
         await expect.poll(async () => (await probe.ch<{ id: string }>(
           `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
-          invalidBindings.params)).map(r => r.id), POLL.SPAN_VISIBLE)
+          invalidBindings.params)).map(r => r.id), SEED_VISIBLE)
           .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
         await Promise.all([0, 1].map(async i => {
           const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(

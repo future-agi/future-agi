@@ -41,7 +41,14 @@ def _destination(url, *, resolve: bool = True, https_only: bool = False):
     return parsed, port, address
 
 
-def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None:
+def post_webhook(
+    url: str,
+    *,
+    json: dict,
+    headers: dict,
+    timeout: float,
+    expected_status: int | None = None,
+) -> None:
     """POST once, refusing every redirect so the payload cannot change audience.
 
     Reuse the same public-address classification, DNS pinning, TLS hostname
@@ -70,7 +77,9 @@ def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None
             retries=False,
             preload_content=False,
         )
-        if not 200 <= response.status < 300:
+        if not 200 <= response.status < 300 or (
+            expected_status is not None and response.status != expected_status
+        ):
             raise ValueError("Webhook destination did not accept the notification.")
     finally:
         if response is not None:

@@ -876,6 +876,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

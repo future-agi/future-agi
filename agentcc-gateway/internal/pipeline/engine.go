@@ -295,6 +295,33 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 	return nil
 }
 
+// HasModelAdmission reports whether the RBAC plugin implementing ModelAdmission
+// is registered on the engine.
+func (e *Engine) HasModelAdmission() bool {
+	if e == nil {
+		return false
+	}
+	for _, p := range e.plugins {
+		if p.Name() != "rbac" {
+			continue
+		}
+		if _, ok := p.(ModelAdmission); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// nextAdmittedFallback takes candidates from rc.FallbackCandidates, in order,
+// until one passes the model checks of plugins[0..through], the plugins that
+// have run, and returns it; the rest stay for a later refusal. It returns ""
+// when none does.
+//
+// A candidate naming the bound fallback model again, the only candidate whose
+// provider is known here, must also pass those plugins' provider checks for
+// the bound provider. Every other candidate's provider is resolved, and held
+// to the key's provider list and the provider checks, by the handler before
+// it is called.
 func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestContext, through int, boundFallback, boundProvider string) string {
 	for len(rc.FallbackCandidates) > 0 {
 		model := rc.FallbackCandidates[0]

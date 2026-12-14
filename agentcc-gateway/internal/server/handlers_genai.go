@@ -276,10 +276,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
+		if grErr == nil && grReq != nil {
+			rc.SelectedGuardrailRequest = grReq
+		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"
-		} else if grReq != nil {
-			rc.SelectedGuardrailRequest = grReq
 		}
 		if !rc.Routing.ComputerUse.Required {
 			if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeGenAI); refusal != nil {
