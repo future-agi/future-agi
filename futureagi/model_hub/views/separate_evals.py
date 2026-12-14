@@ -8067,6 +8067,28 @@ def _require_full_mapped_trace_content(spans, paths) -> None:
         require_full_content(span, consumer=EVAL_PLAYGROUND_CONSUMER, sides=(side,))
 
 
+def _additive_trace_usage_spans(spans: list[Any]) -> list[Any]:
+    """Return spans whose usage contributes to trace totals."""
+    from tracer.services.clickhouse.query_builders.trace_usage import (
+        repeated_usage_summary_ids,
+    )
+
+    repeated_ids = repeated_usage_summary_ids([vars(s) for s in spans])
+    additive: list[Any] = []
+    for span in spans:
+        attrs = (
+            getattr(span, "span_attributes", None)
+            or getattr(span, "attrs_string", None)
+            or {}
+        )
+        if attrs.get("fi.usage.contribution") == "none":
+            continue
+        if span.observation_type != "llm" and span.id in repeated_ids:
+            continue
+        additive.append(span)
+    return additive
+
+
 def _chspan_to_eval_playground_view(ch_span):
     """Build a span-shaped namespace that `_build_span_context` can consume.
 
@@ -8300,8 +8322,9 @@ class EvalPlayGroundAPIView(APIView):
                         # Aggregate all live spans; only the inline list is capped.
                         _span_count = len(_ch_spans)
                         _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                        _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
-                        _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
+                        _additive = _additive_trace_usage_spans(_ch_spans)
+                        _total_tokens = sum((s.total_tokens or 0) for s in _additive)
+                        _total_cost = sum((s.cost or 0.0) for s in _additive)
                         _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
                         _start_times = [s.start_time for s in _ch_spans if s.start_time]
                         _end_times = [s.end_time for s in _ch_spans if s.end_time]

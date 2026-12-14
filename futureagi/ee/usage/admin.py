@@ -579,12 +579,6 @@ class StripeProductMapAdmin(admin.ModelAdmin):
 # ── Custom Pricing Admin Page ──────────────────────────────────────────────
 
 
-class CustomPricingAdminSite(admin.AdminSite):
-    """Extends the default admin site with custom pricing management page."""
-
-    pass
-
-
 def _build_org_choices(orgs_qs):
     """Build org dropdown choices. Only orgs with a name."""
     from django.db.models import Q
