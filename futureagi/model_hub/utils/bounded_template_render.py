@@ -350,8 +350,9 @@ def render_jinja_bounded(
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise PromptRenderLimitError(max_render_chars) from None
 
-    if resp.get("ok") is True and isinstance(resp.get("rendered"), str):
-        return resp["rendered"]
+    rendered = resp.get("rendered")
+    if resp.get("ok") is True and isinstance(rendered, str):
+        return rendered
 
     err = resp.get("error")
     if err == "security":
