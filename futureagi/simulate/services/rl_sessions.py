@@ -3666,8 +3666,8 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             metadata = output.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
-            grading = metadata.get("futureagi_grading")
-            grading = dict(grading) if isinstance(grading, Mapping) else {}
+            raw_grading = metadata.get("futureagi_grading")
+            grading = dict(raw_grading) if isinstance(raw_grading, Mapping) else {}
             if not _allows_failure_sentences(session):
                 obs = grading.get("observations")
                 if isinstance(obs, dict) and "sub_goal_reasons" in obs:

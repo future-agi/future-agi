@@ -205,10 +205,10 @@ def _build_eval_setup(
     use_working_copy=False,
     resolved_version=None,
 ):
+    call_type = config.get("call_type", None)
     safe_config = (
         without_call_context_urls(config) if isinstance(config, dict) else config
     )
-    call_type = safe_config.get("call_type", None) if isinstance(safe_config, dict) else None
     protect = False
     is_only_eval = True
     if call_type:
@@ -244,8 +244,8 @@ def _build_eval_setup(
     if not eval_class:
         try:
             eval_class = get_eval_class(eval_id)
-        except Exception:
-            pass
+        except (ImportError, KeyError, LookupError, ValueError):
+            logger.debug("eval_class registry lookup skipped for %s", eval_id)
     futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
     runner = EvaluationRunner(
         eval_id,

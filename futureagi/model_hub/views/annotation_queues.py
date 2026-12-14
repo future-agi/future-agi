@@ -5767,7 +5767,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 duplicates += 1
                 continue
             seen_in_payload.add((fk_field, source_pk))
-            candidates.append((source_type, fk_field, source_pk, source_obj))
+            item_metadata = item_data.get("metadata") or {}
+            candidates.append(
+                (source_type, fk_field, source_pk, source_obj, item_metadata)
+            )
             pks_by_fk[fk_field].append(source_pk)
 
         # One dup-check IN per FK field (vs a .exists() per item).
@@ -5789,7 +5792,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             or 0
         )
         items_to_create = []
-        for source_type, fk_field, source_pk, source_obj in candidates:
+        for source_type, fk_field, source_pk, source_obj, item_metadata in candidates:
             if source_pk in existing_by_fk.get(fk_field, ()):
                 duplicates += 1
                 continue
@@ -5801,6 +5804,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     organization=organization,
                     workspace=workspace or queue.workspace,
                     project_id=getattr(source_obj, "project_id", None),
+                    metadata=item_metadata,
                     # Captured from the source we already resolved above, so the
                     # items grid never re-reads CH to render this row (TH-7211).
                     source_preview=preview_payload_for_source(source_type, source_obj),

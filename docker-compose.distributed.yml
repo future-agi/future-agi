@@ -655,6 +655,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -1123,13 +1127,14 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233

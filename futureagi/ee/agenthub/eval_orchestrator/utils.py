@@ -670,10 +670,10 @@ def gather_available_resources(
             no_workspace_access_bound,
         )
 
-        if user is None:
+        if user is None and no_workspace_access_bound():
             user = get_current_user()
-        if workspace is None:
-            workspace = get_current_workspace()
+            if workspace is None:
+                workspace = get_current_workspace()
 
         if organization_id and getattr(user, "pk", None) is not None:
             from ee.falcon_ai.mcp_tools import _enabled_tool_schemas

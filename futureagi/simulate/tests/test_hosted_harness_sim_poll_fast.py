@@ -80,6 +80,7 @@ from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     HostedHarnessGatewayWorkflow,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.sandbox_reads import Read, answer_read
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_versioning_assembly import (
     _environment,
@@ -114,7 +115,8 @@ class _RecordingFS:
 
 
 class _RecordingProcess:
-    def __init__(self) -> None:
+    def __init__(self, fs: _RecordingFS) -> None:
+        self.fs = fs
         self.command_exit_code: int | None = None
         self.command_status = "running"
         self.entrypoint_output = "entrypoint started\n"
@@ -146,6 +148,11 @@ class _RecordingProcess:
         return SimpleNamespace(output=self.entrypoint_output)
 
     def exec(self, command: str, timeout: int | None = None, env=None):
+        reads: list[Read] = []
+        if (answered := answer_read(self.fs.files, command, reads)) is not None:
+            for read in reads:
+                self.fs.downloads.append(read.path)
+            return answered
         self.exec_calls.append(command)
         if "/work/authoring/contract.json" in command:
             return SimpleNamespace(exit_code=0, result=self.authored_output)
@@ -163,10 +170,11 @@ class _RecordingProvider:
     supports_adjustments = True
 
     def __init__(self, files: dict[str, bytes] | None = None) -> None:
+        fs = _RecordingFS(files)
         self.sandbox = SimpleNamespace(
             id="sandbox-rec-1",
-            fs=_RecordingFS(files),
-            process=_RecordingProcess(),
+            fs=fs,
+            process=_RecordingProcess(fs),
         )
         self.get_calls = 0
         self.create_calls = 0

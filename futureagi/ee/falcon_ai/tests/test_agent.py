@@ -806,7 +806,7 @@ class TestToolsCalledByName:
         )
 
         assert agent.mode == "evaluations"
-        assert "run_dataset_evals" not in {t.name for t in agent._all_tools}
+        assert "run_dataset_evals" in {t.name for t in agent._all_tools}
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("run_dataset_evals", "completed")
         spy.assert_called_once()
