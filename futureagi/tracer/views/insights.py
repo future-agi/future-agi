@@ -35,6 +35,7 @@ from tfc.ee_gates import RetentionPolicyUnavailable, trace_retention_cutoff
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tracer import ee_boundary
 from tracer.models.insights import (
     InsightConfig,
     InsightLens,
@@ -84,6 +85,11 @@ MEDIA_VIEWS_PER_HOUR = 600
 TYPICAL_UNITS = 200
 
 
+# Observe's own units. A report on the calls of a simulation run is made only
+# through that run's routes, so Observe never takes or lists it.
+OBSERVE_UNITS = [c for c in InsightUnitType.choices if c[0] != InsightUnitType.CALLS]
+
+
 # ─── Request serializers ─────────────────────────────────────────────────────
 class InsightAttributeSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=60)
@@ -96,7 +102,7 @@ class InsightAttributeSerializer(serializers.Serializer):
 
 class InsightConfigInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS)
     lens = serializers.ChoiceField(choices=InsightLens.choices)
     question = serializers.CharField(max_length=500)
     agent_description = serializers.CharField(
@@ -211,7 +217,7 @@ class InsightEstimateRequestSerializer(serializers.Serializer):
     action = serializers.ChoiceField(
         choices=["run", "ask", "draft", "preview"], required=False, default="run"
     )
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices, required=False)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS, required=False)
     # A scope the server counts, or how many rows are handed over by id (a
     # selection, or a run again on the same rows), which need no count.
     scope = InsightScopeSerializer(required=False)
@@ -232,7 +238,7 @@ class InsightEstimateRequestSerializer(serializers.Serializer):
 
 class InsightDraftSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS)
     lens = serializers.ChoiceField(choices=InsightLens.choices)
     goal = serializers.CharField(max_length=500, required=False, allow_blank=True)
     agent_description = serializers.CharField(
@@ -506,6 +512,38 @@ def _project(request, project_id):
     ).first()
 
 
+def observe_config(org, config_id):
+    """Observe's saved report with this id: never a simulation run's. Every
+    Observe view that starts from a config id in the address finds it here."""
+    return InsightConfig.objects.filter(
+        id=config_id, organization=org, deleted=False, test_execution__isnull=True
+    ).first()
+
+
+def observe_project_configs(project):
+    """Observe's saved reports of a project: never a simulation run's. Observe's
+    report list and its launch by report id read here."""
+    return InsightConfig.objects.filter(
+        project=project, deleted=False, test_execution__isnull=True
+    )
+
+
+def observe_report(org, run_id, *, related=(), **extra):
+    """Observe's report run with this id: never a simulation run's. Every
+    Observe view that starts from a run id in the address finds it here."""
+    return (
+        InsightRun.objects.filter(
+            id=run_id,
+            organization=org,
+            deleted=False,
+            test_execution__isnull=True,
+            **extra,
+        )
+        .select_related(*related)
+        .first()
+    )
+
+
 def _spend(kind: str, org_id, limit: int) -> bool:
     key = f"insight-{kind}:{org_id}"
     cache.add(key, 0, timeout=3600)
@@ -585,10 +623,13 @@ def _run_summary(run) -> dict:
     }
 
 
-def _config_item(config, *, with_runs=False) -> dict:
+def _config_item(config, *, with_runs=False, runs_of=None) -> dict:
+    """A saved report as the list shows it. ``runs_of``: the reports that may
+    be shown for it (a simulation run leaves out those that read a deleted
+    call); Observe shows all of the config's."""
+    shown = config.runs.filter(deleted=False) if runs_of is None else runs_of
     runs = list(
-        config.runs.filter(deleted=False)
-        .annotate(
+        shown.annotate(
             skipped_count=Count("units", filter=Q(units__status="skipped")),
             read_count=Count(
                 "units", filter=Q(units__status="done", units__included=True)
@@ -598,8 +639,7 @@ def _config_item(config, *, with_runs=False) -> dict:
                 "units", filter=Q(units__status="done", units__included=False)
             ),
             failed_count=Count("units", filter=Q(units__status="failed")),
-        )
-        .order_by("-created_at")
+        ).order_by("-created_at")
     )
     item = {
         "id": config.id,
@@ -655,6 +695,16 @@ def _start(run) -> None:
         run.status = "failed"
         run.error = "The report could not be started. Try again shortly."
         run.save(update_fields=["status", "error", "updated_at"])
+
+
+def builtin_engine() -> dict | None:
+    """The engine a simulation run's report runs on: the built-in one, whether
+    or not an agent is configured. The server sets it; no request does. None
+    where the enterprise package is absent."""
+    version = ee_boundary.insights_builtin_engine_version()
+    if version is None:
+        return None
+    return {"kind": "builtin", "version": version}
 
 
 def _pipeline():
@@ -762,7 +812,8 @@ def _credit_verdict(
     if refused.error_code in ("FREE_TIER_LIMIT", "BUDGET_LIMIT"):
         budget = refused.error_code == "BUDGET_LIMIT"
         left = max(0.0, float(refused.limit or 0) - float(refused.current_usage or 0))
-        if unit is not None:
+        # A report on a run's calls reads every call: no smaller sample fits.
+        if unit is not None and unit != "calls":
             fits = billing.largest_sample(
                 left, MIN_SAMPLE, MAX_SAMPLE, **(sizing or {})
             )
@@ -869,7 +920,13 @@ def _step_cost(
 
 
 def _credit_estimate(
-    org, sample_size: int, unit: str | None, project=None, *, step="run"
+    org,
+    sample_size: int,
+    unit: str | None,
+    project=None,
+    *,
+    step="run",
+    engine: dict | None = None,
 ) -> dict:
     """A step's cost and whether the credit cap lets it start; null off Cloud.
     Reports are sized for the engine and units they would read. Other actions
@@ -890,7 +947,7 @@ def _credit_estimate(
         return out
     # A draft is the built-in engine's; the other steps run on the agent's
     # models when there is one.
-    sizing = _sizing(unit, project) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
     out["credits_estimate"] = billing.credits(cost)
     try:
@@ -1068,9 +1125,7 @@ class InsightConfigListView(InsightsLicenseRequired, APIView):
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        configs = InsightConfig.objects.filter(project=project, deleted=False).order_by(
-            "-created_at"
-        )
+        configs = observe_project_configs(project).order_by("-created_at")
         return self._gm.success_response(
             {"configs": [_config_item(c) for c in configs]}
         )
@@ -1081,9 +1136,7 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
     _gm = GeneralMethods()
 
     def _config(self, request, config_id):
-        return InsightConfig.objects.filter(
-            id=config_id, organization=_org(request), deleted=False
-        ).first()
+        return observe_config(_org(request), config_id)
 
     @validated_request(
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
@@ -1223,60 +1276,89 @@ class InsightPreviewView(InsightsLicenseRequired, APIView):
         modules = _pipeline()
         if modules is None:
             return _unavailable(self._gm)
-        draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
         project = _project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        denied = _gate(self._gm, org)
-        if denied:
-            return denied
-        if not _spend("draft", org.id, DRAFTS_PER_HOUR):
-            return self._gm.custom_error_response(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                "Too many previews this hour. Try again later.",
-                code="rate_limited",
-            )
-        refused = _credits_refused(
-            self._gm, org, "preview", unit=data["config"].get("unit"), project=project
-        )
-        if refused:
-            return refused
-        try:
-            from ee.agenthub.insights.llm import Spend
-        except ImportError:
-            return _unavailable(self._gm)
-
-        config = data["config"]
-        spend = Spend()
-        try:
-            units = draft.preview(
-                project_id=str(data["project_id"]),
-                unit=config["unit"],
-                lens_key=config["lens"],
-                question=config["question"],
-                agent_description=config.get("agent_description") or "",
-                instructions=config.get("instructions") or "",
-                attributes=config.get("attributes") or [],
-                unit_ids=data["unit_ids"],
-                spend=spend,
-            )
-        except InsightModelError as exc:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                str(exc),
-                code="insight_unavailable",
-            )
-        _charge(
+        return preview_report(
+            self._gm,
             org,
-            spend.cost_usd,
-            "insights_preview",
-            data["project_id"],
-            spend=spend,
-            models=_ran_on(),
+            data["config"],
+            unit=data["config"]["unit"],
+            unit_ids=data["unit_ids"],
+            source_id=data["project_id"],
+            project=project,
+            project_id=str(data["project_id"]),
         )
-        return self._gm.success_response({"units": units})
+
+
+def preview_report(
+    gm,
+    org,
+    config,
+    *,
+    unit,
+    unit_ids,
+    source_id,
+    project=None,
+    project_id="",
+    engine=None,
+    read_options=None,
+):
+    """What a report would read from a few units: the gate, the rate limit,
+    the credit check, the preview, and its charge. One sequence for Observe's
+    preview and a simulation run's, called after each finds its units.
+    ``engine`` and ``read_options`` are the run's; Observe passes neither."""
+    modules = _pipeline()
+    if modules is None:
+        return _unavailable(gm)
+    draft, _, InsightModelError = modules
+    denied = _gate(gm, org)
+    if denied:
+        return denied
+    if not _spend("draft", org.id, DRAFTS_PER_HOUR):
+        return _rate_limited(gm, "Too many previews this hour. Try again later.")
+    refused = _credits_refused(
+        gm, org, "preview", unit=unit, project=project, engine=engine
+    )
+    if refused:
+        return refused
+    Spend = ee_boundary.insights_spend_type()
+    if Spend is None:
+        return _unavailable(gm)
+    spend = Spend()
+    chosen = {}
+    if engine is not None:
+        chosen = {"engine": engine, "read_options": read_options}
+    try:
+        units = draft.preview(
+            project_id=project_id,
+            unit=unit,
+            lens_key=config["lens"],
+            question=config["question"],
+            agent_description=config.get("agent_description") or "",
+            instructions=config.get("instructions") or "",
+            attributes=config.get("attributes") or [],
+            unit_ids=unit_ids,
+            spend=spend,
+            **chosen,
+        )
+    except InsightModelError as exc:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            str(exc),
+            code="insight_unavailable",
+        )
+    _charge(
+        org,
+        spend.cost_usd,
+        "insights_preview",
+        source_id,
+        spend=spend,
+        models=_ran_on(engine),
+    )
+    return gm.success_response({"units": units})
 
 
 # A count and a price, open to Viewers: nothing is written or spent.
@@ -1391,9 +1473,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         scope = normalize_scope(data.get("scope"))
         config = None
         if data.get("config_id"):
-            config = InsightConfig.objects.filter(
-                id=data["config_id"], project=project, deleted=False
-            ).first()
+            config = (
+                observe_project_configs(project).filter(id=data["config_id"]).first()
+            )
             if config is None:
                 return self._gm.not_found("Report not found")
             active = active_report_run(config)
@@ -1535,62 +1617,54 @@ class InsightRunDetailView(InsightsLicenseRequired, APIView):
     @validated_request(responses={200: InsightRunResponseSerializer, **ERROR_RESPONSES})
     def get(self, request, run_id):
         """A run's progress while it works, and its full report once complete."""
-        run = (
-            InsightRun.objects.filter(
-                id=run_id, organization=_org(request), deleted=False
-            )
-            .select_related("config")
-            .first()
-        )
+        run = observe_report(_org(request), run_id, related=("config",))
         if run is None:
             return self._gm.not_found("Report run not found")
         siblings = InsightRun.objects.filter(config_id=run.config_id, deleted=False)
-        previous = (
-            siblings.filter(created_at__lt=run.created_at)
-            .order_by("-created_at")
-            .first()
-        )
-        following = (
-            siblings.filter(created_at__gt=run.created_at)
-            .order_by("created_at")
-            .first()
-        )
-        return self._gm.success_response(
-            {
-                "id": run.id,
-                "config_id": run.config_id,
-                "project_id": run.project_id,
-                "status": run.status,
-                "stage": run.stage,
-                "progress": run.progress or {},
-                "unit": run.unit,
-                "scope": normalize_scope(run.scope),
-                "settings": _public_settings(run.settings),
-                "population_size": run.population_size,
-                "sample_size": run.sample_size,
-                "analysed_count": (
-                    run.units.filter(status="done", included=True).count()
-                    if run.status == "failed"
-                    else run.analysed_count
-                ),
-                "excluded_count": run.units.filter(
-                    status="done", included=False
-                ).count(),
-                "failed_count": run.units.filter(status="failed").count(),
-                "skipped_count": run.units.filter(status="skipped").count(),
-                "taxonomy_mode": run.taxonomy_mode,
-                "result": run.result or {},
-                "models_used": run.models_used or {},
-                "cost_usd": run.cost_usd,
-                "error": run.error,
-                "error_code": _error_code(run),
-                "created_at": run.created_at,
-                "started_at": run.started_at,
-                "finished_at": run.finished_at,
-                "previous_run_id": previous.id if previous else None,
-                "next_run_id": following.id if following else None,
-            }
-        )
+        return self._gm.success_response(report_detail(run, siblings))
+
+
+def report_detail(run, siblings) -> dict:
+    """A report as its page reads it. ``siblings``: the reports of its config
+    that may be shown, for the links to the one before and the one after."""
+    previous = (
+        siblings.filter(created_at__lt=run.created_at).order_by("-created_at").first()
+    )
+    following = (
+        siblings.filter(created_at__gt=run.created_at).order_by("created_at").first()
+    )
+    return {
+        "id": run.id,
+        "config_id": run.config_id,
+        "project_id": run.project_id,
+        "status": run.status,
+        "stage": run.stage,
+        "progress": run.progress or {},
+        "unit": run.unit,
+        "scope": normalize_scope(run.scope),
+        "settings": _public_settings(run.settings),
+        "population_size": run.population_size,
+        "sample_size": run.sample_size,
+        "analysed_count": (
+            run.units.filter(status="done", included=True).count()
+            if run.status == "failed"
+            else run.analysed_count
+        ),
+        "excluded_count": run.units.filter(status="done", included=False).count(),
+        "failed_count": run.units.filter(status="failed").count(),
+        "skipped_count": run.units.filter(status="skipped").count(),
+        "taxonomy_mode": run.taxonomy_mode,
+        "result": run.result or {},
+        "models_used": run.models_used or {},
+        "cost_usd": run.cost_usd,
+        "error": run.error,
+        "error_code": _error_code(run),
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+        "previous_run_id": previous.id if previous else None,
+        "next_run_id": following.id if following else None,
+    }
 
 
 class InsightRunStopView(InsightsLicenseRequired, APIView):
@@ -1610,9 +1684,7 @@ class InsightRunStopView(InsightsLicenseRequired, APIView):
         if modules is None:
             return _unavailable(self._gm)
         _, pipeline, _ = modules
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False
-        ).first()
+        run = observe_report(_org(request), run_id)
         if run is None:
             return self._gm.not_found("Report run not found")
         user = request.user
@@ -1654,50 +1726,53 @@ class InsightRunUnitsView(InsightsLicenseRequired, APIView):
     )
     def get(self, request, run_id):
         """Analysed units of a run, optionally one category's, oldest first."""
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False
-        ).first()
+        run = observe_report(_org(request), run_id)
         if run is None:
             return self._gm.not_found("Report run not found")
-        params = request.validated_query_data
-        units = InsightUnit.objects.filter(run=run, status="done", included=True)
-        if params.get("sub_category_id"):
-            units = units.filter(sub_category_id=params["sub_category_id"])
-        elif params.get("category_id"):
-            units = units.filter(
-                Q(category_id=params["category_id"])
-                | Q(sub_category_id=params["category_id"])
-            )
-        if params.get("unit_ids"):
-            wanted = [u for u in params["unit_ids"].split(",") if u][:100]
-            units = units.filter(unit_id__in=wanted)
-        total = units.count()
-        offset, limit = params.get("offset", 0), params.get("limit", UNITS_PAGE)
-        with_content = params.get("include_content") and limit <= MAX_CONTENT_UNITS
-        page = units.order_by("time", "id")[offset : offset + limit]
-        return self._gm.success_response(
-            {
-                "units": [
-                    {
-                        "unit_id": u.unit_id,
-                        "label": u.label,
-                        "user_id": u.user_id,
-                        "session_id": u.session_id,
-                        "time": u.time,
-                        "excerpt": u.excerpt,
-                        "summary": u.summary,
-                        "lens_answer": u.lens_answer,
-                        "facets": u.facets or {},
-                        "metrics": u.metrics or {},
-                        "category_id": u.category_id,
-                        "sub_category_id": u.sub_category_id,
-                        **({"content": u.content} if with_content else {}),
-                    }
-                    for u in page
-                ],
-                "total": total,
-            }
+        return report_units(self._gm, run, request.validated_query_data)
+
+
+def report_units(gm, run, params):
+    """A report's analysed units, one category's if asked: the same page for
+    Observe's reports and a simulation run's."""
+    units = InsightUnit.objects.filter(run=run, status="done", included=True)
+    if params.get("sub_category_id"):
+        units = units.filter(sub_category_id=params["sub_category_id"])
+    elif params.get("category_id"):
+        units = units.filter(
+            Q(category_id=params["category_id"])
+            | Q(sub_category_id=params["category_id"])
         )
+    if params.get("unit_ids"):
+        wanted = [u for u in params["unit_ids"].split(",") if u][:100]
+        units = units.filter(unit_id__in=wanted)
+    total = units.count()
+    offset, limit = params.get("offset", 0), params.get("limit", UNITS_PAGE)
+    with_content = params.get("include_content") and limit <= MAX_CONTENT_UNITS
+    page = units.order_by("time", "id")[offset : offset + limit]
+    return gm.success_response(
+        {
+            "units": [
+                {
+                    "unit_id": u.unit_id,
+                    "label": u.label,
+                    "user_id": u.user_id,
+                    "session_id": u.session_id,
+                    "time": u.time,
+                    "excerpt": u.excerpt,
+                    "summary": u.summary,
+                    "lens_answer": u.lens_answer,
+                    "facets": u.facets or {},
+                    "metrics": u.metrics or {},
+                    "category_id": u.category_id,
+                    "sub_category_id": u.sub_category_id,
+                    **({"content": u.content} if with_content else {}),
+                }
+                for u in page
+            ],
+            "total": total,
+        }
+    )
 
 
 class InsightRunMediaView(InsightsLicenseRequired, APIView):
@@ -1724,9 +1799,7 @@ class InsightRunMediaView(InsightsLicenseRequired, APIView):
         except ImportError:
             return _unavailable(self._gm)
 
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False, project__deleted=False
-        ).first()
+        run = observe_report(_org(request), run_id, project__deleted=False)
         if run is None:
             return self._gm.not_found("Report run not found")
         params = request.validated_query_data
@@ -1794,59 +1867,73 @@ class InsightRunAskView(InsightsLicenseRequired, APIView):
     )
     def post(self, request, run_id):
         """Answer a follow-up question about a completed report, citing its examples."""
-        try:
-            from ee.agenthub.insights import report
-            from ee.agenthub.insights.agent import pinned
-            from ee.agenthub.insights.llm import InsightModelError, Spend
-            from ee.agenthub.insights.pipeline import _unit_dict, add_spend
-        except ImportError:
+        if _ask_modules() is None:
             return _unavailable(self._gm)
-
         org = _org(request)
-        run = InsightRun.objects.filter(
-            id=run_id, organization=org, deleted=False
-        ).first()
+        run = observe_report(org, run_id)
         if run is None:
             return self._gm.not_found("Report run not found")
-        if run.status != "completed" or not (run.result or {}).get("categories"):
-            return self._gm.bad_request("The report is not ready yet.")
-        denied = _gate(self._gm, org)
-        if denied:
-            return denied
-        if not _spend("ask", org.id, ASKS_PER_HOUR):
-            return _rate_limited(self._gm)
-        # Asked on the engine that wrote the report.
-        refused = _credits_refused(self._gm, org, "ask", engine=pinned(run.settings))
-        if refused:
-            return refused
-        data = request.validated_data
-        rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))
-        units = [_unit_dict(u) for u in rows]
-        contents = {str(u.pk): u.content or "" for u in rows}
-        spend = Spend()
-        try:
-            answer = report.answer(
-                run,
-                run.result,
-                units,
-                contents,
-                data["question"],
-                [dict(m) for m in data.get("history") or []],
-                spend,
-            )
-        except InsightModelError as exc:
-            # What the agent reported for the failed call is spend too.
-            add_spend(run.id, spend)
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), code="model_unavailable"
-            )
-        add_spend(run.id, spend)
-        _charge(
-            org,
-            spend.cost_usd,
-            "insights_ask",
-            run.id,
-            spend=spend,
-            models=_ran_on(pinned(run.settings)),
+        return answer_report_question(self._gm, org, run, request.validated_data)
+
+
+def _ask_modules():
+    try:
+        from ee.agenthub.insights import report
+        from ee.agenthub.insights.agent import pinned
+        from ee.agenthub.insights.llm import InsightModelError, Spend
+        from ee.agenthub.insights.pipeline import _unit_dict, add_spend
+    except ImportError:
+        return None
+    return report, pinned, InsightModelError, Spend, _unit_dict, add_spend
+
+
+def answer_report_question(gm, org, run, data):
+    """A follow-up question about a completed report: the gate, the rate
+    limit, the credit check, the answer, its spend and its charge. One
+    sequence for Observe's reports and a simulation run's, called after each
+    finds its report."""
+    modules = _ask_modules()
+    if modules is None:
+        return _unavailable(gm)
+    report, pinned, InsightModelError, Spend, _unit_dict, add_spend = modules
+    if run.status != "completed" or not (run.result or {}).get("categories"):
+        return gm.bad_request("The report is not ready yet.")
+    denied = _gate(gm, org)
+    if denied:
+        return denied
+    if not _spend("ask", org.id, ASKS_PER_HOUR):
+        return _rate_limited(gm)
+    # Asked on the engine that wrote the report.
+    refused = _credits_refused(gm, org, "ask", engine=pinned(run.settings))
+    if refused:
+        return refused
+    rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))
+    units = [_unit_dict(u) for u in rows]
+    contents = {str(u.pk): u.content or "" for u in rows}
+    spend = Spend()
+    try:
+        answer = report.answer(
+            run,
+            run.result,
+            units,
+            contents,
+            data["question"],
+            [dict(m) for m in data.get("history") or []],
+            spend,
         )
-        return self._gm.success_response(answer)
+    except InsightModelError as exc:
+        # What the agent reported for the failed call is spend too.
+        add_spend(run.id, spend)
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), code="model_unavailable"
+        )
+    add_spend(run.id, spend)
+    _charge(
+        org,
+        spend.cost_usd,
+        "insights_ask",
+        run.id,
+        spend=spend,
+        models=_ran_on(pinned(run.settings)),
+    )
+    return gm.success_response(answer)
