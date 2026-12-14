@@ -11,21 +11,27 @@ never uploads bytes (same pattern as the Vapi provider adapter).
 from __future__ import annotations
 
 import hashlib
+import math
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any, BinaryIO, cast
 
 import structlog
 from django.core.files.base import File
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.constants.hosted_harness import SCENARIO_KEY
+from simulate.constants.hosted_harness import (
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
+    SCENARIO_KEY,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -87,6 +93,11 @@ HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
 HOSTED_HARNESS_RESULT_SINK = "hosted_harness"
 PLATFORM_RESULT_SINKS = (HOSTED_RUNNER_RESULT_SINK, HOSTED_HARNESS_RESULT_SINK)
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
+# Most an SDK caller's reported duration may differ from its start and end times.
+_DURATION_TIMES_TOLERANCE_SECONDS = 5
+# Leeway on the time since the internal runner's case-started ping, for clock
+# skew and the request in flight.
+_PING_CLOCK_LEEWAY_SECONDS = 5
 # Bookkeeping keys the backend owns inside ``call_metadata``. A result PATCH
 # merges caller-supplied ``call_metadata`` caller-wins, so the caller must not be
 # able to set these — otherwise a PATCH could release a claimed row
@@ -124,6 +135,10 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "benchmark_verdict",
         "benchmark_trial_artifacts",
         "hosted_harness_receipt",
+        # The billed duration's bounds and the agent's call limit snapshot.
+        ALK_ONGOING_AT_KEY,
+        ALK_REPORTED_DURATION_KEY,
+        "max_call_duration_in_minutes",
     }
 )
 
@@ -1230,9 +1245,10 @@ def mark_alk_sim_call_ongoing(
 ) -> bool:
     """Flip a pre-created PENDING call row to ONGOING when its case starts.
 
-    A single PENDING-gated UPDATE, so it is idempotent and a late/duplicate ping
-    can never clobber a terminal result — a row already COMPLETED/FAILED/CANCELLED
-    (or already ONGOING) is left untouched. Returns whether a row transitioned.
+    PENDING-gated under the row lock, so it is idempotent and a late/duplicate
+    ping can never clobber a terminal result — a row already COMPLETED/FAILED/
+    CANCELLED (or already ONGOING) is left untouched. A voice call keeps when it
+    first went ONGOING. Returns whether a row transitioned.
 
     With ``sdk_caller``, a call an SDK caller may not write (see
     ``sdk_writable_calls``) is left untouched; checked with the row locked.
@@ -1252,11 +1268,21 @@ def mark_alk_sim_call_ongoing(
 
 
 def _flip_pending_to_ongoing(call_execution_id) -> bool:
-    updated = CallExecution.objects.filter(
-        id=call_execution_id,
-        status=CallExecution.CallStatus.PENDING,
-    ).update(status=CallExecution.CallStatus.ONGOING)
-    return bool(updated)
+    with transaction.atomic():
+        call = (
+            CallExecution.objects.select_for_update()
+            .filter(id=call_execution_id, status=CallExecution.CallStatus.PENDING)
+            .first()
+        )
+        if call is None:
+            return False
+        call.status = CallExecution.CallStatus.ONGOING
+        if call.simulation_call_type == CallExecution.SimulationCallType.VOICE:
+            metadata = call.call_metadata or {}
+            metadata.setdefault(ALK_ONGOING_AT_KEY, timezone.now().isoformat())
+            call.call_metadata = metadata
+        call.save(update_fields=["status", "call_metadata", "updated_at"])
+        return True
 
 
 def ingest_alk_sim_result(
@@ -1838,6 +1864,15 @@ _BOUND_LIVEKIT_KEYS = ("workflow_id", "bridge_room_sid")
 def _apply_payload(
     call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
 ) -> None:
+    is_voice = (
+        call_execution.simulation_call_type == CallExecution.SimulationCallType.VOICE
+    )
+    # A charged voice call keeps the duration it was billed for.
+    duration_frozen = (
+        is_voice
+        and bool((call_execution.call_metadata or {}).get("cost_deducted"))
+        and call_execution.duration_seconds is not None
+    )
     call_execution.status = _STATUS_MAP[payload["status"]]
 
     started_at = payload.get("started_at")
@@ -1859,12 +1894,29 @@ def _apply_payload(
         raise ALKSimulateIngestionError("the call cannot end before it started")
 
     duration = payload.get("duration_seconds")
-    if duration is not None:
-        call_execution.duration_seconds = duration
-    elif call_execution.started_at and call_execution.ended_at:
-        call_execution.duration_seconds = int(
-            (call_execution.ended_at - call_execution.started_at).total_seconds()
+    stored_duration = call_execution.duration_seconds
+    span = (
+        int((call_execution.ended_at - call_execution.started_at).total_seconds())
+        if call_execution.started_at and call_execution.ended_at
+        else None
+    )
+    if (
+        sdk_caller
+        and is_voice
+        and duration is not None
+        and started_at
+        and ended_at
+        and abs(duration - (ended_at - started_at).total_seconds())
+        > _DURATION_TIMES_TOLERANCE_SECONDS
+    ):
+        raise ALKSimulateIngestionError(
+            "the call's duration does not match its start and end times"
         )
+    if not duration_frozen:
+        if duration is not None:
+            call_execution.duration_seconds = duration
+        elif span is not None:
+            call_execution.duration_seconds = span
     if sdk_caller:
         _refuse_unbillable_duration(call_execution)
 
@@ -2010,17 +2062,75 @@ def _apply_payload(
             call_execution.transcript_available = True
 
         _apply_conversation_metrics(call_execution)
-        # The transcript can supply the duration when the result gave none.
+        if not duration_frozen:
+            # A re-PATCH that omits the duration cannot lower the stored one.
+            _bound_billed_voice_duration(
+                call_execution,
+                duration if duration is not None else stored_duration,
+                span,
+                sdk_caller=sdk_caller,
+            )
         if sdk_caller:
             _refuse_unbillable_duration(call_execution)
         call_execution.save()
     _deduct_alk_sim_cost_once(call_execution)
 
 
+def _billing_now() -> datetime:
+    return timezone.now()
+
+
+def _transcript_end_seconds(call_execution: CallExecution) -> int | None:
+    """The stored transcript's last end offset in whole seconds; None when no
+    turn has a positive end offset."""
+    last_end_ms = CallTranscript.objects.filter(
+        call_execution=call_execution
+    ).aggregate(last_end=Max("end_time_ms"))["last_end"]
+    if not last_end_ms or last_end_ms <= 0:
+        return None
+    return int(round(last_end_ms / 1000.0))
+
+
+def _bound_billed_voice_duration(
+    call_execution: CallExecution,
+    reported: int | None,
+    span: int | None,
+    *,
+    sdk_caller: bool,
+) -> None:
+    """Bill the longest of the reported duration, the call's start-to-end span
+    and its transcript; the internal runner's is also held to the longest call
+    and to the time since its case-started ping. Nothing to bill leaves the
+    duration as it is."""
+    billed = max(reported or 0, span or 0, _transcript_end_seconds(call_execution) or 0)
+    if billed <= 0:
+        return
+    metadata = call_execution.call_metadata or {}
+    if not sdk_caller:
+        cap = MAX_RESULT_DURATION_SECONDS
+        ongoing_at = parse_datetime(str(metadata.get(ALK_ONGOING_AT_KEY) or ""))
+        if ongoing_at is not None:
+            elapsed = math.ceil((_billing_now() - ongoing_at).total_seconds())
+            cap = min(cap, max(0, elapsed) + _PING_CLOCK_LEEWAY_SECONDS)
+        if billed > cap:
+            logger.warning(
+                "alk_sim_duration_clamped",
+                call_execution_id=str(call_execution.id),
+                reported=reported,
+                billed=billed,
+                cap=cap,
+            )
+            billed = cap
+    call_execution.duration_seconds = billed
+    if reported is not None and reported != billed:
+        metadata[ALK_REPORTED_DURATION_KEY] = reported
+        call_execution.call_metadata = metadata
+
+
 def _refuse_unbillable_duration(call_execution: CallExecution) -> None:
     """Raise unless the call's duration, whatever supplied it, lies between zero
     and the longest call a simulator agent can run. Applied to an SDK caller's
-    results; the internal runner's are taken as reported."""
+    results; the internal runner's are held to ``_bound_billed_voice_duration``."""
     duration = call_execution.duration_seconds
     if duration is None:
         return
@@ -2319,12 +2429,9 @@ def _apply_conversation_metrics(call_execution: CallExecution) -> None:
     # explicit duration and no start/end timestamps — the last segment's
     # end offset is the best observed call length.
     if call_execution.duration_seconds is None:
-        last_end_ms = max(
-            (t.end_time_ms or 0 for t in transcripts),
-            default=0,
-        )
-        if last_end_ms > 0:
-            call_execution.duration_seconds = int(round(last_end_ms / 1000.0))
+        last_end = _transcript_end_seconds(call_execution)
+        if last_end is not None:
+            call_execution.duration_seconds = last_end
 
 
 def _extract_llm_token_usage(

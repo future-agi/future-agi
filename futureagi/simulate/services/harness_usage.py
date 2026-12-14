@@ -823,8 +823,13 @@ def _billable_records(
     report: dict,
     *,
     record_ids: frozenset[str] | None = None,
+    prefetched_receipts=None,
 ):
-    cached = getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    cached = (
+        prefetched_receipts
+        if prefetched_receipts is not None
+        else getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    )
     receipts = {
         (
             receipt.execution.execution_key
@@ -1686,10 +1691,7 @@ def harness_consumption(
         if metadata.get("simulation_only")
         else (metadata.get("harness_spend") or {}).get("attempts") or {}
     )
-    attempts = {
-        str(attempt.id): attempt
-        for attempt in job.attempts.prefetch_related("result_receipts__scenario")
-    }
+    attempts = {str(attempt.id): attempt for attempt in job.attempts.all()}
     reports = {
         attempt_id: (
             attempt.usage_report
@@ -1740,9 +1742,34 @@ def harness_consumption(
         "voice_sim_minutes": 0,
         "ai_credits": 0,
     }
+    receipts_by_attempt: dict[str, list[Any]] = {}
+    if reports:
+        from simulate.models import HostedHarnessReceipt
+
+        for receipt in (
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                attempt_id__in=[attempts[aid].id for aid in reports]
+            )
+            .select_related("scenario", "execution")
+            .only(
+                "id",
+                "attempt_id",
+                "execution_id",
+                "scenario_id",
+                "status",
+                "body",
+                "execution__execution_key",
+                "scenario__scenario_key",
+            )
+        ):
+            receipts_by_attempt.setdefault(str(receipt.attempt_id), []).append(receipt)
     for attempt_id, report in reports.items():
         attempt = attempts[attempt_id]
-        for item in _billable_records(attempt, report):
+        for item in _billable_records(
+            attempt,
+            report,
+            prefetched_receipts=receipts_by_attempt.get(attempt_id, ()),
+        ):
             dimension = (
                 "text_sim_tokens"
                 if item["action"] == "text_call"

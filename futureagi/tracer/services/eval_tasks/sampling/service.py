@@ -206,7 +206,7 @@ def preview_precision(cells: list[dict]) -> dict:
     weighted = [
         (cell["eligible_units"] / cell["expected_units"], cell["selected_units"])
         for cell in cells
-        if cell["selected_units"]
+        if cell["selected_units"] and cell["expected_units"]
     ]
     return {
         "confidence": PLANNING_CONFIDENCE,
