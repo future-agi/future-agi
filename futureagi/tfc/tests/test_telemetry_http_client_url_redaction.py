@@ -705,6 +705,9 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     )
     consumer = FalconAIConsumer()
     consumer.user = user
+    consumer.organization = organization
+    consumer.organization_id = str(organization.id)
+    consumer.workspace = workspace
 
     loaded = async_to_sync(consumer._load_file_contents)([falcon_file.id])
 
