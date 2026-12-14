@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import re
 import time
 from collections.abc import Mapping
 from typing import TypeVar
@@ -31,10 +32,19 @@ from mcp_server.rate_limiter import (
     check_sliding_window,
     release_sliding_window,
     reserve_sliding_window,
+    sliding_window_count,
 )
+from tfc.logging.sentry import capture_message
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 logger = structlog.get_logger(__name__)
+
+# Alert identifier for exhausted per-client OAuth sign-in failure budgets.
+# Kept free of Sentry's sensitive-text substrings so before_send preserves
+# both the alarm name and the registered client_id.
+CLIENT_AUTH_FAILURE_BUDGET_ALARM = "mcp_oauth_client_auth_failure_budget_exhausted"
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 _T = TypeVar("_T")
 _base_throttle = BaseThrottle()
@@ -325,6 +335,30 @@ class AtomicRateThrottle(SimpleRateThrottle):
                 exc_info=True,
             )
 
+    def is_budget_exhausted(self, request: Request, view: object) -> bool:
+        """Return whether this throttle's current window has no remaining slots.
+
+        A backend error is logged and treated as not exhausted so alert checks
+        never turn an OAuth response into a server error.
+        """
+        if self.rate is None:
+            return False
+
+        key = self.get_cache_key(request, view)
+        if key is None:
+            return False
+
+        try:
+            count = sliding_window_count(key, self.duration, now=self.timer())
+        except (RateLimitBackendUnavailableError, ConnectionInterrupted, RedisError):
+            logger.warning(
+                "mcp_oauth_token_throttle_count_failed",
+                throttle_scope=self.scope,
+                exc_info=True,
+            )
+            return False
+        return count >= self.num_requests
+
     def wait(self) -> int | None:
         return self._wait
 
@@ -393,3 +427,121 @@ class MCPOAuthTokenClientAuthFailureGlobalThrottle(AtomicRateThrottle):
 
     def get_raw_ident(self, request: Request) -> str:
         return request_data_value(request, "client_id") or "unknown"
+
+
+def _safe_alert_client_id(client_id: str) -> str:
+    return _CONTROL_CHARS_RE.sub(" ", client_id).strip()[:128]
+
+
+def _alert_cooldown_key(client_id: str) -> str:
+    return f"mcp_oauth_client_auth_failure_budget_alert:{stable_hash(client_id)}"
+
+
+def _alert_cooldown_seconds(throttle: AtomicRateThrottle) -> int:
+    default_seconds = throttle.duration or 60
+    configured = _setting(
+        "MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_ALERT_COOLDOWN_SECONDS",
+        default_seconds,
+    )
+    return max(int(configured or default_seconds), 1)
+
+
+def is_client_auth_failure_budget_alert_recent(client_id: str) -> bool:
+    """Return whether an exhaustion alert was already recorded in this window."""
+    if not client_id:
+        return False
+    try:
+        return bool(cache.get(_alert_cooldown_key(client_id)))
+    except (ConnectionInterrupted, RedisError):
+        return False
+
+
+def mark_client_auth_failure_budget_alert_suppressed(
+    client_id: str,
+    throttle: AtomicRateThrottle,
+) -> None:
+    """Suppress repeated lookups for an unregistered client during this window."""
+    if not client_id:
+        return
+    try:
+        cache.add(
+            _alert_cooldown_key(client_id),
+            1,
+            timeout=_alert_cooldown_seconds(throttle),
+        )
+    except (ConnectionInterrupted, RedisError):
+        logger.warning(
+            "mcp_oauth_token_alert_cooldown_cache_unavailable",
+            exc_info=True,
+        )
+
+
+def alert_client_auth_failure_budget_exhausted(
+    request: Request,
+    *,
+    client_id: str,
+    throttle: AtomicRateThrottle,
+    client_name: str | None = None,
+    retry_after_seconds: int | None = None,
+) -> bool:
+    """Alert operators once per window when a client's failure budget is used up.
+
+    Names the registered ``client_id`` (and optional display name) so operators
+    can spot a lockout of new source addresses, without ever recording the
+    client secret or raw source address.
+    """
+    safe_client_id = _safe_alert_client_id(client_id)
+    if not safe_client_id:
+        return False
+
+    cooldown_seconds = _alert_cooldown_seconds(throttle)
+    try:
+        claimed = bool(
+            cache.add(
+                _alert_cooldown_key(client_id),
+                1,
+                timeout=cooldown_seconds,
+            )
+        )
+    except (ConnectionInterrupted, RedisError):
+        logger.warning(
+            "mcp_oauth_token_alert_cooldown_cache_unavailable",
+            exc_info=True,
+        )
+        claimed = True
+
+    if not claimed:
+        return False
+
+    log_fields: dict[str, object] = {
+        **oauth_token_context(request),
+        "alarm": CLIENT_AUTH_FAILURE_BUDGET_ALARM,
+        "client_id": safe_client_id,
+        "failure_limit": throttle.num_requests,
+        "window_seconds": throttle.duration,
+        "retry_after_seconds": retry_after_seconds,
+    }
+    if client_name:
+        log_fields["client_name"] = client_name
+    logger.error(CLIENT_AUTH_FAILURE_BUDGET_ALARM, **log_fields)
+
+    sentry_context: dict[str, object] = {
+        "client_id": safe_client_id,
+        "grant_type": request_data_value(request, "grant_type") or "unknown",
+        "failure_limit": throttle.num_requests,
+        "window_seconds": throttle.duration,
+    }
+    if client_name:
+        sentry_context["client_name"] = client_name
+    if retry_after_seconds is not None:
+        sentry_context["retry_after_seconds"] = retry_after_seconds
+    capture_message(
+        f"{CLIENT_AUTH_FAILURE_BUDGET_ALARM}: client={safe_client_id}",
+        level="error",
+        tags={
+            "alarm": CLIENT_AUTH_FAILURE_BUDGET_ALARM,
+            "client_id": safe_client_id,
+        },
+        context={"mcp_oauth": sentry_context},
+    )
+    return True

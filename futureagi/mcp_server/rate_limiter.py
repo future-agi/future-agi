@@ -107,6 +107,16 @@ _SINGLE_WINDOW_RELEASE_LUA = """
 return redis.call('ZREM', KEYS[1], ARGV[1])
 """
 
+# Counts active entries still inside a single sliding window without adding one.
+_SINGLE_WINDOW_COUNT_LUA = """
+local window_key = KEYS[1]
+local now        = tonumber(ARGV[1])
+local duration   = tonumber(ARGV[2])
+
+redis.call('ZREMRANGEBYSCORE', window_key, '-inf', now - duration)
+return redis.call('ZCARD', window_key)
+"""
+
 _MINUTE_EXCEEDED, _DAY_EXCEEDED, _ALLOWED = 0, 1, 2
 
 # Used only by the explicitly enabled test fallback. Production uses Redis Lua.
@@ -374,6 +384,23 @@ def release_sliding_window(
         if reserved_at in timestamps:
             timestamps.remove(reserved_at)
             cache.set(window_key, timestamps, timeout=max(duration * 2, 1))
+
+
+def sliding_window_count(
+    window_key: str,
+    duration: int,
+    now: float | None = None,
+) -> int:
+    """Return the active entry count inside a single sliding window."""
+    resolved_now = time.time() if now is None else now
+    try:
+        script = _redis_script(_SINGLE_WINDOW_COUNT_LUA)
+        if script is not None:
+            return int(script(keys=[window_key], args=[resolved_now, duration]))
+    except (ConnectionInterrupted, RedisError) as exc:
+        _fallback_or_raise("redis_script_execution_failed", exc)
+    with _fallback_lock:
+        return len(_prune_window(window_key, duration, resolved_now))
 
 
 def check_rate_limit(organization_id: str, tier: str) -> None:
