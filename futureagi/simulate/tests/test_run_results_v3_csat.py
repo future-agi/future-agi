@@ -125,12 +125,16 @@ def test_v3_detail_uses_explicit_csat_for_existing_score_fields(csat):
             "sub_goals",
             "sub_goal_results",
             "outcome",
+            "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "csat",
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
         )
     )
     row["csat"] = csat
@@ -143,6 +147,7 @@ def test_v3_detail_uses_explicit_csat_for_existing_score_fields(csat):
         ),
         patch("simulate.views.run_results_v3.build_eval_configs_map", return_value={}),
         patch("simulate.views.run_results_v3.function_calls", return_value=[]),
+        patch("simulate.views.run_results_v3.earlier_attempts", return_value=[]),
         patch(
             "simulate.views.run_results_v3.CallExecutionDetailSerializer"
         ) as serializer,

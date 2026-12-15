@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "streak"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/streak/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Streak API key"
+      help: "API credential from your Streak developer settings."
+      helpUrl: "https://streak.readme.io/reference/getting-started"
+  verify:
+    tool: "list_crm_boxes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://streak.readme.io/reference/getting-started"
+    format: "openapi-3"
+    sha256: "7455ee484e3cfb36b45a01050200ba79e8e48903af99dd89f5184608937ccce6"
+    licence: "Vendor API specification at streak.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://streak.readme.io/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

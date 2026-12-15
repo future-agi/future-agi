@@ -111,6 +111,7 @@ def _invite_payload(email, org_level, workspace=None, ws_level=Level.WORKSPACE_V
 
 
 INVITE_URL = "/accounts/organization/invite/"
+USER_LIST_URL = "/accounts/user/list/"
 RESEND_URL = "/accounts/organization/invite/resend/"
 CANCEL_URL = "/accounts/organization/invite/cancel/"
 
@@ -903,3 +904,371 @@ class TestInviteLifecycle:
         invite.refresh_from_db()
         assert invite.is_expired is True
         assert invite.effective_status == "Expired"
+
+
+# =====================================================================
+# Removed members
+# =====================================================================
+
+
+def _removed_member(organization, email, *, deleted=False):
+    """A member whose membership here was turned off, or also deleted."""
+    member = _make_user_with_role(organization, email, "Member", Level.MEMBER)
+    OrganizationMembership.all_objects.filter(
+        user=member, organization=organization
+    ).update(is_active=False, deleted=deleted)
+    return member
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestRemovedMemberInvite:
+    """Below org Admin, an invite never brings back a removed member."""
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_ws_admin_invite_of_a_removed_member_is_refused_and_writes_nothing(
+        self, organization, workspace, deleted
+    ):
+        removed = _removed_member(
+            organization, "removed-ws@futureagi.com", deleted=deleted
+        )
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-removed@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        client = _make_client(ws_admin, workspace)
+        try:
+            with patch("accounts.views.rbac_views.send_invite_email") as send:
+                resp = client.post(
+                    INVITE_URL,
+                    _invite_payload(
+                        "removed-ws@futureagi.com", Level.VIEWER, workspace
+                    ),
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        send.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=organization
+        )
+        assert membership.is_active is False
+        assert membership.deleted is deleted
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email="removed-ws@futureagi.com"
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=removed, workspace=workspace
+        ).exists()
+
+    def test_org_admin_still_reactivates_a_removed_member(
+        self, organization, workspace
+    ):
+        removed = _removed_member(organization, "removed-admin@futureagi.com")
+        admin = _make_user_with_role(
+            organization, "orgadmin-removed@futureagi.com", "Admin", Level.ADMIN
+        )
+        client = _make_client(admin, workspace)
+        try:
+            resp = client.post(
+                INVITE_URL,
+                _invite_payload("removed-admin@futureagi.com", Level.MEMBER, workspace),
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=organization
+        )
+        assert membership.is_active is True
+
+    def test_ws_admin_invite_of_an_address_with_no_membership_here_is_unaffected(
+        self, organization, workspace, user
+    ):
+        other_org = Organization.objects.create(name="Other Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="outsider@example.com",
+            password="pass123",
+            name="Other Org User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-outsider@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        client = _make_client(ws_admin, workspace)
+        try:
+            resp = client.post(
+                INVITE_URL,
+                _invite_payload("outsider@example.com", Level.VIEWER, workspace),
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        assert "outsider@example.com" in result["invited"]
+
+    @pytest.mark.parametrize("expired", [False, True])
+    def test_ws_admin_resend_answers_the_same_for_someone_active_elsewhere(
+        self, organization, workspace, user, expired, django_capture_on_commit_callbacks
+    ):
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="active-elsewhere@example.com",
+            password="pass123",
+            name="Elsewhere User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-resend@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        addresses = ["active-elsewhere@example.com", "brand-new@example.com"]
+        client = _make_client(ws_admin, workspace)
+        answers = {}
+        resend_mails = {}
+        try:
+            for address in addresses:
+                payload = _invite_payload(address, Level.VIEWER, workspace)
+                with (
+                    patch("accounts.utils.email_helper"),
+                    django_capture_on_commit_callbacks(execute=True),
+                ):
+                    first = client.post(INVITE_URL, payload, format="json")
+                assert first.status_code == status.HTTP_200_OK, first.json()
+                if expired:
+                    OrganizationInvite.objects.filter(
+                        organization=organization, target_email=address
+                    ).update(created_at=timezone.now() - timedelta(days=8))
+                with (
+                    patch("accounts.utils.email_helper") as mail,
+                    django_capture_on_commit_callbacks(execute=True),
+                ):
+                    answers[address] = client.post(INVITE_URL, payload, format="json")
+                resend_mails[address] = [call.args[3] for call in mail.call_args_list]
+        finally:
+            client.stop_workspace_injection()
+
+        # The same answer, rows and mail for both: nothing outside this
+        # organization shows.
+        for address, resent in answers.items():
+            membership = OrganizationMembership.all_objects.get(
+                user__email=address, organization=organization
+            )
+            assert membership.is_active is False
+            assert membership.deleted is False
+            invite = OrganizationInvite.objects.get(
+                organization=organization, target_email=address
+            )
+            assert invite.status == InviteStatus.PENDING
+            assert resent.status_code == status.HTTP_200_OK, resent.json()
+            result = resent.json().get("result", resent.json())
+            assert address in result["invited"]
+            assert resend_mails[address] == [[address]]
+            # A resend refreshes the invite's expiry, whether or not it had
+            # expired, the same way for both addresses.
+            assert invite.is_expired is False
+        first_body, second_body = (
+            set(answers[a].json().get("result", answers[a].json())) for a in addresses
+        )
+        assert first_body == second_body
+
+    def test_member_lists_answer_the_same_for_both_after_a_ws_admin_resend(
+        self, organization, workspace, user, django_capture_on_commit_callbacks
+    ):
+        from ai_tools.base import ToolContext
+        from ai_tools.tests.conftest import run_tool
+
+        other_org = Organization.objects.create(name="Elsewhere Lists Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="listed-elsewhere@example.com",
+            password="pass123",
+            name="Elsewhere User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-lists@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        addresses = ["listed-elsewhere@example.com", "listed-new@example.com"]
+        client = _make_client(ws_admin, workspace)
+        try:
+            for address in addresses:
+                payload = _invite_payload(address, Level.VIEWER, workspace)
+                for _ in range(2):  # the invite, then a resend
+                    with (
+                        patch("accounts.utils.email_helper"),
+                        django_capture_on_commit_callbacks(execute=True),
+                    ):
+                        sent = client.post(INVITE_URL, payload, format="json")
+                    assert sent.status_code == status.HTTP_200_OK, sent.json()
+            listed = client.get(USER_LIST_URL)
+        finally:
+            client.stop_workspace_injection()
+
+        # Neither address is a member here until it accepts, so neither list
+        # shows it, whether or not it has an account elsewhere.
+        assert listed.status_code == status.HTTP_200_OK, listed.json()
+        for address in addresses:
+            assert address not in str(listed.json())
+            assert not OrganizationMembership.all_objects.filter(
+                user__email=address, organization=organization, is_active=True
+            ).exists()
+        result = run_tool(
+            "list_users",
+            {},
+            ToolContext(user=ws_admin, organization=organization, workspace=workspace),
+        )
+        listed_by_tool = {row["email"] for row in result.data["users"]}
+        for address in addresses:
+            assert address not in listed_by_tool
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_a_removal_between_the_read_and_the_write_is_not_undone(
+        self, organization, workspace, deleted, django_capture_on_commit_callbacks
+    ):
+        from accounts.views import rbac_views
+
+        member = _make_user_with_role(
+            organization, "member-race@futureagi.com", "Member", Level.MEMBER
+        )
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-race@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+
+        real_target = rbac_views._invite_target
+
+        def removed_meanwhile(*args, **kwargs):
+            # An org Admin's removal commits after the view read the member as
+            # active and before the write takes the account lock. Removal
+            # leaves the row turned off; the deleted state is checked too.
+            if kwargs.get("for_update"):
+                OrganizationMembership.all_objects.filter(
+                    user=member, organization=organization
+                ).update(is_active=False, deleted=deleted)
+            return real_target(*args, **kwargs)
+
+        client = _make_client(ws_admin, workspace)
+        try:
+            with (
+                patch(
+                    "accounts.views.rbac_views._invite_target",
+                    side_effect=removed_meanwhile,
+                ),
+                patch("accounts.utils.email_helper") as send,
+                django_capture_on_commit_callbacks(execute=True),
+            ):
+                resp = client.post(
+                    INVITE_URL,
+                    _invite_payload(
+                        "member-race@futureagi.com", Level.VIEWER, workspace
+                    ),
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        listed = result.get("alreadyMembers", result.get("already_members", []))
+        assert "member-race@futureagi.com" not in listed
+        assert "member-race@futureagi.com" not in result["invited"]
+        send.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=member, organization=organization
+        )
+        assert membership.is_active is False
+        assert membership.deleted is deleted
+        assert not WorkspaceMembership._base_manager.filter(
+            user=member, workspace=workspace, is_active=True
+        ).exists()
+
+    def test_a_removal_after_the_first_check_is_seen_under_the_lock(
+        self, organization, workspace, django_capture_on_commit_callbacks
+    ):
+        from accounts.views import rbac_views
+
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-locked@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        payload = _invite_payload("joining-later@example.com", Level.VIEWER, workspace)
+        client = _make_client(ws_admin, workspace)
+        real_target = rbac_views._invite_target
+
+        def removed_after_the_check(*args, **kwargs):
+            # Runs after the request-wide check and before the address's write
+            # takes the account lock.
+            if kwargs.get("for_update"):
+                OrganizationMembership.all_objects.filter(
+                    user__email="joining-later@example.com",
+                    organization=organization,
+                ).update(is_active=False, deleted=True)
+            return real_target(*args, **kwargs)
+
+        try:
+            with patch("accounts.utils.email_helper") as send:
+                with django_capture_on_commit_callbacks(execute=True):
+                    first = client.post(INVITE_URL, payload, format="json")
+                send.reset_mock()
+                with (
+                    patch(
+                        "accounts.views.rbac_views._invite_target",
+                        side_effect=removed_after_the_check,
+                    ),
+                    django_capture_on_commit_callbacks(execute=True),
+                ):
+                    resent = client.post(INVITE_URL, payload, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert first.status_code == status.HTTP_200_OK, first.json()
+        assert resent.status_code == status.HTTP_200_OK, resent.json()
+        result = resent.json().get("result", resent.json())
+        assert "joining-later@example.com" not in result["invited"]
+        send.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user__email="joining-later@example.com", organization=organization
+        )
+        assert membership.deleted is True
+        assert membership.is_active is False

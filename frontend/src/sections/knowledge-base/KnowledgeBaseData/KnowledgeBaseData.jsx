@@ -7,6 +7,8 @@ import axios, { endpoints } from "src/utils/axios";
 import DeleteKnowledgeBase from "../DeleteKnowledgeBase/DeleteKnowledgeBase";
 import PropTypes from "prop-types";
 import { ProcessingStatusCell } from "./CellRenderer";
+import { useRetryKnowledgeBaseFiles } from "src/api/knowledge-base/readiness";
+import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
@@ -16,6 +18,7 @@ import { formatNumberWithCommas } from "src/sections/projects/UsersView/common";
 import SvgColor from "src/components/svg-color";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { RESPONSE_CODES } from "src/utils/constants";
+import UseInEnvironmentDialog from "../UseInEnvironmentDialog";
 
 const getKnowledgeRows = (payload) =>
   payload?.table_data ?? payload?.tableData ?? [];
@@ -30,8 +33,33 @@ const KnowledgeBaseData = React.forwardRef(
     const { role } = useAuthContext();
     const [selected, setSelected] = useState([]);
     const [rowSelection, setRowSelection] = useState({});
+    const { mutate: retryKnowledgeBase, isPending: isRetryingKb } =
+      useRetryKnowledgeBaseFiles({
+        onSuccess: (res) => {
+          enqueueSnackbar(
+            res?.detail || "Re-indexing started for failed files.",
+            { variant: "success" },
+          );
+          queryClient.invalidateQueries({ queryKey: ["knowledge-base"] });
+        },
+        onError: (err) => {
+          const msg =
+            typeof err?.result === "string"
+              ? err.result
+              : err?.message || "Failed to retry indexing.";
+          enqueueSnackbar(msg, { variant: "error" });
+        },
+      });
+    const handleRetryRow = useCallback(
+      (rowData) => {
+        if (!rowData?.id) return;
+        retryKnowledgeBase({ kbId: rowData.id });
+      },
+      [retryKnowledgeBase],
+    );
     const [searchQuery, setSearchQuery] = useState("");
     const [openDelete, setOpenDelete] = useState(false);
+    const [openEnvironmentChooser, setOpenEnvironmentChooser] = useState(false);
     const [page, setPage] = useState(0);
     const [pageSize, setPageSize] = useState(25);
 
@@ -88,11 +116,7 @@ const KnowledgeBaseData = React.forwardRef(
     }, [isEntitlementBlocked, setHasData]);
 
     const selectedItems = useMemo(
-      () =>
-        Object.keys(rowSelection)
-          .filter((k) => rowSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean),
+      () => items.filter((item) => Boolean(rowSelection[item.id])),
       [rowSelection, items],
     );
 
@@ -114,10 +138,9 @@ const KnowledgeBaseData = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (newSelection) => {
         setRowSelection(newSelection);
-        const newSelected = Object.keys(newSelection)
-          .filter((k) => newSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean);
+        const newSelected = items.filter((item) =>
+          Boolean(newSelection[item.id]),
+        );
         setSelected(newSelected);
       },
       [items],
@@ -156,7 +179,12 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue, row }) => (
-            <ProcessingStatusCell value={getValue()} data={row.original} />
+            <ProcessingStatusCell
+              value={getValue()}
+              data={row.original}
+              onRetry={handleRetryRow}
+              retrying={isRetryingKb}
+            />
           ),
         },
         {
@@ -192,7 +220,7 @@ const KnowledgeBaseData = React.forwardRef(
           ),
         },
       ],
-      [],
+      [handleRetryRow, isRetryingKb],
     );
 
     const handleRowClick = useCallback(
@@ -241,6 +269,20 @@ const KnowledgeBaseData = React.forwardRef(
                 count={selectedItems.length}
                 onCancel={closeModal}
                 actions={[
+                  {
+                    label: "Use in Environment",
+                    icon: "solar:folder-with-files-linear",
+                    disabled:
+                      selectedItems.length !== 1 ||
+                      selectedItems[0]?.status !== "Completed",
+                    tooltip:
+                      selectedItems.length !== 1
+                        ? "Select exactly one Knowledge Base"
+                        : selectedItems[0]?.status !== "Completed"
+                          ? "Wait for processing to finish"
+                          : "",
+                    onClick: () => setOpenEnvironmentChooser(true),
+                  },
                   {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
@@ -328,6 +370,15 @@ const KnowledgeBaseData = React.forwardRef(
           onClose={closeModal}
           refreshGrid={refreshGrid}
           selected={selected}
+        />
+        <UseInEnvironmentDialog
+          open={openEnvironmentChooser}
+          onClose={() => setOpenEnvironmentChooser(false)}
+          selection={
+            selectedItems[0]
+              ? { kb_id: selectedItems[0].id, whole_collection: true }
+              : undefined
+          }
         />
       </Box>
     );

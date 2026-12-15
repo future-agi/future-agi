@@ -179,6 +179,27 @@ describe("ScenarioEditor test conditions", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it("hides the test conditions where the server takes none and the scenario has none", () => {
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+    expect(
+      screen.queryByText("Hidden · test conditions"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("test-conditions")).not.toBeInTheDocument();
+  });
+
   it("names an added fault by its tool, with the route under it", () => {
     openEditor();
     fireEvent.click(
@@ -273,6 +294,15 @@ describe("ScenarioEditor test conditions", () => {
         "lookup_order: Runs, then the answer is lost on call 1",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("says a fixed field is changed via the builder, not that it was proved", () => {
+    openEditor();
+    expect(
+      screen.getByText("Ask the builder on the left to change these."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Proved/)).toBeNull();
+    expect(screen.queryByText(/proved, not described/)).toBeNull();
   });
 
   it("disables tools that run inside the agent", () => {
@@ -609,5 +639,101 @@ describe("ScenarioEditor test conditions", () => {
     const still = screen.getByText("Delay in seconds: At most 30");
     expect(still.parentElement).toHaveTextContent("second: Times out");
     expect(screen.queryByText("This tool cannot be held")).toBeNull();
+  });
+});
+
+describe("ScenarioEditor grading-only fields", () => {
+  it("shows Grading only badge on Directly editable and omits duplicate read-only brief/sub-goals textareas", () => {
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        scenarioEditing={EDITING}
+        privateFields={["tests", "negative_controls"]}
+      />,
+    );
+    expect(screen.getAllByText("Grading only")).toHaveLength(1);
+    const directlyEditable = screen.getByText("Directly editable");
+    expect(
+      directlyEditable.compareDocumentPosition(
+        screen.getByLabelText("Passes when"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Sub-goals")).toBeNull();
+    expect(screen.queryByLabelText("What the caller wants")).toBeNull();
+  });
+});
+
+describe("ScenarioEditor save refusal surfacing", () => {
+  const TASK_SUBGOAL_REFUSAL =
+    "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. Add at least one task sub-goal.";
+
+  it("renders the backend refusal message even when test conditions are hidden", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [{ field: "sub_tasks", why: TASK_SUBGOAL_REFUSAL, problems: [] }],
+      failed: false,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("test-conditions")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("renders the backend 422 refusal message when save fails with an error", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [],
+      failed: true,
+      error: TASK_SUBGOAL_REFUSAL,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

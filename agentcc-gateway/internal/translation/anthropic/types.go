@@ -34,14 +34,22 @@ type MessagesRequest struct {
 	// Extended thinking config.
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 
+	// Output configuration (e.g., effort level).
+	OutputConfig *OutputConfig `json:"output_config,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
 }
 
 // ThinkingConfig controls extended thinking.
 type ThinkingConfig struct {
-	Type         string `json:"type"`          // "enabled" or "disabled"
+	Type         string `json:"type"`          // "enabled", "disabled", or "adaptive"
 	BudgetTokens int    `json:"budget_tokens"` // ignored when type == "disabled"
+}
+
+// OutputConfig controls optional output settings on /v1/messages.
+type OutputConfig struct {
+	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
 }
 
 // RequestMetadata holds optional user-id / request metadata.
@@ -106,9 +114,11 @@ type CacheControl struct {
 
 // AnthropicTool is a function tool definition.
 type AnthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name           string          `json:"name"`
+	Description    string          `json:"description,omitempty"`
+	InputSchema    json.RawMessage `json:"input_schema"`
+	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 
 	// cache_control is supported at the tool level.
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
@@ -124,7 +134,7 @@ type MessagesResponse struct {
 	Content      []ContentBlock `json:"content"`
 	Model        string         `json:"model"`
 	StopReason   string         `json:"stop_reason"`
-	StopSequence *string        `json:"stop_sequence,omitempty"`
+	StopSequence *string        `json:"stop_sequence"`
 	Usage        ResponseUsage  `json:"usage"`
 }
 
@@ -132,6 +142,10 @@ type MessagesResponse struct {
 type ResponseUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
+	// The cache reads and writes, which input_tokens does not count
+	// (Anthropic's convention; dialectUsage).
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens,omitempty"`
 }
 
 // ─── Stream event types ───────────────────────────────────────────────────────
@@ -150,11 +164,14 @@ type MessageStartEvent struct {
 
 // MessageStartMsg is the partial message in message_start.
 type MessageStartMsg struct {
-	ID    string        `json:"id"`
-	Type  string        `json:"type"` // "message"
-	Role  string        `json:"role"` // "assistant"
-	Model string        `json:"model,omitempty"`
-	Usage ResponseUsage `json:"usage"`
+	ID           string         `json:"id"`
+	Type         string         `json:"type"` // "message"
+	Role         string         `json:"role"` // "assistant"
+	Model        string         `json:"model"`
+	Content      []ContentBlock `json:"content"`
+	StopReason   *string        `json:"stop_reason"`
+	StopSequence *string        `json:"stop_sequence"`
+	Usage        ResponseUsage  `json:"usage"`
 }
 
 // ContentBlockStartEvent announces a new content block.
@@ -195,7 +212,7 @@ type MessageDeltaEvent struct {
 // MessageDelta is the payload inside MessageDeltaEvent.
 type MessageDelta struct {
 	StopReason   string  `json:"stop_reason"`
-	StopSequence *string `json:"stop_sequence,omitempty"`
+	StopSequence *string `json:"stop_sequence"`
 }
 
 // MessageStopEvent terminates the stream.

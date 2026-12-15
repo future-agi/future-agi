@@ -1,11 +1,14 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
   Box,
   Button,
+  Collapse,
+  FormControlLabel,
   LinearProgress,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -13,6 +16,7 @@ import {
   TableRow,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { useRunAnalytics } from "src/api/simulate-environments/runAnalytics";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -32,6 +36,7 @@ import DashboardControls, {
 } from "./analytics/DashboardControls";
 import DashboardHistogram from "./analytics/DashboardHistogram";
 import { CHART_GUIDE } from "./analytics/chartGuide";
+import { REQUIRED_EVAL_COPY } from "./trace/traceTable.constants";
 import { LoadingScreen } from "src/components/loading-screen";
 
 const WIDGETS = [
@@ -138,6 +143,7 @@ const OUTCOMES = [
   { key: "passed", label: "Passed", role: "success" },
   { key: "failed", label: "Failed", role: "danger" },
   { key: "error", label: "Error", role: "warning" },
+  { key: "cancelled", label: STATUS_META.cancelled.label, role: "neutral" },
   { key: "inconclusive", label: "Inconclusive", role: "neutral" },
   { key: "no_score", label: STATUS_META.no_score.label, role: "neutral" },
 ];
@@ -174,6 +180,16 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const { data, isPending, isError, refetch } = useRunAnalytics(executionId);
   const printable = useRef(null);
   const [showDetails, setShowDetails] = useState(false);
+  const details = useRef(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Showing the details takes the reader to them: they open far below the button.
+  useEffect(() => {
+    if (showDetails)
+      details.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+  }, [showDetails, reduceMotion]);
   if (isPending) return <LoadingScreen compact />;
   if (isError)
     return (
@@ -222,7 +238,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const interval = reliability?.pass_rate_interval;
   const evalSummary = dashboard.evaluation_summary;
   const subtitles = {
-    goal_outcome: `${summary.measured} evaluated of ${summary.total} · errored and not-evaluated calls never count against the agent`,
+    goal_outcome: `${summary.measured} graded of ${summary.total} · an errored call counts as failed unless it is an environment error on its linked hosted run`,
     disconnection:
       "Every provider's end reason mapped to one list; unrecognised reasons stay visible",
     provider_success:
@@ -260,13 +276,11 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       !["provider_success", "sentiment"].includes(widget.id) ||
       breakdown(widget.id),
   );
-  // The details toggle only reveals the reliability section.
-  const widgets = availableWidgets.filter(
-    (widget) => widget.id !== "reliability" || showDetails,
-  );
+  const widgets = availableWidgets;
   const metricsByKey = Object.fromEntries(
     dashboard.metrics.map((metric) => [metric.key, metric]),
   );
+  const passRate = metricsByKey.pass_rate;
   const trialPass = metricsByKey.trial_pass;
   const dropOff = metricsByKey.drop_off;
   const costPerPass = metricsByKey.cost_per_pass;
@@ -319,20 +333,35 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
     ),
   ].filter(Boolean);
   const headlines = [
-    {
-      key: "trial_pass",
-      // The run's one trial pass, as its header and the runs list read it; label and note served with it.
-      label: trialPass?.label,
+    // The run's pass rate, the same number the runs list, the agent's pages and
+    // an environment's last run show; the server's note says what it counts.
+    passRate && {
+      key: "pass_rate",
+      label: "Pass rate",
       // no_score means nothing to score, not missing data.
-      value: trialPass?.no_score
+      value: passRate.no_score
         ? STATUS_META.no_score.label
-        : format(trialPass?.value, "percent"),
-      reported: trialPass?.value != null || Boolean(trialPass?.no_score),
+        : format(passRate.value, "percent"),
+      reported: passRate.value != null || Boolean(passRate.no_score),
+      detail: null,
+      coverage: `${summary.outcomes?.passed ?? 0} / ${passRate.measured ?? 0} passed`,
+      note: passRate.note,
+    },
+    trialPass && {
+      key: "trial_pass",
+      // The run's trial reliability, as its header reads it; label and note served with it. The pass rate
+      // tile above is the run's pass rate, so the server labels this as reliability.
+      label: trialPass.label,
+      // no_score means nothing to score, not missing data.
+      value: trialPass.no_score
+        ? STATUS_META.no_score.label
+        : format(trialPass.value, "percent"),
+      reported: trialPass.value != null || Boolean(trialPass.no_score),
       // No range here: pass^1's range brackets the scenario average, which this
       // pooled rate need not sit inside.
       detail: null,
       coverage: `${summary.trials_passed} / ${summary.trials_evaluated} evaluated · ${summary.trials_inconclusive} inconclusive`,
-      note: trialPass?.note,
+      note: trialPass.note,
     },
     {
       key: "drop_off",
@@ -379,7 +408,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       note: "Newly passing / newly failing, on scenarios evaluated in both runs",
     },
     ...callTiles,
-  ];
+  ].filter(Boolean);
   const healthIssues = [];
   const notConnected = (health?.attempted ?? 0) - (health?.connected ?? 0);
   if (notConnected)
@@ -447,13 +476,28 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 <TableCell align="right">%</TableCell>
                 <TableCell align="right">Passed / evaluated</TableCell>
                 <TableCell align="right">Could not run</TableCell>
+                <TableCell align="right">Input missing</TableCell>
                 <TableCell align="right">Not applicable</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {data.evaluations.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell>{row.name}</TableCell>
+                  <TableCell>
+                    {row.name}
+                    {row.required && (
+                      <Typography
+                        component="span"
+                        sx={{
+                          typography: "s3",
+                          color: "text.tertiary",
+                          ml: 0.75,
+                        }}
+                      >
+                        {`· ${REQUIRED_EVAL_COPY.required}`}
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>
                     {row.pass_rate == null ? (
                       "-"
@@ -482,6 +526,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                     {row.passed} / {row.measured}
                   </TableCell>
                   <TableCell align="right">{row.errored}</TableCell>
+                  <TableCell align="right">{row.input_missing ?? 0}</TableCell>
                   <TableCell align="right">{row.missing}</TableCell>
                 </TableRow>
               ))}
@@ -650,8 +695,10 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
           rows={dashboard.use_case_risk}
           xKey="scenario"
           series={OUTCOMES.filter(
+            // No score and Cancelled appear only in a run that has them.
             (outcome) =>
-              outcome.key !== "no_score" || summary.outcomes?.no_score,
+              !["no_score", "cancelled"].includes(outcome.key) ||
+              summary.outcomes?.[outcome.key],
           )}
           horizontal
           height={330}
@@ -721,19 +768,26 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             `${data.execution?.name || "Simulation run"} - Analytics`,
           )
         }
-      />
-      <Box
-        className="analytics-no-print"
-        sx={{ display: "flex", justifyContent: "flex-end", mt: -1.5, mb: 2 }}
       >
-        <Button
-          size="small"
-          variant="text"
-          onClick={() => setShowDetails((current) => !current)}
-        >
-          {showDetails ? "Hide detailed analytics" : "Show detailed analytics"}
-        </Button>
-      </Box>
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={showDetails}
+              onChange={() => setShowDetails((current) => !current)}
+            />
+          }
+          label="Detailed analytics"
+          sx={{
+            ml: 0,
+            mr: 0,
+            ".MuiFormControlLabel-label": {
+              typography: "s2",
+              whiteSpace: "nowrap",
+            },
+          }}
+        />
+      </DashboardControls>
       <Stack ref={printable} spacing={2.5}>
         {health?.show_banner && (
           <Alert severity="warning">
@@ -753,6 +807,8 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             bgcolor: "background.paper",
             borderRadius: "8px",
             overflow: "hidden",
+            // The outer tiles' lines slide under the grid's own border instead of doubling it.
+            "& > *": { mr: "-1px", mb: "-1px" },
           }}
         >
           {headlines.map((card) => (
@@ -845,21 +901,43 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             (widget) => widget.section === section,
           );
           if (!visible.length) return null;
-          return (
-            <Box key={section}>
-              <Typography
-                component="h2"
+          // The details toggle only reveals the reliability section.
+          const detail = section === "Reliability";
+          const body = (
+            <Box
+              key={section}
+              ref={detail ? details : undefined}
+              // Scrolled to, its top line stops clear of the run header's.
+              sx={detail ? { scrollMarginTop: "16px" } : undefined}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
                 sx={{
-                  typography: "m3",
-                  fontWeight: 500,
                   mb: 1,
                   pt: 1,
                   borderTop: "1px solid",
                   borderColor: "divider",
                 }}
               >
-                {section}
-              </Typography>
+                <Typography
+                  component="h2"
+                  sx={{ typography: "m3", fontWeight: 500 }}
+                >
+                  {section}
+                </Typography>
+                {detail && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    className="analytics-no-print"
+                    onClick={() => setShowDetails(false)}
+                  >
+                    Hide
+                  </Button>
+                )}
+              </Stack>
               <Box
                 sx={{
                   display: "grid",
@@ -886,6 +964,18 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 ))}
               </Box>
             </Box>
+          );
+          return detail ? (
+            <Collapse
+              key={section}
+              in={showDetails}
+              unmountOnExit
+              timeout={reduceMotion ? 0 : "auto"}
+            >
+              {body}
+            </Collapse>
+          ) : (
+            body
           );
         })}
       </Stack>

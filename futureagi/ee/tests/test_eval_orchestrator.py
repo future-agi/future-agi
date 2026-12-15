@@ -15,6 +15,7 @@ Run with:
 import json
 import sys
 import unittest
+import uuid
 from unittest.mock import MagicMock, patch
 
 # Django bootstrap is handled by conftest.py (pytest_configure hook).
@@ -28,6 +29,9 @@ from ee.agenthub.eval_orchestrator.scout import EvalScout, _SAFE_DEFAULTS
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+_CONNECTED_KB_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+_OTHER_KB_ID = "0f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f"
 
 
 def _make_config(**overrides) -> EvalConfig:
@@ -342,6 +346,132 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         self.assertIn("error", result)
         self.orch._tool_inspect_data = original  # restore
 
+    @patch("tracer.models.observation_span.ObservationSpan.objects.filter")
+    def test_search_data_rejects_invalid_keywords_without_a_query(self, span_filter):
+        cases = [
+            {},
+            {"scope": "outputs"},
+            {"keyword": ""},
+            {"keyword": "   "},
+            {"keyword": None},
+            {"keyword": 42},
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                result = self.orch._execute_tool("search_data", args)
+                self.assertEqual(
+                    result,
+                    {
+                        "error": "Provide a non-blank string for keyword.",
+                        "matches": [],
+                        "count": 0,
+                    },
+                )
+                span_filter.assert_not_called()
+
+    def test_search_kb_only_reaches_the_connected_kb(self):
+        orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
+        # Treat the connected KB as owned so only the connected-id check applies.
+        with (
+            patch(
+                "tfc.utils.storage.resolve_owned_kb_id",
+                side_effect=lambda kb_id, *args, **kwargs: kb_id,
+            ),
+            patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+        ):
+            indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
+            other = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _OTHER_KB_ID}
+            )
+            connected = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _CONNECTED_KB_ID}
+            )
+
+        self.assertEqual(other, {"error": "Knowledge base not found.", "chunks": []})
+        self.assertEqual(connected["chunks"], [{"chunk_text": "policy"}])
+        indexer.return_value.search.assert_called_once_with(
+            kb_id=_CONNECTED_KB_ID, query="policy", top_k=5
+        )
+
+    def test_search_kb_accepts_other_spellings_of_the_connected_id(self):
+        spellings = [
+            _CONNECTED_KB_ID.upper(),
+            _CONNECTED_KB_ID.replace("-", ""),
+            "{" + _CONNECTED_KB_ID + "}",
+        ]
+        for connected in [_CONNECTED_KB_ID, *spellings]:
+            for requested in [_CONNECTED_KB_ID, *spellings]:
+                with self.subTest(connected=connected, requested=requested):
+                    orch = _make_orchestrator(kb_id=connected)
+                    # Treat the connected KB as owned so only id spelling matters.
+                    with (
+                        patch(
+                            "tfc.utils.storage.resolve_owned_kb_id",
+                            side_effect=lambda kb_id, *args, **kwargs: kb_id,
+                        ),
+                        patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+                    ):
+                        indexer.return_value.search.return_value = [
+                            {"chunk_text": "policy"}
+                        ]
+                        result = orch._execute_tool(
+                            "search_kb", {"query": "policy", "kb_id": requested}
+                        )
+
+                    self.assertEqual(result["chunks"], [{"chunk_text": "policy"}])
+                    self.assertEqual(result["kb_id"], _CONNECTED_KB_ID)
+                    self.assertIn("kb", orch._resources_used)
+                    indexer.return_value.search.assert_called_once_with(
+                        kb_id=_CONNECTED_KB_ID, query="policy", top_k=5
+                    )
+
+    def test_search_kb_refuses_malformed_ids(self):
+        cases = [
+            (_CONNECTED_KB_ID, "not-a-uuid"),
+            (_CONNECTED_KB_ID, ""),
+            ("not-a-uuid", "not-a-uuid"),
+            ("not-a-uuid", _CONNECTED_KB_ID),
+            (None, _CONNECTED_KB_ID),
+        ]
+        for connected, requested in cases:
+            with self.subTest(connected=connected, requested=requested):
+                orch = _make_orchestrator(kb_id=connected)
+                with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+                    result = orch._execute_tool(
+                        "search_kb", {"query": "policy", "kb_id": requested}
+                    )
+
+                self.assertEqual(
+                    result, {"error": "Knowledge base not found.", "chunks": []}
+                )
+                self.assertNotIn("kb", orch._resources_used)
+                indexer.return_value.search.assert_not_called()
+
+    def test_search_kb_needs_the_connected_kb_to_be_owned(self):
+        # A connected KB is only searched when the evaluation's organization
+        # owns it; otherwise it reads as not found and the index is not touched.
+        org_id = "5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c"
+        orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
+        orch._org_id = org_id
+        with (
+            patch(
+                "tfc.utils.storage.resolve_owned_kb_id", return_value=None
+            ) as resolve_owned,
+            patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+        ):
+            result = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _CONNECTED_KB_ID}
+            )
+
+        self.assertEqual(result, {"error": "Knowledge base not found.", "chunks": []})
+        indexer.return_value.search.assert_not_called()
+        self.assertNotIn("kb", orch._resources_used)
+        resolve_owned.assert_called_once_with(
+            uuid.UUID(_CONNECTED_KB_ID),
+            organization_id=org_id,
+            workspace_id=None,
+        )
+
 
 class TestOrchestratorMaxEvalGuard(unittest.TestCase):
     """_tool_run_eval respects MAX_EVAL_CALLS."""
@@ -359,6 +489,53 @@ class TestOrchestratorMaxEvalGuard(unittest.TestCase):
         )
         self.assertIn("error", result)
         self.assertIn("Maximum eval calls", result["error"])
+
+
+class TestOrchestratorEmptyJudgeReply(unittest.TestCase):
+    """An empty or whitespace judge reply is an error, never the first choice."""
+
+    def test_blank_reply_is_not_a_verdict(self):
+        replies = ("", " \n\t ", '{"result": " "}', "{}", '{"result": null}')
+        for reply in replies:
+            with self.subTest(reply=reply):
+                orch = _make_orchestrator()
+                with patch(
+                    "ee.agenthub.eval_orchestrator.orchestrator.TuringClient"
+                ) as client:
+                    client.return_value.chat_completion.return_value = reply
+                    client.return_value.token_usage = {
+                        "prompt_tokens": 7,
+                        "completion_tokens": 3,
+                    }
+                    result = orch._tool_run_eval(
+                        criteria="Is it polite?",
+                        data="Hello there!",
+                        choices=["Passed", "Failed"],
+                        model="small",
+                    )
+                client.return_value.chat_completion.assert_called_once()
+                self.assertNotIn("result", result)
+                self.assertIn("Empty response from model", result["error"])
+                self.assertEqual(orch._eval_calls, 0)
+                self.assertEqual(orch._eval_token_usage["completion_tokens"], 0)
+
+    def test_non_blank_reply_still_parses(self):
+        orch = _make_orchestrator()
+        reply = '{"result": "Failed", "confidence": 0.9, "explanation": "rude"}'
+        with patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient") as client:
+            client.return_value.chat_completion.return_value = reply
+            client.return_value.token_usage = {
+                "prompt_tokens": 7,
+                "completion_tokens": 3,
+            }
+            result = orch._tool_run_eval(
+                criteria="Is it polite?",
+                data="Hello there!",
+                choices=["Passed", "Failed"],
+                model="small",
+            )
+        self.assertEqual(result["result"], "Failed")
+        self.assertEqual(orch._eval_calls, 1)
 
 
 class TestOrchestratorParseToolCall(unittest.TestCase):

@@ -62,13 +62,19 @@ class CustomModelHandler(BaseModelHandler):
             ValueError: If custom model not found or invalid config
         """
         try:
-            from model_hub.models.custom_models import CustomAIModel
-
-            custom_model = CustomAIModel.objects.get(
-                organization_id=self.context.organization_id,
-                user_model_id=self.context.model,
-                deleted=False,
+            from agentic_eval.core_evals.run_prompt.litellm_models import (
+                resolve_scoped_custom_model,
             )
+
+            custom_model = resolve_scoped_custom_model(
+                self.context.organization_id,
+                self.context.model,
+                workspace_id=getattr(self.context, "workspace_id", None),
+            )
+            if custom_model is None:
+                raise ValueError(
+                    f"Custom model {self.context.model} not found in workspace"
+                )
 
             # Get decrypted key_config
             key_config = custom_model.actual_json
@@ -123,6 +129,7 @@ class CustomModelHandler(BaseModelHandler):
             context=self.context,
             provider="custom",
             api_key="",  # Not used in final payload
+            custom_goes_to_http=True,
         )
 
         # Remove provider-specific fields that build_llm_payload might have added
@@ -188,6 +195,7 @@ class CustomModelHandler(BaseModelHandler):
             model_name=self.context.model,
             token_usage=token_usage,
             fallback_pricing=fallback_pricing,
+            custom_endpoint=True,
         )
 
         return estimated_prompt_tokens, estimated_completion_tokens, cost_dict

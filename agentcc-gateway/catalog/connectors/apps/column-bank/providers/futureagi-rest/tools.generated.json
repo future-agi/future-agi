@@ -1,0 +1,731 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://column.com/docs/api/",
+    "sha256": "28f2878600dbc82a87307c894c7d96ff88c6f79d0938b5c12484b255bd1977d9"
+  },
+  "tools": [
+    {
+      "name": "list_col_bank_accounts",
+      "title": "List Column col bank accounts",
+      "description": "Retrieve a paginated list of col bank accounts from Column.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bank-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum col bank accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_col_bank_account",
+      "title": "Get Column col bank account",
+      "description": "Fetch full details for one Column col bank account by col_bank_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bank-accounts/{col_bank_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "col_bank_account_id": {
+            "type": "string",
+            "description": "Column col bank account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_bank_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_col_bank_account",
+      "title": "Create Column col bank account",
+      "description": "Create a new col bank account record in Column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/bank-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Owning Column entity ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Account label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "entity_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_col_bank_account",
+      "title": "Update Column col bank account",
+      "description": "Update fields on an existing Column col bank account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/bank-accounts/{col_bank_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "col_bank_account_id": {
+            "type": "string",
+            "description": "Column col bank account identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Owning Column entity ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Account label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_bank_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_col_ach_transfers",
+      "title": "List Column col ach transfers",
+      "description": "Retrieve a paginated list of col ach transfers from Column.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/ach"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/SUBMITTED/SETTLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum col ach transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_col_ach_transfer",
+      "title": "Get Column col ach transfer",
+      "description": "Fetch full details for one Column col ach transfer by col_ach_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/ach/{col_ach_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/SUBMITTED/SETTLED"
+          },
+          "col_ach_transfer_id": {
+            "type": "string",
+            "description": "Column col ach transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_ach_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_col_ach_transfer",
+      "title": "Create Column col ach transfer",
+      "description": "Create a new col ach transfer record in Column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/ach"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/SUBMITTED/SETTLED"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Column bank account ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "CREDIT or DEBIT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "amount",
+          "bank_account_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_col_ach_transfer",
+      "title": "Update Column col ach transfer",
+      "description": "Update fields on an existing Column col ach transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/ach/{col_ach_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/SUBMITTED/SETTLED"
+          },
+          "col_ach_transfer_id": {
+            "type": "string",
+            "description": "Column col ach transfer identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Column bank account ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "CREDIT or DEBIT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_ach_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_col_wire_transfers",
+      "title": "List Column col wire transfers",
+      "description": "Retrieve a paginated list of col wire transfers from Column.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/wire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/COMPLETED/REJECTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum col wire transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_col_wire_transfer",
+      "title": "Get Column col wire transfer",
+      "description": "Fetch full details for one Column col wire transfer by col_wire_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/wire/{col_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/COMPLETED/REJECTED"
+          },
+          "col_wire_transfer_id": {
+            "type": "string",
+            "description": "Column col wire transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_col_wire_transfer",
+      "title": "Create Column col wire transfer",
+      "description": "Create a new col wire transfer record in Column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/wire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/COMPLETED/REJECTED"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Originating account ID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Wire counterparty ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "amount",
+          "bank_account_id",
+          "counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_col_wire_transfer",
+      "title": "Update Column col wire transfer",
+      "description": "Update fields on an existing Column col wire transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/wire/{col_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "INITIATED/COMPLETED/REJECTED"
+          },
+          "col_wire_transfer_id": {
+            "type": "string",
+            "description": "Column col wire transfer identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Originating account ID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Wire counterparty ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_col_fednow_transfers",
+      "title": "List Column col fednow transfers",
+      "description": "Retrieve a paginated list of col fednow transfers from Column.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/realtime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rail": {
+            "type": "string",
+            "description": "FEDNOW or RTP"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum col fednow transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_col_fednow_transfer",
+      "title": "Get Column col fednow transfer",
+      "description": "Fetch full details for one Column col fednow transfer by col_fednow_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/realtime/{col_fednow_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rail": {
+            "type": "string",
+            "description": "FEDNOW or RTP"
+          },
+          "col_fednow_transfer_id": {
+            "type": "string",
+            "description": "Column col fednow transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_fednow_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_col_fednow_transfer",
+      "title": "Create Column col fednow transfer",
+      "description": "Create a new col fednow transfer record in Column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/realtime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rail": {
+            "type": "string",
+            "description": "FEDNOW or RTP"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Instant transfer cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Column account ID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Recipient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "amount",
+          "bank_account_id",
+          "counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_col_fednow_transfer",
+      "title": "Update Column col fednow transfer",
+      "description": "Update fields on an existing Column col fednow transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/realtime/{col_fednow_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rail": {
+            "type": "string",
+            "description": "FEDNOW or RTP"
+          },
+          "col_fednow_transfer_id": {
+            "type": "string",
+            "description": "Column col fednow transfer identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Instant transfer cents"
+          },
+          "bank_account_id": {
+            "type": "string",
+            "description": "Column account ID"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Recipient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "col_fednow_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_col_ach",
+      "title": "Cancel Column ACH Transfer",
+      "description": "Cancel an unsubmitted Column ACH transfer before Fed window.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/ach/{transfer_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Column ACH transfer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "return_col_ach_debit",
+      "title": "Return Incoming Column ACH",
+      "description": "Return an unauthorized incoming ACH debit with NACHA return code.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/ach/{transfer_id}/return"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Incoming ACH ID"
+          },
+          "return_code": {
+            "type": "string",
+            "description": "NACHA R01/R10/R29 code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.column.com",
+        "required": [
+          "transfer_id",
+          "return_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

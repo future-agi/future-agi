@@ -1,9 +1,11 @@
 import hashlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.gateway_client import (
@@ -11,15 +13,180 @@ from agentcc.services.gateway_client import (
     _stringify_metadata,
     get_gateway_client,
 )
+from agentcc.services.key_metadata import (
+    PLATFORM_SPEECH_RELAY,
+    platform_key_metadata,
+    platform_speech_relay,
+)
 
 if TYPE_CHECKING:
     from accounts.models import Organization
 
 logger = structlog.get_logger(__name__)
 
+# Bounded retry count for compensating gateway disables in provision_key.
+COMPENSATING_DISABLE_MAX_ATTEMPTS = 3
+
+# Key-id-only tracking record for gateway keys whose compensating disable
+# exhausted retries so no orphan key remains live unseen.
+ORPHAN_GATEWAY_KEYS_CACHE_KEY = "agentcc:orphan_gateway_key_ids"
+ORPHAN_GATEWAY_KEYS_CACHE_TIMEOUT = None
+
 
 class GatewayKeyIdCollision(Exception):
     """The gateway returned a key ID that already belongs to another key."""
+
+
+def pending_orphan_gateway_key_ids() -> list[str]:
+    """Return tracked gateway key IDs whose compensating disable failed."""
+    try:
+        stored: object = cache.get(ORPHAN_GATEWAY_KEYS_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - cache backend failure
+        logger.warning("orphan_gateway_key_tracking_read_failed")
+        return []
+    if not isinstance(stored, list):
+        return []
+    return [item for item in stored if isinstance(item, str) and item]
+
+
+def _record_orphan_gateway_key(gateway_key_id: str) -> None:
+    """Persist only the gateway key ID in orphan-key tracking."""
+    if not gateway_key_id:
+        return
+    try:
+        existing = pending_orphan_gateway_key_ids()
+        if gateway_key_id not in existing:
+            updated = sorted({*existing, gateway_key_id})
+            cache.set(
+                ORPHAN_GATEWAY_KEYS_CACHE_KEY,
+                updated,
+                timeout=ORPHAN_GATEWAY_KEYS_CACHE_TIMEOUT,
+            )
+    except Exception:  # noqa: BLE001 - cache backend failure
+        logger.warning(
+            "orphan_gateway_key_tracking_write_failed",
+            key_id=gateway_key_id,
+        )
+
+
+def _clear_orphan_gateway_key(gateway_key_id: str) -> None:
+    """Remove a gateway key ID from orphan-key tracking once revoked."""
+    if not gateway_key_id:
+        return
+    try:
+        existing = pending_orphan_gateway_key_ids()
+        if gateway_key_id not in existing:
+            return
+        updated = [key_id for key_id in existing if key_id != gateway_key_id]
+        if updated:
+            cache.set(
+                ORPHAN_GATEWAY_KEYS_CACHE_KEY,
+                updated,
+                timeout=ORPHAN_GATEWAY_KEYS_CACHE_TIMEOUT,
+            )
+        else:
+            cache.delete(ORPHAN_GATEWAY_KEYS_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - cache backend failure
+        logger.warning(
+            "orphan_gateway_key_tracking_clear_failed",
+            key_id=gateway_key_id,
+        )
+
+
+def _compensating_disable_gateway_key(
+    client: Any,
+    gateway_key_id: str,
+    *,
+    max_attempts: int = COMPENSATING_DISABLE_MAX_ATTEMPTS,
+) -> bool:
+    """Retry disabling a newly minted gateway key after a local save failure.
+
+    Returns True when the gateway disables the key (or reports 404). When all
+    bounded attempts fail, logs only the key ID and records it in orphan-key
+    tracking so no orphan key remains live unseen.
+    """
+    if not gateway_key_id:
+        return False
+    attempts = max(1, max_attempts)
+    disabled = False
+    for _ in range(attempts):
+        try:
+            client.revoke_key(gateway_key_id)
+            disabled = True
+            break
+        except GatewayClientError as exc:
+            if exc.status_code == 404:
+                disabled = True
+                break
+        except Exception:  # noqa: BLE001 - keep primary error
+            disabled = False
+    if disabled:
+        _clear_orphan_gateway_key(gateway_key_id)
+        return True
+    _record_orphan_gateway_key(gateway_key_id)
+    logger.error(
+        "provision_key_compensating_disable_failed",
+        key_id=gateway_key_id,
+    )
+    return False
+
+
+def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
+    """Notify the gateway of the committed state of an ``AgentccAPIKey`` row.
+
+    Intended for ``transaction.on_commit`` callbacks (such as Django admin
+    saves and deletes) so the gateway only observes committed changes.
+    """
+    if not gateway_key_id:
+        return False
+
+    key = AgentccAPIKey._base_manager.filter(pk=key_pk).first()
+    client = get_gateway_client()
+
+    if (
+        key is None
+        or key.deleted
+        or key.status != AgentccAPIKey.ACTIVE
+        or key.gateway_key_id != gateway_key_id
+        or (key.expires_at is not None and key.expires_at <= timezone.now())
+    ):
+        try:
+            client.revoke_key(gateway_key_id)
+        except GatewayClientError as exc:
+            if exc.status_code == 404:
+                _clear_orphan_gateway_key(gateway_key_id)
+                return True
+            logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
+            return False
+        _clear_orphan_gateway_key(gateway_key_id)
+        return True
+
+    marked = platform_speech_relay(key.metadata, key.gateway_key_id)
+    gw_metadata = platform_key_metadata(
+        key.metadata or {},
+        key.organization_id,
+        speech_relay=marked,
+    )
+    try:
+        client.update_key(
+            key.gateway_key_id,
+            name=key.name,
+            owner=key.owner,
+            models=key.allowed_models or [],
+            providers=key.allowed_providers or [],
+            metadata=gw_metadata,
+        )
+        return True
+    except GatewayClientError as exc:
+        if exc.status_code == 404 and key.key_hash:
+            try:
+                client.import_keys([gateway_key_payload(key)])
+                return True
+            except GatewayClientError:
+                logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
+                return False
+        logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
+        return False
 
 
 def _live_keys(org: "Organization | None" = None) -> QuerySet[AgentccAPIKey]:
@@ -44,14 +211,59 @@ def gateway_loadable_keys(
     return _live_keys(org).exclude(key_hash="")
 
 
+BULK_KEY_VALUE_FIELDS = (
+    "id",
+    "gateway_key_id",
+    "name",
+    "owner",
+    "key_hash",
+    "key_prefix",
+    "allowed_models",
+    "allowed_providers",
+    "metadata",
+    "metadata_enforcement",
+    "expires_at",
+    "organization_id",
+    "user_id",
+)
+
+
+class BulkKeyRow:
+    """Lightweight attribute view over projected bulk-export values."""
+
+    __slots__ = BULK_KEY_VALUE_FIELDS
+
+    def __init__(self, **fields):
+        for field in BULK_KEY_VALUE_FIELDS:
+            setattr(self, field, fields[field])
+
+
+def has_live_hashless_keys(org: "Organization | None" = None) -> bool:
+    """Whether a live key has no stored hash. Such a key is left out of
+    gateway_loadable_keys, so a list of those is not every key the control
+    plane holds while one exists."""
+    return _live_keys(org).filter(key_hash="").order_by().exists()
+
+
 def gateway_key_payload(key):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    metadata = _stringify_metadata(key.metadata or {})
-    metadata.setdefault("org_id", str(key.organization_id))
+    # A stored org_id, user_id or reserved name never reaches the gateway:
+    # org_id is always the key's own organization and user_id the key's own
+    # user, so a sync rebuilds the key with the person it was created for.
+    # The platform's speech marker is the one reserved entry sent, and only
+    # when the stored value is the platform's own for this key.
+    metadata = _stringify_metadata(
+        platform_key_metadata(
+            key.metadata or {},
+            key.organization_id,
+            user_id=key.user_id,
+            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+        )
+    )
     return {
         "id": key.gateway_key_id,
         "name": key.name,
@@ -61,6 +273,7 @@ def gateway_key_payload(key):
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
         "metadata": metadata,
+        "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 
@@ -88,6 +301,7 @@ def provision_key(
     providers=None,
     metadata=None,
     organization=None,
+    metadata_enforcement="off",
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -95,20 +309,31 @@ def provision_key(
     """
     org = organization or (user.organization if user else None)
 
-    gw_metadata = dict(metadata or {})
-    if org:
-        gw_metadata["org_id"] = str(org.id)
+    if metadata_enforcement != "off" and org is not None:
+        from agentcc.services.org_config_service import get_or_create_org_config
 
+        get_or_create_org_config(org)
+    gw_metadata = platform_key_metadata(metadata, org.id if org else None)
+
+    # The gateway binds a key to the person it acts for when the key is
+    # created, from user_id in its metadata. That is the user this key is
+    # provisioned for, set here by the server; a user_id in the caller's
+    # metadata is dropped with the other reserved names. The row keeps the
+    # person in its user field, not in its metadata.
     client = get_gateway_client()
     result = client.create_key(
         name=name,
         owner=owner,
         models=models,
         providers=providers,
-        metadata=gw_metadata,
+        metadata=platform_key_metadata(
+            metadata, org.id if org else None, user_id=user.pk if user else None
+        ),
+        metadata_enforcement=metadata_enforcement,
     )
 
     raw_key = result.get("key", "")
+    gateway_key_id = str(result.get("id") or "")
 
     try:
         computed_hash = hashlib.sha256(raw_key.encode()).hexdigest() if raw_key else ""
@@ -144,15 +369,13 @@ def provision_key(
                 "allowed_models": result.get("models") or [],
                 "allowed_providers": result.get("providers") or [],
                 "metadata": gw_metadata,
+                "metadata_enforcement": metadata_enforcement,
                 "deleted": False,
             },
         )
     except Exception:
-        # Compensate: remove orphan key from Go gateway
-        try:
-            client.revoke_key(result["id"])
-        except Exception:
-            logger.error("failed_to_rollback_gateway_key", key_id=result["id"])
+        # Compensate: remove orphan key from Go gateway with bounded retries.
+        _compensating_disable_gateway_key(client, gateway_key_id)
         raise
 
     return api_key, raw_key
@@ -163,6 +386,24 @@ def update_key(api_key, **kwargs):
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, models, providers, metadata.
     """
+    if "metadata" in kwargs:
+        # The gateway merges metadata into the key, so every update re-sends
+        # the key's own org_id and never a reserved name: the person a key
+        # acts for is set once, at create, and an update never sends user_id,
+        # so the gateway keeps the one it holds. A platform speech
+        # marker already on the key stays; the caller cannot add or drop it.
+        # The gateway is sent "true"; the row keeps the platform's own value.
+        marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
+        gw_metadata = platform_key_metadata(
+            kwargs["metadata"], api_key.organization_id, speech_relay=marked
+        )
+        kwargs["metadata"] = platform_key_metadata(
+            kwargs["metadata"], api_key.organization_id
+        )
+        if marked:
+            kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
+                PLATFORM_SPEECH_RELAY
+            ]
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -171,17 +412,32 @@ def update_key(api_key, **kwargs):
         "allowed_models": "models",
         "allowed_providers": "providers",
         "metadata": "metadata",
+        "metadata_enforcement": "metadata_enforcement",
     }
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
+    if "metadata" in kwargs:
+        gw_kwargs["metadata"] = gw_metadata
+
+    if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
+        from agentcc.services.org_config_service import get_or_create_org_config
+
+        get_or_create_org_config(api_key.organization)
 
     if gw_kwargs:
         client.update_key(api_key.gateway_key_id, **gw_kwargs)
 
     # Update local DB fields
     update_fields = ["updated_at"]
-    for field in ("name", "owner", "allowed_models", "allowed_providers", "metadata"):
+    for field in (
+        "name",
+        "owner",
+        "allowed_models",
+        "allowed_providers",
+        "metadata",
+        "metadata_enforcement",
+    ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
@@ -210,10 +466,32 @@ def revoke_key(api_key):
             key_id=api_key.gateway_key_id,
         )
         gateway_failed = True
+    else:
+        _clear_orphan_gateway_key(api_key.gateway_key_id)
 
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
+
+
+def retire_key(api_key):
+    """
+    Revoke an API key on the Go gateway, then delete it locally.
+
+    The gateway answers first, so a deleted key stops authenticating at once.
+    A gateway that does not hold the key (404) counts as revoked; any other
+    gateway error raises ``GatewayClientError`` and leaves the key as it was.
+    """
+    if api_key.gateway_key_id:
+        try:
+            get_gateway_client().revoke_key(api_key.gateway_key_id)
+        except GatewayClientError as e:
+            if e.status_code != 404:
+                raise
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+    api_key.delete()
+    return api_key
 
 
 def sync_keys(org=None):
@@ -235,6 +513,37 @@ def sync_keys(org=None):
     gateway_key_ids = set()
     org_key_count = 0
 
+    # Reconcile tracked orphan gateway keys whose compensating disable failed
+    # so sync_keys disables them instead of adopting them as active local rows.
+    orphan_ids = set(pending_orphan_gateway_key_ids())
+    reconciled_orphan_ids: set[str] = set()
+    if orphan_ids:
+        gateway_by_id = {gk.get("id", ""): gk for gk in gateway_keys if gk.get("id")}
+        for orphan_id in sorted(orphan_ids):
+            gw_entry = gateway_by_id.get(orphan_id)
+            if gw_entry is None or gw_entry.get("status") == "revoked":
+                _clear_orphan_gateway_key(orphan_id)
+                reconciled_orphan_ids.add(orphan_id)
+                continue
+            local_row = AgentccAPIKey.no_workspace_objects.filter(
+                gateway_key_id=orphan_id
+            ).first()
+            if local_row is not None and _is_same_key(
+                local_row, key_prefix=gw_entry.get("key_prefix", "")
+            ):
+                continue
+            try:
+                client.revoke_key(orphan_id)
+            except GatewayClientError as exc:
+                if exc.status_code == 404:
+                    _clear_orphan_gateway_key(orphan_id)
+                    reconciled_orphan_ids.add(orphan_id)
+                else:
+                    logger.warning("sync_keys_orphan_revoke_failed", key_id=orphan_id)
+            else:
+                _clear_orphan_gateway_key(orphan_id)
+                reconciled_orphan_ids.add(orphan_id)
+
     # Pre-filter to org keys and collect their IDs
     org_gateway_keys = []
     for gk in gateway_keys:
@@ -255,13 +564,24 @@ def sync_keys(org=None):
             gateway_key_id__in=all_gw_ids,
         )
     }
+    # Keys deleted in Django stay deleted: Sync never stores them again.
+    deleted_keys = {
+        k.gateway_key_id: k
+        for k in AgentccAPIKey._base_manager.filter(
+            gateway_key_id__in=all_gw_ids, deleted=True
+        )
+    }
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
+        if gateway_key_id in reconciled_orphan_ids:
+            continue
+        local_key = existing_keys.get(gateway_key_id)
+        if local_key is None and gateway_key_id in orphan_ids:
+            continue
+
         gateway_key_ids.add(gateway_key_id)
         org_key_count += 1
-
-        local_key = existing_keys.get(gateway_key_id)
 
         if local_key and not _is_same_key(
             local_key, key_prefix=gk.get("key_prefix", "")
@@ -294,6 +614,12 @@ def sync_keys(org=None):
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
+        elif gateway_key_id in deleted_keys and _is_same_key(
+            deleted_keys[gateway_key_id], key_prefix=gk.get("key_prefix", "")
+        ):
+            # Deleted in Django: revoke it on the gateway if still active.
+            if gk.get("status", "active") != "revoked":
+                client.revoke_key(gateway_key_id)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
@@ -324,11 +650,32 @@ def sync_keys(org=None):
                     "allowed_models": gk.get("models") or [],
                     "allowed_providers": gk.get("providers") or [],
                     "metadata": gk.get("metadata") or {},
+                    "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                    # The row records the key's expiry as the gateway holds it.
+                    "expires_at": _gateway_expires_at(gk),
                     "deleted": False,
                 },
             )
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _gateway_expires_at(gateway_key):
+    """The expiry a gateway key list entry carries, as a datetime, or None
+    when it has none."""
+    value = gateway_key.get("expires_at")
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None:
+        logger.warning(
+            "sync_keys_unreadable_expiry",
+            gateway_key_id=gateway_key.get("id", ""),
+        )
+    return parsed
 
 
 def _restore_missing_keys(client, org, gateway_key_ids):

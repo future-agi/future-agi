@@ -9,6 +9,7 @@ import asyncio
 import os
 import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from django.core.management.base import BaseCommand
 
@@ -18,17 +19,37 @@ from tfc.temporal.common.media_tool_interceptor import MediaToolActivityIntercep
 # Queues in this set have their own workload-level concurrency boundary. A
 # generic local ``--all-queues`` worker must not also poll them, otherwise its
 # much higher concurrency silently defeats that admission control.
-_DEDICATED_TASK_QUEUES = frozenset({"exact_aggregation", "sql_workbench"})
+_DEDICATED_TASK_QUEUES = frozenset(
+    {
+        "exact_aggregation",
+        "sql_workbench",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
+# On hosted, these run only on their own deployment (webhooks: egress policy and NAT).
+_HOSTED_DEDICATED_TASK_QUEUES = frozenset({"webhooks"})
 
 # Blocking provider calls share these queues with the short polls that must keep running.
-_OWN_THREAD_ACTIVITY_QUEUES = frozenset({"simulation_runner"})
+_OWN_THREAD_ACTIVITY_QUEUES = frozenset(
+    {
+        "simulation_runner",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
 
-def _generic_all_queues(registered_queues: list[str]) -> list[str]:
+def _generic_all_queues(
+    registered_queues: list[str], *, hosted: bool = False
+) -> list[str]:
     """Return queues safe for the generic all-queues worker to poll."""
 
-    return [queue for queue in registered_queues if queue not in _DEDICATED_TASK_QUEUES]
+    dedicated = _DEDICATED_TASK_QUEUES | (
+        _HOSTED_DEDICATED_TASK_QUEUES if hosted else set()
+    )
+    return [queue for queue in registered_queues if queue not in dedicated]
 
 
 def _activity_thread_kwargs(queue_name: str) -> dict[str, list]:
@@ -39,11 +60,13 @@ def _activity_thread_kwargs(queue_name: str) -> dict[str, list]:
     return {}
 
 
-def _worker_interceptors(queue_name: str) -> list:
+def _worker_interceptors(queue_name: str, pool_interceptor=None) -> list:
     """Every queue maps a missing ffmpeg to a non-retryable failure; some
-    queues also run each activity on its own thread."""
+    queues also run each activity on its own thread. The activity-pool
+    interceptor, when given, comes first so admission runs before the rest."""
 
     return [
+        *([pool_interceptor] if pool_interceptor is not None else []),
         MediaToolActivityInterceptor(),
         *_activity_thread_kwargs(queue_name).get("interceptors", []),
     ]
@@ -106,6 +129,49 @@ async def _wait_for_namespace(client, shutdown_event, log, *, retry_seconds=5):
         except TimeoutError:
             pass
     return False
+
+
+# Upper bound on the exit-time analytics flush. Well below the pod's 30 s
+# grace margin after the graceful drain, so a slow or unreachable PostHog
+# cannot hold the worker until it is SIGKILLed and reported as 137.
+_ANALYTICS_FLUSH_TIMEOUT_SECONDS = 10.0
+
+
+def _flush_product_analytics(log) -> None:
+    """Send the product events the PostHog client still has queued.
+
+    The command ends with ``os._exit``, which skips atexit handlers, so
+    nothing else sends the client's queue before the process ends. Imported
+    here, not at module load, so importing the command has no analytics side
+    effects.
+
+    Never raises and never holds exit for more than
+    ``_ANALYTICS_FLUSH_TIMEOUT_SECONDS``: the flush runs on a daemon thread,
+    and a flush that fails or is still running at the deadline is logged and
+    the worker exits anyway (events not yet sent by then are lost).
+    """
+    timeout = _ANALYTICS_FLUSH_TIMEOUT_SECONDS
+    errors: list[Exception] = []
+
+    def flush() -> None:
+        try:
+            from analytics.posthog_util import posthog_tracker
+
+            posthog_tracker.shutdown()
+        except Exception as e:  # noqa: BLE001 - analytics must never block exit
+            errors.append(e)
+
+    flusher = threading.Thread(
+        target=flush,
+        name="product-analytics-flush",
+        daemon=True,
+    )
+    flusher.start()
+    flusher.join(timeout)
+    if flusher.is_alive():
+        log.warning("product_analytics_flush_timed_out", timeout_seconds=timeout)
+    elif errors:
+        log.warning("product_analytics_flush_failed", error=str(errors[0]))
 
 
 def disable_litellm_logging_worker() -> None:
@@ -217,6 +283,12 @@ class Command(BaseCommand):
             help="Send reload signal to CallDispatcherWorkflow on startup to pick up new code. "
             "Useful for development. (default: true, set TEMPORAL_RELOAD_DISPATCHER_ON_START=false to disable)",
         )
+        parser.add_argument(
+            "--metrics-prometheus-bind-address",
+            type=str,
+            default=os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+            help="Host:port for Temporal SDK Prometheus metrics exporter (disabled when empty).",
+        )
 
     def handle(self, *args, **options):
         # Initialize OpenTelemetry FIRST (before other imports)
@@ -241,6 +313,10 @@ class Command(BaseCommand):
             get_all_queues,
             get_all_workflows,
         )
+        from webhooks.temporal.boot import (
+            is_hosted_install,
+            start_dispatchers_if_polled,
+        )
 
         # Configure structured logging for Temporal workers
         configure_temporal_logging()
@@ -257,6 +333,10 @@ class Command(BaseCommand):
         target_memory_usage = options["target_memory_usage"]
         target_cpu_usage = options["target_cpu_usage"]
         reload_dispatcher = options["reload_dispatcher"]
+        metrics_bind_address = options.get(
+            "metrics_prometheus_bind_address",
+            os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+        )
 
         # Clean up stale DB connections
         close_old_connections()
@@ -272,7 +352,9 @@ class Command(BaseCommand):
             }
             queues_to_poll = [
                 queue
-                for queue in _generic_all_queues(get_all_queues())
+                for queue in _generic_all_queues(
+                    get_all_queues(), hosted=is_hosted_install()
+                )
                 if queue not in excluded_queues
             ]
             # Get all unique workflows and activities across all queues
@@ -346,17 +428,35 @@ class Command(BaseCommand):
 
             # Get OpenTelemetry tracing interceptors (handles logging internally)
             from tfc.telemetry.temporal import get_interceptors_for_client
+            from tfc.temporal.common.metrics import build_temporal_runtime
 
             interceptors = get_interceptors_for_client()
+            runtime = build_temporal_runtime(metrics_bind_address)
 
             client = await Client.connect(
                 temporal_host,
                 namespace=namespace,
                 interceptors=interceptors,
+                runtime=runtime,
             )
 
             if not await _wait_for_namespace(client, shutdown_event, log):
                 return
+
+            # Eval work gets threads no other activity can take, and the
+            # background sweeps get capped pools (see activity_pools).
+            # TEMPORAL_ACTIVITY_POOLS_ENABLED=false keeps the stock executor
+            # and adds no interceptor. Never fatal: a worker without pools
+            # still drains every queue, as it did before them.
+            pool_interceptor = None
+            try:
+                from tfc.temporal.common import activity_pools
+
+                pool_interceptor = activity_pools.install_from_env(
+                    asyncio.get_running_loop()
+                )
+            except Exception:
+                log.exception("activity_pools_unavailable")
 
             # Send reload signal to dispatcher if enabled
             if reload_dispatcher:
@@ -403,6 +503,24 @@ class Command(BaseCommand):
                         hint="Dispatcher may not be running yet, will pick up new code on next start",
                     )
 
+            await start_dispatchers_if_polled(client, queues_to_poll)
+
+            if "default" in queues_to_poll:
+                try:
+                    from ee.usage.services.consumer_startup import (
+                        ensure_usage_consumer_started_async,
+                    )
+
+                    await ensure_usage_consumer_started_async(client)
+                except Exception as exc:  # noqa: BLE001 - optional billing consumer startup must not fail worker boot
+                    log.warning(
+                        "billing_consumer_worker_auto_start_failed",
+                        error=str(exc),
+                    )
+            from tfc.temporal.common.worker import prewarm_workflow_input_types
+
+            prewarm_workflow_input_types(workflows)
+
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""
                 kwargs = {
@@ -410,12 +528,18 @@ class Command(BaseCommand):
                     "task_queue": queue_name,
                     "workflows": workflows,
                     "activities": activities,
+                    "activity_executor": ThreadPoolExecutor(
+                        max_workers=max_concurrent_activities,
+                        thread_name_prefix=f"temporal-{queue_name}",
+                    ),
                     "workflow_runner": UnsandboxedWorkflowRunner(),
                     "graceful_shutdown_timeout": timedelta(seconds=graceful_timeout),
                     "max_heartbeat_throttle_interval": timedelta(seconds=5),
                 }
                 kwargs.update(_workflow_cache_kwargs(queue_name))
-                kwargs["interceptors"] = _worker_interceptors(queue_name)
+                kwargs["interceptors"] = _worker_interceptors(
+                    queue_name, pool_interceptor
+                )
 
                 # Resource-based tuning is disabled by default due to a known
                 # bug where workers stop polling queues.
@@ -485,5 +609,12 @@ class Command(BaseCommand):
             active_threads = [t.name for t in threading.enumerate() if t.is_alive()]
             log.info("shutdown_threads", active_threads=active_threads)
 
-            # Force exit to avoid hanging on any remaining threads
-            os._exit(exit_code)
+            # os._exit skips atexit handlers, including the PostHog client's,
+            # so send its queued product events first (time-bounded). Nothing
+            # raised while flushing (for example a second SIGTERM reaching the
+            # handler on the closed runner) may skip the forced exit below.
+            try:
+                _flush_product_analytics(log)
+            finally:
+                # Force exit to avoid hanging on any remaining threads
+                os._exit(exit_code)

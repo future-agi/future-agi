@@ -4,7 +4,18 @@ import pytest
 
 from simulate.models.test_execution import CallExecution
 
-pytest_plugins = ["simulate.tests.test_analytics_functional"]
+# Import the shared fixtures into this module. Listing the module in
+# pytest_plugins worked only when this file was collected first: once
+# test_analytics_functional.py had been collected in the same session, its
+# fixtures stayed scoped to that module and these tests failed setup.
+from simulate.tests.test_analytics_functional import (  # noqa: F401
+    agent_definition,
+    dataset_for_scenario,
+    run_test,
+    scenario,
+    simulator_agent,
+    test_execution,
+)
 
 
 def _metric(response):
@@ -17,7 +28,9 @@ def _metric(response):
 
 
 def test_drop_off_shares_endings_category_and_requires_completion_evidence(
-    auth_client, test_execution, scenario
+    auth_client,
+    test_execution,  # noqa: F811
+    scenario,  # noqa: F811
 ):
     # The shared chart category accepts caller aliases beyond a fixed allowlist.
     caller_reasons = [
@@ -119,7 +132,10 @@ def test_drop_off_shares_endings_category_and_requires_completion_evidence(
 
 @pytest.mark.parametrize("reason", ["customer-ended-call", "simulator_end_call"])
 def test_drop_off_is_unmeasured_without_explicit_script_completion(
-    auth_client, test_execution, scenario, reason
+    auth_client,
+    test_execution,  # noqa: F811
+    scenario,  # noqa: F811
+    reason,
 ):
     CallExecution.objects.create(
         test_execution=test_execution,

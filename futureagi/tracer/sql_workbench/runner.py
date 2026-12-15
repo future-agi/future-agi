@@ -85,7 +85,7 @@ class QueryControlLost(QueryUnavailable):
 
 class QueryBusy(QueryUnavailable):
     def __init__(self):
-        super().__init__("SQL service is busy. Retry in a few seconds.")
+        super().__init__("SQL service is busy. Try again shortly.")
 
 
 # The shared service principal runs at most max_concurrent_queries_for_user
@@ -97,14 +97,19 @@ TOO_MANY_SIMULTANEOUS_QUERIES = 202
 START_RETRY_SECONDS = 3.0
 
 
+SQL_CONNECTION_UNCONFIGURED_MESSAGE = (
+    "Configure the dedicated read-only SQL connection first. "
+    "Run `python manage.py provision_sql_service` to generate the locked "
+    "ClickHouse role, then set SQL_WORKBENCH_CH_USER and SQL_WORKBENCH_CH_PASSWORD."
+)
+
+
 def connection_config():
     username = os.environ.get("SQL_WORKBENCH_CH_USER", "")
     password = os.environ.get("SQL_WORKBENCH_CH_PASSWORD", "")
     config = settings.CLICKHOUSE_V2
     if not username or not password or username in {"default", config.get("CH25_USER")}:
-        raise QueryUnavailable(
-            "Configure the dedicated read-only SQL connection first."
-        )
+        raise QueryUnavailable(SQL_CONNECTION_UNCONFIGURED_MESSAGE)
     return {
         "host": config["CH25_HOST"],
         "port": int(config.get("CH25_TCP_PORT") or 9000),
@@ -120,6 +125,16 @@ def connection_config():
         # server-side ceilings below, then send reads carrying that one filter.
         "client_name": "futureagi-sql-workbench",
     }
+
+
+def sql_connection_availability() -> tuple[bool, str | None]:
+    """Return ``(True, None)`` when the dedicated read-only SQL connection is
+    configured, or ``(False, setup_guidance)`` when it is not yet provisioned."""
+    try:
+        connection_config()
+    except QueryUnavailable as exc:
+        return False, str(exc)
+    return True, None
 
 
 PROFILE_MESSAGE = (

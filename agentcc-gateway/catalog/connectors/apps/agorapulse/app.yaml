@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "agorapulse"
+version: "1.0.0"
+name: "Agorapulse"
+description: "Social media management suite combining unified inbox moderation, publishing, and social ROI."
+vendor:
+  name: "Agorapulse"
+  domains:
+    - "agorapulse.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-inbox"
+  - "social-publishing"
+  - "social-roi"
+tags:
+  - "social-inbox"
+  - "moderation"
+  - "publishing"
+  - "social-roi"
+docsUrl: "https://developers.agorapulse.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.agorapulse.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

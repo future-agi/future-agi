@@ -97,12 +97,13 @@ const AddMCPServerDialog = ({ open, onClose, gatewayId, editServer }) => {
         config: serverConfig,
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
+          const syncFailed = result?.gateway_synced === false;
           enqueueSnackbar(
-            isEditing
-              ? `Server "${form.server_id}" updated`
-              : `Server "${form.server_id}" added`,
-            { variant: "success" },
+            syncFailed
+              ? "Settings saved. Gateway sync was not confirmed; the server was not connected."
+              : "Settings saved. No connection was attempted.",
+            { variant: syncFailed ? "warning" : "info" },
           );
           onClose();
         },
@@ -147,6 +148,7 @@ const AddMCPServerDialog = ({ open, onClose, gatewayId, editServer }) => {
             fullWidth
             size="small"
             placeholder="http://mcp-server:8080"
+            helperText="Saving this URL does not connect the server or discover its tools."
           />
 
           <TextField

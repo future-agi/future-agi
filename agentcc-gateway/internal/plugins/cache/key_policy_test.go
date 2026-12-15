@@ -112,14 +112,14 @@ type policySemanticSpy struct {
 	searches, sets int
 }
 
-func (s *policySemanticSpy) Search(vector []float32, partition string) *cache.SearchResult {
+func (s *policySemanticSpy) Search(scope string, vector []float32, partition string) *cache.SearchResult {
 	s.searches++
-	return s.SemanticBackend.Search(vector, partition)
+	return s.SemanticBackend.Search(scope, vector, partition)
 }
 
-func (s *policySemanticSpy) Set(key string, vector []float32, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+func (s *policySemanticSpy) Set(scope, key string, vector []float32, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	s.sets++
-	s.SemanticBackend.Set(key, vector, partition, resp, ttl)
+	s.SemanticBackend.Set(scope, key, vector, partition, resp, ttl)
 }
 
 func policySpyPlugin() (*Plugin, *policyExactSpy, *policySemanticSpy) {
@@ -190,9 +190,9 @@ func TestSelectedPoliciesBypassEveryCacheLayer(t *testing.T) {
 					// A matching conditional must not short-circuit admission. Seed
 					// both the old policy partition and the unscoped namespace too.
 					fp, _ := p.keyPolicyCacheState(rc)
-					key := BuildCacheKey(namespaceWithKeyPolicies("default", fp), rc.Request)
+					key := BuildCacheKey(orgScope(rc), namespaceWithKeyPolicies("default", fp), rc.Request)
 					exact.Backend.Set(key, makeResp("cached"), time.Minute)
-					exact.Backend.Set(BuildCacheKey("default", rc.Request), makeResp("unscoped"), time.Minute)
+					exact.Backend.Set(BuildCacheKey(orgScope(rc), "default", rc.Request), makeResp("unscoped"), time.Minute)
 					rc.Metadata["if_none_match"] = `"` + key + `"`
 					p.ProcessRequest(context.Background(), rc)
 					assertPolicyBypass(t, rc, exact, semantic)
@@ -218,6 +218,39 @@ func TestSelectedPolicyRevokedMidflightStillCannotStore(t *testing.T) {
 	rc.Response = makeResp("provider")
 	p.ProcessResponse(context.Background(), rc)
 	assertPolicyBypass(t, rc, exact, semantic)
+}
+
+// fixedSelection stands in for the guardrails' answer for every request.
+type fixedSelection bool
+
+func (s fixedSelection) SelectsKeyPolicies(*models.RequestContext) bool {
+	return bool(s)
+}
+
+// The org revision the guardrails serve a request can still select a key
+// the store no longer does, while its replacement builds. The request then
+// bypasses every cache layer, at lookup and at store, as a selected one.
+func TestServedRevisionSelectionBypassesTheCache(t *testing.T) {
+	p, exact, semantic := policySpyPlugin()
+	p.SetTenantStore(tenant.NewStore())
+	p.SetKeyPolicySelection(fixedSelection(true))
+	rc := keyRequest("key_a", "hello")
+	defer rc.Release()
+	exact.Backend.Set(BuildCacheKey(orgScope(rc), "default", rc.Request), makeResp("unscoped"), time.Minute)
+	p.ProcessRequest(context.Background(), rc)
+	assertPolicyBypass(t, rc, exact, semantic)
+	rc.Response = makeResp("provider")
+	p.ProcessResponse(context.Background(), rc)
+	assertPolicyBypass(t, rc, exact, semantic)
+
+	// Control: a request neither selects gets the unscoped entry.
+	p.SetKeyPolicySelection(fixedSelection(false))
+	next := keyRequest("key_b", "hello")
+	defer next.Release()
+	p.ProcessRequest(context.Background(), next)
+	if !next.Flags.CacheHit || next.Metadata["cache_status"] != "hit_exact" {
+		t.Fatalf("control: unselected request missed the unscoped entry: %v", next.Metadata)
+	}
 }
 
 func TestUnscopedRequestAssignedPolicyMidflightCannotStore(t *testing.T) {

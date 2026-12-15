@@ -1,0 +1,809 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.cosmicjs.com/docs/api",
+    "sha256": "b5ffb36a177ba4651f93a746e82f5008ea3d507852165ceb25a56ca525019d3d"
+  },
+  "tools": [
+    {
+      "name": "list_cosmic_objects",
+      "title": "List Cosmic cosmic objects",
+      "description": "Retrieve a paginated list of cosmic objects from Cosmic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cosmic objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cosmic_object",
+      "title": "Get Cosmic cosmic object",
+      "description": "Fetch full details for one Cosmic cosmic object by object_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Cosmic cosmic object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cosmic_object",
+      "title": "Create Cosmic cosmic object",
+      "description": "Create a new cosmic object record in Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/buckets/{bucket_slug}/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Content object title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Object type slug"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Structured metafield values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "title",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cosmic_object",
+      "title": "Update Cosmic cosmic object",
+      "description": "Update fields on an existing Cosmic cosmic object.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/buckets/{bucket_slug}/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Cosmic cosmic object identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Content object title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Object type slug"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Structured metafield values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cosmic_object",
+      "title": "Delete Cosmic cosmic object",
+      "description": "Permanently delete a cosmic object from Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/buckets/{bucket_slug}/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Cosmic cosmic object identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_object_types",
+      "title": "List Cosmic object types",
+      "description": "Retrieve a paginated list of object types from Cosmic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/object-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum object types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_object_type",
+      "title": "Get Cosmic object type",
+      "description": "Fetch full details for one Cosmic object type by type_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/object-types/{type_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "type_slug": {
+            "type": "string",
+            "description": "Cosmic object type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "type_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_object_type",
+      "title": "Create Cosmic object type",
+      "description": "Create a new object type record in Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/buckets/{bucket_slug}/object-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Object model title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "metafields": {
+            "type": "array",
+            "description": "Field schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "title",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_object_type",
+      "title": "Update Cosmic object type",
+      "description": "Update fields on an existing Cosmic object type.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/buckets/{bucket_slug}/object-types/{type_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "type_slug": {
+            "type": "string",
+            "description": "Cosmic object type identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Object model title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "metafields": {
+            "type": "array",
+            "description": "Field schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "type_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cosmic_media",
+      "title": "List Cosmic cosmic media",
+      "description": "Retrieve a paginated list of cosmic media from Cosmic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cosmic media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cosmic_media_item",
+      "title": "Get Cosmic cosmic media item",
+      "description": "Fetch full details for one Cosmic cosmic media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Cosmic cosmic media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cosmic_media_item",
+      "title": "Create Cosmic cosmic media item",
+      "description": "Create a new cosmic media item record in Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/buckets/{bucket_slug}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "media": {
+            "type": "string",
+            "description": "Media source URL"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "media"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cosmic_media_item",
+      "title": "Delete Cosmic cosmic media item",
+      "description": "Permanently delete a cosmic media item from Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/buckets/{bucket_slug}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Cosmic cosmic media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cosmic_webhooks",
+      "title": "List Cosmic cosmic webhooks",
+      "description": "Retrieve a paginated list of cosmic webhooks from Cosmic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cosmic webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cosmic_webhook",
+      "title": "Get Cosmic cosmic webhook",
+      "description": "Fetch full details for one Cosmic cosmic webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "Cosmic cosmic webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cosmic_webhook",
+      "title": "Create Cosmic cosmic webhook",
+      "description": "Create a new cosmic webhook record in Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/buckets/{bucket_slug}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Webhook title"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "HTTPS endpoint URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Trigger events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "title",
+          "endpoint",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cosmic_webhook",
+      "title": "Delete Cosmic cosmic webhook",
+      "description": "Permanently delete a cosmic webhook from Cosmic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/buckets/{bucket_slug}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "Cosmic cosmic webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_cosmic_objects",
+      "title": "Query Cosmic objects by metadata",
+      "description": "Filter Cosmic CMS objects using MongoDB-style JSON query expressions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/buckets/{bucket_slug}/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Encoded JSON filter object"
+          },
+          "props": {
+            "type": "string",
+            "description": "Comma-separated return fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_cosmic_object",
+      "title": "Publish Cosmic CMS object",
+      "description": "Change a Cosmic content object status from draft to published live.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/buckets/{bucket_slug}/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_slug": {
+            "type": "string",
+            "description": "Cosmic bucket slug parameter"
+          },
+          "object_id": {
+            "type": "string",
+            "description": "Object ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "published"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cosmicjs.com",
+        "required": [
+          "bucket_slug",
+          "object_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

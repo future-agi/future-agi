@@ -1,8 +1,22 @@
 import uuid
 
+import structlog
 from django.db import models
 
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
+
+CONNECTOR_CHANGED = "The connector was changed while this was running. Try again."
+
+
+class ConnectorChanged(RuntimeError):
+    """The connector was changed (pointed at another server, or a newer
+    sign-in was started) while a call to its server was running, so that
+    call's results were not saved."""
+
+    def __init__(self):
+        super().__init__(CONNECTOR_CHANGED)
 
 
 class Skill(BaseModel):
@@ -240,6 +254,20 @@ class FalconMemory(BaseModel):
         ordering = ["-created_at"]
         unique_together = [("workspace", "key")]
 
+    @classmethod
+    def save_value(cls, *, organization, workspace, key, value, source, user):
+        from ee.falcon_ai.tools.context.memory_access import save_memory_value
+
+        return save_memory_value(
+            cls,
+            organization=organization,
+            workspace=workspace,
+            key=key,
+            value=value,
+            source=source,
+            user=user,
+        )
+
     def __str__(self):
         return f"{self.key}: {self.value[:50]}"
 
@@ -291,6 +319,11 @@ class MCPConnector(BaseModel):
         blank=True, default=""
     )  # encrypted in production
 
+    # Monotonic generation shared by every runtime credential-row writer.
+    credential_generation = models.PositiveBigIntegerField(
+        default=0, db_default=0, editable=False
+    )
+
     # OAuth 2.1 fields
     oauth_client_id = models.CharField(max_length=500, blank=True, default="")
     oauth_client_secret = models.TextField(blank=True, default="")
@@ -300,6 +333,13 @@ class MCPConnector(BaseModel):
     oauth_token_expires_at = models.DateTimeField(null=True, blank=True)
     oauth_code_verifier = models.CharField(max_length=200, blank=True, default="")
     oauth_state = models.CharField(max_length=200, blank=True, default="")
+    oauth_initiated_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     is_active = models.BooleanField(default=True)
     is_verified = models.BooleanField(default=False)
@@ -325,6 +365,79 @@ class MCPConnector(BaseModel):
 
     def __str__(self):
         return f"{self.name} ({self.server_url})"
+
+    def delete(self, using=None, keep_parents=False):
+        from ee.falcon_ai.disconnect import disconnect_mcp
+
+        return disconnect_mcp(self)
+
+    @staticmethod
+    def credentials_follow_url(old, new) -> bool:
+        """Whether moving from ``old`` to ``new`` drops the stored credentials.
+
+        ``old`` and ``new`` are ``(server_url, transport)`` pairs. Any change to
+        either counts, a change of path alone included: credentials are bound
+        to the exact configured URL.
+        """
+        return tuple(old) != tuple(new)
+
+    def clear_credentials(self, *, keep_header_value: bool = False) -> list[str]:
+        """Forget the credentials that belong to the current server.
+
+        Nothing is saved; returns the cleared field names for ``update_fields``.
+        """
+        self.oauth_access_token = ""
+        self.oauth_refresh_token = ""
+        self.oauth_token_expires_at = None
+        self.oauth_code_verifier = ""
+        self.oauth_state = ""
+        self.oauth_initiated_by = None
+        self.oauth_client_id = ""
+        self.oauth_client_secret = ""
+        self.oauth_server_metadata = {}
+        cleared = [
+            "oauth_access_token",
+            "oauth_refresh_token",
+            "oauth_token_expires_at",
+            "oauth_code_verifier",
+            "oauth_state",
+            "oauth_initiated_by",
+            "oauth_client_id",
+            "oauth_client_secret",
+            "oauth_server_metadata",
+        ]
+        if not keep_header_value:
+            self.auth_header_value = ""
+            cleared.append("auth_header_value")
+        return cleared
+
+    def reset_verification(self) -> list[str]:
+        """Forget what was learned from the current server.
+
+        Nothing is saved; returns the reset field names for ``update_fields``.
+        """
+        self.is_verified = False
+        self.discovered_tools = []
+        self.enabled_tool_names = []
+        self.last_discovery_at = None
+        return [
+            "is_verified",
+            "discovered_tools",
+            "enabled_tool_names",
+            "last_discovery_at",
+        ]
+
+    def save_if_target_unchanged(self, loaded_target, fields, expected=None) -> bool:
+        """Save ``fields`` only while the row still points at ``loaded_target``."""
+        from ee.falcon_ai.oauth_registration import (
+            update_connector_if_target_unchanged,
+        )
+
+        if update_connector_if_target_unchanged(self, loaded_target, fields, expected):
+            return True
+        logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
+        self.clear_credentials()
+        return False
 
 
 class FalconFile(models.Model):

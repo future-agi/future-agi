@@ -77,6 +77,8 @@ value_sets=(
   "openshift|examples/bundled.yaml ci/openshift.yaml"
   "tls|examples/bundled.yaml ci/tls.yaml"
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
+  # No rendered fsGroup: the TLS keys keep the Secret default mode.
+  "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -105,6 +107,14 @@ refused=(
   "collector admin overlaps custom OTLP gRPC|FI_ADMIN_ADDR conflicts with FI_GRPC_ADDR on port 9500|--set-string fiCollector.extraEnv.FI_ADMIN_ADDR=:9500 --set-string fiCollector.extraEnv.FI_GRPC_ADDR=127.0.0.1:09500"
   "collector cannot resolve receiver port|FI_HTTP_ADDR must specify a numeric port|--set-string fiCollector.extraEnv.FI_HTTP_ADDR=:https-alt"
   "collector admin overlaps OTLP|fiCollector.extraEnv.FI_ADMIN_ADDR must use an unprivileged port|--set-string fiCollector.extraEnv.FI_ADMIN_ADDR=:4318"
+  "collector ReadWriteOnce volume with two replicas|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.replicas=2"
+  "collector ReadWriteOnce volume with autoscaling|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.autoscaling.enabled=true"
+  "collector volume with an unknown access mode|fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany|--set fiCollector.persistence.enabled=true --set fiCollector.persistence.accessMode=ReadOnlyMany"
+  "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
+  "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
+  "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
+  "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
+  "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
   "gateway TLS without a Secret|agentccGateway.tls.existingSecret is required|--set agentccGateway.tls.enabled=true"
   "frontend TLS without a Secret|frontend.tls.existingSecret is required|--set frontend.tls.enabled=true"
   "gateway TLS overlaps HTTP|agentccGateway.tls.port must differ|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.port=8080"
@@ -146,6 +156,8 @@ refused=(
   "an LLM gateway host shared with the API|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=api.example.com"
   "an LLM gateway host shared with the app|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=app.example.com"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
+  "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
+  "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"
@@ -671,6 +683,7 @@ if [ -d "$repo/deploy/standalone/clickhouse" ]; then
   diff -u "$repo/deploy/standalone/clickhouse/config.d/zz-small-host.xml" "$chart/files/clickhouse/config.d/zz-small-host.xml"
   diff -u "$repo/deploy/standalone/clickhouse/users.d/zz-small-host.xml" "$chart/files/clickhouse/users.d/zz-small-host.xml"
   diff -u "$repo/futureagi/.ci/clickhouse-storage-policy.xml" "$chart/files/clickhouse/config.d/storage-policy.xml"
+  diff -u "$repo/deploy/clickhouse/config.d/zz-access-control.xml" "$chart/files/clickhouse/config.d/zz-access-control.xml"
   echo "ok   identical"
 else
   echo "skip (not in the repository)"

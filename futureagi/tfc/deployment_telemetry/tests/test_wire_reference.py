@@ -3,8 +3,8 @@
 The telemetry page of the docs site promises operators an exact list of what
 leaves their install, with example payloads; scripts/docs_site.py renders both
 from wire_reference.toml. A field added to schema.py without a line there, an
-example that the receiver would reject, or an opt-out payload that differs
-from the one described would quietly break that promise.
+example that the receiver would reject, or fields listed for an opted-out
+install would quietly break that promise.
 
 The FUTURE_AGI_TELEMETRY_* settings are rows of deploy/env-reference.toml;
 that part is skipped where the repository around futureagi/ is not present
@@ -22,10 +22,7 @@ from pathlib import Path
 import pytest
 
 from tfc.deployment_telemetry import config
-from tfc.deployment_telemetry.payloads import (
-    build_minimal_registration_payload,
-    serialized_size,
-)
+from tfc.deployment_telemetry.payloads import serialized_size
 from tfc.deployment_telemetry.schema import (
     COUNT_FIELDS,
     HEARTBEAT_FIELDS,
@@ -126,10 +123,8 @@ def test_the_example_heartbeat_is_a_valid_payload(wire):
     assert serialized_size(example) <= MAX_PAYLOAD_BYTES
 
 
-def test_the_opt_out_fields_are_what_the_opt_out_registration_sends(wire):
-    payload = build_minimal_registration_payload(uuid.uuid4())
-    assert wire["opt_out"]["fields"] == list(payload)
-    assert payload["telemetry_disabled"] is True
+def test_opt_out_has_no_wire_fields(wire):
+    assert wire["opt_out"]["fields"] == []
 
 
 def test_every_telemetry_setting_has_a_reference_row(telemetry_rows):
@@ -147,8 +142,8 @@ def test_the_opt_out_is_documented(telemetry_rows):
     (row,) = [
         r for r in telemetry_rows if r["keys"] == ["FUTURE_AGI_TELEMETRY_DISABLED"]
     ]
-    assert row["default"] == "`false`"
-    assert row["text"].startswith("`true` opts out")
+    assert row["default"] == "`true`"
+    assert row["text"].startswith("`true` keeps telemetry off")
     # The values config.telemetry_is_disabled() accepts.
     for value in ("`1`", "`yes`", "`on`"):
         assert value in row["text"], value

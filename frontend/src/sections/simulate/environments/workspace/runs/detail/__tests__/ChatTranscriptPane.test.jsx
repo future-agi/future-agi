@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import PropTypes from "prop-types";
 import ChatTranscriptPane from "../ChatTranscriptPane";
@@ -17,12 +17,54 @@ const tabLabels = () =>
   screen.getAllByRole("tab").map((tab) => tab.textContent);
 
 describe("ChatTranscriptPane", () => {
+  it("highlights and scrolls to the turn it is asked to show", () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    render(
+      <Pane
+        turns={[
+          ...plainChat,
+          { role: "customer", text: "Second ask" },
+          { role: "agent", text: "Done" },
+        ]}
+        focusTurn={{ turn: 2 }}
+      />,
+    );
+    const row = screen.getByText("Second ask").closest("[data-focused]");
+    expect(row).toHaveAttribute("data-focused", "true");
+    expect(
+      screen.getByText("One ride please").closest("[data-focused]"),
+    ).toHaveAttribute("data-focused", "false");
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("takes a step from before the caller spoke to the top of the transcript", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    render(
+      <Pane
+        turns={[
+          { role: "agent", text: "Hello, how can I help?" },
+          { role: "customer", text: "One ride please" },
+        ]}
+        focusTurn={{ turn: 0 }}
+      />,
+    );
+    expect(
+      screen.getByText("Hello, how can I help?").closest("[data-focused]"),
+    ).toHaveAttribute("data-focused", "true");
+  });
+
   it("names an actor with their role and how they were heard, and filters to them", async () => {
     render(
       <Pane
         customerName="Maya"
         participants={[
-          { id: "roommate", name: "Rowan", role: "roommate", channel: "audio_mix" },
+          {
+            id: "roommate",
+            name: "Rowan",
+            role: "roommate",
+            channel: "audio_mix",
+          },
         ]}
         turns={[
           ...plainChat,
@@ -93,11 +135,7 @@ describe("ChatTranscriptPane", () => {
   });
 
   it("shows just Someone for an actor an older call kept no name for", () => {
-    render(
-      <Pane
-        turns={[...plainChat, { role: "actor", text: "Hello?" }]}
-      />,
-    );
+    render(<Pane turns={[...plainChat, { role: "actor", text: "Hello?" }]} />);
     expect(screen.getAllByText("Someone")).toHaveLength(1);
     expect(screen.queryByText(/undefined/)).toBeNull();
   });
@@ -170,5 +208,109 @@ describe("ChatTranscriptPane", () => {
       "percent",
     );
     expect(screen.getByText(/args:/)).toBeInTheDocument();
+  });
+
+  it("groups tool rows between messages, under the label the server gives each", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "Where is my order?" },
+          {
+            role: "tool",
+            text: "get_order",
+            toolCalls: [
+              { name: "get_order", arguments: { id: "AB-1" }, result: [] },
+            ],
+          },
+          {
+            role: "tool",
+            text: "Billing",
+            toolCalls: [{ name: "Billing", delegated_to: "Billing" }],
+            toolLabel: "Served label",
+          },
+          { role: "agent", text: "It ships today." },
+        ]}
+      />,
+    );
+
+    // The row's kind is the server's to say; the pane never reads it from the calls.
+    expect(screen.getByRole("button", { name: /2 steps/ })).toBeInTheDocument();
+    const rows = screen.getAllByTestId("tool-call-row");
+    expect(rows[0]).toHaveTextContent('get_order"AB-1"No results');
+    expect(rows[1]).toHaveTextContent("Served label · Billing");
+    // The call is said once: no repeated code line under it.
+    expect(screen.queryByText(/get_order\(/)).toBeNull();
+    expect(screen.getByText("It ships today.")).toBeInTheDocument();
+  });
+
+  it("collapses a long run of calls and opens it when a search matches inside", async () => {
+    const calls = Array.from({ length: 7 }, (_, i) => ({
+      role: "tool",
+      text: `find_similar_tickets ticket-${i}`,
+      toolCalls: [
+        {
+          name: "find_similar_tickets",
+          arguments: { text: `ticket-${i}` },
+          result: [],
+        },
+      ],
+    }));
+    render(<Pane turns={[{ role: "customer", text: "File it" }, ...calls]} />);
+    expect(
+      screen.getByRole("button", { name: /7 tool calls/ }),
+    ).toHaveTextContent("find_similar_tickets ×7");
+    expect(screen.queryByTestId("tool-call-row")).toBeNull();
+    await userEvent.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "ticket-3",
+    );
+    expect(screen.getByTestId("tool-call-row")).toHaveTextContent('"ticket-3"');
+  });
+  it("searches a tool row by the calls it shows, not its hidden text", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "File it" },
+          {
+            role: "tool",
+            text: "raw row text",
+            toolCalls: [
+              { name: "create_ticket", arguments: { title: "kafka lag" } },
+            ],
+          },
+        ]}
+      />,
+    );
+    const search = screen.getByPlaceholderText("Search transcript");
+    await userEvent.type(search, "kafka");
+    expect(screen.getByTestId("tool-call-row")).toHaveTextContent("kafka");
+    await userEvent.clear(search);
+    await userEvent.type(search, "raw row text");
+    expect(screen.queryByTestId("tool-call-group")).toBeNull();
+    expect(screen.getByText("No turns match that filter.")).toBeInTheDocument();
+  });
+
+  it("formats relative timestamps from 0:00 and clamps negative offsets instead of negative clock text", () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "Check my order", at: 0 },
+          {
+            role: "tool",
+            text: "lookup_order",
+            at: -1.5,
+            toolCalls: [{ name: "lookup_order", arguments: { id: "A100" } }],
+          },
+          { role: "agent", text: "Shipped today", at: 65 },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/0:00 · Customer/)).toBeInTheDocument();
+    expect(screen.getByText(/1:05 · Assistant/)).toBeInTheDocument();
+    const toolRow = screen.getByTestId("tool-call-row");
+    expect(toolRow).toHaveTextContent("0:00");
+    expect(toolRow).not.toHaveTextContent(/-\d+:-?\d+/);
+    expect(toolRow).not.toHaveTextContent("-1");
   });
 });

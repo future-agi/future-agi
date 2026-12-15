@@ -1,0 +1,31 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "statements": [
+    {
+      "vulnerability": {"name": "TEST-CRIT-DJANGO"},
+      "products": [
+        {
+          "@id": "pkg:docker/futureagi/future-agi@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "subcomponents": [{"@id": "pkg:pypi/django@5.1.15"}]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "review_by": "2027-01-15"
+    },
+    {
+      "vulnerability": {"name": "TEST-HIGH-PILLOW"},
+      "products": [{"@id": "pkg:pypi/pillow@12.0.0"}],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "review_by": "2027-01-15"
+    },
+    {
+      "vulnerability": {"name": "TEST-HIGH-ANYIO"},
+      "products": [{"@id": "pkg:pypi/anyio@4.1.0"}],
+      "status": "under_investigation",
+      "justification": "component_not_reachable",
+      "review_by": "2027-01-15"
+    }
+  ]
+}

@@ -18,6 +18,7 @@ from accounts.utils import get_request_organization
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from simulate.models import RunTest, Scenarios, SimulateEvalConfig
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.serializers.prompt_simulation import (
     ExecutePromptSimulationRequestSerializer,
     ExecutePromptSimulationResponseSerializer,
@@ -34,6 +35,10 @@ from simulate.serializers.requests.run_test import (
 from simulate.serializers.run_test import (
     RunTestSerializer,
     harness_run_tests_context,
+)
+from simulate.services.eval_config_edit import (
+    resolve_eval_groups,
+    visible_eval_template_query,
 )
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
@@ -219,6 +224,55 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
+            # Evaluation templates come only from those the caller can use:
+            # the request's organization and current workspace (a prompt
+            # template saved without a workspace adds none), plus the
+            # built-in templates. Any other id answers 404 before anything is
+            # created.
+            eval_templates = {}
+            visible_templates = EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(
+                    user_organization,
+                    getattr(request, "workspace", None) or prompt_template.workspace,
+                ),
+                deleted=False,
+            )
+            for eval_config_data in validated_data.get("evaluations_config", []):
+                template_id = eval_config_data.get("template_id")
+                if not template_id:
+                    continue
+                eval_template = visible_templates.filter(id=template_id).first()
+                if eval_template is None:
+                    return self.gm.not_found("Evaluation template not found.")
+                eval_templates[str(template_id)] = eval_template
+
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    validated_data.get("evaluations_config", []),
+                    organization=user_organization,
+                    workspace=(
+                        getattr(request, "workspace", None) or prompt_template.workspace
+                    ),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
+
             # Create the simulation run
             with transaction.atomic():
                 # Get workspace from prompt template if available
@@ -254,12 +308,12 @@ class PromptSimulationListCreateView(APIView):
                 if evaluations_config:
                     for eval_config_data in evaluations_config:
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    id=template_id
-                                )
+                                eval_template = eval_templates[str(template_id)]
 
                                 SimulateEvalConfig.objects.create(
                                     eval_template=eval_template,
@@ -274,9 +328,7 @@ class PromptSimulationListCreateView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
@@ -552,9 +604,12 @@ class ExecutePromptSimulationView(APIView):
             ]
             select_all = validated.get("select_all", False)
 
-            # Get all available scenario IDs linked to this run test
+            # Get all available scenario IDs linked to this run test, inside the
+            # organization and workspace scope its runs load scenarios from
             all_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_scenario_scope(run_test), deleted=False
+                ).values_list("id", flat=True)
             )
 
             # Determine which scenarios to execute
@@ -573,6 +628,14 @@ class ExecutePromptSimulationView(APIView):
                     ]
             else:
                 if scenario_ids:
+                    # A run executes only scenarios attached to this run test.
+                    attached_ids = {
+                        str(scenario_id) for scenario_id in all_scenario_ids
+                    }
+                    if not set(scenario_ids) <= attached_ids:
+                        return self.gm.not_found(
+                            "One or more selected scenarios are not attached to this run test."
+                        )
                     final_scenario_ids = scenario_ids
                 else:
                     # Run on all linked scenarios

@@ -14,6 +14,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import Q
+from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
 from tfc.utils.media_tools import MediaToolUnavailable
@@ -164,6 +165,7 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
 
         updated = 0
         created = 0
+        eval_column_id_set = set(eval_column_ids)
         for column_id in eval_column_ids + reason_column_ids:
             u, c = bulk_update_or_create_cells(
                 row_ids,
@@ -172,6 +174,7 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
                 new_values,
                 user_eval_metric_id=str(user_eval_metric.id),
                 skip_completed=True,
+                preserve_existing_value=column_id in eval_column_id_set,
             )
             updated += u
             created += c
@@ -261,7 +264,9 @@ def process_single_evaluation(user_eval_metric):
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _err_msg = (
                 "Agent evaluations are not available on your plan. "
                 "Use LLM-as-a-Judge or Code evaluations instead."
@@ -283,15 +288,23 @@ def process_single_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    api_call_type = _get_api_call_type(
-        user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    # Can only remove the Jev label from what the column gives.
+    api_call_type = _without_unconfigured_jev_label(
+        _get_api_call_type(column_model),
+        column_model,
+        user_eval_metric.template,
+        user_eval_metric.config,
     )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -301,18 +314,28 @@ def process_single_evaluation(user_eval_metric):
         "dataset_id": str(user_eval_metric.dataset.id),
         "source": "dataset",
     }
-    try:
-        version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
-        if version:
-            source_configs["version_id"] = str(version.id)
-            source_configs["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="dataset_eval",
-            eval_id=str(eval_id),
-            exc_info=True,
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+
+    version = resolve_version_for_tracking(
+        lambda: EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric),
+        path="tasks.user_evaluation.process_single_evaluation",
+        pinned=bool(getattr(user_eval_metric, "pinned_version_id", None)),
+        eval_id=str(getattr(user_eval_metric, "id", "")),
+    )
+    if version:
+        from model_hub.services.eval_template_as_of import (
+            validate_pinned_version_template,
         )
+
+        if build_from_version_enabled():
+            validate_pinned_version_template(
+                version, getattr(user_eval_metric, "template_id", None)
+            )
+        source_configs["version_id"] = str(version.id)
+        source_configs["version_number"] = version.version_number
 
     runner = EvaluationRunner(
         user_eval_metric_id=user_eval_metric.id,
@@ -373,8 +396,12 @@ def process_single_evaluation(user_eval_metric):
                 "process_single_evaluation_skipped_dependent_prompt",
                 eval_id=str(user_eval_metric.id),
             )
+            now = timezone.now()
             user_eval_metric.status = StatusType.NOT_STARTED.value
-            user_eval_metric.save()
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.NOT_STARTED.value,
+                updated_at=now,
+            )
     except Exception as e:
         logger.exception(
             "process_single_evaluation_error",
@@ -438,15 +465,27 @@ def process_experiment_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
-    api_call_type = _get_api_call_type(
-        user_eval_metric.model or ModelChoices.TURING_LARGE.value
-    )
+    column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
+    if user_eval_metric.template.template_type == "composite":
+        # A composite's children choose their own models and are each checked when they run.
+        api_call_type = _get_api_call_type(column_model)
+    else:
+        # Can only remove the Jev label from what the column gives.
+        api_call_type = _without_unconfigured_jev_label(
+            _get_api_call_type(column_model),
+            column_model,
+            user_eval_metric.template,
+            user_eval_metric.config,
+        )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -562,11 +601,18 @@ def execute_evaluation():
 def process_evaluation_single_task(evaluation):
     close_old_connections()
 
-    # select_related avoids an N+1 when resolve_for_metric touches
-    # pinned_version/template during version stamping.
-    eval_obj = UserEvalMetric.objects.select_related(
-        "dataset", "template", "pinned_version"
-    ).get(id=evaluation["eval_id"])
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    # Only join pinned_version when building from saved versions is enabled so
+    # switch-off version-table outages stay inside resolve_version_for_tracking.
+    metric_related = (
+        ("dataset", "template", "pinned_version")
+        if build_from_version_enabled()
+        else ("dataset", "template")
+    )
+    eval_obj = UserEvalMetric.objects.select_related(*metric_related).get(
+        id=evaluation["eval_id"]
+    )
     logger.info(f"Processing evaluation {eval_obj.id}")
 
     if evaluation["type"] == "single":

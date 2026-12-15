@@ -20,6 +20,8 @@ import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
@@ -33,8 +35,10 @@ import {
   runFailureReason,
 } from "./insightsApi";
 import {
-  buildColorOrder,
-  buildSegments,
+  OTHER_COLOR,
+  OTHER_ID,
+  isMutedCategory,
+  railSegments,
   runTops,
 } from "./insightsDistribution";
 import {
@@ -58,13 +62,62 @@ import { ErrorState, StackedBar, Swatch } from "./parts";
 
 export const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
+// Inside the Insights hub a card's legend keeps the top 3; the rest are
+// counted in "+N more", with their names and shares on hover.
+const HUB_LEGEND_ITEMS = 3;
 
 const lensLabel = (key) => {
   const lens = lensFor(key);
   return lens.key === "custom" ? "Custom" : lens.title;
 };
 
-function CardLegend({ segments }) {
+// The run's own legend entries: every named category largest first, then
+// what no category took as one trailing Other. Ranked from the run itself,
+// since the bar folds categories past its colour slots into Other; each
+// swatch keeps the colour its category has in the bar.
+function hubLegendEntries(items, segments, otherColor) {
+  const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
+  const shareOf = (count) => (total ? count / total : 0);
+  const colorOf = (id) =>
+    segments.find((segment) => segment.id === id)?.color || otherColor;
+  const named = items
+    .filter((item) => !isMutedCategory(item))
+    .sort((a, b) => (b.count || 0) - (a.count || 0))
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      share: shareOf(item.count || 0),
+      color: colorOf(item.id),
+    }));
+  const otherCount = items
+    .filter((item) => isMutedCategory(item))
+    .reduce((sum, item) => sum + (item.count || 0), 0);
+  if (otherCount <= 0) return named;
+  return [
+    ...named,
+    {
+      id: OTHER_ID,
+      name: "Other",
+      share: shareOf(otherCount),
+      color: otherColor,
+    },
+  ];
+}
+
+function CardLegend({ segments, items = [] }) {
+  const { inHub } = useInsightsHub();
+  const mode = useTheme().palette.mode;
+  const otherColor = OTHER_COLOR[mode] || OTHER_COLOR.light;
+  // In the hub the top 3 entries show and every one past them, Other
+  // included, is counted in "+N more" and named in its tooltip.
+  const entries = inHub
+    ? hubLegendEntries(items, segments, otherColor)
+    : segments;
+  const shown = entries.slice(0, inHub ? HUB_LEGEND_ITEMS : LEGEND_ITEMS);
+  const hidden = inHub ? entries.slice(HUB_LEGEND_ITEMS) : [];
+  const hiddenText = hidden
+    .map((item) => `${item.name} ${formatPercent(item.share)}`)
+    .join(" · ");
   return (
     <Box
       component="ul"
@@ -78,7 +131,7 @@ function CardLegend({ segments }) {
         rowGap: 0.25,
       }}
     >
-      {segments.slice(0, LEGEND_ITEMS).map((segment) => (
+      {shown.map((segment) => (
         <Stack
           key={segment.id}
           component="li"
@@ -105,11 +158,44 @@ function CardLegend({ segments }) {
           </Typography>
         </Stack>
       ))}
+      {hidden.length > 0 && (
+        <Box component="li" sx={{ display: "flex", alignItems: "center" }}>
+          {/* Focusable so the hidden names reach keyboard users too; a click
+              stays here, since the card itself opens the report. */}
+          <Tooltip describeChild arrow title={hiddenText}>
+            <Box
+              component="button"
+              type="button"
+              aria-label={`${hidden.length} more: ${hiddenText}`}
+              onClick={(event) => event.stopPropagation()}
+              sx={{
+                p: 0,
+                border: 0,
+                bgcolor: "transparent",
+                font: "inherit",
+                typography: "caption",
+                color: "text.secondary",
+                cursor: "default",
+                fontVariantNumeric: "tabular-nums",
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                },
+              }}
+            >
+              {`+${hidden.length} more`}
+            </Box>
+          </Tooltip>
+        </Box>
+      )}
     </Box>
   );
 }
 
-CardLegend.propTypes = { segments: PropTypes.array.isRequired };
+CardLegend.propTypes = {
+  segments: PropTypes.array.isRequired,
+  items: PropTypes.array,
+};
 
 function CardMenu({ config, onRerun, onRename, onDelete }) {
   const [anchor, setAnchor] = useState(null);
@@ -127,7 +213,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         }}
         sx={{ mt: -0.5, mr: -0.75, color: "text.secondary" }}
       >
-        <Iconify icon="mdi:dots-horizontal" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -145,7 +231,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:play-outline" width={18} />
+            <Iconify icon="solar:play-linear" width={18} />
           </ListItemIcon>
           <ListItemText>{active ? "Running…" : "Run now"}</ListItemText>
         </MenuItem>
@@ -157,7 +243,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:pencil-outline" width={18} />
+            <Iconify icon="solar:pen-linear" width={18} />
           </ListItemIcon>
           <ListItemText>Rename</ListItemText>
         </MenuItem>
@@ -169,7 +255,7 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
           }}
         >
           <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="mdi:trash-can-outline" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={18} />
           </ListItemIcon>
           <ListItemText>Delete</ListItemText>
         </MenuItem>
@@ -231,7 +317,7 @@ function RenameField({ config, onDone }) {
       error={saving.state.status === "error"}
       helperText={saving.state.status === "error" ? saving.state.error : ""}
       sx={{
-        "& .MuiInputBase-input": { py: 0.5, fontSize: 14, fontWeight: 600 },
+        "& .MuiInputBase-input": { py: 0.5, typography: "subtitle2" },
       }}
     />
   );
@@ -248,11 +334,10 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
   const [renaming, setRenaming] = useState(false);
   const run = config.latest_run;
   const active = isRunActive(run?.status);
-  const segments = useMemo(() => {
-    if (run?.status !== "completed") return [];
-    const order = buildColorOrder({ taxonomy: config.taxonomy, runs: [run] });
-    return buildSegments(runTops(run), { order, mode, max: LEGEND_ITEMS });
-  }, [config.taxonomy, run, mode]);
+  const segments = useMemo(
+    () => railSegments(config, { mode, max: LEGEND_ITEMS }),
+    [config, mode],
+  );
 
   const when = run
     ? active
@@ -277,24 +362,21 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       }}
       sx={{
         position: "relative",
-        p: 1.75,
+        p: 1.5,
         pr: 1.25,
-        borderRadius: 1,
+        borderRadius: "8px",
         border: "1px solid",
-        borderColor: selected ? "primary.main" : "divider",
-        boxShadow: selected
-          ? `0 0 0 1px ${theme.palette.primary.main}`
-          : "none",
-        bgcolor: "background.paper",
+        borderColor: selected ? "border.selected" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
         cursor: "pointer",
         display: "flex",
         flexDirection: "column",
         gap: 1,
-        transition: "border-color 120ms",
-        "&:hover": selected ? undefined : { borderColor: "text.disabled" },
+        transition: "border-color 120ms, background-color 120ms",
+        "&:hover": selected ? undefined : { borderColor: "border.hover" },
         "&:focus-visible": {
           outline: "2px solid",
-          outlineColor: "primary.main",
+          outlineColor: "border.focus",
           outlineOffset: 2,
         },
       }}
@@ -338,12 +420,27 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
 
       {active ? (
         <Stack spacing={0.75}>
-          <Typography variant="caption" color="text.secondary">
-            {run.status === "pending"
-              ? "Queued"
-              : `${stage?.label || "Working"}…`}{" "}
-            {stage?.detail ? `· ${stage.detail}` : ""}
-          </Typography>
+          <Stack direction="row" spacing={0.75} alignItems="center">
+            <StatusBadge
+              variant="dot"
+              status={run.status === "pending" ? "queued" : "running"}
+              label={
+                run.status === "pending"
+                  ? "Queued"
+                  : `${stage?.label || "Working"}…`
+              }
+            />
+            {stage?.detail && (
+              <Typography
+                variant="caption"
+                color="text.subtitle"
+                noWrap
+                sx={{ minWidth: 0 }}
+              >
+                {stage.detail}
+              </Typography>
+            )}
+          </Stack>
           <LinearProgress
             variant="determinate"
             value={Math.max(
@@ -351,21 +448,23 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
               (stageIndex(run.stage) / (STAGES.length - 1)) * 100,
             )}
             aria-label="Run progress"
-            sx={{ height: 3, borderRadius: 2 }}
+            color="secondary"
+            sx={{ height: 4, borderRadius: "4px", bgcolor: "background.muted" }}
           />
         </Stack>
       ) : run?.status === "failed" ? (
         <Stack spacing={0.5}>
-          <Typography
-            variant="caption"
-            color={failed.stopped ? "text.secondary" : "error.main"}
-          >
-            {failed.stopped
-              ? "Last run stopped"
-              : runReadAny(run)
-                ? "Last run failed"
-                : "Failed before analysing"}
-          </Typography>
+          <StatusBadge
+            status={failed.stopped ? "stopped" : "failed"}
+            label={
+              failed.stopped
+                ? "Last run stopped"
+                : runReadAny(run)
+                  ? "Last run failed"
+                  : "Failed before analysing"
+            }
+            sx={{ alignSelf: "flex-start" }}
+          />
           <Typography variant="caption">
             {runOutcome(run, config.lens)}
           </Typography>
@@ -375,6 +474,7 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           {failed.rerun && (
             <Button
               size="small"
+              variant="outlined"
               color="inherit"
               sx={{ alignSelf: "flex-start" }}
               disabled={!canRun}
@@ -390,7 +490,7 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       ) : segments.length > 0 ? (
         <Stack spacing={1}>
           <StackedBar segments={segments} height={8} />
-          <CardLegend segments={segments} />
+          <CardLegend segments={segments} items={runTops(run)} />
         </Stack>
       ) : null}
 
@@ -448,7 +548,7 @@ function RailTemplates({ onNew }) {
             "&:hover": { bgcolor: "action.hover" },
             "&:focus-visible": {
               outline: "2px solid",
-              outlineColor: "primary.main",
+              outlineColor: "border.focus",
             },
           }}
         >
@@ -457,9 +557,7 @@ function RailTemplates({ onNew }) {
             width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
-            {template.title}
-          </Typography>
+          <Typography variant="body2">{template.title}</Typography>
         </Stack>
       ))}
     </Stack>
@@ -518,7 +616,7 @@ export default function ReportRail({
       >
         <Tooltip title="Show reports" placement="right" arrow>
           <IconButton size="small" aria-label="Show reports" onClick={onToggle}>
-            <Iconify icon="mdi:chevron-double-right" width={18} />
+            <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
           </IconButton>
         </Tooltip>
         <Tooltip title="New report" placement="right" arrow>
@@ -527,7 +625,7 @@ export default function ReportRail({
             aria-label="New report"
             onClick={() => onNew()}
           >
-            <Iconify icon="mdi:plus" width={18} />
+            <Iconify icon="solar:add-linear" width={18} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -560,8 +658,9 @@ export default function ReportRail({
           </Typography>
           <Button
             size="small"
-            variant="contained"
-            startIcon={<Iconify icon="mdi:plus" width={16} />}
+            variant="outlined"
+            color="inherit"
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={() => onNew()}
           >
             New report
@@ -573,7 +672,7 @@ export default function ReportRail({
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:chevron-double-left" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -617,10 +716,14 @@ export default function ReportRail({
             ))}
             <Box sx={{ pt: configs.length ? 1.5 : 0 }}>
               <Typography
-                variant="overline"
-                color="text.secondary"
+                variant="caption"
                 component="h2"
-                sx={{ display: "block", mb: 0.5 }}
+                sx={{
+                  display: "block",
+                  mb: 0.5,
+                  fontWeight: "fontWeightMedium",
+                  color: "text.secondary",
+                }}
               >
                 Start from a template
               </Typography>

@@ -6,7 +6,11 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
+# Standalone points FALCON_STREAM_REDIS_URL at the evicting cache Redis, so
+# replay buffers never fill the gateway's non-evicting store (REDIS_URL).
+REDIS_URL = os.environ.get("FALCON_STREAM_REDIS_URL") or os.environ.get(
+    "REDIS_URL", "redis://redis:6379/0"
+)
 STREAM_TTL = 300  # 5 minutes after agent completes
 STREAM_PREFIX = "falcon:stream:"
 STATUS_PREFIX = "falcon:status:"
@@ -55,6 +59,10 @@ class StreamBuffer:
             self._redis.rpush(self.stream_key, json.dumps(event_data))
             # Refresh TTL on each append to keep the list alive during streaming
             self._redis.expire(self.stream_key, STREAM_TTL)
+            # Keep an active turn reading as running; terminal statuses keep
+            # their retention measured from when they were set.
+            if self._redis.get(self.status_key) == "running":
+                self._redis.expire(self.status_key, STREAM_TTL)
         except Exception as e:
             logger.warning("stream_buffer_append_failed", error=str(e))
 

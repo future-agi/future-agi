@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { screen, fireEvent } from "@testing-library/react";
+import { screen, fireEvent, within } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import { scenarioFromApi } from "src/api/simulate-environments/scenarios";
 import ScenarioDrawer from "../ScenarioDrawer";
@@ -49,17 +49,36 @@ const open = (apiRow = API_ROW, props = {}) =>
   );
 
 describe("ScenarioDrawer", () => {
-  it("shows every table column, in the table's order, as the API sends it", () => {
+  it("places the source filename and its page or row beside the saved scenario", () => {
+    open({
+      ...API_ROW,
+      source_citations: [
+        { filename: "Returns.pdf", page: 2 },
+        { filename: "Orders.csv", row: 7 },
+      ],
+    });
+    expect(screen.getByText("Returns.pdf · Page 2")).toBeInTheDocument();
+    expect(screen.getByText("Orders.csv · Row 7")).toBeInTheDocument();
+    expect(screen.getByText(API_ROW.tests)).toBeInTheDocument();
+  });
+
+  it("shows grouped prototype sections inside scenario-sheet without the # row", () => {
     open();
     expect(screen.getByText("pricing_objection_handled")).toBeInTheDocument();
-    expect(screen.getByText("Scenario")).toBeInTheDocument();
+    const sheet = screen.getByTestId("scenario-sheet");
+    expect(
+      within(sheet).getByText("Hidden · the simulated customer's instruction"),
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByText("Hidden · how it's marked"),
+    ).toBeInTheDocument();
+    expect(within(sheet).queryByText("#")).toBeNull();
     const labels = [
-      "#",
-      "Persona",
-      "Situation",
+      "Caller",
+      "Brief",
+      "Passes when",
       "Sub-goals",
-      "Ideal outcome",
-    ].map((l) => screen.getByText(l));
+    ].map((l) => within(sheet).getByText(l));
     labels
       .slice(1)
       .forEach((el, i) =>
@@ -68,20 +87,18 @@ describe("ScenarioDrawer", () => {
             Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy(),
       );
-    expect(screen.getByText("3")).toBeInTheDocument();
     // Ideal outcome = `tests`, word for word (no sentence rewriting).
     expect(
       screen.getByText(
         "the agent explains the price and offers the cheaper plan",
       ),
     ).toBeInTheDocument();
-    // Persona = name · gender · age group, one line, as the table writes it.
+    // Caller = 20px initials circle + name · gender · age group.
+    expect(screen.getByText("MC")).toBeInTheDocument();
     expect(screen.getByText("Marcus Chen")).toBeInTheDocument();
     expect(screen.getByText(/· Male · 40-50/)).toBeInTheDocument();
     // Same caller line as the table: no personality.
     expect(screen.queryByText(/Cautious/)).toBeNull();
-    // The name is shown in full, so no initials badge.
-    expect(screen.queryByText("MC")).toBeNull();
     // Situation = `instruction`, unsplit.
     expect(
       screen.getByText(
@@ -111,11 +128,19 @@ describe("ScenarioDrawer", () => {
   it("drops a row the API left empty instead of filling it in", () => {
     open({ id: "s2", name: "bare", persona: {}, sub_goals: [] });
     expect(screen.queryByText("#")).toBeNull();
-    expect(screen.queryByText("Ideal outcome")).toBeNull();
-    expect(screen.queryByText("Persona")).toBeNull();
-    expect(screen.queryByText("Situation")).toBeNull();
+    expect(screen.queryByText("Passes when")).toBeNull();
+    expect(screen.queryByText("Caller")).toBeNull();
+    expect(screen.queryByText("Brief")).toBeNull();
     expect(screen.queryByText("Sub-goals")).toBeNull();
-    // The test conditions always read, even when the scenario sets none.
+    // Without test conditions taken, a scenario that sets none shows no row for them.
+    expect(screen.queryByText("Hidden · test conditions")).toBeNull();
+  });
+
+  it("reads the test conditions, even when the scenario sets none, while they are taken", () => {
+    open(
+      { id: "s2", name: "bare", persona: {}, sub_goals: [] },
+      { testConditions: true },
+    );
     expect(screen.getByText("Hidden · test conditions")).toBeInTheDocument();
     expect(screen.getByText("Tools behave normally")).toBeInTheDocument();
   });
@@ -123,11 +148,11 @@ describe("ScenarioDrawer", () => {
   it("hands off to the editor from Edit, and hides Edit when locked", () => {
     const onEdit = vi.fn();
     const { unmount } = open(API_ROW, { onEdit });
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit scenario" }));
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
     unmount();
     open(API_ROW, { locked: true });
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit scenario" })).toBeNull();
   });
 });
 
@@ -284,7 +309,7 @@ describe("ScenarioDrawer actors", () => {
   });
 
   it.each([
-    ["fault_unreachable", "Hidden · test conditions"],
+    ["fault_unreachable", "Tool behaviour"],
     ["actor_no_door", "Actors"],
   ])(
     "says why the scenario cannot work as set, in the server's words, where its %s problem is",
@@ -339,5 +364,112 @@ describe("ScenarioDrawer actors", () => {
       screen.getByText("refunds.void: Unavailable on call 1"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/null/)).toBeNull();
+  });
+});
+
+describe("ScenarioDrawer status", () => {
+  const withLifecycle = (lifecycle) => ({
+    ...API_ROW,
+    lifecycle: { must_pass: false, negative_controls: [], ...lifecycle },
+  });
+
+  it("lists each wrong-way example with whether the checks caught it", () => {
+    open(
+      withLifecycle({
+        state: "active",
+        proof: {
+          proved: true,
+          controls: [
+            {
+              name: "Refunds twice",
+              why: "",
+              ran: true,
+              failed: true,
+              assumed: [],
+            },
+            {
+              name: "Skips the rule",
+              why: "",
+              ran: true,
+              failed: false,
+              assumed: [],
+            },
+          ],
+        },
+      }),
+    );
+    const rows = screen.getAllByTestId("wrong-way-row");
+    expect(rows.map((one) => one.textContent)).toEqual([
+      expect.stringContaining("Caught"),
+      expect.stringContaining("Not caught"),
+    ]);
+  });
+
+  it("says which check isn't measured, and why, without a hover", () => {
+    const why =
+      "refunded reads the tool calls, which this agent does not share with the test; it will read Not measured.";
+    const row = (warning) =>
+      withLifecycle({ state: "active", warning, warning_text: why });
+    const { unmount } = open(row("evidence_not_captured"));
+    expect(screen.getByText("Not measured")).toBeInTheDocument();
+    expect(screen.getByText(why)).toBeInTheDocument();
+    unmount();
+    open(row("recorded_not_run"));
+    expect(screen.queryByText("Not measured")).toBeNull();
+  });
+
+  it("doesn't call a scenario proved since then an older one", () => {
+    open(
+      withLifecycle({
+        state: "kept_as_written",
+        legacy: false,
+        warning: "no_negative_control",
+        warning_text:
+          "Kept as written: no wrong-way example to prove the check can fail.",
+        proof: { proved: false, controls: [] },
+      }),
+    );
+    expect(screen.getByText("None yet.")).toBeInTheDocument();
+    expect(screen.queryByText(/Saved before proofs existed/)).toBeNull();
+  });
+
+  it("says an older kept-as-written scenario has no wrong-way example yet", () => {
+    open(
+      withLifecycle({
+        state: "kept_as_written",
+        legacy: true,
+        reason_text: null,
+        warning_text: null,
+        proof: null,
+      }),
+    );
+    expect(
+      screen.getByText("None yet. Saved before proofs existed."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Kept as written/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("ScenarioDrawer sources", () => {
+  it("shows where a scenario comes from, as the server words it", () => {
+    open({
+      ...API_ROW,
+      lifecycle: {
+        state: "active",
+        must_pass: false,
+        negative_controls: [],
+        sources: [
+          {
+            kind: "evidence_case",
+            ref: "E-12",
+            label: "Based on evidence case E-12, not an exact replay",
+            problem: "",
+          },
+        ],
+      },
+    });
+    expect(
+      screen.getByText("Based on evidence case E-12, not an exact replay"),
+    ).toBeInTheDocument();
   });
 });

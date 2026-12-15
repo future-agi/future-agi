@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "callrail"
+version: "1.0.0"
+name: "CallRail"
+description: "Marketing call tracking and form attribution platform connecting phone leads back to PPC ads."
+vendor:
+  name: "CallRail"
+  domains:
+    - "callrail.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "call-tracking"
+  - "lead-attribution"
+  - "marketing"
+tags:
+  - "call-tracking"
+  - "dni"
+  - "form-tracking"
+  - "ppc"
+docsUrl: "https://apidocs.callrail.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.callrail.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

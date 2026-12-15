@@ -171,7 +171,7 @@ func TestSelectedTextViewR4RealHTTP(t *testing.T) {
 							}
 						}
 						policy.Checks[other] = &tenant.GuardrailCheck{Enabled: true, Action: "log", ConfidenceThreshold: .5}
-						gr := &tenant.GuardrailConfig{PipelineMode: mode, FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
+						gr := &tenant.GuardrailConfig{PipelineMode: mode, FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
 						input := content
 						reply := textViewR4Reply("safe reply")
 						if tc.post {
@@ -248,12 +248,11 @@ func TestSelectedTextViewR4StaticLegacyRealHTTP(t *testing.T) {
 				}
 				f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{}, reply, config.GuardrailRuleConfig{Name: name, Stage: stage, Action: "block", Threshold: .5, Config: cfg})
 				status, body, bodies := f.send(t, "unselected", input)
+				// Static rules read the text parts of array content the same way
+				// they read a string.
 				want, calls := 403, 0
 				if post {
 					calls = 1
-				}
-				if array {
-					want, calls = 200, 1
 				}
 				if status != want || len(bodies) != calls {
 					t.Fatalf("legacy static status=%d calls=%d body=%s", status, len(bodies), body)
@@ -272,7 +271,7 @@ func TestSelectedTextViewR4ObservationAndOutputShapesRealHTTP(t *testing.T) {
 						cfg := map[string]interface{}{"forbidden_topics": []interface{}{map[string]interface{}{"name": "synthetic", "keywords": []interface{}{"restricted"}}}}
 						input := textViewR4Parts("restricted")
 						reply := textViewR4Reply(textViewR4Parts("stack trace"))
-						f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(check, mode, action, true, cfg)}}, reply)
+						f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(check, mode, action, true, cfg)}}, reply)
 						status, body, bodies := f.send(t, "selected", input)
 						want, calls := 200, 1
 						if mode == "enforce" && action == "block" {
@@ -305,7 +304,7 @@ func TestSelectedTextViewR4ObservationAndOutputShapesRealHTTP(t *testing.T) {
 					part = map[string]interface{}{"type": "thinking", "thinking": "synthetic"}
 				}
 				reply := textViewR4Reply(append(textViewR4Parts("safe"), part))
-				f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("data-leakage-prevention", "enforce", "block", true, nil)}}, reply)
+				f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("data-leakage-prevention", "enforce", "block", true, nil)}}, reply)
 				status, body, bodies := f.send(t, "selected", textViewR4Parts("safe"))
 				if status != 403 || len(bodies) != 1 || !strings.Contains(string(body), "output_guardrail_unsupported") || strings.Contains(string(body), "synthetic") {
 					t.Fatalf("status=%d calls=%d body=%s", status, len(bodies), body)
@@ -344,7 +343,8 @@ func TestSelectedTextViewR4LegacyAndUnsupportedRealHTTP(t *testing.T) {
 				f := newTextViewR4Fixture(t, gr, textViewR4Reply("safe reply"))
 				status, body, bodies := f.send(t, key, content)
 				want, calls := 200, 1
-				if scope == "selected" || (scope == "org" && shape == "string") {
+				// Org rules read text parts; parts without text leave nothing to check.
+				if scope == "selected" || (scope == "org" && (shape == "string" || shape == "array" || shape == "mixed")) {
 					want, calls = 403, 0
 				}
 				t.Logf("text_view_r4_legacy scope=%s shape=%s status=%d provider_calls=%d body=%s", scope, shape, status, len(bodies), body)

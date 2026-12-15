@@ -1,10 +1,10 @@
 import base64
 import json
-import os
 import re
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from typing import Any
 
 import chevron
@@ -12,39 +12,38 @@ import litellm
 import structlog
 import yaml
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.http import Http404
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2.sandbox import SandboxedEnvironment
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from model_hub.serializers.decision_models import (
-    DecisionModelGroupSerializer,
-    ModelListQuerySerializer,
-    ModelListResponseSerializer,
+from accounts.models import Organization
+from accounts.utils import get_request_organization
+from agentic_eval.core.utils.jinja_utils import (
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    render_variables,
+    replace_placeholders_literally,
 )
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
-
-# (available_models always available)
-from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
+from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey
-from model_hub.utils.llm_providers import is_model_in_catalog
+from model_hub.models.api_key import ApiKey, mask_key
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -68,6 +67,11 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.decision_models import (
+    DecisionModelGroupSerializer,
+    ModelListQuerySerializer,
+    ModelListResponseSerializer,
+)
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
     RunPromptColumnPreviewResponseSerializer,
@@ -87,8 +91,30 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.bounded_template_render import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
+from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_sandbox import (
+    DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+    render_in_sandbox,
 )
 from model_hub.utils.utils import (
     get_model_mode,
@@ -99,25 +125,29 @@ from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
     sanitize_uuids_in_template,
 )
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, workspace_q
 from tfc.utils.error_codes import (
+    UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
 )
-from tfc.utils.api_contracts import validated_request
 from tfc.utils.functions import get_prompt_stats
-from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
+from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import (
     MediaToolUnavailable,
     convert_image_from_url_to_base64,
     detect_audio_format,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -132,7 +162,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -186,13 +217,47 @@ def _extract_tool_ids(tools):
     return tool_ids
 
 
+def _resolve_tools_for_request(request, tools):
+    """Resolve the complete tool selection within the request's active scope."""
+    error_message = "One or more tools are unavailable for this workspace."
+    tool_ids = _extract_tool_ids(tools)
+    if len(tool_ids) != len(tools or []):
+        raise ValueError(error_message)
+    try:
+        requested_ids = {uuid.UUID(str(tool_id)) for tool_id in tool_ids}
+    except ValueError:
+        raise ValueError(error_message) from None
+    if not requested_ids:
+        return []
+
+    organization = _request_organization(request)
+    if not organization:
+        raise ValueError(error_message)
+    resolved_tools = list(
+        Tools.objects.filter(
+            _request_workspace_filter(request),
+            id__in=requested_ids,
+            organization=organization,
+            deleted=False,
+        )
+    )
+    if {tool.id for tool in resolved_tools} != requested_ids:
+        raise ValueError(error_message)
+    return resolved_tools
+
+
 PROVIDERS_WITH_JSON = ["vertex_ai", "azure", "bedrock", "sagemaker"]
 
+
+class _DisallowedProviderKeyFields(Exception):
+    """A provider key config is refused on save, with a fixed message."""
+
+    def __init__(self, message=DISALLOWED_CREDENTIAL_FIELDS):
+        self.message = message
+        super().__init__(message)
+
+
 # Re-export for backward compatibility - prefer importing from column_utils directly
-from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
-from model_hub.utils.column_utils import (
-    get_column_data_type,
-)
 
 
 class ApiKeyViewSet(viewsets.ModelViewSet):
@@ -200,16 +265,31 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    # def get_queryset(self):
-    #     return ApiKey.objects.filter(organization=getattr(self.request, "organization", None) or self.request.user.organization)
+    def _key_scope(self):
+        """The authorized organization and workspace, or None for no access."""
+        request = self.request
+        if not request.user.is_authenticated:
+            return None
+        organization = get_request_organization(request)
+        workspace = getattr(request, "workspace", None)
+        if organization is None:
+            return None
+        if workspace is None:
+            if not request.user.has_global_workspace_access(organization):
+                return None
+        elif workspace.organization_id != organization.pk:
+            return None
+        return {"organization": organization, "workspace": workspace}
 
     def get_queryset(self):
-        queryset = ApiKey.objects.filter(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
-        # The decryption will happen automatically through the model's __init__ method
-        return queryset
+        scope = self._key_scope()
+        if scope is None:
+            return ApiKey.no_workspace_objects.none()
+        keys = ApiKey.no_workspace_objects.filter(organization=scope["organization"])
+        workspace = scope["workspace"]
+        if workspace is not None:
+            keys = keys.filter(workspace_q(workspace, "workspace", ApiKey))
+        return keys
 
     def _provider_uses_json_config(self, provider):
         return any(
@@ -217,26 +297,51 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             for json_provider in PROVIDERS_WITH_JSON
         )
 
-    def _request_workspace(self, request):
-        return getattr(request, "workspace", None)
-
-    def _save_context(self, request):
-        context = {
-            "organization": getattr(request, "organization", None)
-            or request.user.organization
-        }
-        workspace = self._request_workspace(request)
-        if workspace is not None:
-            context["workspace"] = workspace
-        return context
+    def _check_stored_provider_key(self, provider, instance):
+        """An update that keeps the stored credential (for example one that
+        only changes the provider) must leave a credential usable for the
+        effective provider."""
+        stored_json = instance.actual_json
+        if self._provider_uses_json_config(provider):
+            if isinstance(stored_json, dict) and stored_json:
+                if disallowed_credential_fields(stored_json):
+                    raise _DisallowedProviderKeyFields()
+                error = custom_model_credential_error(provider, stored_json)
+            else:
+                error = plain_key_credential_error(provider, instance.actual_key)
+        elif isinstance(stored_json, dict) and stored_json:
+            error = API_KEY_REQUIRED
+        else:
+            error = plain_key_credential_error(provider, instance.actual_key)
+        if error:
+            raise _DisallowedProviderKeyFields(error)
 
     def _normalize_provider_key_payload(self, data, instance=None):
         payload = data.copy() if hasattr(data, "copy") else dict(data)
         provider = payload.get("provider") or getattr(instance, "provider", None)
 
         if not self._provider_uses_json_config(provider):
-            if "key" in payload:
+            # These providers take a plain key; a config_json sent with one is
+            # checked for refused settings, then never stored.
+            config_json = payload.get("config_json")
+            if isinstance(config_json, str):
+                try:
+                    config_json = json.loads(config_json)
+                except json.JSONDecodeError:
+                    config_json = None
+            if disallowed_credential_fields(config_json):
+                raise _DisallowedProviderKeyFields()
+            if is_secret_reference(payload.get("key")):
+                raise _DisallowedProviderKeyFields()
+            if instance is None:
+                # A new key must be a usable plain key for this provider.
+                error = plain_key_credential_error(provider, payload.get("key"))
+                if error:
+                    raise _DisallowedProviderKeyFields(error)
+            if "key" in payload or "config_json" in payload:
                 payload["config_json"] = None
+            elif instance is not None:
+                self._check_stored_provider_key(provider, instance)
             return payload
 
         has_config_json = "config_json" in payload and payload.get(
@@ -248,6 +353,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         has_key = "key" in payload and payload.get("key") not in (None, "")
 
         if not has_config_json and not has_key:
+            if instance is None:
+                # A new JSON key must carry its provider's credentials.
+                raise _DisallowedProviderKeyFields(
+                    custom_model_credential_error(provider, {}) or API_KEY_REQUIRED
+                )
+            self._check_stored_provider_key(provider, instance)
             return payload
 
         config_json = (
@@ -260,68 +371,185 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             isinstance(value, dict) for value in config_json.values()
         ):
             raise ValidationError("Invalid JSON format for config_json")
+        # Settings that would pick the platform's identity or reroute the call
+        # are refused when saved; run time drops them from older keys.
+        if disallowed_credential_fields(config_json):
+            raise _DisallowedProviderKeyFields()
+        # A JSON key must hold its provider's own credentials (for Vertex AI a
+        # service account key); otherwise calls would run on the environment.
+        credential_error = custom_model_credential_error(provider, config_json)
+        if credential_error:
+            raise _DisallowedProviderKeyFields(credential_error)
 
         payload["config_json"] = config_json
         payload["key"] = None
         return payload
 
+    @staticmethod
+    def _mask_gateway_provider_credential(cred):
+        """Return a masked representation of a gateway BYOK credential without
+        exposing plaintext secrets."""
+        try:
+            from cryptography.fernet import InvalidToken
+
+            from integrations.services.credentials import CredentialManager
+
+            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+            if isinstance(decrypted, dict):
+                api_key = decrypted.get("api_key") or decrypted.get("key")
+                if isinstance(api_key, str) and api_key.strip():
+                    return mask_key(api_key.strip())
+                if decrypted:
+                    return mask_key(decrypted)
+        except (ImportError, InvalidToken, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "gateway_provider_credential_mask_fallback",
+                credential_id=str(getattr(cred, "id", "")),
+                error_type=type(exc).__name__,
+            )
+        return "****"
+
+    def _gateway_byok_entries(self, existing_providers):
+        """Return active BYOK gateway provider entries for the caller's scope
+        not already represented in legacy ``model_hub.ApiKey``."""
+        scope = self._key_scope()
+        if scope is None:
+            return []
+        try:
+            from agentcc.models.provider_credential import AgentccProviderCredential
+        except ImportError:
+            return []
+
+        creds = AgentccProviderCredential.no_workspace_objects.filter(
+            organization=scope["organization"],
+            deleted=False,
+            is_active=True,
+        )
+        workspace = scope["workspace"]
+        if workspace is not None:
+            creds = creds.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+
+        seen = {str(p).strip().lower() for p in existing_providers if p}
+        entries = []
+        for cred in creds.order_by("-created_at"):
+            provider_name = (cred.provider_name or "").strip()
+            provider_key = provider_name.lower()
+            if not provider_key or provider_key in seen:
+                continue
+            seen.add(provider_key)
+            entries.append(
+                {
+                    "id": str(cred.id),
+                    "provider": provider_name,
+                    "organization": (
+                        str(cred.organization_id) if cred.organization_id else None
+                    ),
+                    "masked_actual_key": self._mask_gateway_provider_credential(cred),
+                    "auth_failed_at": None,
+                    "auth_error_class": None,
+                    "source": "gateway",
+                }
+            )
+        return entries
+
     @swagger_auto_schema(
         responses={200: ApiKeyListResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        for item in legacy_items:
+            if isinstance(item, dict):
+                item.setdefault("source", "model_hub")
+        gateway_items = self._gateway_byok_entries(
+            item.get("provider") for item in legacy_items
+        )
+        combined = legacy_items + gateway_items
+
+        page = self.paginate_queryset(combined)
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response(combined)
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def create(self, request, *args, **kwargs):
+        scope = self._key_scope()
+        if scope is None:
+            return self._gm.forbidden_response("Cannot save a key at this scope.")
         try:
             payload = self._normalize_provider_key_payload(request.data)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
-
-            # First try to get existing API key
-            try:
-                config_json = validated_data.get("config_json")
-                api_key = (
-                    self.get_queryset()
-                    .filter(
-                        provider=validated_data.get("provider"),
-                    )
-                    .first()
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                from model_hub.utils.provider_key_probe import (
+                    ProviderKeyValidationError,
+                    validate_provider_api_key,
                 )
-                if api_key:
-                    # Update existing key
-                    if config_json:
-                        api_key.config_json = config_json
-                        api_key.key = None
-                    else:
-                        api_key.key = validated_data.get("key")
-                        api_key.config_json = None
-                    api_key.user = request.user
-                    workspace = self._request_workspace(request)
-                    if workspace is not None:
-                        api_key.workspace = workspace
-                    api_key.save()
-                else:
-                    # Create new key if not found
-                    create_data = {
-                        "provider": validated_data.get("provider"),
-                        "user": request.user,
-                        **self._save_context(request),
-                    }
-                    if config_json:
-                        create_data["config_json"] = config_json
-                    else:
-                        create_data["key"] = validated_data.get("key")
-                    api_key = ApiKey.objects.create(
-                        **create_data,
+
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
                     )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
+
+            from model_hub.utils.provider_key_probe import (
+                KEY_VERIFICATION_NOT_VERIFIED,
+                ProviderKeyValidationError,
+                validate_provider_api_key,
+            )
+
+            verification_status = KEY_VERIFICATION_NOT_VERIFIED
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                try:
+                    verification_status = validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
+
+            # First try to get the existing key saved at exactly this scope. A
+            # workspace save never touches the organization-level key (NULL
+            # workspace) that other workspaces fall back to.
+            try:
+                lookup = {"provider": validated_data["provider"], **scope}
+                with transaction.atomic():
+                    # Saves in one organization take turns on its row, so a
+                    # second save for the same provider and scope finds the
+                    # key the first one wrote and updates it.
+                    Organization.objects.select_for_update().get(
+                        pk=scope["organization"].pk
+                    )
+                    api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    if api_key is None:
+                        api_key = ApiKey(**lookup)
+                    else:
+                        # A replaced key starts healthy.
+                        for field, value in cleared_auth_state().items():
+                            setattr(api_key, field, value)
+                    api_key.config_json = validated_data.get("config_json") or None
+                    api_key.key = (
+                        None if api_key.config_json else validated_data.get("key")
+                    )
+                    api_key.user = request.user
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
+                    api_key.save()
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -330,20 +558,67 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "id": str(api_key.id),
                     "provider": api_key.provider,
                     "masked_actual_key": api_key.masked_actual_key,
+                    "verification_status": verification_status,
                 }
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
+    def _org_key_refusal(self, request, instance):
+        """Every workspace falls back to the organization-level key (no
+        workspace), so only an organization admin may change or remove it."""
+        from tfc.constants.levels import Level
+
+        if instance.workspace_id is not None:
+            return None
+        level = request.user.get_membership_level(instance.organization)
+        if level is not None and level >= Level.ADMIN:
+            return None
+        return self._gm.forbidden_response(
+            "Only an organization admin can change the organization-wide key."
+        )
+
     def perform_update(self, serializer):
-        serializer.save(**self._save_context(self.request))
+        # An update keeps the key's own scope: the organization-level key (no
+        # workspace) is never moved into the workspace that edits it, neither
+        # here nor by the save signals that fill an empty workspace.
+        if serializer.instance.workspace_id is None:
+            serializer.instance.disable_auto_workspace_assignment = True
+        if replaces_saved_key(self.request.data):
+            # A replaced key starts healthy; a metadata-only edit keeps state.
+            serializer.save(**cleared_auth_state())
+        else:
+            serializer.save()
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        from model_hub.utils.provider_key_probe import (
+            KEY_VERIFICATION_NOT_VERIFIED,
+            validate_provider_api_key,
+        )
+
+        provider = validated_data.get("provider") or instance.provider
+        verification_status = KEY_VERIFICATION_NOT_VERIFIED
+        if (
+            replaces_saved_key(request.data)
+            and not self._provider_uses_json_config(provider)
+            and not validated_data.get("config_json")
+            and validated_data.get("key")
+        ):
+            verification_status = validate_provider_api_key(
+                provider,
+                validated_data["key"],
+            )
         self.perform_update(serializer)
-        return Response(serializer.data)
+        response_data = dict(serializer.data)
+        response_data["verification_status"] = verification_status
+        return Response(response_data)
 
     @swagger_auto_schema(
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
@@ -362,10 +637,22 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=False)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -373,10 +660,22 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def partial_update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=True)
+        except _DisallowedProviderKeyFields as refused:
+            return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     def destroy(self, request, *args, **kwargs):
         """
@@ -388,6 +687,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         and excludes it from the default manager (`objects`) queries.
         """
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        if instance.workspace_id is None:
+            instance.disable_auto_workspace_assignment = True
         instance.delete()
         return self._gm.success_response("success")
 
@@ -436,12 +740,54 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-# Jinja2 environment (reusable, sandboxed for security)
-_jinja2_env = SandboxedEnvironment()
+_MAX_JINJA_RENDER_CHARS = DEFAULT_MAX_JINJA_RENDER_CHARS
+_MAX_JINJA_RENDER_SECONDS = DEFAULT_RENDER_TIMEOUT_SECONDS
+_PromptSandbox = PromptSandbox
+_jinja2_env = _PromptSandbox()
+
+
+class TemplateRenderError(ValueError):
+    def __init__(self, category: str):
+        self.category = category
+        super().__init__(f"Template rendering failed: {category}.")
+
+
+def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
+    """Mustache key lookup over data only: dict keys and list indexes.
+
+    Installed as chevron's key lookup (chevron is used only in this module).
+    Attributes of a value are never read. "." is the current scope. Each
+    scope is tried in turn, as in chevron, and a key found nowhere renders
+    as "". A callable renders as "". 0, 0.0 and False are returned as
+    themselves, and any other falsy value as "".
+    """
+    if key == ".":
+        return scopes[0]
+    for scope in scopes:
+        value = scope
+        for child in key.split("."):
+            if isinstance(value, dict) and child in value:
+                value = value[child]
+            elif (
+                isinstance(value, list) and child.isdigit() and int(child) < len(value)
+            ):
+                value = value[int(child)]
+            else:
+                break
+        else:
+            if callable(value):
+                return ""
+            if isinstance(value, (int, float)) and not value:
+                return value
+            return value or ""
+    return ""
+
+
+chevron.renderer._get_key = _mustache_get_key
 
 
 def render_template(
-    template_str: str, context: dict, template_format: str = None
+    template_str: str, context: dict, template_format: str | None = None
 ) -> str:
     """
     Render a template string with the given context.
@@ -458,32 +804,65 @@ def render_template(
     if not template_str:
         return template_str or ""
 
-    if template_format is None:
+    if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
-        return template_str.format(**context)
+        from tfc.utils.named_field_template import render_named_fields
+
+        # Named fields only: no attribute access, conversions or nested specs,
+        # so a saved template reads only the row data in ``context``.
+        return render_named_fields(template_str, context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
-        return chevron.render(template_str, context)
+        # Keys are looked up as data only (_mustache_get_key). Partials are
+        # not supported, so nothing is read from disk.
+        return str(chevron.render(template_str, context, partials_path=None))
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
-        # Pre-process: handle variable names with spaces (Jinja2 doesn't allow them)
-        import re
-
-        processed = template_str
+        # Names with spaces are not Jinja identifiers. Their values are bound
+        # as render data, so text inside a value is never parsed as template.
         safe_ctx = dict(context)
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", processed)
-        for var_name in raw_vars:
-            stripped = var_name.strip()
-            if " " in stripped and stripped in safe_ctx:
-                processed = processed.replace(
-                    "{{" + var_name + "}}", str(safe_ctx.pop(stripped))
-                )
-                processed = processed.replace(
-                    "{{ " + stripped + " }}", str(context.get(stripped, ""))
-                )
-        return _jinja2_env.from_string(processed).render(**safe_ctx)
+        try:
+            processed, bindings = bind_spaced_placeholders(
+                template_str, safe_ctx, env=_jinja2_env
+            )
+        except SpacedPlaceholderPositionError as exc:
+            raise ValueError(
+                "A variable whose name contains spaces can only be used on its "
+                "own, as {{Variable Name}}."
+            ) from exc
+        except SpacedPlaceholderUnclassifiableError:
+            # A template Jinja cannot read is sent as plain text with the
+            # values filled in, never compiled. It is held to the same size
+            # as a rendered template.
+            processed, bindings = bind_spaced_placeholders_as_text(
+                template_str, safe_ctx
+            )
+            rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
+            if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+                raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
+            return rendered
+        vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
+        timeout_override = (
+            _MAX_JINJA_RENDER_SECONDS
+            if _MAX_JINJA_RENDER_SECONDS != DEFAULT_RENDER_TIMEOUT_SECONDS
+            else None
+        )
+        try:
+            return render_jinja_bounded(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
+        except NonSerializableContextError:
+            return render_in_sandbox(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
 
     else:
         raise ValueError(
@@ -492,33 +871,16 @@ def render_template(
         )
 
 
-class JsonStr(dict):
-    """Dict subclass that renders as its original JSON string via str()/Jinja.
-    Allows {{col.key}} via dict attribute access while {{col}} outputs the raw JSON."""
-
-    def __init__(self, data, raw):
-        super().__init__(data)
-        self._raw = raw
-
-    def __str__(self):
-        return self._raw
-
-
 def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
     try:
-        media_error = None
-        # Debug: Log input messages to see what template we're processing
-        logger.info(f"populate_placeholders called with messages: {messages}")
-
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
 
         # Create context for Handlebars with proper nesting
         context: dict[str, Any] = {}
         column_info = {}  # For image handling
-        raw_values = {}  # For debugging
 
         # Collect column values
         for column_id in column_ids:
@@ -531,11 +893,6 @@ def populate_placeholders(
 
                     if not cell:
                         continue
-
-                    # Store raw values for debugging
-                    raw_values[column.name] = (
-                        cell.value if cell.value is not None else ""
-                    )
 
                     # Store column info for image handling
                     column_info[column_id] = {
@@ -582,82 +939,86 @@ def populate_placeholders(
                     # Store at sanitized column_id level (hyphens -> underscores for Jinja2)
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
-
-                    # Debug: Log what we're adding to context
-                    logger.info(
-                        f"Added to context: column_name={column.name}, data_type={column.data_type}, "
-                        f"value_type={type(cell_value).__name__}, "
-                        f"value_preview={str(cell_value)[:100] if cell_value else 'None'}"
-                    )
             except Exception as e:
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
                 continue
 
-        # Debug: Log final context structure
-        logger.info(f"Final context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.info(
-                    f"Context['{key}'] is a dict with keys: {list(value.keys())}"
+        # All named-field paths must exist before the first part is formatted.
+        image_counter = 0
+        prepared_texts = None
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            prepared_texts = _prepare_named_texts(
+                messages,
+                column_info,
+                context,
+                image_counter,
+            )
+        processed_messages = []
+        for message in messages:
+            content = message.get("content")
+            processed_content = []
+
+            if isinstance(content, list):
+                processed_content = process_list_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
+                )
+            elif isinstance(content, str):
+                processed_content = process_string_content(
+                    content,
+                    column_info,
+                    context,
+                    image_counter,
+                    model_name,
+                    template_format=template_format,
+                    prepared_texts=prepared_texts,
                 )
 
-        # Process messages
-        image_counter = 0
-        processed_messages = []
-        try:
-            for message in messages:
-                content = message.get("content")
-                processed_content = []
+            if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
+                if isinstance(content, str):
+                    processed_content = [{"type": "text", "text": content}]
+                elif isinstance(content, list):
+                    processed_content = content
 
-                if isinstance(content, list):
-                    processed_content = process_list_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
-                elif isinstance(content, str):
-                    processed_content = process_string_content(
-                        content,
-                        column_info,
-                        context,
-                        image_counter,
-                        model_name,
-                        template_format=template_format,
-                    )
+            # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
+            processed_messages.append({**message, "content": processed_content})
 
-                # If no content was processed, keep original
-                if not processed_content:
-                    if isinstance(content, str):
-                        processed_content = [{"type": "text", "text": content}]
-                    elif isinstance(content, list):
-                        processed_content = content
+        return processed_messages
 
-                # Preserve all message keys (name, tool_calls, tool_call_id, etc.)
-                processed_messages.append({**message, "content": processed_content})
-
-            return processed_messages
-
-        except ValueError as e:
-            media_error = True
-            raise e
-
-    except Exception as e:
-        if media_error:
-            raise e
-        else:
-            traceback.print_exc()
-            logger.exception(f"Fatal error processing messages: {e}")
-            # Return original messages as fallback
-            return messages
+    except TemplateRenderError as error:
+        logger.error(
+            "template_render_failed",
+            category=error.category,
+            dataset_id=str(dataset_id),
+            row_id=str(row_id),
+            column_id=str(col_id),
+        )
+        raise
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format message recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("message_processing_failed", category=type(error).__name__)
+        return messages
 
 
 def process_list_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -672,6 +1033,7 @@ def process_list_content(
                 image_counter,
                 model_name,
                 template_format=template_format,
+                prepared_texts=prepared_texts,
             )
             processed_content.extend(text_segments)
         else:
@@ -690,9 +1052,16 @@ def process_list_content(
 
 
 def process_string_content(
-    content, column_info, context, image_counter, model_name, template_format=None
+    content,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
 ):
-    """Process string-type content with proper media handling"""
+    """Process string-type content with proper media handling."""
     return process_text_with_media(
         content,
         column_info,
@@ -700,21 +1069,19 @@ def process_string_content(
         image_counter,
         model_name,
         template_format=template_format,
+        prepared_texts=prepared_texts,
     )
 
 
-def process_text_with_media(
-    text, column_info, context, image_counter, model_name, template_format=None
-):
-    """Process text content, handling both templates and media placeholders"""
-    try:
-        # Get the text and fix doubled-up quotes
-        text = fix_double_quotes(text)
-        image_markers = {}
+@dataclass
+class _PreparedText:
+    text: str
+    image_markers: dict = field(default_factory=dict)
+    pdf_url: str = ""
+    pdf_name: str = ""
 
-        is_pdf = False
-        pdf_url = ""
-        pdf_name = ""
+    def prepare(self, column_info, image_counter):
+        self.text = fix_double_quotes(self.text)
 
         # Replace image/audio placeholders with unique markers
         for col_id, info in column_info.items():
@@ -724,16 +1091,16 @@ def process_text_with_media(
                 alt_placeholder = create_placeholder(info["name"])
 
                 for ph in [placeholder, alt_placeholder]:
-                    if ph in text:
+                    if ph in self.text:
                         marker = (
                             f"__{info['data_type'].upper()}_MARKER_{uuid.uuid4()}__"
                         )
-                        image_markers[marker] = {
+                        self.image_markers[marker] = {
                             "url": info["value"],
                             "counter": image_counter,
                             "type": info["data_type"],
                         }
-                        text = text.replace(ph, marker)
+                        self.text = self.text.replace(ph, marker)
                         image_counter += 1
 
             if info["data_type"] == "document" and info["value"]:
@@ -741,16 +1108,13 @@ def process_text_with_media(
                 placeholder = create_placeholder(col_id)
                 alt_placeholder = create_placeholder(info["name"])
 
-                if placeholder in text or alt_placeholder in text:
-                    is_pdf = True
-                    pdf_url = info["value"]
-                    pdf_name = info["name"]
+                if placeholder in self.text or alt_placeholder in self.text:
+                    self.pdf_url = info["value"]
+                    self.pdf_name = info["name"]
 
                     # Replace both UUID and column name placeholders
-                    if placeholder in text:
-                        text = text.replace(placeholder, info["name"])
-                    if alt_placeholder in text:
-                        text = text.replace(alt_placeholder, info["name"])
+                    self.text = self.text.replace(placeholder, self.pdf_name)
+                    self.text = self.text.replace(alt_placeholder, self.pdf_name)
 
             # Handle multiple images (images data type)
             if info["data_type"] == "images" and info["value"]:
@@ -771,50 +1135,83 @@ def process_text_with_media(
                             f"{{{{{col_id}[{idx}]}}}}",
                         ]
                         for ph in indexed_patterns:
-                            if ph in text:
+                            if ph in self.text:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
-                                text = text.replace(ph, marker)
+                                self.text = self.text.replace(ph, marker)
                                 image_counter += 1
 
                     # Handle full array syntax: {{column}} - include ALL images
                     placeholder = create_placeholder(col_id)
                     alt_placeholder = create_placeholder(info["name"])
                     for ph in [placeholder, alt_placeholder]:
-                        if ph in text:
+                        if ph in self.text:
                             # Create markers for ALL images in array
                             all_markers = ""
                             for img_url in images_list:
                                 marker = f"__IMAGE_MARKER_{uuid.uuid4()}__"
-                                image_markers[marker] = {
+                                self.image_markers[marker] = {
                                     "url": img_url,
                                     "counter": image_counter,
                                     "type": "image",
                                 }
                                 all_markers += marker
                                 image_counter += 1
-                            text = text.replace(ph, all_markers)
+                            self.text = self.text.replace(ph, all_markers)
                 except json.JSONDecodeError:
-                    logger.warning(f"Failed to parse images array for column {col_id}")
+                    logger.warning(
+                        "Failed to parse images array for column %s",
+                        col_id,
+                    )
 
-        # Debug: Log the context keys and template for troubleshooting
-        logger.debug(f"Template text (first 500 chars): {text[:500]}")
-        logger.debug(f"Context keys: {list(context.keys())}")
-        for key, value in context.items():
-            if isinstance(value, dict):
-                logger.debug(f"Context[{key}] is dict with keys: {list(value.keys())}")
+        self.text = sanitize_uuids_in_template(self.text)
 
-        # IMPORTANT: Sanitize UUID placeholders BEFORE Jinja2 rendering
-        # UUIDs contain hyphens which Jinja2 interprets as subtraction operators
-        # e.g., {{a1b2c3d4-e5f6-...}} is parsed as "a1b2c3d4 - e5f6 - ..." (subtraction)
-        # We replace hyphens with underscores to make valid Jinja2 identifiers
-        text = sanitize_uuids_in_template(text)
-        logger.debug(f"Template after UUID sanitization: {text[:500]}")
 
+def _message_texts(messages):
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            yield content
+        elif isinstance(content, list):
+            yield from (item["text"] for item in content if "text" in item)
+
+
+def _prepare_named_texts(messages, column_info, context, image_counter):
+    """Validate the exact templates that will be rendered after media substitution."""
+    from tfc.utils.named_field_template import validate_named_fields
+
+    prepared = {}
+    for text in _message_texts(messages):
+        if text not in prepared:
+            part = _PreparedText(text)
+            part.prepare(column_info, image_counter)
+            try:
+                validate_named_fields(part.text, context)
+            except (KeyError, ValueError) as error:
+                raise TemplateRenderError(type(error).__name__) from None
+            prepared[text] = part
+    return prepared
+
+
+def process_text_with_media(
+    text,
+    column_info,
+    context,
+    image_counter,
+    model_name,
+    template_format=None,
+    *,
+    prepared_texts=None,
+):
+    """Process text content, handling both templates and media placeholders."""
+    part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
+    try:
+        if prepared_texts is None:
+            part.prepare(column_info, image_counter)
         # Render template using multi-format renderer
         # Map frontend format names to backend constants
         effective_format = template_format
@@ -822,25 +1219,26 @@ def process_text_with_media(
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
             processed_text = render_template(
-                text, context, template_format=effective_format
+                part.text,
+                context,
+                template_format=effective_format,
             )
-        except Exception as render_error:
-            logger.exception(
-                f"Template rendering failed: {render_error}. Template: {text[:200]}..."
-            )
-            # Re-raise to see full error - template syntax issue
+        except PromptRenderLimitError:
             raise
+        except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
+            if template_format != TEMPLATE_FORMAT_FSTRING:
+                # Jinja2 and Mustache text that does not parse is sent as written.
+                raise
+            raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         if re.search(uuid_pattern, processed_text, re.IGNORECASE):
-            logger.warning(
-                f"Found unreplaced UUID placeholders in processed text: {processed_text}"
-            )
+            logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
                 uuid_pattern, "", processed_text, flags=re.IGNORECASE
             )
         # Process media markers and create segments
-        if image_markers:
-            return process_media_markers(processed_text, image_markers, model_name)
+        if part.image_markers:
+            return process_media_markers(processed_text, part.image_markers, model_name)
         else:
             response = []
             # No media, just return processed text
@@ -849,15 +1247,15 @@ def process_text_with_media(
             else:
                 response.extend([{"type": "text", "text": ""}])
 
-            if is_pdf:
+            if part.pdf_url:
                 response.append(
                     handle_media(
                         {
                             "type": "pdf_url",
                             "pdf_url": {
-                                "url": pdf_url,
-                                "pdf_name": pdf_name,
-                                "file_name": pdf_name,
+                                "url": part.pdf_url,
+                                "pdf_name": part.pdf_name,
+                                "file_name": part.pdf_name,
                             },
                         },
                         model_name,
@@ -865,24 +1263,24 @@ def process_text_with_media(
                 )
 
             return response
-    except ValueError as e:
-        logger.exception(f"Error VALUEERROR text with media: {e}")
-        raise e
-    except Exception as e:
-        logger.exception(f"Error processing text with media: {e}")
-        logger.exception(f"Template text: {text[:200]}...")
-        logger.exception(f"Context keys: {list(context.keys())}")
-        # Fallback to original text
-        response = [{"type": "text", "text": text}]
-        if is_pdf:
+    except PromptRenderLimitError:
+        raise
+    except ValueError:
+        raise
+    except Exception as error:  # noqa: BLE001 - retain non-format media recovery
+        if template_format == TEMPLATE_FORMAT_FSTRING:
+            raise
+        logger.error("text_media_processing_failed", category=type(error).__name__)
+        response = [{"type": "text", "text": part.text}]
+        if part.pdf_url:
             response.append(
                 handle_media(
                     {
                         "type": "pdf_url",
                         "pdf_url": {
-                            "url": pdf_url,
-                            "pdf_name": pdf_name,
-                            "file_name": pdf_name,
+                            "url": part.pdf_url,
+                            "pdf_name": part.pdf_name,
+                            "file_name": part.pdf_name,
                         },
                     },
                     model_name,
@@ -1090,14 +1488,10 @@ class LitellmAPIView(CreateAPIView):
         )
         if not dataset:
             return self._gm.not_found("Dataset not found")
-        # Retrieve tools based on the IDs from the validated data
-        tool_ids = _extract_tool_ids(validated_data.get("tools"))
-        tools = Tools.objects.filter(
-            _request_workspace_filter(request),
-            id__in=tool_ids,
-            organization=organization,
-            deleted=False,
-        )
+        try:
+            tools = _resolve_tools_for_request(request, validated_data.get("tools"))
+        except ValueError as e:
+            return self._gm.bad_request(str(e))
 
         # Use transaction to ensure atomicity
         with transaction.atomic():
@@ -1253,8 +1647,15 @@ class RunPrompts:
                 ]
 
                 # Ensure all futures complete
+                declined_rows = 0
                 for future in as_completed(futures):
-                    future.result()  # This will raise exceptions if any occurred in a thread
+                    # This will raise exceptions if any occurred in a thread.
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_rows += 1
+
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(futures) and declined_rows == len(futures)
 
             # Check if prompt was edited during processing by comparing updated_at
             # This prevents this workflow from overwriting status when a new workflow was started
@@ -1273,15 +1674,25 @@ class RunPrompts:
             current_status = current_prompt["status"]
             current_updated_at = current_prompt["updated_at"]
 
-            # Only set COMPLETED if:
+            # Only set COMPLETED (FAILED when every row was declined) if:
             # 1. Status is still RUNNING
             # 2. updated_at hasn't changed (no edit happened during processing)
             if (
                 current_status == StatusType.RUNNING.value
                 and current_updated_at == start_updated_at
             ):
+                if all_rows_declined:
+                    logger.warning(
+                        "RunPrompts_run_prompt_usage_declined",
+                        run_prompt_id=str(self.run_prompt_id),
+                        declined_rows=declined_rows,
+                    )
                 RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                    status=StatusType.COMPLETED.value
+                    status=(
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
                 )
             else:
                 # Either status changed or prompt was edited during processing
@@ -1346,6 +1757,7 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
+            usage_declined = False
             # api_call_log_row = None
             try:
                 logger.info(
@@ -1385,6 +1797,13 @@ class RunPrompts:
                             row_id=row_id,
                         )
                         raise ValueError("Error in API call validation")
+                    elif (
+                        api_call_log_row.status
+                        == APICallStatusChoices.RATE_LIMITED.value
+                    ):
+                        # The usage limiter declined this row: nothing is sent
+                        # to the model and nothing is charged.
+                        raise UsageLimitDeclined(api_call_log_row.status)
                     elif (
                         api_call_log_row.status != APICallStatusChoices.PROCESSING.value
                     ):
@@ -1501,7 +1920,25 @@ class RunPrompts:
                 )
                 value_info["reason"] = value_info.get("data", {}).get("response")
 
-            except Exception as e:
+            except UsageLimitDeclined as declined:
+                logger.warning(
+                    "RunPrompts_process_row_usage_declined",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                    status=declined.status,
+                )
+                response = str(declined)
+                value_info = {
+                    "reason": str(declined),
+                    "error_code": declined.error_code,
+                }
+                status = CellStatus.ERROR.value
+                usage_declined = True
+            except TemplateRenderError as error:
+                response = str(error)
+                value_info = {"reason": response}
+                status = CellStatus.ERROR.value
+            except Exception as e:  # noqa: BLE001 - record row execution failures
                 logger.exception(
                     "RunPrompts_process_row_error",
                     run_prompt_id=str(self.run_prompt_id),
@@ -1642,9 +2079,9 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     row_id=row_id,
                 )
-                prompt_tokens = (None,)
-                completion_tokens = (None,)
-                response_time = (None,)
+                prompt_tokens = None
+                completion_tokens = None
+                response_time = None
                 if value_info:
                     prompt_tokens = (
                         value_info.get("metadata", {})
@@ -1688,6 +2125,8 @@ class RunPrompts:
                 row_id=row_id,
                 status=status,
             )
+            # True tells the caller the usage limiter declined this row.
+            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -1766,6 +2205,11 @@ class AddRunPromptColumnView(APIView):
                     "Please select a supported model."
                 )
 
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+
             output_format = config.get("output_format")
             messages = config.get("messages", [])
             if output_format != "audio":
@@ -1811,13 +2255,8 @@ class AddRunPromptColumnView(APIView):
                     dataset.column_order = column_order
                     dataset.save()
 
-                # Handle tools if provided in config
-                tools = config.get("tools", [])
                 if tools:
-                    tool_ids = [tool.get("id") for tool in tools if "id" in tool]
-                    if tool_ids:
-                        tools_queryset = Tools.objects.filter(id__in=tool_ids)
-                        run_prompter.tools.set(tools_queryset)
+                    run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
 
@@ -1914,13 +2353,11 @@ class PreviewRunPromptColumnView(APIView):
             if not rows:
                 return self._gm.bad_request(get_error_message("ROW_INDICES_NOT_EXIST"))
 
-            # Process tools if provided in config
-            tools_config = []
-            if config.get("tools"):
-                tool_ids = [tool.get("id") for tool in config["tools"] if "id" in tool]
-                if tool_ids:
-                    tools = Tools.objects.filter(id__in=tool_ids)
-                    tools_config = [tool.as_openai_tool() for tool in tools]
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+            tools_config = [tool.as_openai_tool() for tool in tools]
 
             rf = config.get("response_format")
             if rf and not isinstance(rf, dict):
@@ -2008,8 +2445,7 @@ class PreviewRunPromptColumnView(APIView):
                         remaining_rows=remaining_rows,
                     )
                     responses.extend(
-                        [f"Error: {missing_provider_key_message(exc.provider)}"]
-                        * remaining_rows
+                        [f"Error: {provider_key_error_message(exc)}"] * remaining_rows
                     )
                     break
                 except Exception as e:
@@ -2081,6 +2517,11 @@ class EditRunPromptColumnView(APIView):
             # Verify column is a run prompt column
             if column.source != SourceChoices.RUN_PROMPT.value:
                 return self._gm.bad_request(get_error_message("COLUMN_IS_IN_VALID"))
+
+            try:
+                tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             # Lock the RunPrompter row to prevent race conditions
             # Use of=('self',) to avoid issues with nullable foreign keys causing outer joins
@@ -2154,16 +2595,7 @@ class EditRunPromptColumnView(APIView):
                     "run_prompt_config", run_prompter.run_prompt_config
                 )
 
-                # Handle tools update - first clear existing tools
-                run_prompter.tools.clear()
-
-                # Handle tools update if provided
-                tools = config.get("tools")
-                if tools:
-                    tool_ids = [tool.get("id") for tool in tools if "id" in tool]
-                    if tool_ids:
-                        tools_queryset = Tools.objects.filter(id__in=tool_ids)
-                        run_prompter.tools.set(tools_queryset)
+                run_prompter.tools.set(tools)
 
                 run_prompter.save()
 
@@ -2228,7 +2660,13 @@ class RetrieveRunPromptColumnConfigView(APIView):
     def get(self, request):
         try:
             # Get the column and verify it's a run prompt column
-            column_id = request.query_params.get("column_id")
+            raw_column_id = request.query_params.get("column_id")
+            if raw_column_id is None or not str(raw_column_id).strip():
+                return self._gm.bad_request("column_id is required.")
+            try:
+                column_id = uuid.UUID(str(raw_column_id).strip())
+            except (ValueError, AttributeError, TypeError):
+                return self._gm.bad_request("column_id must be a valid UUID.")
             column = _request_column_queryset(request).filter(id=column_id).first()
             if not column:
                 return self._gm.not_found(
@@ -2314,23 +2752,38 @@ class RetrieveRunPromptOptionsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Get available models from LiteLLM model manager
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            organization_id = getattr(organization, "id", organization)
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
+
+            # Get available models from LiteLLM model manager (including live discovered models)
             model_manager = LiteLLMModelManager(
                 model_name="",
-                organization_id=getattr(self.request, "organization", None)
-                or self.request.user.organization.id,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status
+            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            from model_hub.services.gateway_provider_keys import (
+                get_gateway_provider_names,
+            )
+
             providers = LiteLlmModelProvider.get_choices()
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            ).values_list("provider", flat=True)
+            existing_keys = set(
+                ApiKey.objects.filter(organization=organization).values_list(
+                    "provider", flat=True
+                )
+            )
+            existing_keys.update(
+                get_gateway_provider_names(organization_id, workspace_id=workspace_id)
+            )
 
             # Create provider lookup dictionary directly
             provider_has_key = {
@@ -2435,7 +2888,12 @@ class DatasetRunPromptStatsView(APIView):
 
                 if len(run_prompters) == 0:
                     return self._gm.success_response(
-                        {"avg_tokens": 0, "avg_cost": 0, "avg_time": 0, "prompts": []}
+                        {
+                            "avg_tokens": 0,
+                            "avg_cost": 0,
+                            "avg_time": None,
+                            "prompts": [],
+                        }
                     )
             else:
                 run_prompters = RunPrompter.objects.filter(
@@ -2446,10 +2904,14 @@ class DatasetRunPromptStatsView(APIView):
 
             return self._gm.success_response(response)
 
+        except (ValidationError, ValueError) as e:
+            error_message = get_specific_error_message(e)
+            logger.warning("invalid_run_prompt_stats_request", error=error_message)
+            return self._gm.bad_request(error_message)
         except Exception as e:
             error_message = get_specific_error_message(e)
             logger.exception(f"Error in fetching run prompt data: {error_message}")
-            return self._gm.bad_request(error_message)
+            return self._gm.internal_server_error_response(error_message)
 
 
 class LiteLLMModelListView(APIView):
@@ -2457,6 +2919,29 @@ class LiteLLMModelListView(APIView):
 
     @validated_request(
         query_serializer=ModelListQuerySerializer,
+        # DRF pagination reads the raw query string and owns page validation.
+        manual_parameters=[
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_query_param,
+                openapi.IN_QUERY,
+                description="1-based page number. The URL also accepts `last`.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+                default=1,
+            ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
+        ],
         responses={
             200: ModelListResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
@@ -2505,6 +2990,17 @@ class LiteLLMModelListView(APIView):
             )
         )
 
+        workspace = getattr(request, "workspace", None)
+        workspace_id = getattr(workspace, "id", None)
+
+        from model_hub.services.gateway_provider_keys import (
+            get_gateway_provider_names,
+        )
+
+        valid_providers.update(
+            get_gateway_provider_names(organization.id, workspace_id=workspace_id)
+        )
+
         # Single Model Details - if requesting a specific model, skip fetching all models
         model_name = query.get("name")
         if model_name:
@@ -2512,17 +3008,33 @@ class LiteLLMModelListView(APIView):
                 model_name=model_name,
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
-            available_models = [
-                next(
-                    (
-                        model
-                        for model in model_manager.models
-                        if model_name.lower() == model["model_name"].lower()
-                    ),
-                    None,
+            matched_model = next(
+                (
+                    model
+                    for model in model_manager.models
+                    if model_name.lower() == model["model_name"].lower()
+                ),
+                None,
+            )
+            if matched_model is None:
+                alias = model_manager.resolve_model_alias(
+                    model_name,
+                    organization_id=organization.id,
+                    workspace_id=workspace_id,
                 )
-            ]
+                if alias is not None:
+                    _, canonical_name = alias
+                    matched_model = next(
+                        (
+                            model
+                            for model in model_manager.models
+                            if canonical_name.lower() == model["model_name"].lower()
+                        ),
+                        None,
+                    )
+            available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed
             search_query = query.get("search")
@@ -2531,15 +3043,30 @@ class LiteLLMModelListView(APIView):
                 model_name="",
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
 
             models_to_filter = iter(model_manager.models)
 
             if search_query:
+                search_lower = search_query.strip().lower()
+
+                def _matches_model_search(entry: dict) -> bool:
+                    name_val = str(entry.get("model_name", "") or "").lower()
+                    prov_val = str(entry.get("providers", "") or "").lower()
+                    qualified = (
+                        name_val
+                        if "/" in name_val or not prov_val
+                        else f"{prov_val}/{name_val}"
+                    )
+                    return (
+                        search_lower in name_val
+                        or search_lower in qualified
+                        or (bool(prov_val) and search_lower in prov_val)
+                    )
+
                 models_to_filter = (
-                    m
-                    for m in models_to_filter
-                    if search_query.lower() in m.get("model_name", "").lower()
+                    m for m in models_to_filter if _matches_model_search(m)
                 )
 
             if model_type:
@@ -2852,17 +3379,32 @@ def run_all_prompts_task(run_prompt_ids, row_ids):
             )
 
             # Run the prompt for each row ID
+            declined_rows = 0
             for row_id in row_ids:
                 try:
                     row = Row.objects.get(id=row_id)
                     column = Column.objects.get(source_id=run_prompt_id)
-                    run_prompts.process_row(row, column, edit_mode=True)
+                    # True means the usage limiter declined the row.
+                    if run_prompts.process_row(row, column, edit_mode=True) is True:
+                        declined_rows += 1
                 except Exception as e:
                     run_prompt.status = StatusType.FAILED.value
                     run_prompt.save(update_fields=["status"])
                     raise e
 
-            run_prompt.status = StatusType.COMPLETED.value
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(row_ids) and declined_rows == len(row_ids)
+            if all_rows_declined:
+                logger.warning(
+                    "run_all_prompts_task_usage_declined",
+                    run_prompt_id=str(run_prompt_id),
+                    declined_rows=declined_rows,
+                )
+            run_prompt.status = (
+                StatusType.FAILED.value
+                if all_rows_declined
+                else StatusType.COMPLETED.value
+            )
             run_prompt.save(update_fields=["status"])
 
     except Exception as e:

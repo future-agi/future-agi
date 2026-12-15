@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -86,6 +87,12 @@ func reasoningOff(req *models.ChatCompletionRequest) bool {
 
 // ChatCompletionViaResponses serves a chat request on the Responses API.
 func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true, StructuredAllowedTools: true})
+	if policyErr != nil {
+		return nil, policyErr
+	}
+	req = prepared
+
 	rr, apiErr := toResponsesRequest(req, false)
 	if apiErr != nil {
 		return nil, apiErr
@@ -108,7 +115,7 @@ func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.C
 	if resp.Status == "failed" {
 		msg := "response failed"
 		if resp.Error != nil && resp.Error.Message != "" {
-			msg = resp.Error.Message
+			msg = privacy.RedactCredentials(resp.Error.Message, common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 	}
@@ -125,6 +132,13 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+
+		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true, StructuredAllowedTools: true})
+		if policyErr != nil {
+			errs <- policyErr
+			return
+		}
+		req = prepared
 
 		rr, apiErr := toResponsesRequest(req, true)
 		if apiErr != nil {
@@ -166,7 +180,7 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 			}
 			var ev responsesStreamEvent
 			if err := json.Unmarshal([]byte(data), &ev); err != nil {
-				slog.Warn("failed to parse responses stream event", "error", err, "provider", p.id)
+				slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
 			out, apiErr := conv.convert(&ev)
@@ -286,14 +300,11 @@ type responsesFunctionTool struct {
 }
 
 // toResponsesRequest translates a chat request into a Responses API request.
-// The Responses API has no stop, seed, presence/frequency penalties or
-// logit_bias, and returns logprobs in another shape. These settings and extra
-// choices (n > 1) are omitted for every caller; the dispatch logs their names
-// and the handlers report them through the translation-drops notes channel.
-// Logprobs are not half-mapped without translating the output shape.
-// Modalities, audio and other unknown fields are not sent. A tool, tool
-// choice, tool call or content part the Responses API cannot be sent in chat
-// shape is refused with a 400 rather than forwarded or dropped.
+// stop has no Responses equivalent and is not sent; neither are n, seed,
+// presence/frequency penalties, logit_bias, logprobs, modalities, audio or
+// other unknown fields. A tool, tool choice, tool call or content part the
+// Responses API cannot be sent in chat shape is refused with a 400 rather than
+// forwarded or dropped.
 func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *responsesRequest, apiErr *models.APIError) {
 	// Word the remedy for the route the caller used: only a caller's own chat
 	// request can set reasoning_effort.
@@ -314,7 +325,9 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	if out.MaxOutputTokens == nil {
 		out.MaxOutputTokens = req.MaxTokens
 	}
-	if raw, ok := req.Extra["parallel_tool_calls"]; ok {
+	if req.ParallelToolCalls != nil {
+		out.ParallelToolCalls = req.ParallelToolCalls
+	} else if raw, ok := req.Extra["parallel_tool_calls"]; ok {
 		var parallel bool
 		if json.Unmarshal(raw, &parallel) == nil {
 			out.ParallelToolCalls = &parallel
@@ -332,10 +345,33 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 			out.Store = store
 		}
 	}
+
 	out.PromptCacheKey = req.Extra["prompt_cache_key"]
 	out.SafetyIdentifier = req.Extra["safety_identifier"]
 	out.Metadata = req.Extra["metadata"]
 
+	// Tool refusals are terminal even when the same request also has a
+	// content error that would ordinarily be eligible for failover.
+	for _, t := range req.Tools {
+		if !isFunctionTool(t) {
+			return nil, unsupportedToolOverResponses("a non-function tool")
+		}
+		out.Tools = append(out.Tools, responsesChatTool(t))
+	}
+	choice, err := responsesToolChoice(req.ToolChoice)
+	if err != nil {
+		return nil, err
+	}
+	out.ToolChoice = choice
+	for _, m := range req.Messages {
+		if m.Role == "assistant" {
+			for _, tc := range m.ToolCalls {
+				if tc.Type != "" && tc.Type != "function" {
+					return nil, unsupportedToolOverResponses("a non-function tool call")
+				}
+			}
+		}
+	}
 	for _, m := range req.Messages {
 		items, err := responsesInput(m)
 		if err != nil {
@@ -343,17 +379,6 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 		}
 		out.Input = append(out.Input, items...)
 	}
-	for _, t := range req.Tools {
-		if !isFunctionTool(t) {
-			return nil, unsupportedOverResponses(fmt.Sprintf("a %q tool", toolType(t)))
-		}
-		out.Tools = append(out.Tools, responsesTool(t))
-	}
-	choice, err := responsesToolChoice(req.ToolChoice)
-	if err != nil {
-		return nil, err
-	}
-	out.ToolChoice = choice
 	format := responsesTextFormat(req.ResponseFormat)
 	verbosity := req.Extra["verbosity"]
 	if format != nil || verbosity != nil {
@@ -362,38 +387,8 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	return out, nil
 }
 
-// ResponsesDrops names the settings omitted by a valid Responses attempt.
-// Called after pre-plugins/tool routing, never from the caller's original body.
-// A conversion error is still an error, not an attempt that dropped settings.
-func (p *Provider) ResponsesDrops(req *models.ChatCompletionRequest) []string {
-	if !p.ChatNeedsResponses(req) {
-		return nil
-	}
-	drops := responsesDroppedParams(req)
-	if len(drops) == 0 {
-		return nil
-	}
-	out, err := toResponsesRequest(req, req.Stream)
-	if err != nil {
-		return nil
-	}
-	if _, err := json.Marshal(out); err != nil {
-		return nil
-	}
-	return drops
-}
-
-// responsesDroppedParams is the shared support table, so a response-cache hit
-// names exactly what this route omits from the request it answers.
-func responsesDroppedParams(req *models.ChatCompletionRequest) []string {
-	return models.ResponsesOmittedParams(req)
-}
-
-// Only fixed parameter names reach the warning, never parameter values or
-// caller-supplied model/header strings. This also covers mirror calls,
-// which do not have an HTTP response or a request-log pipeline of their own.
 func logResponsesDrops(req *models.ChatCompletionRequest) {
-	if drops := responsesDroppedParams(req); len(drops) > 0 {
+	if drops := models.ResponsesOmittedParams(req); len(drops) > 0 {
 		slog.Warn("responses route drops chat-only parameters", "parameters", drops)
 	}
 }
@@ -402,8 +397,16 @@ func logResponsesDrops(req *models.ChatCompletionRequest) {
 // Responses API but carries something only chat completions can take. With
 // reasoning_effort "none" the request stays on chat completions as sent.
 func unsupportedOverResponses(what string) *models.APIError {
-	return models.ErrBadRequest(unsupportedCode, fmt.Sprintf(
-		"This request has function tools for a model that takes them only over the Responses API, which cannot carry %s.", what))
+	return models.ErrBadRequest(unsupportedCode, unsupportedOverResponsesMessage(what))
+}
+
+func unsupportedToolOverResponses(what string) *models.APIError {
+	return models.ErrToolRefusal(unsupportedCode, unsupportedOverResponsesMessage(what))
+}
+
+func unsupportedOverResponsesMessage(what string) string {
+	return fmt.Sprintf(
+		"This request has function tools for a model that takes them only over the Responses API, which cannot carry %s.", what)
 }
 
 const unsupportedCode = "unsupported_over_responses"
@@ -648,9 +651,9 @@ func toolOutputText(raw json.RawMessage) (string, *models.APIError) {
 	return sb.String(), nil
 }
 
-// responsesTool translates a chat function tool; toResponsesRequest refuses any
-// other kind.
-func responsesTool(t models.Tool) json.RawMessage {
+// responsesChatTool translates a chat function tool; toResponsesRequest refuses
+// any other kind. (Not responsesTool: servertool_usage.go declares that type.)
+func responsesChatTool(t models.Tool) json.RawMessage {
 	params := t.Function.Parameters
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -679,29 +682,34 @@ func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError
 		case "none", "auto", "required":
 			return raw, nil
 		}
-		return nil, unsupportedOverResponses(fmt.Sprintf("tool_choice %q", mode))
+		return nil, unsupportedToolOverResponses("this tool_choice mode")
 	}
 	var named struct {
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if json.Unmarshal(raw, &named) == nil && named.Type == "function" && named.Function.Name != "" {
-		b, _ := json.Marshal(struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		}{"function", named.Function.Name})
-		return b, nil
+	if err := json.Unmarshal(raw, &named); err != nil {
+		return nil, unsupportedToolOverResponses("this tool_choice")
+	}
+	if named.Type == "function" {
+		if named.Name != "" && named.Function.Name != "" && named.Name != named.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
+		}
+		if named.Function.Name != "" {
+			b, _ := json.Marshal(struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			}{"function", named.Function.Name})
+			return b, nil
+		}
 	}
 	if named.Type == "allowed_tools" {
 		return responsesAllowedTools(raw)
 	}
-	what := "this tool_choice"
-	if named.Type != "" {
-		what = fmt.Sprintf("a %q tool_choice", named.Type)
-	}
-	return nil, unsupportedOverResponses(what)
+	return nil, unsupportedToolOverResponses("this tool_choice")
 }
 
 // responsesAllowedTools translates an allowed_tools tool_choice that lists
@@ -713,6 +721,7 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 			Mode  string `json:"mode"`
 			Tools []struct {
 				Type     string `json:"type"`
+				Name     string `json:"name"`
 				Function struct {
 					Name string `json:"name"`
 				} `json:"function"`
@@ -720,7 +729,7 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 		} `json:"allowed_tools"`
 	}
 	if json.Unmarshal(raw, &chat) != nil || (chat.AllowedTools.Mode != "auto" && chat.AllowedTools.Mode != "required") {
-		return nil, unsupportedOverResponses("this allowed_tools tool_choice")
+		return nil, unsupportedToolOverResponses("this allowed_tools tool_choice")
 	}
 	type tool struct {
 		Type string `json:"type"`
@@ -732,10 +741,17 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 		Tools []tool `json:"tools"`
 	}{Type: "allowed_tools", Mode: chat.AllowedTools.Mode, Tools: []tool{}}
 	for _, t := range chat.AllowedTools.Tools {
-		if t.Type != "function" || t.Function.Name == "" {
-			return nil, unsupportedOverResponses(fmt.Sprintf("a %q tool in allowed_tools", t.Type))
+		if t.Name != "" && t.Function.Name != "" && t.Name != t.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
 		}
-		out.Tools = append(out.Tools, tool{Type: "function", Name: t.Function.Name})
+		name := t.Function.Name
+		if name == "" {
+			name = t.Name
+		}
+		if t.Type != "function" || name == "" {
+			return nil, unsupportedToolOverResponses("a non-function tool in allowed_tools")
+		}
+		out.Tools = append(out.Tools, tool{Type: "function", Name: name})
 	}
 	b, _ := json.Marshal(out)
 	return b, nil
@@ -859,18 +875,24 @@ func (u *responsesUsage) toChat() *models.Usage {
 	if u == nil {
 		return nil
 	}
+	total := u.TotalTokens
+	if total == 0 && (u.InputTokens > 0 || u.OutputTokens > 0) {
+		total = u.InputTokens + u.OutputTokens
+	}
 	usage := &models.Usage{
 		PromptTokens:     u.InputTokens,
 		CompletionTokens: u.OutputTokens,
-		TotalTokens:      u.TotalTokens,
+		TotalTokens:      total,
 	}
 	if u.InputTokensDetails != nil {
 		raw := json.RawMessage(fmt.Sprintf(`{"cached_tokens":%d}`, u.InputTokensDetails.CachedTokens))
 		usage.PromptTokensDetails = &raw
+		usage.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
 	}
 	if u.OutputTokensDetails != nil {
 		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, u.OutputTokensDetails.ReasoningTokens))
 		usage.CompletionTokensDetails = &raw
+		usage.CompletionDetails.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
 	}
 	return usage
 }
@@ -922,8 +944,6 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 				c.model = ev.Response.Model
 			}
 		}
-		// Sent at once so the caller sees the stream open, but it is only the
-		// acknowledgement: reasoning comes before the first output.
 		ack := c.chunk(models.Delta{Role: "assistant"}, nil)
 		ack.Acknowledgement = true
 		return []models.StreamChunk{ack}, nil
@@ -1010,13 +1030,32 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		c.done = true
 		msg := "response failed"
 		if ev.Response != nil && ev.Response.Error != nil {
-			msg = ev.Response.Error.Message
+			msg = privacy.RedactCredentials(ev.Response.Error.Message, common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 
 	case "error":
 		c.done = true
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, ev.Message)
+		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, privacy.RedactCredentials(ev.Message, common.ProviderRedacted))
 	}
 	return nil, nil
+}
+
+// ChatRouteDrops names the settings omitted by a valid Responses attempt.
+func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	if !p.ChatNeedsResponses(req) {
+		return "", nil
+	}
+	drops := models.ResponsesOmittedParams(req)
+	if len(drops) == 0 {
+		return models.RouteResponses, nil
+	}
+	out, err := toResponsesRequest(req, req.Stream)
+	if err != nil {
+		return models.RouteResponses, nil
+	}
+	if _, err := json.Marshal(out); err != nil {
+		return models.RouteResponses, nil
+	}
+	return models.RouteResponses, drops
 }

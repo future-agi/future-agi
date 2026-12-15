@@ -8,7 +8,11 @@ from uuid import uuid4, uuid5
 import pytest
 from rest_framework.test import APIClient
 
-from simulate.models import HostedHarnessReceipt
+from simulate.models import (
+    HarnessSourceReview,
+    HarnessSourceScenarioGeneration,
+    HostedHarnessReceipt,
+)
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -19,6 +23,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import _read_harness_spend
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_channels import BASE, _headers, _payload
 from tfc.ee_loader import has_ee
 
@@ -329,14 +334,9 @@ def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     }
     files = {"/work/builder-cost.json": json.dumps(ledger).encode()}
 
-    def download_file(path, timeout=None):
-        if path not in files:
-            raise SandboxFileNotFoundError(path)
-        return files[path]
-
     # A build runs as a chat turn: its sandbox holds the chat's ledger and no cost.json.
     _read_harness_spend(
-        attempt, SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+        attempt, SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
     )
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(attempt.id, provider_ref="", verified_absent=True)
@@ -843,3 +843,606 @@ def test_oss_call_and_source_usage_checks_never_refuse(hosted_attempt, monkeypat
     assert harness_usage.check_harness_action(organization_id, "voice_call") == {
         "allowed": True
     }
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+@pytest.mark.parametrize("complete", [True, False, None])
+def test_a_reading_bill_says_whether_it_holds_every_turn(
+    monkeypatch, settings, complete
+):
+    from ee.usage.services import emitter
+
+    settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    spend = {
+        "stages": [
+            {
+                "stage": "understanding-agent",
+                "models": ["gemini-3.7-flash"],
+                "tokens_in": 1_000_000,
+                "tokens_out": 100_000,
+                "tokens_cached": 0,
+            }
+        ]
+    }
+    if complete is not None:
+        spend["complete"] = complete
+
+    harness_usage.record_agent_reading_usage(
+        organization_id=uuid4(),
+        workspace_id=None,
+        subject_id=uuid4(),
+        run_id=uuid4(),
+        purpose="agent",
+        spend=spend,
+    )
+
+    assert len(events) == 1
+    assert events[0].properties["source"] == "agent_reading"
+    assert events[0].properties["complete"] is complete
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_every_attempt_at_one_reading_is_one_charge(monkeypatch, settings):
+    from ee.usage.services import emitter
+
+    settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    spend = {
+        "stages": [
+            {
+                "stage": "understanding-agent",
+                "models": ["gemini-3.7-flash"],
+                "tokens_in": 1_000_000,
+                "tokens_out": 100_000,
+                "tokens_cached": 0,
+            }
+        ]
+    }
+    subject_id, first_run, retried_run = uuid4(), uuid4(), uuid4()
+
+    for run_id in (first_run, first_run, retried_run):
+        harness_usage.record_agent_reading_usage(
+            organization_id=uuid4(),
+            workspace_id=None,
+            subject_id=subject_id,
+            run_id=str(run_id),
+            purpose="agent",
+            spend=spend,
+        )
+
+    # The run id is new on each attempt; the charge's key is not. The ledger keeps
+    # one charge per key, so the replay and the retry add nothing.
+    key = str(uuid5(subject_id, "reading:agent:understanding-agent"))
+    assert [event.event_id for event in events] == [key, key, key]
+    assert {event.properties["source_id"] for event in events} == {str(subject_id)}
+    assert [event.properties["reading_run_id"] for event in events] == [
+        str(first_run),
+        str(first_run),
+        str(retried_run),
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_scan_and_an_agent_reading_of_one_subject_are_two_charges(
+    monkeypatch, settings
+):
+    from ee.usage.services import emitter
+
+    settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    stage = {
+        "stage": "understanding-agent",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1_000,
+        "tokens_out": 100,
+        "tokens_cached": 0,
+    }
+    subject_id = uuid4()
+
+    for purpose in ("agent", "scan"):
+        harness_usage.record_agent_reading_usage(
+            organization_id=uuid4(),
+            workspace_id=None,
+            subject_id=subject_id,
+            run_id=str(uuid4()),
+            purpose=purpose,
+            spend={"stages": [dict(stage)]},
+        )
+
+    assert len({event.event_id for event in events}) == 2
+    assert [event.properties["reading_purpose"] for event in events] == [
+        "agent",
+        "scan",
+    ]
+
+
+def test_a_reading_that_reports_a_stage_twice_is_refused(monkeypatch, settings):
+    from ee.usage.services import emitter
+
+    settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    stage = {
+        "stage": "understanding-agent",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1_000,
+        "tokens_out": 100,
+        "tokens_cached": 0,
+    }
+
+    with pytest.raises(HostedHarnessError) as refused:
+        harness_usage.record_agent_reading_usage(
+            organization_id=uuid4(),
+            workspace_id=None,
+            subject_id=uuid4(),
+            run_id=str(uuid4()),
+            purpose="agent",
+            spend={"stages": [stage, dict(stage)]},
+        )
+
+    assert refused.value.code == "reading_usage_invalid"
+    assert events == []
+
+
+@pytest.mark.django_db
+def test_sandbox_runtime_metadata_keys_do_not_break_consumption_or_invent_start(
+    hosted_attempt, monkeypatch
+):
+    attempt = hosted_attempt.attempt
+    job = attempt.job
+    attempt.sandbox_runtime = {
+        "diagnostics_content_sha256": "abc123",
+        "entrypoint_command_id": "cmd-1",
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    assert harness_usage.harness_consumption(job) is None
+
+    harness_usage.record_sandbox_runtime(attempt)
+    attempt.refresh_from_db()
+    assert "started_at" not in (attempt.sandbox_runtime or {})
+    assert attempt.sandbox_runtime["diagnostics_content_sha256"] == "abc123"
+    assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+    payload = dict(job.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    metadata["sandbox_runtime"] = {str(attempt.id): {"seconds": 42.5}}
+    payload["metadata"] = metadata
+    job.payload = payload
+    job.save(update_fields=["payload", "updated_at"])
+
+    assert harness_usage.harness_consumption(job)["sandbox_seconds"] == 42.5
+
+    started = datetime.now(UTC)
+    monkeypatch.setattr(harness_usage.timezone, "now", lambda: started)
+    harness_usage.record_sandbox_runtime(attempt, started=True)
+    attempt.refresh_from_db()
+    assert attempt.sandbox_runtime["started_at"] == started.isoformat()
+    assert attempt.sandbox_runtime["diagnostics_content_sha256"] == "abc123"
+    assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+
+@pytest.mark.django_db
+def test_record_harness_usage_skips_redundant_save_and_syncs_attempt_in_memory(
+    hosted_attempt,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    attempt = hosted_attempt.attempt
+    report = {
+        "schema_version": "1",
+        "records": [
+            {
+                "id": "rec-1",
+                "action": "text_call",
+                "amount": 100,
+                "unit": "tokens",
+            }
+        ],
+    }
+
+    first = harness_usage.record_harness_usage(attempt, report, emit=False)
+    assert first == {"accepted": True}
+    assert attempt.usage_report is not None
+    assert len(attempt.usage_report["records"]) == 1
+
+    with CaptureQueriesContext(connection) as queries:
+        second = harness_usage.record_harness_usage(attempt, report, emit=False)
+
+    assert second == {"accepted": True}
+    updates = [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+    assert updates == []
+
+
+def _source_generation(job):
+    review = HarnessSourceReview.objects.create(
+        organization=job.organization,
+        workspace=job.workspace,
+        owner=job,
+        owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
+        state=HarnessSourceReview.State.ACCEPTED,
+        basis={},
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    return HarnessSourceScenarioGeneration.objects.create(
+        review=review,
+        requested_count=1,
+        source_digest="sha256:" + "a" * 64,
+        basis={},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_source_generation_usage_prices_alk_stages_idempotently_and_persists(
+    hosted_attempt, monkeypatch
+):
+    from ee.usage.services import emitter
+
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    job = hosted_attempt.attempt.job
+    generation = _source_generation(job)
+
+    stage_one = {
+        "stage": "reviewed-append",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1_000_000,
+        "tokens_out": 100_000,
+        "tokens_cached": 800_000,
+    }
+    stage_two = {
+        "stage": "reviewed-append",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 500_000,
+        "tokens_out": 50_000,
+        "tokens_cached": 0,
+    }
+    expected_one = harness_usage._authoring_stage_record(stage_one)
+    expected_two = harness_usage._authoring_stage_record(stage_two)
+    assert expected_one is not None
+    assert expected_two is not None
+    spend_one = {
+        "stages": [
+            stage_one,
+            dict(stage_one),
+            {
+                "stage": "unpriced",
+                "models": ["not-a-priced-model"],
+                "tokens_in": 100,
+                "tokens_out": 10,
+            },
+        ]
+    }
+
+    report_one = harness_usage.record_source_generation_usage(
+        generation,
+        job,
+        attempt_index=1,
+        spend=spend_one,
+        model="gemini-3.7-flash",
+    )
+    report_replay = harness_usage.record_source_generation_usage(
+        generation,
+        job,
+        attempt_index=1,
+        spend=spend_one,
+        model="gemini-3.7-flash",
+    )
+    report_two = harness_usage.record_source_generation_usage(
+        generation,
+        job,
+        attempt_index=2,
+        spend={"stages": [stage_two]},
+        model="gemini-3.7-flash",
+    )
+
+    assert report_one == report_replay
+    assert report_two is not None
+    expected_id_one = str(
+        uuid5(
+            uuid5(generation.id, "source-generation-attempt:1"),
+            "authoring:reviewed-append",
+        )
+    )
+    expected_id_two = str(
+        uuid5(
+            uuid5(generation.id, "source-generation-attempt:2"),
+            "authoring:reviewed-append",
+        )
+    )
+    assert [event.event_id for event in events] == [
+        expected_id_one,
+        expected_id_one,
+        expected_id_two,
+    ]
+    assert events[0].org_id == str(job.organization_id)
+    assert events[0].event_type == "harness_authoring"
+    assert events[0].amount == pytest.approx(expected_one["credits"])
+    assert events[2].amount == pytest.approx(expected_two["credits"])
+    assert events[0].properties["source_generation_id"] == str(generation.id)
+    assert events[0].properties["source_review_id"] == str(generation.review_id)
+    assert events[0].properties["attempt_index"] == "1"
+    assert events[0].properties["model"] == "gemini-3.7-flash"
+    assert events[0].properties["authoring_stage"] == "reviewed-append"
+
+    generation.refresh_from_db()
+    assert generation.result == {}
+    assert [entry["attempt_index"] for entry in generation.usage_reports] == [1, 2]
+    assert generation.usage_reports[0]["total_credits"] == pytest.approx(
+        expected_one["credits"]
+    )
+    assert generation.usage_reports[0]["total_cost_usd"] == pytest.approx(
+        expected_one["cost_usd"]
+    )
+    assert generation.usage_reports[0]["recorded_at"]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    "spend",
+    [
+        None,
+        {"stages": []},
+        {
+            "stages": [
+                {
+                    "stage": "reviewed-append",
+                    "models": ["not-a-priced-model"],
+                    "tokens_in": 100,
+                    "tokens_out": 10,
+                }
+            ]
+        },
+    ],
+    ids=["missing", "empty_stages", "unpriced_stage"],
+)
+def test_source_generation_usage_falls_back_when_spend_missing_or_empty(
+    hosted_attempt, monkeypatch, spend
+):
+    from ee.usage.services import emitter
+
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    job = hosted_attempt.attempt.job
+    generation = _source_generation(job)
+
+    report = harness_usage.record_source_generation_usage(
+        generation,
+        job,
+        attempt_index=1,
+        spend=spend,
+        model="gemini-3.7-flash",
+    )
+
+    assert report is not None
+    assert len(events) == 1
+    assert events[0].org_id == str(job.organization_id)
+    assert events[0].event_type == "harness_authoring"
+    assert events[0].amount == pytest.approx(1.0)
+    assert events[0].properties["pricing_source"] == "fallback"
+    assert events[0].properties["authoring_stage"] == "reviewed-append"
+    assert events[0].properties["model"] == "gemini-3.7-flash"
+    generation.refresh_from_db()
+    assert len(generation.usage_reports) == 1
+    assert generation.usage_reports[0]["total_credits"] == pytest.approx(1.0)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_source_generation_usage_total_usd_fallback_and_guards(
+    hosted_attempt, monkeypatch
+):
+    from ee.usage.services import emitter
+    from ee.usage.services.config import BillingConfig
+
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    job = hosted_attempt.attempt.job
+    generation = _source_generation(job)
+
+    assert (
+        harness_usage.record_source_generation_usage(
+            generation,
+            job,
+            attempt_index=1,
+            spend={"total_usd": 0.25, "stages": []},
+            executed=False,
+        )
+        is None
+    )
+    assert events == []
+
+    report = harness_usage.record_source_generation_usage(
+        generation,
+        job,
+        attempt_index=1,
+        spend={"total_usd": 0.25, "stages": []},
+        model="gemini-3.7-flash",
+    )
+
+    expected_credits = float(BillingConfig.get().calculate_ai_credits(0.25))
+    assert report is not None
+    assert len(events) == 1
+    assert events[0].amount == pytest.approx(expected_credits)
+    assert events[0].properties["pricing_source"] == "spend_total_usd"
+    assert events[0].properties["raw_cost_usd"] == pytest.approx(0.25)
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: True)
+    assert (
+        harness_usage.record_source_generation_usage(
+            generation,
+            job,
+            attempt_index=2,
+            spend={"total_usd": 0.25, "stages": []},
+        )
+        is None
+    )
+    assert len(events) == 1
+    generation.refresh_from_db()
+    assert len(generation.usage_reports) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("writer_exit", [0, 1])
+def test_author_additions_captures_spend_journal_on_success_and_failure(
+    monkeypatch, writer_exit
+):
+    from unittest.mock import Mock
+
+    from simulate.services import harness_source_writer as writer
+    from simulate.services.harness_versioning import archives
+
+    ledger = {
+        "schema": "futureagi.harness-spend.v1",
+        "total_usd": 0.12,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "reviewed-append",
+                "models": ["gemini-3.7-flash"],
+                "tokens_in": 10_000,
+                "tokens_out": 2_000,
+                "tokens_cached": 0,
+            }
+        ],
+    }
+    files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
+    provider = Mock(name="provider", max_egress_domains=8)
+    provider.name = "e2b"
+    sandbox = provider.create.return_value
+    sandbox.process.exec.return_value.exit_code = writer_exit
+
+    def download_file(path, timeout=None):
+        if path == writer.WRITER_SPEND_PATH:
+            return json.dumps(ledger).encode()
+        if path == "/work/additions.tgz":
+            return archives.pack_archive(files)
+        raise SandboxFileNotFoundError(path)
+
+    sandbox.fs.download_file.side_effect = download_file
+    monkeypatch.setattr(
+        writer,
+        "read_archive_bytes",
+        lambda _sb, _path, **_kw: archives.pack_archive(files),
+    )
+    monkeypatch.setattr(
+        writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
+    )
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
+    )
+    monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    owner = SimpleNamespace(
+        pk="writer-test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+    )
+    spend_out: dict[str, object] = {}
+
+    if writer_exit:
+        with pytest.raises(HostedHarnessError) as exc:
+            writer.author_additions(owner, files, {}, [], spend_out=spend_out)
+        assert exc.value.code == "source_writer_failed"
+    else:
+        assert (
+            writer.author_additions(owner, files, {}, [], spend_out=spend_out) == files
+        )
+
+    assert any(
+        call.kwargs.get("env", {}).get("ALK_SPEND_JOURNAL") == writer.WRITER_SPEND_PATH
+        for call in sandbox.process.exec.call_args_list
+    )
+    assert spend_out == {
+        "executed": True,
+        "spend": ledger,
+        "model": "gemini-3.7-flash",
+    }
+    sandbox.delete.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
+    from unittest.mock import Mock
+
+    from simulate.services import harness_source_writer as writer
+
+    missing_spend: dict[str, object] = {}
+    with pytest.raises(HostedHarnessError) as missing_exc:
+        writer.author_additions(
+            None,
+            {"scenarios.json": b"[]"},
+            {},
+            [],
+            spend_out=missing_spend,
+        )
+    assert missing_exc.value.code == writer.MISSING_SNAPSHOT
+    assert missing_spend == {"executed": False, "spend": None, "model": ""}
+
+    files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
+    provider = Mock(name="provider", max_egress_domains=8)
+    provider.name = "e2b"
+    sandbox = provider.create.return_value
+    sandbox.fs.upload_file.side_effect = RuntimeError("upload failed")
+    monkeypatch.setattr(
+        writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
+    )
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
+    )
+    monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    owner = SimpleNamespace(
+        pk="writer-pre-exec", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+    )
+    pre_exec_spend: dict[str, object] = {}
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        writer.author_additions(owner, files, {}, [], spend_out=pre_exec_spend)
+    assert pre_exec_spend == {
+        "executed": False,
+        "spend": None,
+        "model": "gemini-3.7-flash",
+    }
+    sandbox.fs.download_file.assert_not_called()
+    sandbox.delete.assert_called_once()
+
+    sandbox.fs.upload_file.side_effect = None
+    sandbox.process.exec.side_effect = TimeoutError("exec timed out")
+    sandbox.fs.download_file.side_effect = SandboxFileNotFoundError(
+        writer.WRITER_SPEND_PATH
+    )
+    exec_err_spend: dict[str, object] = {}
+
+    with pytest.raises(TimeoutError, match="exec timed out"):
+        writer.author_additions(owner, files, {}, [], spend_out=exec_err_spend)
+    assert exec_err_spend == {
+        "executed": True,
+        "spend": None,
+        "model": "gemini-3.7-flash",
+    }
+    sandbox.fs.download_file.assert_called_once_with(
+        writer.WRITER_SPEND_PATH, writer._WRITER_SPEND_TIMEOUT_SECONDS
+    )

@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -78,6 +79,38 @@ func TestListModels_ProviderKeyedModelShowsItsEntry(t *testing.T) {
 	checkListedFacts(t, srv, got)
 }
 
+func TestListModels_DeclaredFreeReadRate(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	cfg := config.DefaultConfig()
+	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: []string{"coralbricks/glm-5.3-fast", "no-read-price"}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := 1e-6
+	db := testModelDBPtr()
+	db.Store(modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"no-read-price": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}}}))
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, db, nil, nil)
+	srv.ready.Store(true)
+	var resp struct {
+		Data []struct {
+			ID      string
+			Pricing map[string]json.RawMessage
+		}
+	}
+	getJSON(t, srv, "/v1/models", &resp)
+	got := map[string]string{}
+	for _, m := range resp.Data {
+		if m.Pricing != nil {
+			got[m.ID] = string(m.Pricing["cached_input_per_m_tokens"])
+		}
+	}
+	if missing, listed := got["no-read-price"]; !listed || missing != "" || got["coralbricks/glm-5.3-fast"] != "0" {
+		t.Fatalf("listed cache rates = %v", got)
+	}
+}
+
 func TestGetModel_ProviderKeyedModelShowsItsEntry(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
@@ -106,19 +139,19 @@ func TestListModels_OrgProviderPriceStableAcrossFirstRequest(t *testing.T) {
 		t.Fatalf("creating registry: %v", err)
 	}
 	// The IP literal passes the base URL check without a lookup; nothing is sent to it.
-	pc := &tenant.ProviderConfig{APIKey: "org-key", Enabled: true, BaseURL: "https://8.8.8.8", APIFormat: "gemini", Models: []string{"gemini-4-argon"}}
+	pc := &tenant.ProviderConfig{APIKey: "org-key", Enabled: true, BaseURL: "https://8.8.8.8", APIFormat: "gemini", Models: []string{"deep-research-max-preview-04-2026"}}
 	store := tenant.NewStore()
 	store.Set("org-1", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{"team-gemini": pc}})
 	db := testModelDBPtr()
 	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, db, store, nil)
 	srv.ready.Store(true)
 
-	if _, ok := db.Load().Get("gemini-4-argon"); ok {
-		t.Fatal("the table now lists gemini-4-argon bare; pick a model it lists only under a provider")
+	if _, ok := db.Load().Get("deep-research-max-preview-04-2026"); ok {
+		t.Fatal("the table now lists deep-research-max-preview-04-2026 bare; pick a model it lists only under a provider")
 	}
-	entry, ok := db.Load().Get("gemini/gemini-4-argon")
+	entry, ok := db.Load().Get("gemini/deep-research-max-preview-04-2026")
 	if !ok {
-		t.Fatal("the table no longer lists gemini/gemini-4-argon")
+		t.Fatal("the table no longer lists gemini/deep-research-max-preview-04-2026")
 	}
 	argon := func(when string) models.EnrichedModelObject {
 		t.Helper()
@@ -134,17 +167,17 @@ func TestListModels_OrgProviderPriceStableAcrossFirstRequest(t *testing.T) {
 			t.Fatalf("%s: parsing response: %v", when, err)
 		}
 		for _, m := range resp.Data {
-			if m.ID == "gemini-4-argon" {
+			if m.ID == "deep-research-max-preview-04-2026" {
 				return m
 			}
 		}
-		t.Fatalf("%s: gemini-4-argon not listed: %s", when, w.Body.String())
+		t.Fatalf("%s: deep-research-max-preview-04-2026 not listed: %s", when, w.Body.String())
 		return models.EnrichedModelObject{}
 	}
 
 	before := argon("before the first request")
 	if p := before.Pricing; p == nil || math.Abs(p.InputPerMTokens-entry.Pricing.InputPerMTok()) > 1e-9 {
-		t.Errorf("before the first request: pricing = %+v, want gemini/gemini-4-argon's %v per M in", p, entry.Pricing.InputPerMTok())
+		t.Errorf("before the first request: pricing = %+v, want gemini/deep-research-max-preview-04-2026's %v per M in", p, entry.Pricing.InputPerMTok())
 	}
 	// What the org's first request through team-gemini does.
 	if _, err := srv.OrgProviderCache.GetOrCreateWithTenantConfig("org-1", "team-gemini", pc.APIKey, pc); err != nil {
@@ -273,7 +306,89 @@ func TestListModels_PrefixedModelQuotesTheProviderItNames(t *testing.T) {
 		if p := m.Pricing; p == nil || math.Abs(p.InputPerMTokens-entry.Pricing.InputPerMTok()) > 1e-9 {
 			t.Errorf("pricing = %+v, want claude-sonnet-5-5's %v per M in", p, entry.Pricing.InputPerMTok())
 		}
+		for _, pathID := range []string{m.ID, "anthropic%2Fclaude-sonnet-5-5"} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/models/"+pathID, nil)
+			req.Header.Set("Authorization", "Bearer "+orgKey)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			var detail models.EnrichedModelObject
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || !reflect.DeepEqual(detail, m) {
+				t.Errorf("detail for %s: status %d body %s, want listed object %+v", pathID, w.Code, w.Body.String(), m)
+			}
+		}
 		return
 	}
 	t.Fatalf("anthropic/claude-sonnet-5-5 not listed: %s", w.Body.String())
+}
+
+func TestListModels_QuoteUsesEligibleInstance(t *testing.T) {
+	for _, tc := range []struct {
+		keyType, credential, orgProvider string
+	}{
+		{"internal", "org-key", "google"}, {"internal", "", "google"}, {"byok", "org-key", "google"}, {"byok", "", "google"},
+		{"internal", "", "custom"},
+	} {
+		t.Run(tc.keyType+"/"+tc.orgProvider+"/"+tc.credential, func(t *testing.T) {
+			const key = "sk-agentcc-discovery"
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "discovery", Key: key, KeyType: tc.keyType, Metadata: map[string]string{"org_id": "team"}}}
+			cfg.Providers["google"] = config.ProviderConfig{APIFormat: "gemini", BaseURL: "https://generativelanguage.googleapis.com", Models: []string{"explicit", "implicit"}}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := tenant.NewStore()
+			store.Set("team", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+				tc.orgProvider: {Enabled: true, APIKey: tc.credential, BaseURL: "https://us-central1-aiplatform.googleapis.com", APIFormat: "gemini", Models: []string{"explicit"}},
+			}})
+			table := make(map[string]*modeldb.ModelInfo)
+			for _, model := range []string{"explicit", "implicit"} {
+				for provider, rate := range map[string]float64{"gemini": 1e-6, "vertex_ai": 5e-6} {
+					table[provider+"/"+model] = &modeldb.ModelInfo{Provider: provider, Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: rate}}
+				}
+			}
+			var db atomic.Pointer[modeldb.ModelDB]
+			db.Store(modeldb.New(table, nil))
+			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, &db, store, nil)
+			srv.ready.Store(true)
+			get := func(path string, v any) {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Header.Set("Authorization", "Bearer "+key)
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, r)
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), v) != nil {
+					t.Fatalf("GET %s: %d %s", path, w.Code, w.Body.String())
+				}
+			}
+			var list models.EnrichedModelListResponse
+			get("/v1/models", &list)
+			want := map[string]float64{"explicit": 1}
+			if tc.keyType == "byok" || tc.credential != "" {
+				want["explicit"] = 5
+			}
+			if tc.keyType == "internal" {
+				want["implicit"] = 1
+			}
+			for _, m := range list.Data {
+				rate, ok := want[m.ID]
+				if !ok {
+					continue
+				}
+				if m.Pricing == nil || m.Pricing.InputPerMTokens != rate {
+					t.Errorf("%s pricing = %+v, want %v per M", m.ID, m.Pricing, rate)
+				}
+				var detail models.EnrichedModelObject
+				get("/v1/models/"+m.ID, &detail)
+				if !reflect.DeepEqual(detail, m) {
+					t.Errorf("%s detail %+v differs from list %+v", m.ID, detail, m)
+				}
+				delete(want, m.ID)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing models: %v", want)
+			}
+		})
+	}
 }

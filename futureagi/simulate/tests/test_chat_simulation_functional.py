@@ -1,6 +1,7 @@
 """Functional coverage for chat-sim get-id-by-name, chat-execute, and batch endpoints."""
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from rest_framework import status
@@ -133,6 +134,79 @@ class TestRunTestGetIdByName:
         body = response.json()
         assert body["status"] is False
         assert "Run test not found" in str(body)
+
+    @staticmethod
+    def _other_workspace(organization, user):
+        return Workspace.no_workspace_objects.create(
+            name=f"Other Workspace {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+
+    def test_get_id_by_name_prefers_callers_workspace_over_newer_same_name(
+        self, auth_client, organization, workspace, user
+    ):
+        own = _seed_chat_stack(organization, workspace, run_test_name="Same Name")
+        own_run_test = own["run_test"]
+        own_run_test.agent_version = own["agent_definition"].create_version(
+            description="v1",
+            commit_message="initial",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        own_run_test.save(update_fields=["agent_version"])
+
+        other = _seed_chat_stack(
+            organization,
+            self._other_workspace(organization, user),
+            run_test_name="Same Name",
+        )
+        # Make the other workspace's run test strictly the newest in the org.
+        RunTest.no_workspace_objects.filter(pk=other["run_test"].pk).update(
+            created_at=own_run_test.created_at + timedelta(minutes=5)
+        )
+
+        response = auth_client.get(self.URL.format(name="Same Name"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["run_test_id"] == str(own_run_test.id)
+
+        execute = auth_client.post(
+            f"/simulate/run-tests/{own_run_test.id}/chat-execute/",
+            {},
+            format="json",
+        )
+        assert execute.status_code == status.HTTP_200_OK
+        assert execute.json()["result"]["run_test_id"] == str(own_run_test.id)
+
+    def test_get_id_by_name_other_workspace_only_is_not_found(
+        self, auth_client, organization, user
+    ):
+        _seed_chat_stack(
+            organization,
+            self._other_workspace(organization, user),
+            run_test_name="Elsewhere Only",
+        )
+
+        response = auth_client.get(self.URL.format(name="Elsewhere Only"))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Run test not found" in str(response.json())
+
+    def test_get_id_by_name_duplicate_in_scope_is_rejected(
+        self, auth_client, organization, workspace
+    ):
+        _seed_chat_stack(organization, workspace, run_test_name="Twice Named")
+        _seed_chat_stack(organization, workspace, run_test_name="Twice Named")
+
+        response = auth_client.get(self.URL.format(name="Twice Named"))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["status"] is False
+        assert "2 run tests are named 'Twice Named'" in str(body)
+        assert "run_test_id" not in str(body)
 
     def test_get_id_by_name_unauthenticated_is_rejected(self, api_client):
         response = api_client.get(self.URL.format(name="anything"))
@@ -289,10 +363,9 @@ class TestChatCallExecutionsBatch:
     def test_chat_call_executions_batch_other_workspace_returns_404(
         self, auth_client, organization, workspace, user, db
     ):
-        # Cross-workspace within the same org: the batch view does not scope
-        # TestExecution by workspace or organization, so a foreign workspace's
-        # test_execution_id currently leaks and the batch executes. That is a
-        # real product gap; xfail so the suite records it without hiding it.
+        # Cross-workspace within the same org: the batch view scopes the run to
+        # the caller's workspace, so a foreign workspace's run reads exactly
+        # like a missing one and no call rows are written for it.
         other_workspace = Workspace.no_workspace_objects.create(
             name="Other Chat Batch Workspace",
             organization=organization,
@@ -302,16 +375,51 @@ class TestChatCallExecutionsBatch:
         )
         other_te, _ = self._seed_test_execution(organization, other_workspace)
 
+        calls_before = CallExecution.objects.filter(test_execution=other_te).count()
+
         response = auth_client.post(
             self.URL.format(test_execution_id=other_te.id),
             {},
             format="json",
         )
 
-        assert response.status_code in (
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_403_FORBIDDEN,
-            status.HTTP_404_NOT_FOUND,
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Test execution not found" in str(response.content)
+        assert (
+            CallExecution.objects.filter(test_execution=other_te).count()
+            == calls_before
+        )
+
+    def test_chat_call_executions_batch_other_org_hosted_run_reads_as_missing(
+        self, auth_client, organization, workspace, user, db
+    ):
+        # Another organization's run, even a hosted one, answers exactly as a
+        # missing id does: no hosted-run refusal text, and no rows written.
+        other_org = Organization.objects.create(name="Other Org For ChatBatch")
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Org Batch Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        other_te, _ = self._seed_test_execution(other_org, other_workspace)
+        other_te.execution_metadata = {"run_connector": "vapi"}
+        other_te.save(update_fields=["execution_metadata"])
+        calls_before = CallExecution.objects.filter(test_execution=other_te).count()
+
+        foreign = auth_client.post(
+            self.URL.format(test_execution_id=other_te.id), {}, format="json"
+        )
+        missing = auth_client.post(
+            self.URL.format(test_execution_id=uuid.uuid4()), {}, format="json"
+        )
+
+        assert foreign.status_code == missing.status_code
+        assert foreign.json() == missing.json()
+        assert (
+            CallExecution.objects.filter(test_execution=other_te).count()
+            == calls_before
         )
 
     def test_chat_call_executions_batch_invalid_body_returns_400(

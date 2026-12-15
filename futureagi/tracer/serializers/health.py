@@ -10,13 +10,19 @@ class ClickHouseHealthResponseSerializer(serializers.Serializer):
     clickhouse_connected = serializers.BooleanField()
     cdc_lag = serializers.DictField(
         child=serializers.FloatField(),
-        help_text="Per-table lag in seconds; -1 means unverified, including empty tables.",
+        help_text=(
+            "Per-table lag in seconds. In outbox mode with an empty outbox, every "
+            "ready mirror reports 0 without a ClickHouse sample, even if the mirror "
+            "is empty. Otherwise -1 means unverified, including empty mirrors."
+        ),
     )
     cdc_lag_verified = serializers.DictField(
         child=serializers.BooleanField(),
         required=False,
         help_text=(
-            "True only for complete relevant coverage on every destination with an "
+            "In outbox mode with an empty outbox, true for every ready mirror, "
+            "including empty mirrors; metadata coverage is not evaluated. Otherwise "
+            "true only for complete relevant coverage on every destination with an "
             "observed sync timestamp. Incomplete coverage alone does not degrade health."
         ),
     )

@@ -6,10 +6,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
+  buildDistributionQueryConfig,
+  describeUnscoredEvaluations,
+  formatDistributionBucketLabel,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
+  isDistributionMetric,
   getPlottedChartSeries,
   getChartTimeWindow,
   CHART_DENSE_POINT_BUDGET,
@@ -29,6 +34,9 @@ import {
   getAutoYAxisBounds,
   getFittedYAxisBounds,
   getVisibleIndices,
+  getSavedSeriesAxisSide,
+  getSeriesAxisKey,
+  setSavedSeriesAxisSide,
   resolveAxisBounds,
   resolveWidgetAxisPlan,
   chartTypeFitsBand,
@@ -70,6 +78,141 @@ describe("axis config contract", () => {
 
   it("restores legacy camelCase axis configs during rollout", () => {
     expect(fromAxisConfigPayload(uiConfig)).toEqual(uiConfig);
+  });
+});
+
+describe("eval score distribution helpers", () => {
+  // Editor state uses camelCase; the saved query uses the wire names.
+  const editorEval = {
+    type: "eval_metric",
+    source: "traces",
+    outputType: "SCORE",
+  };
+  const savedEval = {
+    type: "eval_metric",
+    source: "traces",
+    output_type: "NUMERIC",
+  };
+
+  it("accepts only numeric trace evals, as the backend does", () => {
+    expect(isDistributionMetric(editorEval)).toBe(true);
+    expect(isDistributionMetric(savedEval)).toBe(true);
+    // A missing output type is read as a score.
+    expect(isDistributionMetric({ type: "eval_metric" })).toBe(true);
+    expect(
+      isDistributionMetric({ ...editorEval, outputType: "PASS_FAIL" }),
+    ).toBe(false);
+    expect(isDistributionMetric({ ...editorEval, source: "datasets" })).toBe(
+      false,
+    );
+    expect(isDistributionMetric({ type: "system", source: "traces" })).toBe(
+      false,
+    );
+  });
+
+  it("explains a selection that cannot be charted as a distribution", () => {
+    expect(getDistributionConfigError([editorEval], [])).toBeNull();
+    expect(getDistributionConfigError([], [])).toMatch(/exactly one/);
+    expect(getDistributionConfigError([editorEval, savedEval], [])).toMatch(
+      /exactly one/,
+    );
+    expect(
+      getDistributionConfigError([{ ...editorEval, outputType: "CHOICE" }], []),
+    ).toMatch(/numeric score/);
+    expect(
+      getDistributionConfigError([editorEval], [{ id: "model" }]),
+    ).toMatch(/broken down/);
+    // A breakdown row with nothing picked is not sent, so it does not block.
+    expect(getDistributionConfigError([editorEval], [{}])).toBeNull();
+  });
+
+  it("asks for a counted distribution without touching the rest of the query", () => {
+    // Granularity is left out: a histogram is not split over time.
+    expect(
+      buildDistributionQueryConfig({
+        time_range: { preset: "7D" },
+        granularity: "hour",
+        metrics: [{ name: "quality", aggregation: "avg" }],
+        breakdowns: [],
+      }),
+    ).toEqual({
+      time_range: { preset: "7D" },
+      query_mode: "distribution",
+      metrics: [{ name: "quality", aggregation: "count" }],
+      breakdowns: [],
+    });
+  });
+
+  it("labels buckets by score range without float noise", () => {
+    expect(
+      formatDistributionBucketLabel({ bucket_start: 0, bucket_end: 0.1 }),
+    ).toBe("0–0.1");
+    expect(
+      formatDistributionBucketLabel({
+        bucket_start: 0.2,
+        bucket_end: 0.30000000000000004,
+      }),
+    ).toBe("0.2–0.3");
+    expect(
+      formatDistributionBucketLabel({ bucket_start: -1, bucket_end: -0.5 }),
+    ).toBe("-1–-0.5");
+    expect(
+      formatDistributionBucketLabel({ bucket_start: 0.5, bucket_end: 0.5 }),
+    ).toBe("0.5");
+    expect(formatDistributionBucketLabel({ value: 3 })).toBe("Unknown range");
+  });
+
+  it("names unscored evaluations only when there are some", () => {
+    expect(describeUnscoredEvaluations(0)).toBeNull();
+    expect(describeUnscoredEvaluations(undefined)).toBeNull();
+    expect(describeUnscoredEvaluations(1)).toBe(
+      "1 evaluation without a numeric score is not shown.",
+    );
+    expect(describeUnscoredEvaluations(3)).toBe(
+      "3 evaluations without a numeric score are not shown.",
+    );
+  });
+
+  const distributionMetric = (data) => [
+    {
+      name: "Quality",
+      aggregation: "count",
+      query_complete: true,
+      query_status: "complete",
+      query_sampled: false,
+      series: [{ name: "total", data }],
+    },
+  ];
+
+  it("maps score buckets to category points instead of timestamps", () => {
+    const { series } = getDashboardMetricSeriesState(
+      distributionMetric([
+        { bucket_start: 0, bucket_end: 0.5, value: 3 },
+        { bucket_start: 0.5, bucket_end: 1, value: 0 },
+      ]),
+      { distribution: true },
+    );
+
+    expect(series[0].data).toEqual([
+      { x: "0–0.5", y: 3, bucketStart: 0, bucketEnd: 0.5 },
+      { x: "0.5–1", y: 0, bucketStart: 0.5, bucketEnd: 1 },
+    ]);
+  });
+
+  it("collapses the ten zero-width buckets of equal scores into one bar", () => {
+    const equalScores = Array.from({ length: 10 }, (_, index) => ({
+      bucket_start: 0.5,
+      bucket_end: 0.5,
+      value: index === 0 ? 2 : 0,
+    }));
+    const { series } = getDashboardMetricSeriesState(
+      distributionMetric(equalScores),
+      { distribution: true },
+    );
+
+    expect(series[0].data).toEqual([
+      { x: "0.5", y: 2, bucketStart: 0.5, bucketEnd: 0.5 },
+    ]);
   });
 });
 
@@ -1393,6 +1536,204 @@ describe("resolveWidgetAxisPlan", () => {
         { stacked: true, chartType: "stacked_line" },
       ).bounds.left,
     ).toEqual({ min: 0, max: 400 });
+  });
+});
+
+describe("series axis keys", () => {
+  const point = (value) => ({ timestamp: "2026-07-09T00:00:00Z", value });
+  // A complete metric in the query response shape, one series per bucket.
+  const metric = (id, buckets) => ({
+    id,
+    name: id,
+    aggregation: "avg",
+    query_complete: true,
+    query_status: "complete",
+    query_sampled: false,
+    series: buckets.map(([name, value]) => ({ name, data: [point(value)] })),
+  });
+  const seriesOf = (...metrics) =>
+    getDashboardMetricSeriesState(metrics).series;
+  const byMetric = (list, name) => list.find((s) => s.metricName === name);
+  const dual = (seriesAxis) => ({
+    leftY: {},
+    rightY: { visible: true },
+    seriesAxis,
+  });
+  const latency = metric("latency", [["total", 7043]]);
+  const tokens = metric("tokens", [["total", 45]]);
+
+  it("gives a series the same key whatever order the response lists it in", () => {
+    const first = seriesOf(latency, tokens);
+    const second = seriesOf(tokens, latency);
+    const tokensKey = getSeriesAxisKey(byMetric(first, "tokens"));
+    const latencyKey = getSeriesAxisKey(byMetric(first, "latency"));
+
+    expect(tokensKey).not.toBeNull();
+    expect(tokensKey).not.toBe(latencyKey);
+    expect(getSeriesAxisKey(byMetric(second, "tokens"))).toBe(tokensKey);
+    expect(getSeriesAxisKey(byMetric(second, "latency"))).toBe(latencyKey);
+  });
+
+  it("gives two series of one metric different keys", () => {
+    const [us, eu] = seriesOf(
+      metric("latency", [
+        ["us", 1],
+        ["eu", 2],
+      ]),
+    );
+    expect(getSeriesAxisKey(us)).not.toBeNull();
+    expect(getSeriesAxisKey(us)).not.toBe(getSeriesAxisKey(eu));
+  });
+
+  it("keeps a series on its saved side when the response is reordered", () => {
+    const opened = seriesOf(latency, tokens);
+    const seriesAxis = setSavedSeriesAxisSide(
+      {},
+      opened,
+      byMetric(opened, "tokens"),
+      "right",
+    );
+
+    const reopened = seriesOf(tokens, latency);
+    const plan = resolveWidgetAxisPlan(reopened, [0, 1], dual(seriesAxis));
+    expect(reopened[0].metricName).toBe("tokens");
+    expect(plan.hasRightAxis).toBe(true);
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+  });
+
+  it("follows a breakdown series when breakdown values come and go", () => {
+    const opened = seriesOf(
+      metric("latency", [
+        ["us", 1],
+        ["eu", 2],
+      ]),
+      tokens,
+    );
+    const eu = opened.find((s) => s.breakdownName === "eu");
+    const seriesAxis = setSavedSeriesAxisSide({}, opened, eu, "right");
+
+    // "us" stops reporting and "apac" appears after "eu".
+    const reopened = seriesOf(
+      metric("latency", [
+        ["eu", 2],
+        ["apac", 3],
+      ]),
+      tokens,
+    );
+    const plan = resolveWidgetAxisPlan(reopened, [0, 1, 2], dual(seriesAxis));
+    expect(reopened[0].breakdownName).toBe("eu");
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+    expect(plan.sideOf(2)).toBe("left");
+  });
+
+  it("resolves a config with only index keys by unfiltered index", () => {
+    const list = seriesOf(latency, tokens);
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual({ 1: "right" }));
+    expect(plan.hasRightAxis).toBe(true);
+    expect(plan.sideOf(0)).toBe("left");
+    expect(plan.sideOf(1)).toBe("right");
+
+    // With the first series hidden, the visible one still maps to index 1.
+    const hidden = resolveWidgetAxisPlan([list[1]], [1], dual({ 1: "right" }));
+    expect(hidden.hasRightAxis).toBe(true);
+    expect(hidden.sideOf(0)).toBe("right");
+  });
+
+  it("never reads an index key from a config that has stable keys", () => {
+    const list = seriesOf(latency, tokens);
+    const seriesAxis = { 0: "right", [getSeriesAxisKey(list[1])]: "right" };
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
+    expect(plan.sideOf(0)).toBe("left");
+    expect(plan.sideOf(1)).toBe("right");
+  });
+
+  it("drops to a single axis when the only right-axis series is hidden", () => {
+    const list = seriesOf(latency, tokens);
+    const cfg = dual({ [getSeriesAxisKey(list[1])]: "right" });
+    const shown = resolveWidgetAxisPlan(list, [0, 1], cfg);
+    const hidden = resolveWidgetAxisPlan([list[0]], [0], cfg);
+    const neverHadOne = resolveWidgetAxisPlan([list[0]], [0], { leftY: {} });
+
+    expect(shown.hasRightAxis).toBe(true);
+    expect(hidden.hasRightAxis).toBe(false);
+    expect(hidden.bounds.right).toBeUndefined();
+    expect(hidden.bounds.left).toEqual(neverHadOne.bounds.left);
+  });
+
+  it("reads the side the editor shows for each series", () => {
+    const list = seriesOf(latency, tokens);
+    const keyed = { [getSeriesAxisKey(list[1])]: "right" };
+    expect(getSavedSeriesAxisSide(keyed, list[1], 1)).toBe("right");
+    expect(getSavedSeriesAxisSide(keyed, list[0], 0)).toBe("left");
+    expect(getSavedSeriesAxisSide({ 1: "right" }, list[1], 1)).toBe("right");
+    expect(getSavedSeriesAxisSide({}, list[1], 1)).toBe("left");
+  });
+
+  it("carries index entries over to stable keys when a side is set", () => {
+    const list = seriesOf(latency, tokens);
+    // Index 5 names no series in this response, so it is not carried.
+    const next = setSavedSeriesAxisSide(
+      { 0: "right", 5: "right" },
+      list,
+      list[1],
+      "right",
+    );
+    expect(next).toEqual({
+      [getSeriesAxisKey(list[0])]: "right",
+      [getSeriesAxisKey(list[1])]: "right",
+    });
+  });
+
+  it("drops index entries from a config that already has stable keys", () => {
+    const list = seriesOf(latency, tokens);
+    // A stable key for a series absent from this response keeps its side.
+    const absent = "removed|avg|total";
+    const next = setSavedSeriesAxisSide(
+      { 0: "right", [absent]: "right" },
+      list,
+      list[1],
+      "left",
+    );
+    expect(next).toEqual({
+      [absent]: "right",
+      [getSeriesAxisKey(list[1])]: "left",
+    });
+  });
+
+  it("keeps stable keys through the save and restore helpers", () => {
+    const list = seriesOf(latency, tokens);
+    const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
+    const payload = toAxisConfigPayload({
+      leftY: {},
+      rightY: { visible: true },
+      seriesAxis,
+    });
+    expect(payload.series_axis).toEqual({
+      [getSeriesAxisKey(list[1])]: "right",
+    });
+
+    const restored = fromAxisConfigPayload(JSON.parse(JSON.stringify(payload)));
+    expect(restored.seriesAxis).toEqual(seriesAxis);
+    const plan = resolveWidgetAxisPlan(
+      seriesOf(tokens, latency),
+      [0, 1],
+      restored,
+    );
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("left");
+  });
+
+  // Two copies of one metric with one aggregation carry the same id, so their
+  // series share a key and therefore a side.
+  it("gives series that share a key the same side", () => {
+    const [base] = seriesOf(latency);
+    const list = [base, { ...base }];
+    const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
+    const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
+    expect(plan.sideOf(0)).toBe("right");
+    expect(plan.sideOf(1)).toBe("right");
   });
 });
 

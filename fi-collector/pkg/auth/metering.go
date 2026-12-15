@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,12 +12,14 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const planLookupTimeout = 2 * time.Second
+
 var checkQuotaLua = `
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
 local amount = tonumber(ARGV[2]) or 1
 local current = tonumber(redis.call('GET', key) or '0')
-if limit <= 0 then return current end
+if limit < 0 then return current end
 if (current + amount) > limit then return -1 end
 return current
 `
@@ -26,17 +29,21 @@ return current
 var checkQuota = redis.NewScript(checkQuotaLua)
 
 var freeTierAllowances = map[string]int64{
-	"tracing_events": 50_000,
-	"storage":        50 * 1024 * 1024 * 1024,
+	"tracing_events":    50_000,
+	"storage":           50 * 1024 * 1024 * 1024,
+	"observe_ingest_gb": 1_000_000_000, // Developer 1 GB/month cap
 }
 
 var hardCapPlans = map[string]bool{
-	"free": true,
+	"free":      true,
+	"developer": true,
 }
 
 var eventTypeToDimension = map[string]string{
-	"tracing_event": "tracing_events",
-	"observe_add":   "storage",
+	"tracing_event":        "tracing_events",
+	"observe_add":          "storage",
+	"observe_ingest_bytes": "observe_ingest_gb",
+	"observe_ingest_gb":    "observe_ingest_gb",
 }
 
 // CheckResult holds the outcome of a quota check.
@@ -45,6 +52,21 @@ type CheckResult struct {
 	Reason    string
 	ErrorCode string
 	Dimension string
+	// Unavailable: the quota backend did not answer, so the action is not
+	// allowed. The caller asks for a retry instead of reporting a used-up quota.
+	Unavailable bool
+}
+
+// quotaUnavailable is the result when the quota backend cannot answer. The
+// action is never admitted unchecked.
+func quotaUnavailable(dimension string) CheckResult {
+	return CheckResult{
+		Allowed:     false,
+		Unavailable: true,
+		ErrorCode:   "QUOTA_UNAVAILABLE",
+		Reason:      "quota check temporarily unavailable",
+		Dimension:   dimension,
+	}
 }
 
 // Metering enforces pre-check quota limits before ingestion.
@@ -71,8 +93,11 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 	return &Metering{rdb: rdb, pg: pgRead, log: log}
 }
 
-// CheckUsage checks if an org can perform a billable action.
-// Fail-open: returns Allowed=true on any error.
+// CheckUsage checks if an org can perform a billable action. A nil Metering
+// (no Redis configured) and an unknown event type allow it. When the quota
+// backend cannot answer (the org's plan cannot be read from the Redis cache or
+// PostgreSQL, or the quota script or the pause flag read fails), the action is
+// refused with Unavailable set, until the backend answers again.
 func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amount int64) CheckResult {
 	if m == nil {
 		return CheckResult{Allowed: true}
@@ -84,21 +109,27 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		return CheckResult{Allowed: true}
 	}
 
-	plan := m.getCachedPlan(ctx, orgID)
+	plan, err := m.getCachedPlan(ctx, orgID)
+	if err != nil {
+		m.log.Warn("plan lookup failed, refusing", "err", err, "org", orgID)
+		return quotaUnavailable(dimension)
+	}
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
-		if hasAllowance && allowance > 0 {
+		if hasAllowance && allowance >= 0 {
 			period := time.Now().UTC().Format("2006-01")
 			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
 
-			result, err := checkQuota.Run(ctx, m.rdb, []string{usageKey},
+			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
 				fmt.Sprintf("%d", allowance),
 				fmt.Sprintf("%d", amount),
 			).Int64()
+			cancel()
 			if err != nil {
-				m.log.Warn("quota check lua failed, allowing", "err", err, "org", orgID)
-				return CheckResult{Allowed: true, Dimension: dimension}
+				m.log.Warn("quota check lua failed, refusing", "err", err, "org", orgID)
+				return quotaUnavailable(dimension)
 			}
 			if result == -1 {
 				return CheckResult{
@@ -111,47 +142,85 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		}
 	}
 
-	// Check budget pause flag
-	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
-	paused, err := m.rdb.Get(ctx, pauseKey).Result()
-	if err == nil && paused != "" {
-		return CheckResult{
-			Allowed:   false,
-			ErrorCode: "BUDGET_PAUSED",
-			Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", dimension),
-			Dimension: dimension,
+	// Check budget pause flags (per-dimension and org-wide total_spend).
+	// No key (redis.Nil) means not paused; any other error leaves the flag
+	// unknown, so the action is refused (fail closed).
+	for _, pauseDim := range []string{dimension, "total_spend"} {
+		pauseKey := fmt.Sprintf("pause:%s:%s", orgID, pauseDim)
+		pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+		paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
+		cancel()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID, "pause_dim", pauseDim)
+			return quotaUnavailable(dimension)
+		}
+		if err == nil && paused != "" {
+			return CheckResult{
+				Allowed:   false,
+				ErrorCode: "BUDGET_PAUSED",
+				Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", pauseDim),
+				Dimension: dimension,
+			}
 		}
 	}
 
 	return CheckResult{Allowed: true, Dimension: dimension}
 }
 
-// getCachedPlan returns the org's billing plan from Redis cache, falling back to PG.
-func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
+// CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
+// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
+// budget pause flags) for both storage and events tracing modes.
+func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
+	if payloadBytes <= 0 {
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
+	}
+	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
+}
+
+// ObserveIngestKey returns the monthly Redis byte-counter key read by
+// CheckIngestBytes and incremented by UsageEmitter.
+func ObserveIngestKey(orgID string, at time.Time) string {
+	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
+}
+
+// getCachedPlan returns the org's billing plan from the Redis cache, reading
+// PostgreSQL on a cache miss. An org without a subscription row is on "free".
+// A failed read (Redis other than a missing key, or PostgreSQL) returns an
+// error and caches nothing, so the next check reads the plan again.
+func (m *Metering) getCachedPlan(ctx context.Context, orgID string) (string, error) {
 	cacheKey := fmt.Sprintf("plan:%s", orgID)
 
-	cached, err := m.rdb.Get(ctx, cacheKey).Result()
-	if err == nil && cached != "" {
-		return cached
+	getCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
+	cancel()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return "", fmt.Errorf("plan cache read: %w", err)
+	}
+	if cached != "" {
+		return cached, nil
 	}
 
 	if m.pg == nil {
-		return "free"
+		return "free", nil
 	}
 
 	const q = `SELECT plan FROM usage_organizationsubscription
 		WHERE organization_id = $1 AND deleted = false LIMIT 1`
 
 	var plan string
-	err = m.pg.QueryRow(ctx, q, orgID).Scan(&plan)
+	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
+	err = m.pg.QueryRow(pgCtx, q, orgID).Scan(&plan)
+	pgCancel()
 	if err != nil {
-		if err != pgx.ErrNoRows {
-			m.log.Warn("plan lookup failed", "err", err, "org", orgID)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("plan lookup: %w", err)
 		}
 		plan = "free"
 	}
 
-	_ = m.rdb.SetEx(ctx, cacheKey, plan, 5*time.Minute).Err()
+	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	_ = m.rdb.SetEx(setCtx, cacheKey, plan, 5*time.Minute).Err()
+	setCancel()
 
-	return plan
+	return plan, nil
 }

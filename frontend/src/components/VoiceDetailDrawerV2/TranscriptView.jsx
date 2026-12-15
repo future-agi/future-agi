@@ -13,7 +13,6 @@ import {
   Stack,
   Tooltip,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
@@ -29,77 +28,13 @@ import {
   isOtherRole,
   otherPartyLabel,
 } from "./transcriptUtils";
-import {
-  DEFAULT_ROLE_LABELS,
-  OTHER_PARTY_SERIES,
-  WORLD_ACTOR_SERIES,
-} from "./constants";
-import FunctionCallContent from "./FunctionCallContent";
+import { DEFAULT_ROLE_LABELS } from "./constants";
+import ToolCallGroup from "./ToolCallGroup";
 import OtherPartyName from "./OtherPartyName";
 import CallParticipants from "./CallParticipants";
 import WorldActorAction from "./WorldActorAction";
-import { statusColors } from "src/utils/runStatus";
-import { seriesColor } from "src/theme/data-colors";
-
-// Highlight query matches in a string — returns React nodes.
-const highlightMatches = (text, query) => {
-  if (!query) return text;
-  const q = query.trim();
-  if (!q) return text;
-  const parts = [];
-  let idx = 0;
-  const lower = text.toLowerCase();
-  const needle = q.toLowerCase();
-  while (idx < text.length) {
-    const found = lower.indexOf(needle, idx);
-    if (found === -1) {
-      parts.push(text.slice(idx));
-      break;
-    }
-    if (found > idx) parts.push(text.slice(idx, found));
-    parts.push(
-      <Box
-        key={`m-${found}`}
-        component="mark"
-        sx={{
-          bgcolor: "warning.lighter",
-          color: "warning.darker",
-          px: "2px",
-          borderRadius: "4px",
-        }}
-      >
-        {text.slice(found, found + needle.length)}
-      </Box>,
-    );
-    idx = found + needle.length;
-  }
-  return <>{parts}</>;
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Speaker colors (theme-aware via palette lookup)
-// ─────────────────────────────────────────────────────────────────────────────
-const useSpeakerColors = () => {
-  const theme = useTheme();
-  return useMemo(
-    () => ({
-      assistant:
-        theme.palette.mode === "dark"
-          ? theme.palette.primary.light
-          : theme.palette.primary.main,
-      // The caller (customer) reads orange, as in the live product — the
-      // design system's orange data colour (light and dark).
-      user: theme.palette.data?.[5] || statusColors(theme, "warning").fg,
-      system: theme.palette.text.secondary,
-      tool: statusColors(theme, "warning").fg,
-      actor: seriesColor(theme, OTHER_PARTY_SERIES),
-      world_actor: seriesColor(theme, WORLD_ACTOR_SERIES),
-      others: seriesColor(theme, OTHER_PARTY_SERIES),
-      unknown: theme.palette.text.disabled,
-    }),
-    [theme],
-  );
-};
+import { highlightMatches } from "./highlightMatches";
+import useSpeakerColors from "./useSpeakerColors";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Header — talk ratio + speaker timeline strip
@@ -108,6 +43,9 @@ const useSpeakerColors = () => {
 // Fixed order matches the audio player's track order (top → bottom:
 // customer, assistant) so each wave's color visibly lines up with the
 // same role in this legend. Any other role still shows up but trails.
+const isFunctionCallTurn = (turn) =>
+  turn?.role === "tool" && turn.toolCalls?.length > 0;
+
 const TALK_ROLE_ORDER = ["user", "assistant", "system", "tool"];
 
 const TalkRatioBar = ({
@@ -314,6 +252,8 @@ const TurnRow = React.forwardRef(
       onCopy,
       onAnnotate,
       showTemporalMetadata,
+      errorLineId,
+      onOpenLogLine,
     },
     ref,
   ) => {
@@ -480,9 +420,9 @@ const TurnRow = React.forwardRef(
           }}
         >
           {isFunctionCall ? (
-            <FunctionCallContent
-              calls={turn.toolCalls}
-              renderText={(text) => highlightMatches(text, query)}
+            <ToolCallGroup
+              items={turn.toolCalls.map((call, ci) => ({ id: ci, call }))}
+              query={query}
             />
           ) : turn.role === "world_actor" ? (
             <WorldActorAction
@@ -500,6 +440,24 @@ const TurnRow = React.forwardRef(
             <CellMarkdown spacing={0} text={turn.content} />
           )}
         </Box>
+        {errorLineId && onOpenLogLine && (
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLogLine(errorLineId);
+            }}
+            sx={{
+              mt: 0.5,
+              gap: 0.5,
+              color: "status.danger.fg",
+              typography: "s3",
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={12} />
+            Error in log
+          </ButtonBase>
+        )}
       </Box>
     );
   },
@@ -516,6 +474,8 @@ TurnRow.propTypes = {
   onCopy: PropTypes.func,
   onAnnotate: PropTypes.func,
   showTemporalMetadata: PropTypes.bool,
+  errorLineId: PropTypes.string,
+  onOpenLogLine: PropTypes.func,
 };
 
 // Memoized wrapper — with ~40 turns and a 60Hz currentTime poll, the list
@@ -531,6 +491,8 @@ const MemoTurnRow = React.memo(TurnRow, (prev, next) => {
   if (prev.onSeek !== next.onSeek) return false;
   if (prev.onCopy !== next.onCopy) return false;
   if (prev.onAnnotate !== next.onAnnotate) return false;
+  if (prev.errorLineId !== next.errorLineId) return false;
+  if (prev.onOpenLogLine !== next.onOpenLogLine) return false;
   return true;
 });
 
@@ -608,6 +570,8 @@ const TranscriptView = ({
   // intervals. Disabling temporal features prevents those weights from being
   // rendered as seconds or interpreted as voice interruptions.
   enableTemporalFeatures = true,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) => {
   const colors = useSpeakerColors();
 
@@ -623,10 +587,13 @@ const TranscriptView = ({
   // user clicks a row, clicks "Follow playback", or jumps via the timeline.
   const [autoScroll, setAutoScroll] = useState(true);
 
-  const turns = useMemo(
-    () => enrichTurns(transcript, { enableTemporalFeatures }),
-    [transcript, enableTemporalFeatures],
-  );
+  const turns = useMemo(() => {
+    let agentTurnIdx = 0;
+    return enrichTurns(transcript, { enableTemporalFeatures }).map((t) => {
+      const isAgent = t.role === "assistant" || t.role === "agent";
+      return { ...t, agentTurnIdx: isAgent ? agentTurnIdx++ : -1 };
+    });
+  }, [transcript, enableTemporalFeatures]);
 
   const totals = useMemo(() => computeTotals(turns), [turns]);
   const filters = participants.length
@@ -1005,27 +972,83 @@ const TranscriptView = ({
             </Typography>
           </Box>
         ) : (
-          filteredTurns.map((turn, i) => (
-            <React.Fragment key={turn.id}>
-              {!hideSilenceMarkers &&
-                turn.silenceBefore != null &&
-                turn.silenceBefore > 0.3 && (
-                  <SilenceGap seconds={turn.silenceBefore} />
-                )}
-              <MemoTurnRow
-                ref={(el) => (rowRefs.current[i] = el)}
-                turn={turn}
-                colors={colors}
-                query={query}
-                isPlaying={i === playingIdx}
-                isFocused={i === focusIdx}
-                onSeek={handleSeek}
-                onCopy={handleCopyTurn}
-                onAnnotate={onAnnotate}
-                showTemporalMetadata={enableTemporalFeatures}
-              />
-            </React.Fragment>
-          ))
+          filteredTurns.map((turn, i) => {
+            // A run of function calls reads as one group, drawn at its first turn.
+            if (
+              isFunctionCallTurn(turn) &&
+              isFunctionCallTurn(filteredTurns[i - 1])
+            )
+              return null;
+            if (isFunctionCallTurn(turn)) {
+              let last = i;
+              while (isFunctionCallTurn(filteredTurns[last + 1])) last += 1;
+              const run = filteredTurns.slice(i, last + 1);
+              return (
+                <React.Fragment key={turn.id}>
+                  {!hideSilenceMarkers &&
+                    turn.silenceBefore != null &&
+                    turn.silenceBefore > 0.3 && (
+                      <SilenceGap seconds={turn.silenceBefore} />
+                    )}
+                  <Box sx={{ px: 1, py: 0.5 }}>
+                    <ToolCallGroup
+                      ref={(el) => {
+                        for (let k = i; k <= last; k += 1)
+                          rowRefs.current[k] = el;
+                      }}
+                      items={run.flatMap((t) =>
+                        t.toolCalls.map((call, ci) => ({
+                          id: `${t.id}-${ci}`,
+                          call,
+                          onAnnotate: onAnnotate
+                            ? () => onAnnotate(t)
+                            : undefined,
+                          time:
+                            enableTemporalFeatures && t.start != null
+                              ? formatClock(t.start)
+                              : undefined,
+                          start: enableTemporalFeatures
+                            ? t.start ?? undefined
+                            : undefined,
+                        })),
+                      )}
+                      query={query}
+                      active={playingIdx >= i && playingIdx <= last}
+                      focused={focusIdx >= i && focusIdx <= last}
+                      onSeek={(start) => handleSeek(start)}
+                    />
+                  </Box>
+                </React.Fragment>
+              );
+            }
+            return (
+              <React.Fragment key={turn.id}>
+                {!hideSilenceMarkers &&
+                  turn.silenceBefore != null &&
+                  turn.silenceBefore > 0.3 && (
+                    <SilenceGap seconds={turn.silenceBefore} />
+                  )}
+                <MemoTurnRow
+                  ref={(el) => (rowRefs.current[i] = el)}
+                  turn={turn}
+                  colors={colors}
+                  query={query}
+                  isPlaying={i === playingIdx}
+                  isFocused={i === focusIdx}
+                  onSeek={handleSeek}
+                  onCopy={handleCopyTurn}
+                  onAnnotate={onAnnotate}
+                  showTemporalMetadata={enableTemporalFeatures}
+                  errorLineId={
+                    turn.agentTurnIdx >= 0
+                      ? errorTurns?.[turn.agentTurnIdx]
+                      : undefined
+                  }
+                  onOpenLogLine={onOpenLogLine}
+                />
+              </React.Fragment>
+            );
+          })
         )}
 
         {/* Follow playback pill — floats over the list when auto-scroll is
@@ -1087,6 +1110,8 @@ TranscriptView.propTypes = {
   hideSilenceMarkers: PropTypes.bool,
   enableTemporalFeatures: PropTypes.bool,
   embedded: PropTypes.bool,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
 };
 
 export default TranscriptView;

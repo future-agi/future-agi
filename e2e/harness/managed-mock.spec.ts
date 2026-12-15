@@ -43,7 +43,7 @@ test('managed mock safety accepts the exact configured route and registration wi
   expect(model.id).toBe('model-id');
   expect(fake.calls).toEqual([{ path: '/model-hub/custom_models/create/', body: {
     model_provider: 'openai', model_name: 'gpt-4o', input_token_cost: 0, output_token_cost: 0,
-    config_json: { key: 'local-dev-only-shared-secret-replace-me', api_base: 'http://agentcc-gateway:8080/v1' },
+    config_json: { key: E2E.gatewayInternalKey, api_base: 'http://agentcc-gateway:8080/v1' },
   } }]);
   fake.row.key_config = 'changed-route';
   await expect(model.assertReady()).rejects.toThrow('custom-model identity, credentials or route changed');
@@ -202,8 +202,8 @@ test('managed mock rejects YAML aliases before registration', async () => {
 
 // Offline-only capability cases; deliberately use base test with no fixtures.
 const backgroundEnvironment = {
-  AGENTCC_INTERNAL_API_KEY: 'local-dev-only-shared-secret-replace-me',
-  AGENTCC_ADMIN_TOKEN: 'local-dev-only-admin-token-replace-me',
+  AGENTCC_INTERNAL_API_KEY: E2E.gatewayInternalKey,
+  AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
   AGENTCC_INTERNAL_URL: 'http://agentcc-gateway:8080',
   AGENTCC_GATEWAY_INTERNAL_URL: 'http://agentcc-gateway:8080', MODEL_SERVING_URL: 'http://mock-llm:8080',
   ENV_TYPE: 'local', EE_LICENSE_KEY: '', NO_STARTUP_DB_MUTATIONS: 'true', OTEL_ENABLED: 'false',
@@ -260,7 +260,8 @@ test('managed mock allows only exact local Slack fixtures on application service
 for (const evalBackground of [false, true]) {
   test(`managed mock accepts only the optional E2E webhook secret (background=${evalBackground})`, async () => {
     const optionalEnvironments: Record<string, string>[] = [{}, { AGENTCC_WEBHOOK_SECRET: '' },
-      { AGENTCC_WEBHOOK_SECRET: 'e2e-agentcc-webhook-secret' }];
+      { AGENTCC_WEBHOOK_SECRET: 'e2e-agentcc-webhook-secret' },
+      { AGENTCC_LOG_FLUSH_INTERVAL: '250ms', AGENTCC_OTLP_FLUSH_INTERVAL: '250ms' }];
     for (const service of ['backend', 'worker', 'agentcc-gateway', 'mock-llm']) {
       for (const optional of optionalEnvironments) {
         validateMockEnvironment(service, { ...backgroundEnvironment, ...optional }, evalBackground);
@@ -279,6 +280,8 @@ for (const evalBackground of [false, true]) {
     ['non-mock webhook secret', { AGENTCC_WEBHOOK_SECRET: 'private-webhook-secret' }],
     ['webhook secret prefix', { AGENTCC_WEBHOOK_SECRET: 'e2e-agentcc-webhook-secret-extra' }],
     ['lookalike gateway key', { AGENTCC_WEBHOOK_SECRET_EXTRA: 'e2e-agentcc-webhook-secret' }],
+    ['non-e2e log flush interval', { AGENTCC_LOG_FLUSH_INTERVAL: '999s' }],
+    ['non-e2e otlp flush interval', { AGENTCC_OTLP_FLUSH_INTERVAL: '999s' }],
     ['external gateway', { AGENTCC_INTERNAL_URL: 'https://gateway.invalid' }],
     ['provider credential', { OPENAI_API_KEY: 'private-provider-key' }],
   ] as [string, Record<string, string>][]) {
@@ -390,9 +393,21 @@ for (const [name, mutate] of [
 }
 
 test('managed mock background never permits the gateway exception on the mock server', () => {
-  validateBackgroundMockMounts('mock-llm', [
+  const mockLlmMounts = [
     { Type: 'bind', Source: '/fixture/server.mjs', Destination: '/srv/server.mjs', RW: false },
-  ]);
+    { Type: 'bind', Source: '/fixture/wire.mjs', Destination: '/srv/wire.mjs', RW: false },
+  ];
+  validateBackgroundMockMounts('mock-llm', mockLlmMounts);
+  validateBackgroundMockMounts('mock-llm', [...mockLlmMounts].reverse());
+  expect(() => validateBackgroundMockMounts('mock-llm', [mockLlmMounts[0]])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    ...mockLlmMounts,
+    { Type: 'bind', Source: '/fixture/extra.mjs', Destination: '/srv/extra.mjs', RW: false },
+  ])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    mockLlmMounts[0],
+    { ...mockLlmMounts[1], RW: true },
+  ])).toThrow('STOP: managed mock');
   expect(() => validateBackgroundMockMounts('mock-llm', gatewayMounts)).toThrow('STOP: managed mock');
 });
 
@@ -487,20 +502,36 @@ test('managed mock background refuses a sandbox provider credential', () => {
     .toThrow('credential override');
   expect(() => validateMockEnvironment('worker', { ...backgroundEnvironment, E2B_API_KEY: 'e2e-mock' }, true))
     .toThrow('credential override');
+  expect(() => validateMockEnvironment('backend', { ...backgroundEnvironment, DAYTONA_API_KEY: 'e2e-mock' }, true))
+    .toThrow('credential override');
+  validateMockEnvironment('backend', {
+    ...backgroundEnvironment,
+    HOSTED_SANDBOX_PROVIDER: 'daytona',
+    DAYTONA_API_URL: 'http://mock-daytona:8080/api',
+    DAYTONA_API_KEY: 'e2e-mock',
+    ALK_DAYTONA_SNAPSHOT: 'e2e-mock',
+    AGENTCC_BASE_URL: 'http://agentcc-gateway:8080',
+    AGENTCC_HARNESS_API_KEY: E2E.gatewayInternalKey,
+  }, true);
 });
 
 // What Compose gives Standalone's `app`: docker-compose.yml's environment
-// interpolated from standalone-e2e.env alone (the overlay resets env_file).
+// interpolated from standalone-e2e.env plus bin/e2e's generated gateway
+// credentials (the overlay resets env_file).
 function composedStandaloneEnvironment(): Record<string, string> {
-  const vars = Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
-    .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
-    .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  const vars: Record<string, string> = {
+    ...Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
+      .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+    AGENTCC_INTERNAL_API_KEY: E2E.gatewayInternalKey,
+    AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
+  };
   const compose = parse(readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8'));
   const overlay = parse(readFileSync(new URL('../stack/docker-compose.standalone-e2e.yml', import.meta.url), 'utf8'));
   const environment = { ...compose.services.app.environment, ...overlay.services.app.environment };
   return Object.fromEntries(Object.entries(environment as Record<string, unknown>)
     .map(([key, value]) => [key, String(value ?? '').replace(/\$\{([A-Z0-9_]+)(?::?-([^}]*))?\}/g,
-      (_, name: string, fallback?: string) => vars[name] || fallback || '')]));
+      (_, name: string, fallback?: string) => (Object.hasOwn(vars, name) ? vars[name] : fallback) || '')]));
 }
 
 for (const evalBackground of [false, true]) {
@@ -569,7 +600,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
   const port = (url: string) => new URL(url).port;
   const gatewayConfig = repoFile('stack/gateway.e2e.yaml');
   const mock: FakeContainer = { service: 'mock-llm', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
-    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs']] };
+    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs'], [repoFile('stack/mock-llm/wire.mjs'), '/srv/wire.mjs']] };
   const mockSlack: FakeContainer = { service: 'mock-slack', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
     ports: { '8080/tcp': port(E2E.slackMockUrl) },
     mounts: [[repoFile('stack/mock-slack/server.mjs'), '/srv/server.mjs']] };
@@ -707,12 +738,12 @@ test('managed stack routing has runtime labels, network and read-only source pro
   await testInfo.attach('verified-managed-mock', { contentType: 'application/json', body: JSON.stringify(receipt) });
 });
 
-// Standalone post-recreation attestation. Deliberately outside the offline
+// Distributed post-recreation attestation. Deliberately outside the offline
 // `--grep 'managed mock'` selection; no actor/model fixture or dispatch.
-test('managed background routing has source, serving health and owned poller proof', async ({}, testInfo) => {
+const backgroundTest = process.env.E2E_STACK === 'standalone' ? test.skip : test;
+backgroundTest('managed background routing has source, serving health and owned poller proof', async ({}, testInfo) => {
   // The Standalone inspection does not re-express the background constructor
   // attestation (managed-mock-background.py pins Distributed host names).
-  test.skip(process.env.E2E_STACK === 'standalone', 'Distributed-only attestation');
   const receipt = inspectManagedMock({ evalBackground: true });
   await testInfo.attach('verified-managed-background-routing', {
     contentType: 'application/json', body: JSON.stringify(receipt),

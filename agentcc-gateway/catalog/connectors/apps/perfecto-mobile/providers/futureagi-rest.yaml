@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "perfecto-mobile"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/perfecto-mobile/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Perfecto-Authorization"
+      secret: true
+      label: "Perforce Perfecto API key"
+      help: "API credential from your Perforce Perfecto developer settings."
+      helpUrl: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
+  verify:
+    tool: "list_perf_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
+    format: "openapi-3"
+    sha256: "e76c2dc6e8b9c489c019f0942e1ca373bfca2d9c037b62745c877d3f8c590204"
+    licence: "Vendor API specification at perfecto.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

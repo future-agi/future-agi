@@ -9,6 +9,7 @@ the address the Minio SDK actually connects to.
 """
 
 import importlib
+import os
 import uuid
 from io import BytesIO
 from urllib.parse import urlparse
@@ -16,6 +17,9 @@ from urllib.parse import urlparse
 import pytest
 import requests
 from minio import Minio
+
+# The test compose MinIO; bin/test may move it (FI_TEST_MINIO_PORT).
+_MINIO = f"localhost:{os.environ.get('FI_TEST_MINIO_PORT', '19005')}"
 
 
 def _earlier_parse_endpoint(raw_endpoint):
@@ -186,8 +190,8 @@ def test_stored_url_is_left_alone_without_both_endpoints(
 @pytest.mark.parametrize(
     ("internal_url", "public_url"),
     [
-        ("http://localhost:19005\n", "http://localhost:19005/storage/"),
-        ("http://localhost:19005/", "http://localhost:19005\n"),
+        (f"http://{_MINIO}\n", f"http://{_MINIO}/storage/"),
+        (f"http://{_MINIO}/", f"http://{_MINIO}\n"),
     ],
 )
 def test_dataset_upload_roundtrips_real_minio(
@@ -211,7 +215,7 @@ def test_dataset_upload_roundtrips_real_minio(
     payload = b"a,b\n1,2\n"
     try:
         url = file_upload.upload_file_to_minio(BytesIO(payload), key)
-        assert url == f"http://localhost:19005/{bucket}/{key}"
+        assert url == f"http://{_MINIO}/{bucket}/{key}"
         reachable = minio_storage.server_reachable_url(url)
         with requests.get(reachable, timeout=10) as response:
             response.raise_for_status()

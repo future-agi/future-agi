@@ -1,9 +1,10 @@
-"""Missing prompt credentials are run-wide setup failures, not row output."""
+"""Prompt configuration failures keep their actionable run-boundary messages."""
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from asgiref.sync import async_to_sync
 from structlog.testing import capture_logs
 
 from agentic_eval.core_evals.run_prompt import litellm_response as prompt_module
@@ -13,7 +14,9 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.views import run_prompt as views
+from model_hub.views.prompt_template import PromptTemplateViewSet
 
 pytestmark = pytest.mark.django_db
 
@@ -208,3 +211,41 @@ def test_unexpected_prompt_failure_retains_one_error(monkeypatch, async_mode):
     ]
     assert len(errors) == 1
     assert "[NEW]" not in errors[0]["event"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("new_handlers", [False, True], ids=["legacy", "handlers"])
+def test_template_catalog_miss_reports_actionable_selection_once(
+    prompt_template, prompt_version, workspace, async_mode, new_handlers, monkeypatch
+):
+    model = "synthetic-retired-prompt-model"
+    prompt_version.prompt_config_snapshot["configuration"]["model"] = model
+    prompt_version.save(update_fields=["prompt_config_snapshot"])
+    monkeypatch.setattr(prompt_module, "USE_NEW_RUNPROMPT_HANDLERS", new_handlers)
+    ws = AsyncMock() if async_mode else MagicMock()
+    run = (
+        async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
+    )
+
+    with capture_logs() as logs:
+        run(
+            template=prompt_template,
+            execution=prompt_version,
+            organization_id=workspace.organization_id,
+            version_to_run=prompt_version.template_version,
+            is_run="prompt",
+            run_index=None,
+            workspace=workspace,
+            ws_manager=ws,
+        )
+
+    ws.send_error_message.assert_called_once()
+    message = ws.send_error_message.call_args.kwargs["error"]
+    assert f"Model '{model}' is not available" in message
+    assert "choose a supported model" in message
+    prompt_version.refresh_from_db()
+    assert prompt_version.output == [message]
+    warnings = [e["event"] for e in logs if e["log_level"] == "warning"]
+    assert warnings.count("prompt_model_unavailable") == 1
+    assert not any(e["log_level"] in {"error", "exception", "critical"} for e in logs)
