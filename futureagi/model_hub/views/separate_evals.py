@@ -5799,8 +5799,12 @@ def _persist_composite_evaluation(
             )
 
         return str(parent_row.id)
-    except Exception:
-        logger.exception("Failed to persist composite Evaluation records")
+    except Exception as exc:
+        logger.error(
+            "composite_evaluation_persist_failed",
+            error_type=type(exc).__name__,
+            exception_traceback=sanitized_exception_traceback(exc),
+        )
         return None
 
 
@@ -5946,9 +5950,10 @@ class CompositeEvalExecuteView(APIView):
             return self._gm.success_response(response.model_dump())
 
         except Exception as exc:
-            logger.exception(
+            logger.error(
                 "composite_eval_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Composite evaluation could not be executed")
 
@@ -6131,9 +6136,10 @@ class CompositeEvalAdhocExecuteView(APIView):
             return self._gm.success_response(response.model_dump())
 
         except Exception as exc:
-            logger.exception(
+            logger.error(
                 "composite_eval_adhoc_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Composite evaluation test could not be executed"
