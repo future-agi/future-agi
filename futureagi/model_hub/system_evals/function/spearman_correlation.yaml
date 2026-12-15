@@ -1,5 +1,6 @@
 eval_id: 181
 name: spearman_correlation
+display_name: "Spearman Correlation"
 description: Computes Spearman rank correlation coefficient. Measures monotonic relationship between two sets of values (-1 to 1, normalized to 0-1).
 eval_tags:
 - NLP Metrics

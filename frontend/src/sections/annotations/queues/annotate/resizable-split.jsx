@@ -32,6 +32,9 @@ export default function ResizableSplit({
   maxRightWidth = 720,
   storageKey,
   rightBackground = "background.paper",
+  rightHidden = false,
+  leftHidden = false,
+  leftSx,
 }) {
   const containerRef = useRef(null);
   const [rightWidth, setRightWidth] = useState(() => {
@@ -155,8 +158,10 @@ export default function ResizableSplit({
           // Width and style only: a responsive border shorthand resets the colour to the text colour.
           borderStyle: "solid",
           borderWidth: 0,
-          borderBottomWidth: { xs: 1, md: 0 },
+          borderBottomWidth: { xs: rightHidden ? 0 : 1, md: 0 },
           borderColor: "divider",
+          ...leftSx,
+          ...(leftHidden && { display: "none" }),
         }}
       >
         {left}
@@ -165,68 +170,72 @@ export default function ResizableSplit({
       {/* Splitter — visible 1px line centered in a 6px hit area. The
           hit area is wider so the handle is easy to grab without
           drawing a chunky vertical bar across the page. */}
-      <Box
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize panels"
-        tabIndex={0}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onMouseEnter={() => setHoverHandle(true)}
-        onMouseLeave={() => setHoverHandle(false)}
-        onKeyDown={onKeyDown}
-        sx={{
-          display: { xs: "none", md: "flex" },
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          width: DEFAULT_HANDLE_WIDTH,
-          cursor: "col-resize",
-          position: "relative",
-          touchAction: "none",
-          "&:focus-visible": { outline: "none" },
-          "&:focus-visible::before": {
-            outline: (theme) => `2px solid ${theme.palette.primary.main}`,
-            outlineOffset: 1,
-          },
-          // Visible line — a 1px column that brightens on hover/drag.
-          "&::before": {
-            content: '""',
-            display: "block",
-            width: 1,
-            height: "100%",
-            bgcolor: (theme) =>
-              isDragging || hoverHandle
-                ? theme.palette.primary.main
-                : theme.palette.divider,
-            transition: "background-color 120ms ease",
-          },
-          // Soft glow around the handle on hover so it's discoverable.
-          "&:hover::after": {
-            content: '""',
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: 0,
-            right: 0,
-            bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
-          },
-        }}
-      />
+      {!rightHidden && !leftHidden && (
+        <Box
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize panels"
+          tabIndex={0}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onMouseEnter={() => setHoverHandle(true)}
+          onMouseLeave={() => setHoverHandle(false)}
+          onKeyDown={onKeyDown}
+          sx={{
+            display: { xs: "none", md: "flex" },
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            width: DEFAULT_HANDLE_WIDTH,
+            cursor: "col-resize",
+            position: "relative",
+            touchAction: "none",
+            "&:focus-visible": { outline: "none" },
+            "&:focus-visible::before": {
+              outline: (theme) => `2px solid ${theme.palette.primary.main}`,
+              outlineOffset: 1,
+            },
+            // Visible line — a 1px column that brightens on hover/drag.
+            "&::before": {
+              content: '""',
+              display: "block",
+              width: 1,
+              height: "100%",
+              bgcolor: (theme) =>
+                isDragging || hoverHandle
+                  ? theme.palette.primary.main
+                  : theme.palette.divider,
+              transition: "background-color 120ms ease",
+            },
+            // Soft glow around the handle on hover so it's discoverable.
+            "&:hover::after": {
+              content: '""',
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
+            },
+          }}
+        />
+      )}
 
-      <Box
-        sx={{
-          flex: { xs: "1 1 auto", md: "0 0 auto" },
-          width: { xs: "100%", md: rightWidth },
-          minWidth: 0,
-          overflow: "auto",
-          bgcolor: rightBackground,
-        }}
-      >
-        {right}
-      </Box>
+      {!rightHidden && (
+        <Box
+          sx={{
+            flex: leftHidden ? 1 : { xs: "1 1 auto", md: "0 0 auto" },
+            width: leftHidden ? "100%" : { xs: "100%", md: rightWidth },
+            minWidth: 0,
+            overflow: "auto",
+            bgcolor: rightBackground,
+          }}
+        >
+          {right}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -240,4 +249,7 @@ ResizableSplit.propTypes = {
   maxRightWidth: PropTypes.number,
   storageKey: PropTypes.string,
   rightBackground: PropTypes.string,
+  rightHidden: PropTypes.bool,
+  leftHidden: PropTypes.bool,
+  leftSx: PropTypes.object,
 };

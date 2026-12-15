@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.hiverhq.com/",
+    "sha256": "bff8508dfbb05a11129827c879c8f5ec6a46e91bd6ae07b1656d5968d755de46"
+  },
+  "tools": [
+    {
+      "name": "list_shared_inboxes",
+      "title": "List Hiver shared inboxes",
+      "description": "Retrieve a paginated list of shared inboxes from Hiver.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shared-inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shared inboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shared_inbox",
+      "title": "Get Hiver shared inbox",
+      "description": "Fetch full details for one Hiver shared inbox by inbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shared-inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Hiver shared inbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shared_inbox",
+      "title": "Create Hiver shared inbox",
+      "description": "Create a new shared inbox record in Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shared-inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shared inbox display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Group email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shared_inbox",
+      "title": "Update Hiver shared inbox",
+      "description": "Update fields on an existing Hiver shared inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shared-inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Hiver shared inbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared inbox display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Group email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hiver_conversations",
+      "title": "List Hiver hiver conversations",
+      "description": "Retrieve a paginated list of hiver conversations from Hiver.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hiver conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hiver_conversation",
+      "title": "Get Hiver hiver conversation",
+      "description": "Fetch full details for one Hiver hiver conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Hiver hiver conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hiver_conversation",
+      "title": "Create Hiver hiver conversation",
+      "description": "Create a new hiver conversation record in Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Shared inbox ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Thread subject"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Assigned teammate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "inbox_id",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hiver_conversation",
+      "title": "Update Hiver hiver conversation",
+      "description": "Update fields on an existing Hiver hiver conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Hiver hiver conversation identifier"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Shared inbox ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Thread subject"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Assigned teammate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hiver_conversation",
+      "title": "Delete Hiver hiver conversation",
+      "description": "Permanently delete a hiver conversation from Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Hiver hiver conversation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbox_tags",
+      "title": "List Hiver inbox tags",
+      "description": "Retrieve a paginated list of inbox tags from Hiver.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbox tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbox_tag",
+      "title": "Get Hiver inbox tag",
+      "description": "Fetch full details for one Hiver inbox tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Hiver inbox tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbox_tag",
+      "title": "Create Hiver inbox tag",
+      "description": "Create a new inbox tag record in Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Conversation tag name"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Shared inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "name",
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inbox_tag",
+      "title": "Delete Hiver inbox tag",
+      "description": "Permanently delete a inbox tag from Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Hiver inbox tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_csat_ratings",
+      "title": "List Hiver csat ratings",
+      "description": "Retrieve a paginated list of csat ratings from Hiver.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/csat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csat ratings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csat_rating",
+      "title": "Get Hiver csat rating",
+      "description": "Fetch full details for one Hiver csat rating by rating_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/csat/{rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rating_id": {
+            "type": "string",
+            "description": "Hiver csat rating identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_csat_ratings",
+      "title": "Search Hiver csat ratings",
+      "description": "Search and filter Hiver csat ratings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/csat/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for csat ratings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_csat_rating",
+      "title": "Delete Hiver csat rating",
+      "description": "Permanently delete a csat rating from Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/csat/{rating_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rating_id": {
+            "type": "string",
+            "description": "Hiver csat rating identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "rating_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_hiver_internal_note",
+      "title": "Add Hiver collaborative note",
+      "description": "Post an internal @mention note alongside an email thread inside Hiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations/{conversation_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Internal note text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "conversation_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hiver_conv_status",
+      "title": "Update Hiver conversation status",
+      "description": "Mark a shared-inbox email conversation unassigned, pending, or closed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/conversations/{conversation_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, pending, or closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hiverhq.com",
+        "required": [
+          "conversation_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

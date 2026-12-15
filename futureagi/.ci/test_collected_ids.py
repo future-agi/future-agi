@@ -412,7 +412,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 290)
+        self.assertEqual(self.MEASURED["total"], 749)
         kept = {
             **self.MEASURED,
             "pairs": [

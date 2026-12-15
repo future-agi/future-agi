@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "harness"
+version: "1.0.0"
+name: "Harness"
+description: "Automate Harness CI/CD pipelines, CD services, infrastructure connectors, and freeze windows."
+vendor:
+  name: "Harness"
+  domains:
+    - "harness.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "continuous-delivery"
+  - "devtools"
+tags:
+  - "harness"
+  - "pipelines"
+  - "cd"
+  - "chaos"
+docsUrl: "https://apidocs.harness.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.harness.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,36 @@
+schema: "connector-manifest/v1#provider"
+app: "local-prometheus-mcp"
+id: "local"
+version: "1.0.0"
+kind: "vendor_local"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "stdio"
+  command: "uvx"
+  args:
+    - "prometheus-mcp-server"
+hosted: false
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "local_setup"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "kind"
+    url: "https://github.com/pab1it0/prometheus-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

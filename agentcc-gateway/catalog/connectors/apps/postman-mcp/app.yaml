@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "postman-mcp"
+version: "1.0.0"
+name: "Postman API Network MCP"
+description: "Official Postman remote MCP server for workspaces, API collections, environments, and mocks."
+vendor:
+  name: "Postman"
+  domains:
+    - "postman.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-testing"
+  - "devtools"
+  - "mcp"
+tags:
+  - "postman"
+  - "collections"
+  - "specs"
+  - "mcp"
+docsUrl: "https://learning.postman.com/docs/developer/postman-api/postman-mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learning.postman.com/docs/developer/postman-api/postman-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

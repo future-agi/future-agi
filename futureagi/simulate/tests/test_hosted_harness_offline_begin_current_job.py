@@ -9,6 +9,7 @@ from simulate.models import HostedHarnessJob
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
 @pytest.mark.django_db
@@ -34,19 +35,17 @@ def test_offline_begin_sees_job_committed_after_the_attempt_was_loaded(
     }
     uploads = {}
 
-    def download(path, timeout=None):
-        if path == request_path:
-            return json.dumps(request).encode()
-        raise FileNotFoundError(path)
+    def other_exec(command, **_kwargs):
+        if response_path in command:
+            return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
+        return SimpleNamespace(exit_code=0, result=request_path)
 
     sandbox = SimpleNamespace(
         process=SimpleNamespace(
-            exec=lambda *args, **kwargs: SimpleNamespace(
-                exit_code=0, result=request_path
-            )
+            exec=reading_exec({request_path: request}, otherwise=other_exec)
         ),
         fs=SimpleNamespace(
-            download_file=download,
+            download_file=refuse_read,
             upload_file=lambda body, path: uploads.__setitem__(path, body),
         ),
     )
