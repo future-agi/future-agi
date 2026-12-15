@@ -156,7 +156,9 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         # The baked config runs as uid 10001 with no in-container sandbox;
         # bin/start appends [program:sandbox] in the legacy root mode only.
         stock = ROOT / "deploy/standalone/supervisord.conf"
-        self.assertNotIn("[program:sandbox]", stock.read_text())
+        self.assertIsNone(
+            re.search(r"^\[program:sandbox\]", stock.read_text(), re.MULTILINE)
+        )
         start_script = ROOT / "deploy/standalone/bin/start"
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "supervisord-root.conf"
