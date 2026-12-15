@@ -190,8 +190,10 @@ def _run_capturing_llm_client(evaluator: AgentEvaluator, **run_inputs):
 
     async def _fake_agent_run(self_loop, *_args, **_kwargs):
         captured.append(self_loop.llm_client)
+        verdict = '{"result": "Pass", "explanation": "ok"}'
+        self_loop.final_turn_content = verdict
         return {
-            "content": '{"result": "Pass", "explanation": "ok"}',
+            "content": verdict,
             "tool_calls": [],
         }
 
