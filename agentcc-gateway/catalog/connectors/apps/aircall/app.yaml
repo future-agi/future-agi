@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aircall"
+version: "1.0.0"
+name: "Aircall"
+description: "Cloud business phone system for sales and support teams with call tagging, IVR, and CRM sync."
+vendor:
+  name: "Aircall"
+  domains:
+    - "aircall.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-phone"
+  - "voice"
+  - "sales-support-phone"
+tags:
+  - "voip"
+  - "cloud-phone"
+  - "calls"
+  - "numbers"
+docsUrl: "https://developer.aircall.io/api-references/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.aircall.io/api-references/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

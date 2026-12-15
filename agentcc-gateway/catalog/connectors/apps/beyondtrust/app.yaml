@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "beyondtrust"
+version: "1.0.0"
+name: "BeyondTrust Password Safe"
+description: "Privileged password vaulting, just-in-time elevation, and remote session recording."
+vendor:
+  name: "BeyondTrust"
+  domains:
+    - "beyondtrust.com"
+    - "beyondtrustcloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "pam"
+  - "security"
+  - "secrets"
+tags:
+  - "beyondtrust"
+  - "password-safe"
+  - "session-mgmt"
+docsUrl: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

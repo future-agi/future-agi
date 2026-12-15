@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "grouparoo"
+version: "1.0.0"
+name: "Grouparoo"
+description: "Open-source reverse ETL syncing warehouse customer profiles and groups to SaaS."
+vendor:
+  name: "Grouparoo"
+  domains:
+    - "grouparoo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reverse-etl"
+  - "data-sync"
+  - "cdp"
+tags:
+  - "grouparoo"
+  - "profiles"
+  - "reverse-etl"
+  - "sync"
+docsUrl: "https://www.grouparoo.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.grouparoo.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

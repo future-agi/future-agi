@@ -137,16 +137,9 @@ def test_registered_activity(monkeypatch):
     [task_log] = [
         e for e in events if e.get("logger") == "tracer.utils.trace_ingestion"
     ]
-    assert any(
-        error["type"] == "ValueError"
-        and any(
-            f.get("module") == "tracer.utils.trace_ingestion"
-            and f.get("function") == "bulk_create_observation_span_task"
-            and f.get("lineno", 0) > 0
-            for f in error["stacktrace"]["frames"]
-        )
-        for error in task_log["exception"]["values"]
-    )
+    assert task_log["level"] == "error"
+    assert "exception" not in task_log
+    assert task_log["logentry"] == {"message": "Structured log"}
     assert any(
         error["type"] == "RuntimeError"
         and error["value"] == sentry._REDACTED
@@ -412,6 +405,7 @@ def test_feed_wsgi(monkeypatch):
     monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
     monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
     monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)
     expected = {
@@ -728,6 +722,41 @@ def assert_local_error(pipeline, logger_name, marker, **expected):
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])
+def test_provider_event_groups(monkeypatch, pipeline):
+    name = "tracer.utils.observability_provider"
+    marker = uuid4().hex
+    fetch = "provider_log_fetch_failed"
+    rejected = "provider_manual_run_rejected"
+    with provider_capture(monkeypatch, pipeline) as wire:
+        logger = structlog.get_logger(name)
+        for event, status in ((fetch, 502), (rejected, 400), (fetch, 503)):
+            logger.error(event, status_code=status, provider_id=marker, detail=marker)
+        logger.error(marker, status_code=marker, count=2)
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = ["explicit-group"]
+            logger.error(fetch)
+
+    first, other, repeat, unknown, explicit = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == name
+    ]
+    for item, title, code in (
+        (first, fetch, 502),
+        (other, rejected, 400),
+        (repeat, fetch, 503),
+    ):
+        assert item["logentry"] == {"message": title}
+        assert item["fingerprint"] == ["structured-log", title]
+        assert item["extra"] == {"status_code": code}
+    assert unknown["logentry"] == {"message": "Structured log"}
+    assert unknown["extra"] == {"count": 2}
+    assert "fingerprint" not in unknown
+    assert explicit["fingerprint"] == ["explicit-group"]
+    assert all(marker.encode() not in packet for packet in wire.raw)
+
+
+@pytest.mark.parametrize("pipeline", ["django", "local", "production"])
 @override_settings(USAGE_EVENTS_ENABLED=False)
 def test_structured_provider_log(monkeypatch, pipeline):
     marker, unknown_name = uuid4().hex, uuid4().hex
@@ -844,6 +873,58 @@ def test_structured_provider_log(monkeypatch, pipeline):
     assert any(b.get("message") == "next diagnostic" for b in events)
     for value in (marker, unknown_name):
         assert all(value.encode() not in packet for packet in wire.raw)
+
+
+def test_retell_poll_alerts(monkeypatch):
+    stale, waiting, failing = uuid4(), uuid4(), uuid4()
+    marker = uuid4().hex
+    with provider_capture(monkeypatch, "production") as wire:
+        from tracer.utils import observability_provider as op
+
+        now = op.timezone.now()
+        created = now - timedelta(days=8)
+        op._log_watermark_age(uuid4(), now, now, created, None)
+        op._log_watermark_age(stale, now, now - timedelta(days=7), created, None)
+        provider = SimpleNamespace(
+            id=waiting,
+            poll_state={
+                "retell": {
+                    "backoff_until": (now + timedelta(hours=1)).isoformat(),
+                    "total_page_failures": op.RETELL_MAX_FAILED_RUNS,
+                }
+            },
+        )
+        with structlog.contextvars.bound_contextvars(detail=marker):
+            op._poll_retell_provider(provider)
+            op._log_incomplete(failing, [0, 0, 1, 0, 0, 0], op.RETELL_MAX_FAILED_RUNS)
+
+    expected = {
+        "retell_watermark_stale": stale,
+        "retell_poll_backoff": waiting,
+        "retell_store_incomplete": failing,
+    }
+    alerts = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == op.__name__
+    ]
+    assert [alert["logentry"] for alert in alerts] == [
+        {"message": title} for title in expected
+    ]
+    for alert, (title, pid) in zip(alerts, expected.items(), strict=True):
+        assert alert["level"] == "error"
+        assert not alert.get("extra")
+        local_fields = {} if pid == stale else {"detail": marker}
+        assert_local_error(
+            "production",
+            op.__name__,
+            str(pid),
+            event=title,
+            provider_id=str(pid),
+            **local_fields,
+        )
+    for value in (marker, stale, waiting, failing):
+        assert all(str(value).encode() not in packet for packet in wire.raw)
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])

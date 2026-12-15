@@ -12,7 +12,7 @@ import (
 
 // LanguageGuardrail detects language mismatches and blocks non-allowed languages.
 type LanguageGuardrail struct {
-	allowedScripts []string // e.g., ["latin", "cyrillic"]
+	allowedScripts []string // e.g., ["latin", "common"]
 	configErr      error
 }
 
@@ -159,7 +159,7 @@ func extractUserText(input *guardrails.CheckInput) string {
 		if m.Role != "user" {
 			continue
 		}
-		if t, ok := guardrails.ExtractContentText(m.Content); ok {
+		if t, ok := guardrails.ContentText(m.Content); ok {
 			parts = append(parts, t)
 		}
 	}

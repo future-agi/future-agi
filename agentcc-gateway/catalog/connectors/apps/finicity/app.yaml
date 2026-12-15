@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "finicity"
+version: "1.0.0"
+name: "Mastercard Finicity"
+description: "Mastercard US open banking API for verified assets, income, employment, and cashflow."
+vendor:
+  name: "Mastercard"
+  domains:
+    - "finicity.com"
+    - "mastercard.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "open-banking"
+  - "underwriting"
+  - "fintech"
+tags:
+  - "finicity"
+  - "mastercard"
+  - "voa"
+  - "voi"
+  - "cashflow"
+docsUrl: "https://developer.mastercard.com/open-banking-us/documentation/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.mastercard.com/open-banking-us/documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

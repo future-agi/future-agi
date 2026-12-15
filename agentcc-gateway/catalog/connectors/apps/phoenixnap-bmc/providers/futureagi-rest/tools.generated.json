@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.phoenixnap.com/apis",
+    "sha256": "6b78175f2bdf2d9f620c94494457622a86d30327cbec292e60781f39651d1e3a"
+  },
+  "tools": [
+    {
+      "name": "list_bmc_servers",
+      "title": "List phoenixNAP Bare Metal Cloud bmc servers",
+      "description": "Retrieve a paginated list of bmc servers from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmc servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmc_server",
+      "title": "Get phoenixNAP Bare Metal Cloud bmc server",
+      "description": "Fetch full details for one phoenixNAP Bare Metal Cloud bmc server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmc_server",
+      "title": "Create phoenixNAP Bare Metal Cloud bmc server",
+      "description": "Create a new bmc server record in phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "description": "Server hostname"
+          },
+          "os": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Bare metal SKU"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter code (e.g. PHX)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "hostname",
+          "os",
+          "type",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bmc_server",
+      "title": "Update phoenixNAP Bare Metal Cloud bmc server",
+      "description": "Update fields on an existing phoenixNAP Bare Metal Cloud bmc server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bmc/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc server identifier"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Server hostname"
+          },
+          "os": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Bare metal SKU"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter code (e.g. PHX)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmc_server",
+      "title": "Delete phoenixNAP Bare Metal Cloud bmc server",
+      "description": "Permanently delete a bmc server from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bmc/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmc_private_nets",
+      "title": "List phoenixNAP Bare Metal Cloud bmc private nets",
+      "description": "Retrieve a paginated list of bmc private nets from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/networks/v1/private-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmc private nets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmc_private_net",
+      "title": "Get phoenixNAP Bare Metal Cloud bmc private net",
+      "description": "Fetch full details for one phoenixNAP Bare Metal Cloud bmc private net by network_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/networks/v1/private-networks/{network_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc private net identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmc_private_net",
+      "title": "Create phoenixNAP Bare Metal Cloud bmc private net",
+      "description": "Create a new bmc private net record in phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/networks/v1/private-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Private VLAN name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location code"
+          },
+          "cidr": {
+            "type": "string",
+            "description": "IPv4 CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "name",
+          "location",
+          "cidr"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmc_private_net",
+      "title": "Delete phoenixNAP Bare Metal Cloud bmc private net",
+      "description": "Permanently delete a bmc private net from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bmc/v1/networks/v1/private-networks/{network_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc private net identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmc_ip_blocks",
+      "title": "List phoenixNAP Bare Metal Cloud bmc ip blocks",
+      "description": "Retrieve a paginated list of bmc ip blocks from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/ips/v1/ip-blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmc ip blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmc_ip_block",
+      "title": "Get phoenixNAP Bare Metal Cloud bmc ip block",
+      "description": "Fetch full details for one phoenixNAP Bare Metal Cloud bmc ip block by ip_block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/ips/v1/ip-blocks/{ip_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip_block_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc ip block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "ip_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmc_ip_block",
+      "title": "Create phoenixNAP Bare Metal Cloud bmc ip block",
+      "description": "Create a new bmc ip block record in phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/ips/v1/ip-blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "Datacenter code"
+          },
+          "cidrBlockSize": {
+            "type": "string",
+            "description": "CIDR mask (e.g. /29)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "location",
+          "cidrBlockSize"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmc_ip_block",
+      "title": "Delete phoenixNAP Bare Metal Cloud bmc ip block",
+      "description": "Permanently delete a bmc ip block from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bmc/v1/ips/v1/ip-blocks/{ip_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip_block_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc ip block identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "ip_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmc_storage_nets",
+      "title": "List phoenixNAP Bare Metal Cloud bmc storage nets",
+      "description": "Retrieve a paginated list of bmc storage nets from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/network-storage/v1/storage-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmc storage nets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmc_storage_net",
+      "title": "Get phoenixNAP Bare Metal Cloud bmc storage net",
+      "description": "Fetch full details for one phoenixNAP Bare Metal Cloud bmc storage net by storage_net_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bmc/v1/network-storage/v1/storage-networks/{storage_net_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_net_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc storage net identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "storage_net_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmc_storage_net",
+      "title": "Create phoenixNAP Bare Metal Cloud bmc storage net",
+      "description": "Create a new bmc storage net record in phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/network-storage/v1/storage-networks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storage network name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Location code"
+          },
+          "volumes": {
+            "type": "array",
+            "description": "NFS volume specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "name",
+          "location",
+          "volumes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmc_storage_net",
+      "title": "Delete phoenixNAP Bare Metal Cloud bmc storage net",
+      "description": "Permanently delete a bmc storage net from phoenixNAP Bare Metal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bmc/v1/network-storage/v1/storage-networks/{storage_net_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_net_id": {
+            "type": "string",
+            "description": "phoenixNAP Bare Metal Cloud bmc storage net identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "storage_net_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_bmc_server",
+      "title": "Reset phoenixNAP BMC server",
+      "description": "Reinstall the OS and reset credentials on a phoenixNAP bare metal server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/servers/{server_id}/actions/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "BMC server ID"
+          },
+          "installDefaultSshKeys": {
+            "type": "boolean",
+            "description": "Install account SSH keys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_bmc_server",
+      "title": "Reboot phoenixNAP BMC server",
+      "description": "Trigger a hardware reboot on a phoenixNAP bare metal server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bmc/v1/servers/{server_id}/actions/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "BMC server ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.phoenixnap.com",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

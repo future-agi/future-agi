@@ -94,12 +94,18 @@ def _scenario(
     statuses: dict[int, str],
     trials: int,
 ) -> dict[str, Any]:
+    from simulate.services.harness_releases import scenario_folder
+
     outcomes = [statuses.get(index) for index in range(1, trials + 1)]
     passed = outcomes.count("passed")
     failed = outcomes.count("failed")
+    name = (
+        str(entry.get("name") or "").strip()
+        or scenario_folder(entry).rsplit("/", 1)[-1]
+    )
     return {
         "scenario_key": key,
-        "name": entry["path"].rsplit("/", 1)[-1],
+        "name": name,
         "use_case": persona.get("scenario_name") or "",
         "origin": entry["origin"],
         "trials": outcomes,

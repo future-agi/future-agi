@@ -28,6 +28,10 @@ import {
   useRenewalPreview,
   useRenewReleaseRequest,
 } from "src/api/skills/review-production";
+import {
+  getSkillErrorCode,
+  operationStatus,
+} from "src/api/skills/operation-errors";
 import { OperationFeedback, useReviewedOperation } from "./ReleaseRequestPanel";
 
 // Intent: an assigned reviewer sees exactly what changed after a race and
@@ -135,7 +139,23 @@ export default function ReleaseRenewalDialog({
   // whenever the renewal the server shows changes.
   const inspection = useAcknowledgment(value?.fingerprint ?? null);
   const current =
-    preview.isError && preview.error?.code === "review_current";
+    preview.isError && getSkillErrorCode(preview.error) === "review_current";
+  const previewStatus = operationStatus(preview.error);
+  const closedConflict =
+    preview.isError &&
+    !current &&
+    (previewStatus === 409 ||
+      ["request_closed", "review_closed", "release_request_closed"].includes(
+        getSkillErrorCode(preview.error),
+      ));
+  const operationError = operation.failure ?? operation.error;
+  const operationStatusCode = operationStatus(operationError);
+  const renewClosedConflict =
+    Boolean(operationError) &&
+    (operationStatusCode === 409 ||
+      ["request_closed", "review_closed", "release_request_closed"].includes(
+        getSkillErrorCode(operationError),
+      ));
   const acknowledged = Boolean(value) && inspection.acknowledgedIdentity === value.fingerprint;
   const rules = ruleChanges(value);
   // The dialog stays mounted across renewals (one stable parent), so an
@@ -202,7 +222,12 @@ export default function ReleaseRenewalDialog({
             This revision is still current. Nothing needs renewal.
           </Alert>
         )}
-        {preview.isError && !current && (
+        {closedConflict && (
+          <Alert severity="warning">
+            This release request is already closed and can no longer be renewed.
+          </Alert>
+        )}
+        {preview.isError && !current && !closedConflict && (
           <Alert severity="error">
             Could not load the changes. No revision was created. Close and
             check current access.
@@ -266,7 +291,14 @@ export default function ReleaseRenewalDialog({
               label="I've checked every change since the last approval, and it needs approving again." />
           </>
         )}
-        <OperationFeedback operation={operation} />
+        {renewClosedConflict ? (
+          <Alert severity="warning">
+            This release request is already closed and can no longer be renewed.
+            Close this dialog and refresh the page.
+          </Alert>
+        ) : (
+          <OperationFeedback operation={operation} />
+        )}
         <Typography variant="s3" color="text.secondary">Approving again records a new approval. Renew and decide later keeps the request open.</Typography>
       </Stack>
       </DialogContent>

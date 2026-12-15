@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tripadvisor"
+version: "1.0.0"
+name: "Tripadvisor Content"
+description: "Fetch verified Tripadvisor hotel, restaurant, and attraction ratings, reviews, and photos."
+vendor:
+  name: "Tripadvisor"
+  domains:
+    - "tripadvisor.com"
+    - "readme.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "travel"
+  - "reviews"
+  - "hospitality"
+tags:
+  - "tripadvisor"
+  - "hotels"
+  - "restaurants"
+  - "attractions"
+docsUrl: "https://tripadvisor-content-api.readme.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tripadvisor-content-api.readme.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

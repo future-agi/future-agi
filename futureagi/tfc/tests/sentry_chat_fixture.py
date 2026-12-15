@@ -227,7 +227,9 @@ def claimed_prompt_chat(monkeypatch):
             "workspace__is_active": True,
             "workspace__deleted": False,
         }
-        return SimpleNamespace(first=lambda: key)
+        rows = SimpleNamespace(first=lambda: key)
+        rows.order_by = lambda *fields: rows
+        return rows
 
     monkeypatch.setattr(ApiKey.objects, "filter", workspace_key)
 
