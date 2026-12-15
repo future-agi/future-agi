@@ -1298,8 +1298,6 @@ function ConnectorDetailPanel({
     name: "",
     server_url: "",
     api_key: "",
-    oauth_client_id: "",
-    oauth_client_secret: "",
   });
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1311,18 +1309,13 @@ function ConnectorDetailPanel({
         name: connector.name || "",
         server_url: connector.server_url || connector.serverUrl || "",
         api_key: "",
-        oauth_client_id:
-          connector.oauth_client_id || connector.oauthClientId || "",
-        oauth_client_secret: "",
       });
-      setShowAdvanced(!!(connector.oauth_client_id || connector.oauthClientId));
+      setShowAdvanced(false);
     } else if (isEditing) {
       setForm({
         name: "",
         server_url: "",
         api_key: "",
-        oauth_client_id: "",
-        oauth_client_secret: "",
       });
       setShowAdvanced(false);
     }
@@ -1347,8 +1340,6 @@ function ConnectorDetailPanel({
       const payload = { ...form };
       // Don't send empty optional fields
       if (!payload.api_key) delete payload.api_key;
-      if (!payload.oauth_client_id) delete payload.oauth_client_id;
-      if (!payload.oauth_client_secret) delete payload.oauth_client_secret;
 
       let result;
       if (connector?.id) {
@@ -1557,31 +1548,14 @@ function ConnectorDetailPanel({
         </ButtonBase>
 
         {showAdvanced && (
-          <>
-            <TextField
-              fullWidth
-              placeholder="OAuth Client ID (optional)"
-              value={form.oauth_client_id}
-              onChange={handleChange("oauth_client_id")}
-              sx={inputSx}
-            />
-            <TextField
-              fullWidth
-              placeholder="OAuth Client Secret (optional)"
-              type="password"
-              value={form.oauth_client_secret}
-              onChange={handleChange("oauth_client_secret")}
-              sx={inputSx}
-            />
-            <TextField
-              fullWidth
-              placeholder="API Key / Bearer Token (optional)"
-              type="password"
-              value={form.api_key}
-              onChange={handleChange("api_key")}
-              sx={inputSx}
-            />
-          </>
+          <TextField
+            fullWidth
+            placeholder="API Key / Bearer Token (optional)"
+            type="password"
+            value={form.api_key}
+            onChange={handleChange("api_key")}
+            sx={inputSx}
+          />
         )}
 
         {/* Trust warning */}
