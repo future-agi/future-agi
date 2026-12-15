@@ -3782,7 +3782,8 @@ def rl_availability(
 ) -> tuple[bool, str | None]:
     """Whether ``environment`` can be trained with RL, and a plain reason when not.
 
-    Checks voice modality, CUA refusal, and (when ``lock`` exists)
+    Checks voice modality, CUA refusal, and (for active built locks with TREE_V1
+    hashes, matching ``_built_locks`` / ``_built_playable``)
     ``rl_built.refusal(lock)`` (not built, compose-unsupported, or bundle
     unavailable). Does not predict runtime ``create_session`` refusals (not
     servable, org usage cap, or admissions closed).
@@ -3793,7 +3794,12 @@ def rl_availability(
         return False, _VOICE_RL_REFUSAL
     if cua_refusal is not None:
         return False, cua_refusal.message
-    if lock is not None and (refusal := rl_built.refusal(lock)) is not None:
+    if (
+        lock is not None
+        and (lock.environment_version.hash_kind, lock.suite_version.hash_kind)
+        == (HashKind.TREE_V1, HashKind.TREE_V1)
+        and (refusal := rl_built.refusal(lock)) is not None
+    ):
         return False, refusal.message
     return True, None
 
