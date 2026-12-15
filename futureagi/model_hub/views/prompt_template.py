@@ -31,6 +31,7 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -52,7 +53,6 @@ from django.db.models import (
 )
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
