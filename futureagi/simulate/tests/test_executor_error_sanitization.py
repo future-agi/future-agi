@@ -65,7 +65,7 @@ def test_execute_test_outer_error_sanitizes_exception_and_preserves_setup_errors
             side_effect=RuntimeError(MARKER),
         ),
     ):
-        result = executor.execute_test(run_test_id, user_id)
+        result = executor.execute_test(run_test_id, user_id, [str(uuid4())])
 
     captured = capsys.readouterr()
     assert result["success"] is False
@@ -84,7 +84,7 @@ def test_execute_test_outer_error_sanitizes_exception_and_preserves_setup_errors
         ),
         patch.object(executor, "_validate_test_ready", return_value=False),
     ):
-        setup_result = executor.execute_test(run_test_id, user_id)
+        setup_result = executor.execute_test(run_test_id, user_id, [str(uuid4())])
 
     assert setup_result["success"] is False
     assert setup_result["error"] == "Test is not ready to run"
