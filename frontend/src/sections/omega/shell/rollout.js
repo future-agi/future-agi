@@ -24,6 +24,16 @@ export const PRODUCT_LABEL = Object.freeze({
   [OMEGA_PRODUCT.HUB]: "Hub",
 });
 
+// Products the public website lists with an Open button. Their existence is
+// public, so on hosted ProductGate shows an org that is not admitted a
+// request-access state instead of the 404 (OME-1753). Every other product
+// stays dark. Admission itself is unchanged: the server still decides.
+export const PUBLICLY_LISTED_PRODUCTS = Object.freeze(
+  new Set([OMEGA_PRODUCT.CONSOLE, OMEGA_PRODUCT.SANDBOXES]),
+);
+
+export const REQUEST_ACCESS_HREF = "https://futureagi.com/contact-us";
+
 export const PRODUCT_STATUS = Object.freeze({
   LOADING: "loading",
   ADMITTED: "admitted",
