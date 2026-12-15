@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zotero-mcp"
+version: "1.0.0"
+name: "Zotero Research Local MCP"
+description: "Search local Zotero scholarly libraries, PDF highlights, and BibTeX citations via stdio MCP."
+vendor:
+  name: "Corporation for Digital Scholarship"
+  domains:
+    - "zotero.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic"
+  - "citations"
+  - "mcp-local"
+tags:
+  - "zotero"
+  - "bibtex"
+  - "papers"
+  - "stdio"
+docsUrl: "https://www.zotero.org/support/dev/web_api/v3/start"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zotero.org/support/dev/web_api/v3/start"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

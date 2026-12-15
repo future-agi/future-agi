@@ -78,6 +78,10 @@ class HarnessSuiteRelease(BaseModel):
     manifest = models.JSONField()
     # The scenario records the platform creates for a composition (`provision.json`).
     personas = models.JSONField(default=list)
+    # A ready (system, root) suite's fixed train/test split, scenario key to split: its
+    # `splits.json`, or for one sealed before ALK wrote that file, what the rule decides
+    # for it. Read once, then kept, so every organization's lock gets the same split.
+    splits = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_suite_release"
@@ -192,3 +196,137 @@ class HarnessDesignDocument(BaseModel):
     class Meta:
         db_table = "simulate_harness_design_document"
         ordering = ("-created_at",)
+
+
+class HarnessReleaseLock(BaseModel):
+    """Verified catalogue release pair and its immutable task/split/scorer snapshot.
+
+    Kept separate from workspace locks: publishing a benchmark never creates a
+    private job, agent, credentials or default pointers in any tenant.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    suite = models.OneToOneField(
+        HarnessSuiteRelease, on_delete=models.PROTECT, related_name="release_lock"
+    )
+    digest = models.CharField(max_length=71, unique=True)
+    document = models.JSONField()
+    locked_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "simulate_harness_release_lock"
+
+
+class HarnessCatalogueExternalEntry(BaseModel):
+    """An external OpenReward or GitHub environment link added by an organization to its
+    environment catalogue. Stored as discovered and unsupported until a tested adapter exists."""
+
+    class SourceHost(models.TextChoices):
+        OPENREWARD = "openreward", "OpenReward"
+        GITHUB = "github", "GitHub"
+
+    class SupportStatus(models.TextChoices):
+        READY_TO_RUN = "ready_to_run", "Ready to run"
+        CHECKS_PENDING = "checks_pending", "Checks pending"
+        DISCOVERED_UNSUPPORTED = "discovered_unsupported", "Discovered · Unsupported"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="harness_catalogue_external_entries",
+    )
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="harness_catalogue_external_entries",
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="harness_catalogue_external_entries",
+    )
+    entry_key = models.CharField(max_length=255)
+    name = models.CharField(max_length=255)
+    source_host = models.CharField(max_length=32, choices=SourceHost.choices)
+    source_url = models.URLField(max_length=1024)
+    canonical_url = models.CharField(max_length=1024)
+    support_status = models.CharField(
+        max_length=32,
+        choices=SupportStatus.choices,
+        default=SupportStatus.DISCOVERED_UNSUPPORTED,
+    )
+
+    class Meta:
+        db_table = "simulate_harness_catalogue_external_entry"
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "workspace", "canonical_url"],
+                condition=Q(deleted=False, workspace__isnull=False),
+                name="harness_cat_ext_org_ws_url",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "canonical_url"],
+                condition=Q(deleted=False, workspace__isnull=True),
+                name="harness_cat_ext_org_default_url",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "workspace", "deleted"],
+                name="harness_cat_ext_org_ws_idx",
+            ),
+            models.Index(
+                fields=["organization", "entry_key"],
+                name="harness_cat_ext_org_key_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.source_host})"
+
+
+class HarnessCatalogueInterest(BaseModel):
+    """Per-user demand signal for a catalogue environment (e.g. requesting adapter support).
+
+    Intentionally scoped to ``(organization, user, entry_key)`` rather than workspace so
+    organization-wide demand for an environment is aggregated across workspaces and each
+    member is counted once per environment.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="harness_catalogue_interests",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="harness_catalogue_interests",
+    )
+    entry_key = models.CharField(max_length=255)
+
+    class Meta:
+        db_table = "simulate_harness_catalogue_interest"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "user", "entry_key"],
+                condition=Q(deleted=False),
+                name="harness_cat_interest_org_user_entry",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "entry_key", "deleted"],
+                name="harness_cat_int_org_key_idx",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.entry_key} ({self.user_id})"

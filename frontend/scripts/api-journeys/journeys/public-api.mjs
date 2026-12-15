@@ -1,7 +1,5 @@
 import { apiPath, assert } from "../lib/api-client.mjs";
 
-let publicApiRequestCounter = 0;
-
 export const publicApiJourneys = [
   {
     id: "MCP-OAUTH-001",
@@ -935,23 +933,25 @@ export const publicApiJourneys = [
           body: {},
         },
         {
-          label: "EE license list",
-          method: "GET",
-          path: apiPath("/usage/ee/licenses/"),
-        },
-        {
-          label: "EE license create",
+          label: "internal license grant create",
           method: "POST",
-          path: apiPath("/usage/ee/licenses/"),
+          path: apiPath("/v1/internal/licenses"),
           body: {},
         },
         {
-          label: "EE license revoke",
-          method: "POST",
-          path: apiPath("/usage/ee/licenses/{grant_id}/revoke/", {
+          label: "internal license grant detail",
+          method: "GET",
+          path: apiPath("/v1/internal/licenses/{grant_id}", {
             grant_id: zeroUuid,
           }),
-          body: {},
+        },
+        {
+          label: "internal license grant revoke",
+          method: "POST",
+          path: apiPath("/v1/internal/licenses/{grant_id}/status", {
+            grant_id: zeroUuid,
+          }),
+          body: { status: "revoked" },
         },
         {
           label: "payment methods",
@@ -1573,30 +1573,6 @@ export const publicApiJourneys = [
           label: "Langfuse ingestion",
           method: "POST",
           path: apiPath("/api/public/ingestion"),
-          body: {},
-        },
-        {
-          label: "Langfuse OTLP compat traces",
-          method: "POST",
-          path: apiPath("/api/public/otel/v1/traces"),
-          body: {},
-        },
-        {
-          label: "root OTLP traces",
-          method: "POST",
-          path: apiPath("/v1/traces/"),
-          body: {},
-        },
-        {
-          label: "tracer OTLP traces",
-          method: "POST",
-          path: apiPath("/tracer/v1/traces"),
-          body: {},
-        },
-        {
-          label: "tracer OTLP traces slash",
-          method: "POST",
-          path: apiPath("/tracer/v1/traces/"),
           body: {},
         },
         {
@@ -5923,22 +5899,6 @@ export const publicApiJourneys = [
     ],
     public: true,
     async run({ apiBase, evidence }) {
-      const otlp = await request(
-        apiBase,
-        "POST",
-        apiPath("/tracer/otlp/v1/traces"),
-        {},
-      );
-      assertJsonAuthGuard(otlp, "POST /tracer/otlp/v1/traces");
-      evidence.push({
-        label: "POST /tracer/otlp/v1/traces",
-        method: "POST",
-        path: apiPath("/tracer/otlp/v1/traces"),
-        status: otlp.status,
-        code: otlp.body?.code || null,
-        auth_boundary: "api_key_or_langfuse_basic",
-      });
-
       const health = await request(
         apiBase,
         "GET",
@@ -5985,7 +5945,6 @@ export const publicApiJourneys = [
 
 async function request(apiBase, method, pathName, body, options = {}) {
   const headers = {
-    "X-Forwarded-For": nextPublicApiClientIp(),
     ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     ...(options.headers || {}),
   };
@@ -6002,14 +5961,6 @@ async function request(apiBase, method, pathName, body, options = {}) {
     contentType: response.headers.get("content-type") || "",
     location: response.headers.get("location") || "",
   };
-}
-
-function nextPublicApiClientIp() {
-  publicApiRequestCounter += 1;
-  const secondOctet = 64 + (publicApiRequestCounter % 64);
-  const thirdOctet = Math.floor(publicApiRequestCounter / 64) % 256;
-  const fourthOctet = (publicApiRequestCounter % 253) + 1;
-  return `198.${secondOctet}.${thirdOctet}.${fourthOctet}`;
 }
 
 function parseBody(text) {

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "paystack"
+version: "1.0.0"
+name: "Paystack"
+description: "African payment infrastructure supporting cards, bank transfers, USSD, mobile money, and splits."
+vendor:
+  name: "Stripe"
+  domains:
+    - "paystack.com"
+    - "paystack.co"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "africa"
+  - "fintech"
+tags:
+  - "paystack"
+  - "ngn"
+  - "mobile-money"
+  - "transfers"
+docsUrl: "https://paystack.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://paystack.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

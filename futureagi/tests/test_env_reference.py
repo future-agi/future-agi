@@ -214,6 +214,48 @@ def test_every_compose_variable_is_documented() -> None:
     )
 
 
+def test_admin_token_reference_covers_configuration_and_retirement() -> None:
+    row = next(
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
+    )
+    assert set(row["setups"]) == {"S", "D"}
+    row_text = row["text"]
+    for token in (
+        "`admin.token`",
+        "`admin.previous_token`",
+        "repo:INSTALLATION.md#rotating-the-gateway-admin-token",
+    ):
+        assert token in row_text
+    assert re.search(r"\bunset\b", row_text, re.IGNORECASE)
+    assert re.search(r"\bempty\b", row_text, re.IGNORECASE)
+
+    guide = (ROOT / "INSTALLATION.md").read_text(encoding="utf-8")
+    section = guide.split("#### Rotating the gateway admin token\n", 1)[1]
+    section = section.split("\n#", 1)[0].replace("\\\n", " ")
+    normalized = " ".join(section.split())
+
+    # Both setups (root .env and production overlay), explicit-empty retirement,
+    # container recreation, and per-replica verification routes are documented
+    # without pinning fragile prose sentences.
+    for fact in (
+        "`.env`",
+        "`deploy/.env.production`",
+        "`AGENTCC_ADMIN_TOKEN`",
+        "`AGENTCC_ADMIN_TOKEN_PREVIOUS`",
+        "`AGENTCC_ADMIN_TOKEN_PREVIOUS=`",
+        "docker compose",
+        "GET /-/config",
+        "GET /agentcc/api-keys/bulk/",
+        "`X-Agentcc-Batch-Owner`",
+    ):
+        assert fact in normalized
+    assert re.search(r"\b200\b", normalized)
+    assert re.search(r"\b401\b", normalized)
+    assert re.search(r"\b403\b", normalized)
+
+
 def test_every_env_example_key_is_documented() -> None:
     missing = sorted(env_example_keys() - documented_keys())
     assert not missing, (

@@ -17,7 +17,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Conversation, FalconMemory, Message, Skill
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from tfc.constants.levels import Level
@@ -94,7 +94,7 @@ def _connect(member):
     consumer.close = AsyncMock()
     consumer.channel_layer = AsyncMock()
     consumer.channel_name = "synthetic-channel"
-    consumer._membership = MagicMock(spec=consumer._membership)
+    consumer._membership = MagicMock(spec=consumer._membership, closed=False)
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         async_to_sync(consumer.connect)()
     return consumer
@@ -137,7 +137,7 @@ def _system_prompt(member, organization, workspace):
         memories=_load_memories(member, organization, workspace),
         tools=[],
         context="",
-        workspace_name=workspace.name if workspace else "No workspace",
+        workspace_name=workspace.name if workspace else None,
         user_email=member.email,
     )
 
@@ -183,8 +183,12 @@ def test_member_without_any_workspace_cannot_connect(user, organization, workspa
 
     consumer = _connect(member)
 
-    consumer.close.assert_called_once_with(code=4003)
-    consumer.accept.assert_not_called()
+    # Refused with a code the client does not retry: accepted only so the
+    # browser can read the code, and never joined to the user's group.
+    consumer.accept.assert_called_once()
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    assert consumer._refused is True
+    consumer.channel_layer.group_add.assert_not_called()
 
 
 def test_member_of_default_workspace_connects(user, organization, workspace):
@@ -252,15 +256,20 @@ def test_chat_in_a_conversation_of_a_lost_workspace_is_refused(
         {
             "type": "error",
             "data": {
-                "error": "Conversation not found",
+                "code": "workspace_unavailable",
+                "error": (
+                    "The selected workspace is unavailable. "
+                    "Select an accessible workspace and retry."
+                ),
                 "conversation_id": str(earlier.id),
+                "client_message_id": None,
             },
         }
     )
     consumer._save_user_message.assert_not_awaited()
     consumer._run_agent.assert_not_called()
     consumer._start_agent_run.assert_not_called()
-    consumer.close.assert_not_called()
+    consumer.close.assert_called_once_with(code=4003)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
 
@@ -311,11 +320,11 @@ def test_conversation_lookups_are_scoped_to_the_socket_workspace(
     assert earlier.total_tokens == 0
     assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
 
-    # The conversation's own workspace finds it, and so does a socket with no
-    # workspace (organization-wide roles only).
-    for socket_workspace in (workspace, None):
-        consumer.workspace = socket_workspace
-        assert async_to_sync(consumer._owns_conversation)(cid) is True
+    # The conversation's own workspace finds it; an empty landing does not.
+    consumer.workspace = workspace
+    assert async_to_sync(consumer._owns_conversation)(cid) is True
+    consumer.workspace = None
+    assert async_to_sync(consumer._owns_conversation)(cid) is False
 
 
 def _reply(conversation):
@@ -358,14 +367,22 @@ def test_feedback_is_scoped_to_the_socket_workspace(user, organization, workspac
     current.refresh_from_db()
     assert current.feedback == "thumbs_up"
 
-    # The message's own workspace finds it, and so does a socket with no
-    # workspace (organization-wide roles only).
-    for socket_workspace, value in ((workspace, "thumbs_up"), (None, "thumbs_down")):
-        consumer.workspace = socket_workspace
-        updated = async_to_sync(consumer._update_message_feedback)(earlier.id, value)
-        assert updated is True
-        earlier.refresh_from_db()
-        assert earlier.feedback == value
+    # The message's own workspace finds it; an empty landing refuses feedback.
+    consumer.workspace = workspace
+    assert (
+        async_to_sync(consumer._update_message_feedback)(earlier.id, "thumbs_up")
+        is True
+    )
+    earlier.refresh_from_db()
+    assert earlier.feedback == "thumbs_up"
+
+    consumer.workspace = None
+    assert (
+        async_to_sync(consumer._update_message_feedback)(earlier.id, "thumbs_down")
+        is False
+    )
+    earlier.refresh_from_db()
+    assert earlier.feedback == "thumbs_up"
 
 
 @pytest.mark.parametrize("skill_home", ["current", "other"])

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "apideck"
+version: "1.0.0"
+name: "Apideck"
+description: "Real-time unified APIs and Vault connection manager across 200+ business apps."
+vendor:
+  name: "Apideck"
+  domains:
+    - "apideck.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "unified-api"
+  - "ipaas"
+  - "connection-vault"
+tags:
+  - "apideck"
+  - "unify"
+  - "vault"
+  - "unified-api"
+docsUrl: "https://developers.apideck.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.apideck.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

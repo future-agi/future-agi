@@ -142,7 +142,7 @@ class TestPagedDiscovery:
         assert row.discovered_tools == [LOOKUP, SEARCH]
         assert row.enabled_tool_names == ["search"]
         assert row.last_discovery_at == before
-        assert row.last_error == "The MCP server answered with HTTP 500."
+        assert row.last_error == "MCP request failed"
 
 
 def _unsaved_connector():
@@ -163,7 +163,7 @@ def _recording_proxy(monkeypatch):
     proxy = MCPConnectorProxy()
     saved = []
     monkeypatch.setattr(
-        proxy, "_save_discovery", lambda c, tools, t: saved.append(tools) or True
+        proxy, "_save_discovery", lambda c, tools: saved.append(tools) or True
     )
     monkeypatch.setattr(proxy, "_save_error", lambda *args: True)
     return proxy, saved
@@ -186,6 +186,6 @@ class TestAsyncPagedDiscovery:
 
         assert result == {
             "success": False,
-            "error": "The MCP server's answer could not be read.",
+            "error": "MCP request failed",
         }
         assert saved == []

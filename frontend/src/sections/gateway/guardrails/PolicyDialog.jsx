@@ -19,7 +19,9 @@ import { enqueueSnackbar } from "notistack";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import {
+  CHECK_ACTIONS,
   GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
   canonicalCheckName,
   hasBuiltinConfigEditor,
   hasDuplicateCheckIdentity,
@@ -42,6 +44,15 @@ const initial = {
   checks: [],
   is_active: true,
 };
+// The gateway writes PII remediation into the request the model gets only
+// under an Enforce policy: Monitor checks a private copy. On a pass-through
+// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
+// rewrite goes into the body forwarded, or the request is refused when it
+// cannot. Native /v1/completions forwards the client's prompt as sent.
+const REMEDIATION_MONITOR_NOTE =
+  "Monitor mode only logs, so content is not redacted.";
+const REMEDIATION_ENFORCE_NOTE =
+  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -70,6 +81,27 @@ const fieldErrors = (error) => {
 const keyPrefixLabel = (key) =>
   (key.keyPrefix || key.key_prefix || "").replace(/\.+$/, "");
 
+const effectiveKeyStatus = (key) => {
+  if (!key) return "unknown";
+  if (key.status === "revoked" || key.status === "expired") return key.status;
+  const expiresAt = key.expiresAt || key.expires_at;
+  if (expiresAt) {
+    const ts = Date.parse(expiresAt);
+    if (!Number.isNaN(ts) && ts <= Date.now()) return "expired";
+  }
+  return key.status || "active";
+};
+
+const keyOptionLabel = (key) => {
+  const status = effectiveKeyStatus(key);
+  const created = key.createdAt || key.created_at;
+  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
+};
+
+const UNENFORCEABLE_ROUTES_NOTE =
+  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
 const thresholdForEditor = (check) =>
@@ -77,6 +109,10 @@ const thresholdForEditor = (check) =>
     ...check,
     confidence_threshold: check.threshold ?? check.confidence_threshold,
   };
+
+// The policy API accepts a check with no action, or with Block, Warn or Log.
+const hasUnsupportedAction = (check) =>
+  check?.action !== undefined && !CHECK_ACTIONS.includes(check.action);
 
 export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
   const [form, setForm] = useState(initial);
@@ -184,6 +220,25 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         return;
       }
     }
+    // The policy API refuses any action other than Block, Warn or Log on every
+    // check, a check turned off and an inactive policy included. The gateway
+    // runs Mask as Log.
+    const unsupported = form.checks.find(hasUnsupportedAction);
+    if (unsupported) {
+      const name = canonicalCheckName(unsupported.name);
+      const label = GUARDRAIL_CHECKS.find((item) => item.name === name)?.label;
+      const rows = form.checks.filter(
+        (check) => canonicalCheckName(check.name) === name,
+      );
+      // This dialog changes the action of a listed check stored once; any
+      // other check is changed through the policy API.
+      const message =
+        label && rows.length === 1
+          ? `${label}: choose Block, Warn or Log as its action to save this policy.`
+          : `${label ?? unsupported.name}: set its action to Block, Warn or Log using the policy API to save this policy.`;
+      setErrors({ checks: message });
+      return;
+    }
     const payload = {
       name: form.name.trim(),
       description: form.description,
@@ -259,10 +314,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 multiple
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
-                getOptionLabel={(key) =>
-                  `${key.name} (${keyPrefixLabel(key)}…) · ${key.status}`
-                }
-                getOptionDisabled={(key) => key.status !== "active"}
+                getOptionLabel={keyOptionLabel}
+                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -320,6 +373,14 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 that runs before the model is skipped on speech-to-text streams
                 instead of stopping them.
               </Typography>
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="policy-route-enforceability-note"
+                sx={{ display: "block", mt: 0.5 }}
+              >
+                {UNENFORCEABLE_ROUTES_NOTE}
+              </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">
                   {errorText(errors.mode)}
@@ -353,6 +414,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                     hasBuiltinConfigEditor(item.name)
                       ? check && check.enabled !== false
                       : check?.enabled;
+                  // A check turned off still shows an action that Save
+                  // refuses, so it can be changed here.
+                  const showAction = enabled || hasUnsupportedAction(check);
                   return (
                     <Stack
                       key={item.name}
@@ -376,26 +440,36 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           <Typography variant="s1">{item.label}</Typography>
                         }
                       />
+                      {showAction && (
+                        <TextField
+                          label={`${item.label} action`}
+                          select
+                          size="small"
+                          value={check.action}
+                          onChange={(event) =>
+                            setCheck(item.name, {
+                              action: event.target.value,
+                            })
+                          }
+                          sx={{ minWidth: 110 }}
+                        >
+                          {/* A saved Mask is shown, never offered. */}
+                          {(check.action === "mask"
+                            ? [...CHECK_ACTIONS, "mask"]
+                            : CHECK_ACTIONS
+                          ).map((action) => (
+                            <MenuItem
+                              key={action}
+                              value={action}
+                              disabled={action === "mask"}
+                            >
+                              {action[0].toUpperCase() + action.slice(1)}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      )}
                       {enabled && (
                         <>
-                          <TextField
-                            label={`${item.label} action`}
-                            select
-                            size="small"
-                            value={check.action}
-                            onChange={(event) =>
-                              setCheck(item.name, {
-                                action: event.target.value,
-                              })
-                            }
-                            sx={{ minWidth: 110 }}
-                          >
-                            {["block", "warn", "log"].map((action) => (
-                              <MenuItem key={action} value={action}>
-                                {action[0].toUpperCase() + action.slice(1)}
-                              </MenuItem>
-                            ))}
-                          </TextField>
                           {item.name === "pii-detection" && (
                             <TextField
                               label="Remediation"
@@ -445,6 +519,27 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                         </>
                       )}
+                      {check?.action === "mask" && (
+                        <Typography
+                          variant="s3"
+                          color="status.warning.fg"
+                          data-testid={`policy-mask-warning-${item.name}`}
+                        >
+                          {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                        </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Typography
+                          variant="s3"
+                          color="text.secondary"
+                          data-testid="pii-remediation-mode-note"
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          {form.mode === "monitor"
+                            ? REMEDIATION_MONITOR_NOTE
+                            : REMEDIATION_ENFORCE_NOTE}
+                        </Typography>
+                      )}
                     </Stack>
                   );
                 })}
@@ -466,18 +561,26 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
           providerMeta={editingCheck}
           selectedPolicyEditor
           selectedPolicyActive={form.is_active}
-          onSave={(_, { confidence_threshold: threshold, ...data }) =>
+          onSave={(_, { confidence_threshold: threshold, ...data }) => {
+            const current = form.checks.find(
+              (check) => canonicalCheckName(check.name) === editingCheck.name,
+            );
+            // The dialog refuses an unsupported action in policy mode, so the
+            // action applied here is one the operator chose.
             setCheck(editingCheck.name, {
               ...data,
-              action: ["block", "warn", "log"].includes(data.action)
-                ? data.action
-                : "log",
               // Policies store one spelling, `threshold`, which the gateway
-              // payload reads first.
-              threshold,
+              // payload reads first. GuardrailCheckDialog omits
+              // confidence_threshold when saving a check at the 0.8 default
+              // without a prior stored threshold, so preserve or default it.
+              threshold:
+                threshold ??
+                current?.threshold ??
+                current?.confidence_threshold ??
+                0.8,
               confidence_threshold: undefined,
-            })
-          }
+            });
+          }}
         />
       )}
     </>

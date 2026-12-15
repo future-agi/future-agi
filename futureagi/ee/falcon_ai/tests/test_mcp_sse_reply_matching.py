@@ -105,4 +105,4 @@ class TestReplyMatching:
         result = call()
 
         assert result["is_error"] is True
-        assert "The MCP server's answer could not be read." in result["content"]
+        assert result["content"] == "MCP tool call failed"

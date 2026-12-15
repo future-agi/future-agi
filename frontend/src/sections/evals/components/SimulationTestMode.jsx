@@ -208,6 +208,7 @@ const SimulationTestMode = React.forwardRef(
       isComposite = false,
       compositeAdhocConfig = null,
       initialExecutionId = null,
+      useWorkingCopy = false,
     },
     ref,
   ) => {
@@ -1339,6 +1340,7 @@ const SimulationTestMode = React.forwardRef(
           : await axios.post(endpoints.develop.eval.evalPlayground, {
               template_id: tid,
               ...(model ? { model } : {}),
+              ...(useWorkingCopy ? { use_working_copy: true } : {}),
               error_localizer: errorLocalizerEnabled,
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
@@ -1408,6 +1410,7 @@ const SimulationTestMode = React.forwardRef(
       loadingCalls,
       loadingDetail,
       selectedRunTestId,
+      useWorkingCopy,
     ]);
 
     useImperativeHandle(
@@ -2435,6 +2438,7 @@ SimulationTestMode.propTypes = {
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   initialExecutionId: PropTypes.string,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default SimulationTestMode;

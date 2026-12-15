@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
+import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
+  REVIEW_POLL_MS,
+} from "src/api/simulate-environments/evidenceImports";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -60,7 +64,12 @@ describe("DraftImports", () => {
   it("shows nothing while no import is unfinished", async () => {
     listed = [];
     renderStrip();
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(LIST));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(LIST, {
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      }),
+    );
     expect(screen.queryByTestId("draft-imports")).toBeNull();
   });
 
@@ -93,7 +102,13 @@ describe("DraftImports", () => {
     const { onResume } = renderStrip();
 
     const strip = await screen.findByTestId("draft-imports");
-    expect(strip).toHaveTextContent("Draft imports");
+    // B6: With drafted cases waiting, shows compact waiting-drafts line until expanded.
+    expect(strip).toHaveTextContent(
+      "3 drafted scenarios waiting for your review",
+    );
+    await userEvent.click(
+      within(strip).getByRole("button", { name: "Show all (4)" }),
+    );
     // Nothing was saved: the time is when it was imported.
     expect(
       within(screen.getByTestId(`draft-import-${listed[0].id}`)).getByText(
@@ -127,6 +142,28 @@ describe("DraftImports", () => {
     expect(onResume).toHaveBeenCalledWith(listed[1].id, { drafting: false });
   });
 
+  it("opens the primary drafted import directly from the compact waiting-drafts Review link", async () => {
+    listed = [
+      item({
+        id: "44444444-4444-4444-4444-444444444444",
+        source_kind: "error_feed",
+        source_name: "Support prod",
+        case_count: 4,
+        drafted_count: 4,
+        status: "drafted",
+      }),
+    ];
+    const { onResume } = renderStrip();
+    const summary = await screen.findByTestId("draft-imports-summary");
+    expect(summary).toHaveTextContent(
+      "4 drafted scenarios waiting for your review",
+    );
+    await userEvent.click(
+      within(summary).getByRole("button", { name: "Review" }),
+    );
+    expect(onResume).toHaveBeenCalledWith(listed[0].id, { drafting: false });
+  });
+
   // Resume opens drafting's progress until one draft is ready, then the review.
   it.each([
     [0, true],
@@ -139,6 +176,12 @@ describe("DraftImports", () => {
       ];
       const { onResume } = renderStrip();
 
+      const strip = await screen.findByTestId("draft-imports");
+      if (drafted > 0) {
+        await userEvent.click(
+          within(strip).getByRole("button", { name: "Details" }),
+        );
+      }
       const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
       expect(
         within(row).getByText(
@@ -185,6 +228,10 @@ describe("DraftImports", () => {
   it("says a partly added import keeps what was added", async () => {
     listed = [item({ case_count: 3, added_count: 2, status: "partly_added" })];
     renderStrip();
+    const strip = await screen.findByTestId("draft-imports");
+    await userEvent.click(
+      within(strip).getByRole("button", { name: "Details" }),
+    );
     const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
 
     await userEvent.click(within(row).getByRole("button", { name: "Discard" }));
@@ -220,5 +267,55 @@ describe("DraftImports", () => {
     const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
 
     expect(within(row).getByRole("button", { name: "Discard" })).toBeDisabled();
+  });
+
+  it("polls while an import is drafting and stops once it transitions to blocked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      listed = [
+        item({
+          source_kind: "transcript",
+          source_name: "Riley call",
+          case_count: 1,
+          drafted_count: 0,
+          status: "drafting",
+          can_discard: false,
+        }),
+      ];
+      renderStrip();
+
+      const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
+      expect(row).toHaveTextContent("Drafting 0 of 1");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      listed = [
+        item({
+          source_kind: "transcript",
+          source_name: "Riley call",
+          case_count: 1,
+          drafted_count: 0,
+          status: "blocked",
+          can_discard: true,
+        }),
+      ];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS + 100);
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId(`draft-import-${listed[0].id}`),
+        ).toHaveTextContent("blocked: import again to retry"),
+      );
+      expect(axios.get).toHaveBeenCalledTimes(2);
+
+      // Once no import is drafting, polling stops.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 2);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

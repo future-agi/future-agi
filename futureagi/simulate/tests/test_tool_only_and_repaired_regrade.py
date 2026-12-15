@@ -28,7 +28,13 @@ from simulate.services.test_executor import (
 from simulate.tests import test_harness_environment_evals as env_evals
 
 environment = env_evals.environment
-env_client = env_evals.env_client
+
+
+@pytest.fixture
+def env_client(auth_client):
+    return auth_client
+
+
 finished_run = env_evals.finished_run
 ENVIRONMENTS = env_evals.ENVIRONMENTS
 

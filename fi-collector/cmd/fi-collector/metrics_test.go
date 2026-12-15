@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"gopkg.in/yaml.v3"
 )
 
 var metricNamePattern = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
@@ -26,20 +30,20 @@ type parsedMetric struct {
 }
 
 // parseExposition reads the subset of the Prometheus text format /metrics
-// writes: per series a HELP line, the TYPE line for the same name, and one
-// unlabelled sample, in that order, each line ending in a line feed.
+// writes for process totals: HELP and TYPE per family, then its samples.
+// Only the mask counter may use labels, drawn from its three fixed reasons.
 func parseExposition(t *testing.T, text string) (map[string]parsedMetric, []string) {
 	t.Helper()
 	if !strings.HasSuffix(text, "\n") {
 		t.Fatalf("exposition does not end in a line feed: %q", text)
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines)%3 != 0 {
-		t.Fatalf("%d lines, want HELP, TYPE and sample per series:\n%s", len(lines), text)
-	}
 	metrics := map[string]parsedMetric{}
 	var order []string
-	for i := 0; i < len(lines); i += 3 {
+	for i := 0; i < len(lines); {
+		if i+2 >= len(lines) {
+			t.Fatalf("incomplete metric family at line %d", i+1)
+		}
 		rest, ok := strings.CutPrefix(lines[i], "# HELP ")
 		if !ok {
 			t.Fatalf("line %d is not a HELP line: %q", i+1, lines[i])
@@ -55,19 +59,30 @@ func parseExposition(t *testing.T, text string) (map[string]parsedMetric, []stri
 		if (kind == "counter") != strings.HasSuffix(name, "_total") {
 			t.Fatalf("%s: a counter name, and only a counter name, ends in _total (TYPE %s)", name, kind)
 		}
-		sample, raw, ok := strings.Cut(lines[i+2], " ")
-		if !ok || sample != name || strings.ContainsAny(lines[i+2], "{}") || strings.Contains(raw, " ") {
-			t.Fatalf("line %d: want one unlabelled %s sample, got %q", i+3, name, lines[i+2])
+		i += 2
+		labels := []string{""}
+		if name == "fi_collector_pii_masked_values_total" {
+			labels = []string{`{reason="budget"}`, `{reason="value_cap"}`, `{reason="other"}`}
 		}
-		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil {
-			t.Fatalf("line %d: sample value %q: %v", i+3, raw, err)
+		for _, label := range labels {
+			if i == len(lines) {
+				t.Fatalf("missing sample for %s", name)
+			}
+			sample, raw, ok := strings.Cut(lines[i], " ")
+			if !ok || sample != name+label {
+				t.Fatalf("line %d: expected %s%s", i+1, name, label)
+			}
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				t.Fatalf("line %d: invalid sample value", i+1)
+			}
+			if _, dup := metrics[sample]; dup {
+				t.Fatalf("%s is written twice", sample)
+			}
+			metrics[sample] = parsedMetric{kind: kind, help: help, value: value}
+			order = append(order, sample)
+			i++
 		}
-		if _, dup := metrics[name]; dup {
-			t.Fatalf("%s is written twice", name)
-		}
-		metrics[name] = parsedMetric{kind: kind, help: help, value: value}
-		order = append(order, name)
 	}
 	return metrics, order
 }
@@ -78,6 +93,9 @@ fi_collector_usage_events_enabled 1
 # HELP fi_collector_start_time_seconds Start time of the collector process since the Unix epoch, in seconds.
 # TYPE fi_collector_start_time_seconds gauge
 fi_collector_start_time_seconds 1700000000
+# HELP fi_collector_session_id_non_scalar_total Span session.id values that were a list or a map and were read as no session since the process started.
+# TYPE fi_collector_session_id_non_scalar_total counter
+fi_collector_session_id_non_scalar_total 0
 # HELP fi_collector_writer_dead_letter_write_failures_total Span dead-letter file writes that failed since the process started.
 # TYPE fi_collector_writer_dead_letter_write_failures_total counter
 fi_collector_writer_dead_letter_write_failures_total 2
@@ -99,6 +117,27 @@ fi_collector_writer_curated_rows_dead_lettered_total 3
 # HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
 # TYPE fi_collector_writer_curated_rows_lost_total counter
 fi_collector_writer_curated_rows_lost_total 1
+# HELP fi_collector_auth_enabled 1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.
+# TYPE fi_collector_auth_enabled gauge
+fi_collector_auth_enabled 1
+# HELP fi_collector_auth_http_refused_invalid_key_total HTTP requests refused with 401 during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_http_refused_invalid_key_total counter
+fi_collector_auth_http_refused_invalid_key_total 21
+# HELP fi_collector_auth_http_refused_expired_key_total HTTP requests refused with 401 during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_http_refused_expired_key_total counter
+fi_collector_auth_http_refused_expired_key_total 22
+# HELP fi_collector_auth_http_refused_missing_credentials_total HTTP requests refused with 401 during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_http_refused_missing_credentials_total counter
+fi_collector_auth_http_refused_missing_credentials_total 23
+# HELP fi_collector_auth_grpc_refused_invalid_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_grpc_refused_invalid_key_total counter
+fi_collector_auth_grpc_refused_invalid_key_total 31
+# HELP fi_collector_auth_grpc_refused_expired_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_grpc_refused_expired_key_total counter
+fi_collector_auth_grpc_refused_expired_key_total 32
+# HELP fi_collector_auth_grpc_refused_missing_credentials_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_grpc_refused_missing_credentials_total counter
+fi_collector_auth_grpc_refused_missing_credentials_total 33
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
@@ -119,25 +158,36 @@ func TestMetricsGolden(t *testing.T) {
 	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
 	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
 		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
-	writeMetrics(&buf, stats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	authStats := auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
+		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
 	metrics, order := parseExposition(t, buf.String())
 	want := map[string]parsedMetric{
-		"fi_collector_usage_events_enabled":                    {kind: "gauge", value: 1},
-		"fi_collector_start_time_seconds":                      {kind: "gauge", value: 1700000000},
-		"fi_collector_writer_dead_letter_write_failures_total": {kind: "counter", value: 2},
-		"fi_collector_writer_rows_lost_total":                  {kind: "counter", value: 9},
-		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
-		"fi_collector_writer_rows_inserted_total":              {kind: "counter", value: 4},
-		"fi_collector_writer_rows_dead_lettered_total":         {kind: "counter", value: 2},
-		"fi_collector_writer_curated_rows_dead_lettered_total": {kind: "counter", value: 3},
-		"fi_collector_writer_curated_rows_lost_total":          {kind: "counter", value: 1},
-		"fi_collector_usage_events_dropped_total":              {kind: "counter", value: 5},
-		"fi_collector_usage_events_failed_total":               {kind: "counter", value: 3},
-		"fi_collector_usage_events_written_total":              {kind: "counter", value: 12345678901},
-		"fi_collector_usage_queue_depth":                       {kind: "gauge", value: 7},
+		"fi_collector_usage_events_enabled":                        {kind: "gauge", value: 1},
+		"fi_collector_start_time_seconds":                          {kind: "gauge", value: 1700000000},
+		"fi_collector_session_id_non_scalar_total":                 {kind: "counter", value: 0},
+		"fi_collector_writer_dead_letter_write_failures_total":     {kind: "counter", value: 2},
+		"fi_collector_writer_rows_lost_total":                      {kind: "counter", value: 9},
+		"fi_collector_writer_rows_accepted_total":                  {kind: "counter", value: 15},
+		"fi_collector_writer_rows_inserted_total":                  {kind: "counter", value: 4},
+		"fi_collector_writer_rows_dead_lettered_total":             {kind: "counter", value: 2},
+		"fi_collector_writer_curated_rows_dead_lettered_total":     {kind: "counter", value: 3},
+		"fi_collector_writer_curated_rows_lost_total":              {kind: "counter", value: 1},
+		"fi_collector_auth_enabled":                                {kind: "gauge", value: 1},
+		"fi_collector_auth_http_refused_invalid_key_total":         {kind: "counter", value: 21},
+		"fi_collector_auth_http_refused_expired_key_total":         {kind: "counter", value: 22},
+		"fi_collector_auth_http_refused_missing_credentials_total": {kind: "counter", value: 23},
+		"fi_collector_auth_grpc_refused_invalid_key_total":         {kind: "counter", value: 31},
+		"fi_collector_auth_grpc_refused_expired_key_total":         {kind: "counter", value: 32},
+		"fi_collector_auth_grpc_refused_missing_credentials_total": {kind: "counter", value: 33},
+		"fi_collector_usage_events_dropped_total":                  {kind: "counter", value: 5},
+		"fi_collector_usage_events_failed_total":                   {kind: "counter", value: 3},
+		"fi_collector_usage_events_written_total":                  {kind: "counter", value: 12345678901},
+		"fi_collector_usage_queue_depth":                           {kind: "gauge", value: 7},
 	}
 	if len(order) != len(want) {
 		t.Fatalf("series = %v, want %d", order, len(want))
@@ -180,10 +230,21 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	metrics, order := parseExposition(t, rec.Body.String())
 	if want := []string{"fi_collector_usage_events_enabled", "fi_collector_start_time_seconds",
+		"fi_collector_session_id_non_scalar_total",
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
-		"fi_collector_writer_curated_rows_lost_total"}; !slices.Equal(order, want) {
+		"fi_collector_writer_curated_rows_lost_total", "fi_collector_auth_enabled",
+		"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+		"fi_collector_auth_http_refused_missing_credentials_total",
+		"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+		"fi_collector_auth_grpc_refused_missing_credentials_total", "fi_collector_pii_scrubbed_spans_total",
+		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_dropped_metadata_total",
+		"fi_collector_pii_dropped_identities_total", "fi_collector_pii_unscannable_values_total",
+		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
+		`fi_collector_pii_masked_values_total{reason="other"}`,
+		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
+		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -196,6 +257,68 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	if got := metrics["fi_collector_start_time_seconds"].value; got != float64(processStart.Unix()) || got <= 0 {
 		t.Fatalf("start time = %v, want %d", got, processStart.Unix())
+	}
+}
+
+// authRouterStub is the authenticator as adminHandler receives it: a
+// routingReporter that also reports the auth refusal counters.
+type authRouterStub struct{ snapshot auth.AuthSnapshot }
+
+func (authRouterStub) RoutingSnapshot() auth.RoutingSnapshot { return auth.RoutingSnapshot{} }
+func (r authRouterStub) AuthSnapshot() auth.AuthSnapshot     { return r.snapshot }
+
+// The auth refusal counters reach the real /metrics by transport and reason,
+// with usage events disabled too.
+func TestMetricsReportAuthRefusals(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	router := authRouterStub{auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 7, ExpiredKey: 2, MissingCredentials: 5},
+		GRPC: auth.RefusalCounts{InvalidKey: 3, MissingCredentials: 4}}}
+	rec := httptest.NewRecorder()
+	adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for name, want := range map[string]float64{
+		"fi_collector_auth_enabled":                                1,
+		"fi_collector_auth_http_refused_invalid_key_total":         7,
+		"fi_collector_auth_http_refused_expired_key_total":         2,
+		"fi_collector_auth_http_refused_missing_credentials_total": 5,
+		"fi_collector_auth_grpc_refused_invalid_key_total":         3,
+		"fi_collector_auth_grpc_refused_expired_key_total":         0,
+		"fi_collector_auth_grpc_refused_missing_credentials_total": 4,
+	} {
+		if got, ok := metrics[name]; !ok || got.value != want {
+			t.Errorf("%s = %+v, want %v", name, got, want)
+		}
+	}
+}
+
+// With auth disabled main passes a nil *auth.Authenticator, which is a non-nil
+// routingReporter: /metrics then reports auth disabled and every refusal
+// counter as 0, as it does with no reporter at all.
+func TestMetricsAuthDisabledWritesZeros(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	var disabled *auth.Authenticator
+	for _, router := range []routingReporter{nil, disabled, routingStub{}} {
+		rec := httptest.NewRecorder()
+		adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		metrics, _ := parseExposition(t, rec.Body.String())
+		for _, name := range []string{"fi_collector_auth_enabled",
+			"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+			"fi_collector_auth_http_refused_missing_credentials_total",
+			"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+			"fi_collector_auth_grpc_refused_missing_credentials_total"} {
+			if got, ok := metrics[name]; !ok || got.value != 0 {
+				t.Errorf("router %T: %s = %+v, want 0", router, name, got)
+			}
+		}
 	}
 }
 
@@ -346,6 +469,104 @@ func TestHealthDegradedOnOneLostRow(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
 		}
+	}
+}
+
+type piiMetricsStub struct {
+	admissionReporter
+	stats    server.PIIScrubStats
+	projects map[string]server.PIIScrubProjectStats
+}
+
+func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats) {
+	return p.stats, p.projects
+}
+
+func TestMetricsReportPIITotals(t *testing.T) {
+	stub := piiMetricsStub{stats: server.PIIScrubStats{
+		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2, DroppedMetadata: 8, DroppedIdentities: 9,
+			UnscannableValues: 13, BudgetMasks: 7, ValueCapMasks: 2, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
+		NeverReadRefusals: 7,
+	}}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for sample, want := range map[string]float64{
+		"scrubbed_spans_total": 1, "dropped_spans_total": 2, "unscannable_values_total": 13,
+		"dropped_metadata_total": 8, "dropped_identities_total": 9,
+		"refusals_total": 4, "stale_redacts_total": 5, "grace_passes_total": 6, "never_read_refusals_total": 7,
+		`masked_values_total{reason="budget"}`: 7, `masked_values_total{reason="value_cap"}`: 2,
+		`masked_values_total{reason="other"}`: 4,
+	} {
+		if got := metrics["fi_collector_pii_"+sample]; got.kind != "counter" || got.value != want {
+			t.Errorf("%s = %+v, want counter %v", sample, got, want)
+		}
+	}
+}
+
+func TestMetricsReportPIIProjects(t *testing.T) {
+	stub := piiMetricsStub{projects: map[string]server.PIIScrubProjectStats{
+		"other":   {ScrubbedSpans: 2, DroppedSpans: 3},
+		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1, DroppedMetadata: 6, DroppedIdentities: 8},
+	}}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, sample := range []string{
+		`scrubbed_spans_total{project_id="other"} 2`, `scrubbed_spans_total{project_id="project"} 11`,
+		`stale_redacts_total{project_id="project"} 7`, `grace_passes_total{project_id="project"} 5`,
+		`dropped_spans_total{project_id="other"} 3`, `unscannable_values_total{project_id="project"} 4`,
+		`refusals_total{project_id="project"} 1`, `dropped_metadata_total{project_id="project"} 6`,
+		`dropped_identities_total{project_id="project"} 8`,
+	} {
+		if !strings.Contains(rec.Body.String(), "\nfi_collector_pii_project_"+sample+"\n") {
+			t.Errorf("missing project counter: %s", sample)
+		}
+	}
+}
+
+// Match both the increment and first-scrape branches of the shipped rules to
+// actual counter samples, including the project label on stale decisions.
+func TestPIIAlertRulesMatchMetrics(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "pii-alerts.rules.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Groups []struct {
+			Rules []struct{ Alert, Expr string }
+		}
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	stub := piiMetricsStub{
+		stats:    server.PIIScrubStats{PIIScrubProjectStats: server.PIIScrubProjectStats{Refusals: 1}},
+		projects: map[string]server.PIIScrubProjectStats{"project": {StaleRedacts: 1}},
+	}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	want := map[string]struct{ metric, function, labels string }{
+		"FiCollectorPIIStaleRedacts": {"fi_collector_pii_project_stale_redacts_total", "increase", `{project_id="project"}`},
+		"FiCollectorPIIRefusals":     {"fi_collector_pii_refusals_total", "rate", ""},
+	}
+	for _, group := range config.Groups {
+		for _, rule := range group.Rules {
+			w, ok := want[rule.Alert]
+			if !ok {
+				continue
+			}
+			delete(want, rule.Alert)
+			expr := w.function + "(" + w.metric + "[5m]) > 0 or (" + w.metric + " > 0 unless " + w.metric + " offset 5m)"
+			if strings.Join(strings.Fields(rule.Expr), " ") != expr {
+				t.Errorf("%s does not alert on an increment or a positive first sample", rule.Alert)
+			}
+			if !strings.Contains(rec.Body.String(), "\n"+w.metric+w.labels+" 1\n") {
+				t.Errorf("/metrics did not expose the counter sample for %s", rule.Alert)
+			}
+		}
+	}
+	for alert := range want {
+		t.Errorf("missing required alert %s", alert)
 	}
 }
 

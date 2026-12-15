@@ -294,7 +294,7 @@ def test_all_target_unexpected_handlers_preserve_sanitized_400_contract():
             for node in ast.walk(statement)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "exception"
+            and node.func.attr in {"exception", "error"}
         )
         assert any(keyword.arg == "error_type" for keyword in logger_call.keywords)
 
@@ -372,8 +372,44 @@ def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
     }
 
 
-def test_trace_eval_failed_result_never_embeds_runtime_exception_text():
-    source = inspect.getsource(inspect.unwrap(separate_evals.TraceEvalView.post))
+def test_trace_eval_failed_result_never_embeds_runtime_exception_text(monkeypatch):
+    from structlog.testing import capture_logs
 
-    assert "reason=str(eval_error)" not in source
-    assert "Evaluation could not be completed. Please retry." in source
+    from model_hub.views.utils import evals as evals_module
+    from tracer.models.trace import Trace
+
+    trace_id = "00000000-0000-4000-8000-0000000000b2"
+    template = SimpleNamespace(
+        id="11111111-1111-4111-8111-111111111111",
+        name="trace-boundary-template",
+        config={"output": "Pass/Fail", "eval_type_id": "CustomCodeEval"},
+    )
+    trace = SimpleNamespace(id=trace_id, input={"output": "sample"}, output={})
+    organization = SimpleNamespace(id="org-1")
+
+    monkeypatch.setattr(
+        separate_evals,
+        "_get_accessible_eval_template_for_request",
+        lambda *_args, **_kwargs: template,
+    )
+    monkeypatch.setattr(Trace.objects, "get", lambda **_kwargs: trace)
+    monkeypatch.setattr(evals_module, "run_eval_func", _raise_private_error)
+    monkeypatch.setattr(
+        "evaluations.engine.version_switch.build_from_version_enabled",
+        lambda: False,
+    )
+
+    request = SimpleNamespace(
+        data={"trace_id": trace_id, "model": "turing_large"},
+        organization=organization,
+    )
+
+    with capture_logs() as logs:
+        response = separate_evals.TraceEvalView().post(request, template.id)
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["status"] == "failed"
+    assert result["reason"] == evals_module.EVALUATION_FAILED_REASON
+    assert PRIVATE_ERROR not in repr(response.data)
+    assert PRIVATE_ERROR not in repr(logs)

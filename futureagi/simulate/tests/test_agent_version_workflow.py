@@ -1,15 +1,18 @@
 import uuid
+from datetime import timedelta
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
-from simulate.temporal.constants import QUEUE_RUNNER
+from simulate.temporal.constants import QUEUE_RUNNER, READING_ACTIVITY_TIMEOUT_SECONDS
 from simulate.temporal.types.agent_version import (
     AgentVersionFailure,
     AgentVersionInput,
+    AgentVersionOutput,
     AgentVersionStep,
 )
 from simulate.temporal.workflows.agent_version_workflow import AgentVersionWorkflow
@@ -111,3 +114,138 @@ async def test_a_step_out_of_retries_fails_the_version_instead_of_leaving_it_pen
             retryable=True,
         )
     ]
+
+
+class CapacityWaitingReadActivities(FakeActivities):
+    def __init__(self, *, wait_turns: int = 2) -> None:
+        super().__init__()
+        self.wait_turns = wait_turns
+        self.read_calls = 0
+        self.saw_supports_capacity_wait: list[bool] = []
+
+    @activity.defn(name="read_agent_version")
+    async def read(self, input: AgentVersionInput) -> AgentVersionStep:
+        self.read_calls += 1
+        self.saw_supports_capacity_wait.append(bool(input.supports_capacity_wait))
+        if self.read_calls <= self.wait_turns:
+            return AgentVersionStep(
+                status="waiting_for_capacity", retry_after_seconds=2.0
+            )
+        return AgentVersionStep(status="done")
+
+
+@pytest.mark.asyncio
+async def test_read_agent_version_waits_for_capacity_and_replays(
+    temporal_test_server_options,
+):
+    activities = CapacityWaitingReadActivities(wait_turns=2)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentVersionWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentVersionWorkflow.run,
+                AgentVersionInput(version_id="version-wait"),
+                id=f"agent-version-wait-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+
+    assert result.status == "passed"
+    assert activities.read_calls == 3
+    assert activities.saw_supports_capacity_wait == [True, True, True]
+    await Replayer(
+        workflows=[AgentVersionWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
+
+
+@workflow.defn(name="AgentVersionWorkflow")
+class _LegacyPrePatchAgentVersionWorkflow:
+    @workflow.run
+    async def run(self, input: AgentVersionInput) -> AgentVersionOutput:
+        quick = RetryPolicy(
+            maximum_attempts=5,
+            initial_interval=timedelta(seconds=5),
+            maximum_interval=timedelta(minutes=1),
+        )
+        step = RetryPolicy(
+            maximum_attempts=3,
+            initial_interval=timedelta(seconds=30),
+            maximum_interval=timedelta(minutes=5),
+            non_retryable_error_types=[
+                "SandboxProviderConfigurationError",
+                "SandboxProviderUnavailableError",
+            ],
+        )
+        await workflow.execute_activity(
+            "supersede_agent_versions",
+            input,
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=quick,
+        )
+        for name, timeout in (
+            ("snapshot_agent_version", timedelta(minutes=15)),
+            (
+                "read_agent_version",
+                timedelta(seconds=READING_ACTIVITY_TIMEOUT_SECONDS),
+            ),
+        ):
+            await workflow.execute_activity(
+                name,
+                input,
+                task_queue=QUEUE_RUNNER,
+                start_to_close_timeout=timeout,
+                heartbeat_timeout=timedelta(minutes=2),
+                retry_policy=step,
+                result_type=AgentVersionStep,
+            )
+        status = await workflow.execute_activity(
+            "check_agent_version",
+            input,
+            task_queue=QUEUE_RUNNER,
+            start_to_close_timeout=timedelta(minutes=15),
+            heartbeat_timeout=timedelta(minutes=2),
+            retry_policy=step,
+            result_type=str,
+        )
+        return AgentVersionOutput(version_id=input.version_id, status=str(status))
+
+
+@pytest.mark.asyncio
+async def test_replayer_accepts_pre_patch_agent_version_history(
+    temporal_test_server_options,
+):
+    activities = FakeActivities()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyPrePatchAgentVersionWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyPrePatchAgentVersionWorkflow.run,
+                AgentVersionInput(version_id="version-pre-patch"),
+                id=f"agent-version-pre-patch-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await handle.result()
+            pre_patch_history = await handle.fetch_history()
+
+    assert result.status == "passed"
+    await Replayer(
+        workflows=[AgentVersionWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(pre_patch_history)
