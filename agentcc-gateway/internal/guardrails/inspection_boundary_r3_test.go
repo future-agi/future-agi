@@ -24,7 +24,7 @@ func unknownInspectionContext() *models.RequestContext {
 func TestR3UnknownOperationRefusesBeforeProvider(t *testing.T) {
 	for _, failOpen := range []bool{false, true} {
 		g := &runtimeAdmissionCheck{name: "secret", stage: StagePre}
-		p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}}, map[string]Guardrail{"secret": g})
+		p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}}, map[string]Guardrail{"secret": g})
 		rc := unknownInspectionContext()
 		rc.Metadata["inspection_complete"] = "true"
 		rc.Metadata["guardrail_decision"] = "passed"
@@ -51,7 +51,7 @@ func TestR3CheckAccessRunsSelectedAdmission(t *testing.T) {
 
 func TestR3MissingOutputReceiptRefused(t *testing.T) {
 	g := &runtimeAdmissionCheck{name: "secret", stage: StagePost}
-	p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}}, map[string]Guardrail{"secret": g})
+	p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: func() *bool { b := true; return &b }(), KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}}, map[string]Guardrail{"secret": g})
 	rc := unknownInspectionContext()
 	defer rc.Release()
 	res := p.ProcessResponse(context.Background(), rc)

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "constructor-io"
+version: "1.0.0"
+name: "Constructor"
+description: "Clickstream-powered AI product search, browse, and recommendations engine for large retailers."
+vendor:
+  name: "Constructor.io"
+  domains:
+    - "constructor.io"
+    - "constructor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-search"
+  - "product-discovery"
+  - "ai-merchandising"
+tags:
+  - "clickstream-search"
+  - "autosuggest"
+  - "browse"
+  - "retail"
+docsUrl: "https://docs.constructor.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.constructor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

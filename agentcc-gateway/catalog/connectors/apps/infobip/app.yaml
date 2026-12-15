@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "infobip"
+version: "1.0.0"
+name: "Infobip"
+description: "Global omnichannel CPaaS platform delivering programmable SMS, RCS, Viber, WhatsApp, and voice."
+vendor:
+  name: "Infobip"
+  domains:
+    - "infobip.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "omnichannel-messaging"
+  - "voice"
+tags:
+  - "sms"
+  - "rcs"
+  - "whatsapp"
+  - "viber"
+docsUrl: "https://www.infobip.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.infobip.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

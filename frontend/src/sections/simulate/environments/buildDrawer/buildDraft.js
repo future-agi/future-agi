@@ -1,6 +1,12 @@
+import { announceDraftsChanged } from "src/sections/agent-playground/connect/connectDraft";
+
 const PREFIX = "environments.build.";
 
 export const BUILD_PARAM = "build";
+// New build on a stopped build: the stopped environment to offer to delete, and
+// the agent type to open the form on.
+export const REPLACES_PARAM = "replaces";
+export const BUILD_AGENT_TYPE_PARAM = "agentType";
 export const AGENT_WAY_PREFIX = "agent:";
 
 export const buildDraftKey = (way, part) => `${PREFIX}${way}.${part}`;
@@ -40,6 +46,7 @@ export function clearBuildDrafts(way, keep = []) {
     Object.keys(sessionStorage)
       .filter((key) => key.startsWith(prefix) && !kept.has(key))
       .forEach((key) => sessionStorage.removeItem(key));
+    announceDraftsChanged();
     return true;
   } catch {
     return false;

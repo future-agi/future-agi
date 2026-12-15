@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "userlist"
+version: "1.0.0"
+name: "Userlist"
+description: "B2B SaaS lifecycle email platform supporting company-level segmentation and trial workflows."
+vendor:
+  name: "Userlist"
+  domains:
+    - "userlist.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "saas-email"
+  - "lifecycle-marketing"
+  - "marketing-automation"
+tags:
+  - "company-level"
+  - "onboarding"
+  - "broadcasts"
+  - "saas"
+docsUrl: "https://userlist.com/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://userlist.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from ai_tools.tools.web.brave_search import (
-    BRAVE_LLM_CONTEXT_URL,
+    BRAVE_LLM_CONTEXT_ENDPOINT,
     BRAVE_WEB_SEARCH_URL,
     BraveSearchInput,
     BraveSearchTool,
@@ -63,13 +63,14 @@ def test_llm_context_failure_logs_only_safe_metadata_before_fallback():
     with (
         patch.object(tool, "_request_json", side_effect=error),
         patch("ai_tools.tools.web.brave_search.logger.warning") as warning,
+        patch("ai_tools.tools.web.brave_search._correlation_id", return_value="test-request"),
     ):
         result = tool._execute_llm_context(params, {}, None)
 
     assert result is None
     warning.assert_called_once_with(
-        "brave_search_request_failed",
-        endpoint=BRAVE_LLM_CONTEXT_URL,
+        "brave_llm_context_unavailable",
+        endpoint=BRAVE_LLM_CONTEXT_ENDPOINT,
         status=503,
-        error_class="HTTPError",
+        correlation_id="test-request",
     )
