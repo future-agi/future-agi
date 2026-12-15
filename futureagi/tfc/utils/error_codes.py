@@ -845,7 +845,7 @@ err_dict = {
     ],
     "SECRET_KEY_NOT_ENABLED": ["Keys not enabled. Please try again."],
     "FAILED_TO_GET_KEYS": ["Unable to fetch keys. Please try again."],
-    "KEY_NAME_EXISTS": ["Keys with this already name exists."],
+    "KEY_NAME_EXISTS": ["A key with this name already exists."],
     "MODEL_NAME_ALREADY_EXISTS": [
         "Model name already exists. Please use a different name."
     ],
