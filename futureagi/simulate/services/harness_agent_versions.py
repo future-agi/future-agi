@@ -3923,14 +3923,6 @@ def connected_agent(definition_id: Any) -> bool:
     ).exists()
 
 
-def has_no_runtime(definition_id: Any) -> bool:
-    """Whether no version of an agent has a runtime row: an agent its owner made
-    outside environments, which a build binds as it is and never versions."""
-    return not HarnessAgentVersionRuntime._base_manager.filter(
-        agent_definition_id=definition_id
-    ).exists()
-
-
 VERSION_UNCHECKED = "unchecked"
 VERSION_UNOWNED = "unowned"
 
@@ -6104,10 +6096,7 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            # An agent with no runtime row at all is bound like a connected one:
-            # its own versions or a refusal, never the request's source, number
-            # or worker in its place. Legacy-only runtimes are not connected.
-            if connected_agent(found.id) or has_no_runtime(found.id):
+            if connected_agent(found.id):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
