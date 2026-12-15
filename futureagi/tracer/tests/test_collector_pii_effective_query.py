@@ -341,7 +341,7 @@ def test_the_python_resolver_matches_the_collector_name_wide_rule(
 
 @pytest.mark.parametrize("other_type", ["observe", "experiment"])
 @pytest.mark.parametrize(
-    ("other_has_no_workspace", "collector_redacts"), [(True, True), (False, False)]
+    ("other_has_no_workspace", "collector_redacts"), [(True, True), (False, True)]
 )
 def test_a_project_without_a_workspace_redacts_at_least_as_the_collector(
     organization, workspace, other_has_no_workspace, collector_redacts, other_type
