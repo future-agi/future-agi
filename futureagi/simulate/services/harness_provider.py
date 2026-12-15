@@ -128,10 +128,11 @@ _SOURCE_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".rar", ".7z")
 _SOURCE_ARCHIVE_DETAIL = (
     "upload the expanded project folder; archives are not supported"
 )
+_MIB = 1024 * 1024
 _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
-_SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
+_SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -184,13 +185,19 @@ def declared_length_over(request, max_bytes: int) -> bool:
     return declared > max_bytes
 
 
+def _format_upload_limit(max_bytes: int) -> str:
+    if max_bytes % _MIB == 0:
+        return f"{max_bytes // _MIB} MiB"
+    return f"{max_bytes:,} bytes"
+
+
 def _oversized_upload(request) -> Response | None:
     """Refuse on the declared length, before Django reads the body."""
-    if declared_length_over(
-        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
-    ):
+    max_bytes = _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    if declared_length_over(request, max_bytes):
+        limit = _format_upload_limit(max_bytes)
         return Response(
-            {"detail": "source may not exceed 256 MiB"},
+            {"detail": f"source upload request may not exceed {limit}"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -216,9 +223,10 @@ def _unparsable_upload(request) -> Response | None:
             status=status.HTTP_400_BAD_REQUEST,
         )
     except RequestDataTooBig:
+        limit = _format_upload_limit(settings.DATA_UPLOAD_MAX_MEMORY_SIZE)
         return Response(
             build_error_envelope(
-                "source may not exceed 256 MiB",
+                f"source upload fields may not exceed {limit}",
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -8568,8 +8576,9 @@ class HostedHarnessProvider:
         paths = [pair[1] for pair in filtered_pairs]
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
+            limit = _format_upload_limit(_SOURCE_UPLOAD_MAX_BYTES)
             return Response(
-                {"detail": "source may not exceed 256 MiB"},
+                {"detail": f"source may not exceed {limit}"},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
