@@ -260,7 +260,7 @@ def lock_accounts_memberships_and_seats(
         .filter(user_id__in=user_ids, organization=organization)
         .order_by("pk")
     )
-    org_memberships_by_user_id = {}
+    org_memberships_by_user_id: dict[object, OrganizationMembership] = {}
     for mem in org_memberships:
         org_memberships_by_user_id.setdefault(mem.user_id, mem)
 
