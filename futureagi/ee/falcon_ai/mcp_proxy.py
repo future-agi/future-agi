@@ -61,7 +61,11 @@ def _is_ambiguous_tool_error(error: BaseException) -> bool:
 
 def _is_safe_to_retry_tool(connector, tool_name: str) -> bool:
     """Return True only when MCP tool annotations mark the tool safe to repeat."""
-    tools_cache = getattr(connector, "tools_cache", None) or []
+    tools_cache = (
+        getattr(connector, "discovered_tools", None)
+        or getattr(connector, "tools_cache", None)
+        or []
+    )
     for entry in tools_cache:
         if isinstance(entry, dict) and entry.get("name") == tool_name:
             annotations = entry.get("annotations")

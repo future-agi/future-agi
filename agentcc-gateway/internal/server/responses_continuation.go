@@ -17,9 +17,10 @@ const (
 )
 
 type responseContinuation struct {
-	binding   string
-	store     bool
-	retriever providers.ResponsesRetriever
+	binding         string
+	store           bool
+	retriever       providers.ResponsesRetriever
+	providerSecrets []string
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -86,12 +87,16 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	if !readable {
 		body = nil
 	} else if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
-		// Retain only the originating provider and ID, never a request context
-		// or routing state that may change before a later GET.
+		// Retain only the originating provider, ID, and request provider secrets,
+		// never a request context or routing state that may change before a later GET.
 		retriever, id := c.retriever, parsed.ID
+		secrets := append([]string(nil), c.providerSecrets...)
 		refresh = func(ctx context.Context) ([]byte, error) {
 			body, _, err := retriever.GetResponse(ctx, id)
-			return body, err
+			if err != nil {
+				return nil, err
+			}
+			return redactResponsesBodyWithSecrets(body, secrets...), nil
 		}
 	}
 
