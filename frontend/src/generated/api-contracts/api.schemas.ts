@@ -13000,9 +13000,13 @@ export type EvalTemplateDetailResponseResultApiChoiceScores = {
   [key: string]: unknown;
 };
 
-export type EvalTemplateDetailResponseResultApiChoices = {
-  [key: string]: unknown;
-};
+/**
+ * Template choices as a list, an object, or null.
+ */
+export type EvalTemplateDetailResponseResultApiChoices =
+  | unknown[]
+  | { [key: string]: unknown }
+  | null;
 
 export type EvalTemplateDetailResponseResultApiConfig = {
   [key: string]: unknown;
@@ -13024,6 +13028,7 @@ export interface EvalTemplateDetailResponseResultApi {
   output_type: string;
   pass_threshold: number;
   choice_scores?: EvalTemplateDetailResponseResultApiChoiceScores;
+  /** Template choices as a list, an object, or null. */
   choices?: EvalTemplateDetailResponseResultApiChoices;
   multi_choice: boolean;
   code?: string;
@@ -16542,6 +16547,10 @@ export interface LitellmApi {
    * @maxLength 255
    */
   name: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
   concurrency?: number;
   /** List of messages with format [{'role': 'user/assistant', 'content': 'text'}] */
   messages: LitellmApiMessagesItem[];
@@ -26684,10 +26693,8 @@ export type AgentVersionCheckFailureApi = {
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
-  /** @minLength 1 */
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
+  id?: string | null;
+  name?: string | null;
 } | null;
 
 export type AgentVersionSourceApi = {
@@ -45182,14 +45189,40 @@ export interface RlUiCompareRunApi {
   training_pass_rate: number;
 }
 
+/**
+ * A change of 10 points or more with 3 or more scored on each side is a call.
+ */
+export type RlUiCompareTrainingApiVerdict =
+  (typeof RlUiCompareTrainingApiVerdict)[keyof typeof RlUiCompareTrainingApiVerdict];
+
+export const RlUiCompareTrainingApiVerdict = {
+  improved: "improved",
+  worse: "worse",
+  not_enough_to_tell: "not enough to tell",
+} as const;
+
+/**
+ * The training change and its own call, whichever basis the headline takes.
+ */
+export interface RlUiCompareTrainingApi {
+  /** Last run's training pass rate minus the first's; null when either has none scored. */
+  delta: number;
+  /** A change of 10 points or more with 3 or more scored on each side is a call. */
+  verdict: RlUiCompareTrainingApiVerdict;
+}
+
 export interface RlUiCompareHeadlineApi {
   /** @minLength 1 */
   basis: string;
   /** @minLength 1 */
   baseline: string;
   delta: number;
-  /** @minLength 1 */
+  /**
+   * The call on ``delta``: "no_held_out" when the basis is training.
+   * @minLength 1
+   */
   verdict: string;
+  training: RlUiCompareTrainingApi;
 }
 
 export interface RlUiCompareCountsApi {
@@ -45223,6 +45256,7 @@ export interface RlUiCompareApi {
 
 export interface RlUiHeldOutApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -45308,8 +45342,20 @@ export interface RlUiPassRuleListApi {
   results: RlUiPassRuleRowApi[];
 }
 
+/**
+ * The lock the run's first attempt was played on; null before any attempt.
+ */
+export interface RlUiLockRefApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+}
+
 export interface RlUiHeldOutSummaryApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
@@ -45330,6 +45376,7 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   rounds: number;
   /** @minLength 1 */
   last_checkpoint: string;
@@ -45348,7 +45395,10 @@ export interface RlUiRunRowApi {
 }
 
 export interface RlUiRunListApi {
+  /** Every row, the untagged bucket included when there is one. */
   count: number;
+  /** The named runs only: ``count`` without the untagged bucket. */
+  named_count: number;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -45377,6 +45427,7 @@ export interface RlUiByRoundApi {
 
 export interface RlUiRunHeldOutItemApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -45397,6 +45448,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -45505,6 +45557,37 @@ export interface RlUiSupportApi {
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
+}
+
+export interface RlUiWorkspaceRunRowApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  active_lock: RlUiLockRefApi;
+  run: RlUiRunRowApi;
+}
+
+export interface RlUiWorkspaceRunListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiWorkspaceRunRowApi[];
+}
+
+export interface RlUiLockListItemApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+  /** The environment's scenario or environment version is no longer the one this lock froze. */
+  stale: boolean;
+  /** When the environment's current versions became its default (or last changed their default agent), if after the lock; else null. */
+  changed_at: string;
+}
+
+export interface RlUiLockListApi {
+  results: RlUiLockListItemApi[];
 }
 
 export type RlEvaluationRequestApiMode =
@@ -66410,6 +66493,9 @@ export const BulkRedeliverRequestApiEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export interface BulkRedeliverRequestApi {
@@ -66615,7 +66701,7 @@ export type SubscriptionInputApiFilters = { [key: string]: string };
 
 export interface SubscriptionInputApi {
   /**
-   * A catalog type or prompt.* / deployment.run.*
+   * A catalog type or prompt.* / deployment.run.* / epoch.*
    * @minLength 1
    * @maxLength 100
    */
@@ -72846,6 +72932,10 @@ export type SimulateApiRlUiReadyRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiReadyRunsLogsListParams = {
@@ -72872,6 +72962,18 @@ export type SimulateApiRlUiReadyScenariosListParams = {
   page_size?: number;
   run?: string;
   checkpoint?: string;
+};
+
+export type SimulateApiRlUiWorkspaceRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
 };
 
 export type SimulateApiRlUiAttemptsListParams = {
@@ -72924,6 +73026,10 @@ export type SimulateApiRlUiRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiRunsLogsListParams = {
@@ -78395,6 +78501,9 @@ export const WebhooksDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEndpointsListParams = {
@@ -78414,6 +78523,10 @@ export const WebhooksEndpointsListEventType = {
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
   "deploymentrun*": "deployment.run.*",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
+  "epoch*": "epoch.*",
 } as const;
 
 export type WebhooksEndpointsListStatus =
@@ -78506,6 +78619,9 @@ export const WebhooksEndpointsDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEventsListParams = {
@@ -78537,6 +78653,9 @@ export const WebhooksEventsListType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WorkspaceConfigPlansListParams = {

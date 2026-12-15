@@ -86,6 +86,7 @@ from model_hub.serializers.contracts import (
     EvalPlaygroundFeedbackResponseSerializer,
     EvalTemplateBulkDeleteRequestSerializer,
     EvalTemplateBulkDeleteResponseSerializer,
+    EvalTemplateChoicesInspector,
     EvalTemplateCreateResponseSerializer,
     EvalTemplateCreateV2RequestSerializer,
     EvalTemplateDetailResponseSerializer,
@@ -3797,10 +3798,11 @@ class EvalTemplateDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
+        field_inspectors=[EvalTemplateChoicesInspector],
         responses={
             200: EvalTemplateDetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, template_id, *args, **kwargs):
         from model_hub.types import EvalDetailResponse

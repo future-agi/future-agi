@@ -38,7 +38,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
 import structlog
@@ -69,7 +69,11 @@ from simulate.services.harness_usage import (
     require_harness_call_usage,
     usage_limit_error,
 )
-from simulate.services.harness_versioning.locked_versions import locked_version_splits
+from simulate.services.harness_versioning.locked_versions import (
+    lock_drift,
+    locked_version_splits,
+)
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
@@ -193,7 +197,7 @@ def rl_scope(request, queryset, environment: str):
     return scoped
 
 
-def _rl_environments(request):
+def rl_environments(request):
     """The environments (not their copies) the caller may train on."""
     return rl_scope(
         request,
@@ -414,7 +418,7 @@ def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
     return HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+        unlocked_at__isnull=True, environment__in=rl_environments(request)
     ).order_by("-locked_at")
 
 
@@ -841,7 +845,7 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=_rl_environments(request),
+        environment__in=rl_environments(request),
     )
     return unlocked.exists()
 
@@ -4284,7 +4288,9 @@ def rl_api_base_url(request: HttpRequest) -> str:
 
     When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
     using the scheme from ``BASE_URL`` (preserving any non-default port from
-    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1``.
+    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1`` on the
+    request's host, with the scheme the caller used (``_rl_fallback_scheme``): behind a
+    TLS-terminating proxy the request itself arrives as plain http.
     """
     rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
     for raw_host in rl_hosts:
@@ -4295,7 +4301,64 @@ def rl_api_base_url(request: HttpRequest) -> str:
         _, req_port = split_domain_port(request.get_host())
         netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
         return f"{_rl_base_scheme(request)}://{netloc}"
-    return request.build_absolute_uri("/simulate/api/rl/v1")
+    absolute = urlsplit(request.build_absolute_uri("/simulate/api/rl/v1"))
+    return urlunsplit(absolute._replace(scheme=_rl_fallback_scheme(request, absolute)))
+
+
+def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
+    """The scheme the caller reached us on. A request for ``BASE_URL``'s own host takes
+    ``BASE_URL``'s scheme whatever it arrived as: TLS ends at the load balancer, and the
+    proxy behind it forwards plain http. Any other host takes https only when a proxy
+    says so (``X-Forwarded-Proto: https``), else the request's own scheme, so a LAN
+    address or localhost serving plain http is never handed an https address. The
+    header only shapes the address handed back to the same caller. With the self-hosted
+    default ``BASE_URL`` of ``http://localhost:8000`` behind a TLS proxy the address stays
+    http; set ``BASE_URL`` to the https address to get https."""
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    base_host = (urlsplit(base_url).hostname or "").rstrip(".")
+    if base_host and (absolute.hostname or "").rstrip(".") == base_host:
+        return _rl_base_scheme(request)
+    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    if forwarded.lower() == "https":
+        return "https"
+    return absolute.scheme
+
+
+def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The active RL trainer key a trainer can use on ``environment``, masked, or None so the
+    screen offers to make one. A key bound to this environment comes before one that reaches
+    every environment of its workspace; the newest of each first. A key with no workspace is
+    left out: which workspace it reaches is decided per call."""
+    from accounts.models import OrgApiKey
+    from model_hub.models.api_key import mask_key
+
+    reaches = Q(simulation_environment_id=environment.id)
+    if environment.workspace_id is not None:
+        reaches |= Q(
+            simulation_environment_id__isnull=True,
+            workspace=environment.workspace_id,
+        )
+    key = (
+        OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            reaches,
+            organization=environment.organization_id,
+            type="rl_trainer",
+            enabled=True,
+        )
+        .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
+        .first()
+    )
+    if key is None:
+        return None
+    return {
+        "id": str(key.id),
+        "name": key.name,
+        "api_key": mask_key(key.api_key),
+        "scope": "environment" if key.simulation_environment_id else "workspace",
+        "created_at": key.created_at.isoformat(),
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+    }
 
 
 def rl_access(
@@ -4314,7 +4377,7 @@ def rl_access(
     )
     from simulate.services.harness_environment import environment_name
 
-    environment = _rl_environments(request).filter(id=environment_id).first()
+    environment = rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     from simulate.services.hosted_harness import (
@@ -4341,6 +4404,7 @@ def rl_access(
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
+        "trainer_key": trainer_key_of(environment),
         "sessions": [],
     }
     if lock is None:
@@ -4354,7 +4418,12 @@ def rl_access(
         and rl_built.cua_rl_refusal(environment) is None
     )
     body["lock"] = {
+        "id": str(lock.id),
         "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
+        # Whether the environment has a newer scenario or environment version than the
+        # lock froze, and since when.
+        **lock_drift(lock, environment, default_pair(environment)),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),

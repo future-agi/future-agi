@@ -44,7 +44,10 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -725,8 +728,33 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    # The gateway's own configuration: these writes also need an organization
+    # Owner or Admin. The health probe, the playground, batches and the MCP
+    # tool test stay with the role GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {
+            "reload",
+            "update_config",
+            "update_provider",
+            "remove_provider",
+            "toggle_guardrail",
+            "update_guardrail",
+            "remove_guardrail",
+            "set_budget",
+            "remove_budget",
+            "update_mcp_server",
+            "remove_mcp_server",
+            "update_mcp_guardrails",
+        }
+    )
+
     def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; the
+        # admin actions also need an organization Owner or Admin.
         permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
         if self.action == "test_playground":
             # The playground mints a gateway key for the user, so a session
             # support started for the user may not run it, as with key create.

@@ -714,10 +714,14 @@ func (s FrontierModelSpec) toModelInfo(id, provider string) *ModelInfo {
 }
 
 // addFrontierModels registers reference fallback entries for canonical frontier
-// and open-weight models (plus their provider-qualified and fallback-provider
-// aliases) when absent from the maintained pricing table. Existing pricing and
-// context limits from litellm.json or runtime-refreshed pricing data are never
-// overwritten.
+// and open-weight models (plus their provider-qualified aliases) when absent
+// from the maintained pricing table. Existing pricing and context limits from
+// litellm.json or runtime-refreshed pricing data are never overwritten.
+//
+// It adds no "<fallback provider>/<model>" entries: a spec's price is its own
+// vendor's, and a fallback provider such as OpenRouter or Azure does not charge
+// it (OME-1486). Fallback routing reads FallbackProviders through
+// ResolveFallbackChain.
 func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
@@ -729,15 +733,6 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 			upsertFrontierModel(bundled, alias, spec.Provider, spec)
 			if !strings.Contains(alias, "/") {
 				upsertFrontierModel(bundled, spec.Provider+"/"+alias, spec.Provider, spec)
-			}
-		}
-		for _, fb := range spec.FallbackProviders {
-			if fb == "" || fb == spec.Provider {
-				continue
-			}
-			key := fb + "/" + spec.ID
-			if _, exists := bundled[key]; !exists {
-				bundled[key] = spec.toModelInfo(key, fb)
 			}
 		}
 	}

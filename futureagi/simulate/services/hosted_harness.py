@@ -40,6 +40,7 @@ from simulate.services.agent_contracts import (
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
     HOSTED_HARNESS_RESULT_SINK,
+    RESULT_SINK_KEY,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
@@ -4414,11 +4415,27 @@ def _register_attempt(
             ]
         )
         if job.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.RUNNING,
-                completed_at=None,
-                error_reason=None,
+            execution = (
+                TestExecution.no_workspace_objects.select_for_update()
+                .filter(id=job.test_execution_id)
+                .first()
             )
+            if execution is not None:
+                execution.status = TestExecution.ExecutionStatus.RUNNING
+                execution.completed_at = None
+                execution.error_reason = None
+                execution.execution_metadata = with_result_sink(
+                    execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+                )
+                execution.save(
+                    update_fields=[
+                        "status",
+                        "completed_at",
+                        "error_reason",
+                        "execution_metadata",
+                        "updated_at",
+                    ]
+                )
 
     base = endpoint_base_url.rstrip("/")
     prefix = f"{base}/simulate/api/harness/attempts/{attempt.id}"
@@ -5808,6 +5825,17 @@ def begin_scenarios(
     if job.test_execution_id:
         unlinked = [item for item in registrations if item.call_execution_id is None]
         if not unlinked:
+            with transaction.atomic():
+                execution = TestExecution.no_workspace_objects.select_for_update().get(
+                    id=job.test_execution_id
+                )
+                if (execution.execution_metadata or {}).get(
+                    RESULT_SINK_KEY
+                ) != HOSTED_HARNESS_RESULT_SINK:
+                    execution.execution_metadata = with_result_sink(
+                        execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+                    )
+                    execution.save(update_fields=["execution_metadata", "updated_at"])
             return _begin_response(job, registrations)
         # A chat "add scenarios" follow-up appends the new personas' calls to the existing
         # execution: extend its scenario set, create only the missing calls (the batch is

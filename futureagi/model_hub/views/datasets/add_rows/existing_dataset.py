@@ -16,7 +16,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
-from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
+from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q
@@ -180,11 +180,11 @@ class AddRowsFromExistingView(APIView):
                     config={"total_rows": new_rows_count + existing_rows_count},
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---

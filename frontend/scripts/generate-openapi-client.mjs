@@ -517,6 +517,7 @@ function normalizeManagementSpec(spec) {
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
     EvalTaskUpdateRequest: ["filters"],
+    EvalTemplateDetailResponseResult: ["choices"],
   };
   function sharedSchema(name, schema) {
     const fields = sharedNullableFields[name];
