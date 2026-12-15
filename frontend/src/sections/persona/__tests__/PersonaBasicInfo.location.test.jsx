@@ -9,14 +9,24 @@ import {
   PersonCreateValidationSchema,
 } from "../PersonaCreateEdit/common";
 
-// Values the create persona form submits once Name, Description and Language
-// are filled in. Location is left at its empty default unless overridden.
+// The required behavioural settings of a voice persona, filled in so that
+// Location is the only field these tests leave empty.
+const behaviouralSettings = {
+  personality: [{ value: "Friendly and cooperative" }],
+  communicationStyle: ["Direct and concise"],
+  accent: ["american"],
+};
+
+// Values the create persona form submits once Name, Description, Language and
+// the behavioural settings are filled in. Location is left at its empty
+// default unless overridden.
 const formValues = (overrides = {}) => ({
   ...getPersonaDefaultValues(),
   simulationType: "voice",
   name: "angry_customer",
   description: "A customer who is angry about the product",
   language: "english",
+  ...behaviouralSettings,
   ...overrides,
 });
 
@@ -70,6 +80,7 @@ describe("Persona create/edit form: Location", () => {
 
     const saved = PersonCreateValidationSchema.safeParse({
       ...values,
+      ...behaviouralSettings,
       location: ["Canada"],
     });
     expect(saved.success).toBe(true);

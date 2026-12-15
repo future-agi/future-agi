@@ -167,6 +167,12 @@ class Checker(unittest.TestCase):
         flush = workflow(PULL, buildx([IMAGE])).replace("\n      ", "\n    ")
         self.assertPasses(flush, 1, 1)
 
+    def test_an_anchored_steps_list_is_checked_and_its_alias_adds_none(self):
+        anchored = workflow(CHECKOUT, RECLAIM, PULL, buildx([MIRROR])).replace("    steps:\n", "    steps: &image_steps\n")
+        self.assertFails(anchored, "driver-opts sets")
+        good = workflow(CHECKOUT, RECLAIM, PULL, buildx([IMAGE])).replace("    steps:\n", "    steps: &image_steps\n")
+        self.assertPasses(good + "\n  other:\n    runs-on: ubuntu-latest\n    steps: *image_steps\n", 1, 1)
+
     def test_setup_buildx_without_an_image_is_not_checked(self):
         endpoint = """\
       - id: buildx

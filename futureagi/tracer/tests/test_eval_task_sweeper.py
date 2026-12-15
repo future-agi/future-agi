@@ -360,6 +360,103 @@ class TestStaleContinuousCursor:
         assert temporal["started"] == []
 
 
+def _never_activated(task):
+    """Make ``task`` a continuous task that never started a run.
+
+    The shape a create leaves behind when its workflow start fails: the create
+    stamps ``last_run`` but never ``start_time``, and only a reconcile writes
+    ``continuous_cursor``, so both stay NULL and no entry exists.
+
+    ``created_at`` and ``last_run`` are both backdated past the stale window, so
+    a cursor read that fell back to either column would select this row.
+    """
+    EvalTask.objects.filter(id=task.id).update(
+        run_type=RunType.CONTINUOUS,
+        start_time=None,
+        continuous_cursor=None,
+        created_at=timezone.now() - timedelta(days=3),
+        last_run=timezone.now() - timedelta(days=3),
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _activated(task, *, cursor_age):
+    """Make ``task`` a continuous task that started and then stopped polling."""
+    _continuous(task, cursor_age=cursor_age)
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=timezone.now() - timedelta(days=3)
+    )
+    task.refresh_from_db()
+    return task
+
+
+@pytest.mark.django_db
+class TestNeverActivatedContinuousTask:
+    """The sweep recovers runs that stopped; it never starts one nobody started.
+
+    A restart begins at the task's start floor, so starting a task that never
+    ran would evaluate, and bill, every in-scope arrival since it was created,
+    with no user action. Neither selection path may reach such a task: the
+    cursor read needs a cursor, and the entry read needs undrained entries.
+    """
+
+    @pytest.mark.parametrize("status", [EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING])
+    def test_a_never_activated_continuous_task_is_not_a_candidate(
+        self, make_task, status
+    ):
+        task = _never_activated(make_task(status=status))
+
+        assert task.start_time is None
+        assert task.continuous_cursor is None
+        assert task.created_at < timezone.now() - timedelta(hours=1)
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_an_opted_in_failed_task_that_never_activated_is_not_a_candidate(
+        self, make_task, settings
+    ):
+        settings.EVAL_TASK_SWEEP_RECOVER_FAILED = True
+        _never_activated(make_task(status=EvalTaskStatus.FAILED))
+
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_drained_entries_do_not_make_a_never_activated_task_a_candidate(
+        self, make_task, make_entry
+    ):
+        task = _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        make_entry(task, status=EvalEntryStatus.COMPLETED, age_seconds=86_400)
+
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_the_sweep_never_starts_a_never_activated_task(self, make_task, temporal):
+        _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        _never_activated(make_task(status=EvalTaskStatus.RUNNING))
+
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert result["candidates"] == 0
+        assert result["restarted"] == 0
+        assert temporal["described"] == []
+        assert temporal["started"] == []
+
+    def test_an_activated_task_with_a_frozen_cursor_is_still_restarted(
+        self, make_task, temporal
+    ):
+        """The other half: a task that did run and stopped polling stays in
+        the sweep, beside a never-activated task that stays out of it."""
+        _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        stopped = _activated(make_task(), cursor_age=timedelta(hours=2))
+
+        found = sweeper.find_stranded_tasks()
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert stopped.start_time is not None
+        assert [str(t.id) for t in found] == [str(stopped.id)]
+        assert result["candidates"] == 1
+        assert result["restarted"] == 1
+        assert temporal["started"] == [(str(stopped.id), _SWEEP_RESTART)]
+
+
 @pytest.mark.django_db
 class TestRecoverTask:
     def test_a_task_with_no_live_workflow_is_restarted(

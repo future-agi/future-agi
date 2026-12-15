@@ -158,6 +158,7 @@ def test_workspace_management_response_serializer_matches_enveloped_list_shape()
                         "member_count": 3,
                         "created_at": "2026-05-20",
                         "created_by": "Kartik",
+                        "allow_production_scenarios": True,
                     }
                 ],
                 "total": 1,

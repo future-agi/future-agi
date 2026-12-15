@@ -2,14 +2,13 @@ import pg from 'pg';
 import type { ApiClient } from './api-client';
 
 export const POLL = {
-  // Collector inserts synchronously per export batch; SDK flush dominates.
-  SPAN_VISIBLE: { timeout: 15_000, intervals: [500, 1000, 2000] },
-  // Temporal eval task reaching completed: schedule ticks every 10s + worker latency.
-  EVAL_RESULT: { timeout: 90_000, intervals: [2000, 5000] },
-  // PG→ClickHouse via the PeerDB CDC mirror: ~20.7s typical, but observed
-  // past 90s under parallel load. Used by any read of a CDC-fed table.
-  CDC_VISIBLE: { timeout: 180_000, intervals: [2000, 5000] },
-  ASYNC_JOB: { timeout: 60_000, intervals: [2000, 5000] },
+  // Collector flushes every 200ms in E2E (FI_BATCH_MAX_AGE=200ms; 5s in prod).
+  SPAN_VISIBLE: { timeout: 15_000, intervals: [200, 300, 500, 1000] },
+  // Temporal eval task reaching completed: E2E schedules tick every 3s.
+  EVAL_RESULT: { timeout: 90_000, intervals: [500, 1000, 2000] },
+  // PG→ClickHouse CDC (2s in E2E; 10s in prod). Used by any read of a CDC-fed table.
+  CDC_VISIBLE: { timeout: 180_000, intervals: [500, 1000, 2000] },
+  ASYNC_JOB: { timeout: 60_000, intervals: [500, 1000, 2000] },
 };
 
 /** fetch's error when the server closed the socket under a request (undici's

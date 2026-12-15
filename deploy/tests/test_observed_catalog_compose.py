@@ -1,13 +1,21 @@
-"""Deployment contracts. Compose rendering and a fake CH client; no services."""
+"""Deployment contracts. Compose rendering and a fake CH client; no services.
+
+Besides the observed-attribute catalog, this module holds the Distributed
+code-executor network contract (CodeExecutorNetworkContractTests), since CI's
+Compose contract job runs these files on every Compose change."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -294,6 +302,135 @@ class ComposeContractTests(unittest.TestCase):
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
                 self.assertNotIn("property-catalog-sequencer-data", config["volumes"])
 
+    def test_property_catalog_kafka_uses_standard_broker_image_and_metadata_healthcheck(
+        self,
+    ):
+        def duration_seconds(value):
+            if isinstance(value, (int, float)):
+                return value / 1_000_000_000
+            total = 0.0
+            for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(value)):
+                scale = {
+                    "ns": 1e-9,
+                    "us": 1e-6,
+                    "µs": 1e-6,
+                    "ms": 1e-3,
+                    "s": 1.0,
+                    "m": 60.0,
+                    "h": 3600.0,
+                }[unit]
+                total += float(amount) * scale
+            return total
+
+        services = compose()["services"]
+        topic_init_image = services["property-catalog-topic-init"]["image"]
+        self.assertNotIn("kafka-native", topic_init_image)
+        for name in ("property-catalog-kafka-volume-init", "property-catalog-kafka"):
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["image"], topic_init_image)
+        hc = services["property-catalog-kafka"]["healthcheck"]
+        probe = " ".join(hc["test"])
+        # The probe runs inside the broker's own CPU limit, so it must not
+        # start a JVM: a kafka-topics.sh probe timed out on a ready broker
+        # below about 0.22 CPU. A bare port check is not readiness either.
+        self.assertEqual(hc["test"][:3], ["CMD", "bash", "-c"])
+        self.assertNotIn("/opt/kafka/bin/", probe)
+        self.assertNotIn("java", probe)
+        self.assertNotIn("nc -z", probe)
+        self.assertIn("/dev/tcp/127.0.0.1/9092", probe)
+        self.assertGreaterEqual(duration_seconds(hc["timeout"]), 10.0)
+        self.assertGreaterEqual(duration_seconds(hc["start_period"]), 30.0)
+        self.assertGreaterEqual(hc["retries"], 30)
+
+    def test_property_catalog_kafka_healthcheck_needs_a_metadata_reply(self):
+        """Run the rendered probe against a fake broker on a free port."""
+        hc = compose()["services"]["property-catalog-kafka"]["healthcheck"]
+        # 'config' keeps Compose's $$ escape; the container receives a single $.
+        script = hc["test"][3].replace("$$", "$")
+        self.assertIn("timeout 10 ", script)
+        # A short client timeout keeps the silent-listener case fast.
+        script = script.replace("timeout 10 ", "timeout 2 ")
+
+        def metadata_reply(correlation_id: int, brokers: int) -> bytes:
+            body = struct.pack(">ii", correlation_id, 0) + struct.pack(">i", brokers)
+            for node in range(brokers):
+                host = b"property-catalog-kafka"
+                body += struct.pack(">ih", node + 1, len(host)) + host
+                body += struct.pack(">ih", 9092, -1)
+            body += struct.pack(">h", -1) + struct.pack(">ii", 1, 0)
+            return struct.pack(">i", len(body)) + body
+
+        def run_probe(reply=None, *, silent=False, listen=True):
+            requests = []
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            port = server.getsockname()[1]
+            stop = threading.Event()
+
+            def serve():
+                server.settimeout(5)
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.settimeout(5)
+                    data = b""
+                    while len(data) < 4 or len(data) < 4 + struct.unpack(">i", data[:4])[0]:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    requests.append(data)
+                    if not silent and reply is not None:
+                        conn.sendall(reply)
+                    stop.wait(5)
+
+            if listen:
+                server.listen(1)
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+            else:
+                server.close()
+            try:
+                result = subprocess.run(
+                    ["bash", "-c", script.replace("127.0.0.1/9092", f"127.0.0.1/{port}")],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            finally:
+                stop.set()
+                if listen:
+                    thread.join(10)
+                    server.close()
+            return result.returncode, requests
+
+        rc, requests = run_probe(metadata_reply(0x2A, 1))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(requests), 1)
+        size, api_key, api_version, correlation_id = struct.unpack(">ihhi", requests[0][:12])
+        self.assertEqual(size, len(requests[0]) - 4)
+        self.assertEqual((api_key, correlation_id), (3, 0x2A))
+        # Metadata v4 is the oldest version Kafka 4.x still serves (KIP-896)
+        # and is not a flexible version, so the fixed byte layout holds.
+        self.assertEqual(api_version, 4)
+        client_len = struct.unpack(">h", requests[0][12:14])[0]
+        topics, allow_create = struct.unpack(">ib", requests[0][14 + client_len:])
+        self.assertEqual((topics, allow_create), (0, 0))
+
+        for label, kwargs in (
+            ("no live broker", {"reply": metadata_reply(0x2A, 0)}),
+            ("wrong correlation id", {"reply": metadata_reply(7, 1)}),
+            ("short reply", {"reply": metadata_reply(0x2A, 1)[:10]}),
+            ("accepts but never answers", {"reply": None, "silent": True}),
+            ("nothing listening", {"listen": False}),
+        ):
+            with self.subTest(case=label):
+                rc, _ = run_probe(**kwargs)
+                self.assertNotEqual(rc, 0)
+
     def test_old_topic_overrides_do_not_change_observation_namespace(self):
         config = compose(
             PROPERTY_CATALOG_KAFKA_TOPIC="old-ordered",
@@ -319,6 +456,20 @@ class ComposeContractTests(unittest.TestCase):
                     for word in ("EPOCH", "REVISION", "PROJECTION", "LEDGER", "DEV_ACK")
                 )
             )
+
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
 
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(
@@ -785,6 +936,141 @@ class ProductionCatalogContractTests(unittest.TestCase):
             ("PROPERTY_CATALOG_CONSUMER_PASSWORD", "oss-observed-writer-local-only"),
         ):
             self.assertTrue(env[name] == value)
+
+
+def service_networks(service: dict) -> set[str]:
+    """Networks a rendered service joins; one that lists none is on default."""
+    return set(service.get("networks") or {"default": None})
+
+
+class CodeExecutorNetworkContractTests(unittest.TestCase):
+    """code-executor shares a network only with the services that call it."""
+
+    # Services that must never share a network with the executor.
+    INFRASTRUCTURE = (
+        "temporal", "peerdb-temporal", "postgres", "clickhouse", "redis",
+        "minio", "peerdb-catalog", "peerdb-minio", "property-catalog-kafka",
+        "agentcc-gateway", "fi-collector",
+    )
+
+    def production_env(self) -> dict:
+        env = {
+            key: "network-contract-only"
+            for key in (
+                "SECRET_KEY",
+                "AGENTCC_INTERNAL_API_KEY",
+                "AGENTCC_ADMIN_TOKEN",
+                "PG_PASSWORD",
+                "MINIO_ROOT_PASSWORD",
+                "PROPERTY_CATALOG_API_PASSWORD",
+                "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+            )
+        }
+        env.update(
+            **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
+            FRONTEND_URL="https://app.example.com",
+            VITE_HOST_API="https://api.example.com",
+        )
+        return env
+
+    @staticmethod
+    def callers(services: dict) -> set[str]:
+        return {
+            name
+            for name, service in services.items()
+            if name == "backend"
+            or (service.get("environment") or {}).get("SERVICE_TYPE")
+            == "temporal-worker"
+        }
+
+    def test_only_the_api_and_workers_share_the_executor_network(self):
+        for overlays, env in (
+            ((), {}),
+            (("docker-compose.distributed.dev.yml",), {}),
+            (("deploy/docker-compose.production.yml",), self.production_env()),
+        ):
+            with self.subTest(overlays=overlays):
+                config = compose(*overlays, COMPOSE_PROFILES="all", **env)
+                services = config["services"]
+                executor = service_networks(services["code-executor"])
+                self.assertTrue(executor)
+                self.assertNotIn("default", executor)
+                callers = self.callers(services)
+                # The all-queue worker, the per-queue workers (profile all)
+                # and the always-on specialised workers.
+                for name in (
+                    "backend", "worker", "worker-default", "worker-tasks-s",
+                    "worker-exact-aggregation", "worker-sql-workbench",
+                    "worker-simulation-runner",
+                ):
+                    self.assertIn(name, callers)
+                for name, service in services.items():
+                    if name == "code-executor":
+                        continue
+                    shared = executor & service_networks(service)
+                    with self.subTest(service=name):
+                        if name in callers:
+                            self.assertTrue(shared, f"{name} must reach code-executor")
+                            # The callers keep the data stores and Temporal.
+                            self.assertIn("default", service_networks(service))
+                        else:
+                            self.assertFalse(
+                                shared, f"{name} must not share a network with code-executor"
+                            )
+                for name in self.INFRASTRUCTURE:
+                    self.assertIn(name, services)
+                    self.assertFalse(executor & service_networks(services[name]), name)
+                # Code evals may fetch URLs, so the executor keeps outbound access;
+                # its host port stays on loopback.
+                for name in executor:
+                    self.assertFalse(config["networks"][name].get("internal", False), name)
+                ports = services["code-executor"].get("ports", [])
+                self.assertTrue(ports)
+                self.assertTrue(all(port["host_ip"] == "127.0.0.1" for port in ports))
+                # The Desktop/Colima host aliases resolve to the container itself.
+                hosts = services["code-executor"].get("extra_hosts") or []
+                if isinstance(hosts, dict):
+                    hosts = [f"{k}:{v}" for k, v in hosts.items()]
+                for alias in ("host.docker.internal", "gateway.docker.internal"):
+                    self.assertTrue(any(h.replace("=", ":").startswith(alias + ":") and h.endswith("127.0.0.1")
+                                        for h in hosts), alias)
+                self.assertEqual(
+                    services["backend"]["environment"]["CODE_EXECUTOR_URL"],
+                    "http://code-executor:8060",
+                )
+
+    def test_e2e_executor_stays_off_the_workflow_and_data_networks(self):
+        services = compose("e2e/stack/docker-compose.e2e.yml", COMPOSE_PROFILES="all")[
+            "services"
+        ]
+        executor = service_networks(services["code-executor"])
+        self.assertEqual(executor, {"link-public", "link-private"})
+        for name in self.INFRASTRUCTURE:
+            if name in services:
+                self.assertFalse(executor & service_networks(services[name]), name)
+        callers = self.callers(services)
+        self.assertIn("backend", callers)
+        self.assertIn("worker", callers)
+        for name in sorted(callers):
+            with self.subTest(service=name):
+                # Exact membership: the managed-mock harness attests it.
+                self.assertEqual(service_networks(services[name]), {"default", "link-public"})
+
+    def test_standalone_runs_temporal_inside_the_app_on_loopback(self):
+        # Standalone has no Temporal container for the sandbox profile's
+        # executor to share a network with; the app's dev server binds loopback.
+        services = compose(base_file="docker-compose.yml", COMPOSE_PROFILES="sandbox")[
+            "services"
+        ]
+        self.assertIn("code-executor", services)
+        self.assertFalse([name for name in services if "temporal" in name])
+        supervisor = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        temporal = next(
+            line for line in supervisor.splitlines()
+            if line.startswith("command=temporal server start-dev")
+        )
+        self.assertIn("--ip 127.0.0.1 ", temporal)
 
 
 class IntegrationHarnessContractTests(unittest.TestCase):

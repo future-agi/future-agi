@@ -4,21 +4,29 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import reprlib
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
 
 from evaluations.engine.instance import resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
+from simulate.services.run_results_v3_expressions import (
+    NUMERIC_TEXT_PATTERN,
+    score_text_in_range,
+)
+from simulate.utils import numeric_scores
 
 logger = logging.getLogger(__name__)
 
 # Words the read models and call rows judge by, in the order the SQL lists them.
 UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
 ERRORED_EVAL_STATUSES = ("error", "failed")
+SKIPPED_EVAL_STATUSES = ("skipped",)
 NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
 NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
 HARNESS_ERROR = ("error", "errored", "cancelled", "canceled")
@@ -184,14 +192,21 @@ def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEv
     return specs
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
-        return float(value)
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
+def normalized_numeric_score(value: Any, *, pass_fail: bool = False) -> float | None:
+    score = numeric_scores.normalized_numeric_score(value, pass_fail=pass_fail)
+    if score is None or isinstance(value, bool):
+        return score
+    # A stored number, as the read models range check it: jsonb's plain text.
+    text = value
+    if isinstance(value, int):
+        text = format(Decimal(value), "f")
+    elif isinstance(value, float):
+        text = format(Decimal(float.__repr__(value)), "f")
+    if isinstance(text, str):
+        text = text.strip().lower()
+        if re.fullmatch(NUMERIC_TEXT_PATTERN, text) and not score_text_in_range(text):
+            return None
+    return score
 
 
 def _choice_score(value: Any, scores: dict[str, float]) -> float | None:
@@ -229,14 +244,7 @@ def _raw_score(value: Any, spec: EvalScoringSpec) -> float | None:
             return 0.0
     if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
         return 1.0 if value.strip().lower() == "true" else 0.0
-    number = _number(value)
-    if number is None:
-        return None
-    if spec.output_type == "pass_fail":
-        return 1.0 if number > 0 else 0.0
-    if number > 1:
-        number /= 100.0
-    return max(0.0, min(1.0, number))
+    return normalized_numeric_score(value, pass_fail=spec.output_type == "pass_fail")
 
 
 def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:

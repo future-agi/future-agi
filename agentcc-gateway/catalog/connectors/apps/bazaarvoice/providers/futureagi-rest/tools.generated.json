@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.bazaarvoice.com/",
+    "sha256": "da983e2178096b2a30b5838ca0de164172ffbeb814d9abb4e58719fc4ce09c22"
+  },
+  "tools": [
+    {
+      "name": "list_bv_reviews",
+      "title": "List Bazaarvoice bv reviews",
+      "description": "Retrieve a paginated list of bv reviews from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/reviews.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bv reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bv_review",
+      "title": "Get Bazaarvoice bv review",
+      "description": "Fetch full details for one Bazaarvoice bv review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/reviews.json/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bv_review",
+      "title": "Create Bazaarvoice bv review",
+      "description": "Create a new bv review record in Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/reviews.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Catalog product ID"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 rating"
+          },
+          "review_text": {
+            "type": "string",
+            "description": "Review narrative"
+          },
+          "title": {
+            "type": "string",
+            "description": "Review headline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "product_id",
+          "rating",
+          "review_text",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bv_review",
+      "title": "Update Bazaarvoice bv review",
+      "description": "Update fields on an existing Bazaarvoice bv review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/reviews.json/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv review identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Catalog product ID"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 rating"
+          },
+          "review_text": {
+            "type": "string",
+            "description": "Review narrative"
+          },
+          "title": {
+            "type": "string",
+            "description": "Review headline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bv_questions",
+      "title": "List Bazaarvoice bv questions",
+      "description": "Retrieve a paginated list of bv questions from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/questions.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bv questions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bv_question",
+      "title": "Get Bazaarvoice bv question",
+      "description": "Fetch full details for one Bazaarvoice bv question by question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/questions.json/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv question identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bv_question",
+      "title": "Create Bazaarvoice bv question",
+      "description": "Create a new bv question record in Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/questions.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "question_summary": {
+            "type": "string",
+            "description": "Shopper question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "product_id",
+          "question_summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bv_question",
+      "title": "Delete Bazaarvoice bv question",
+      "description": "Permanently delete a bv question from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/questions.json/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv question identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bv_answers",
+      "title": "List Bazaarvoice bv answers",
+      "description": "Retrieve a paginated list of bv answers from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/answers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bv answers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bv_answer",
+      "title": "Get Bazaarvoice bv answer",
+      "description": "Fetch full details for one Bazaarvoice bv answer by answer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/answers.json/{answer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "answer_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv answer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "answer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bv_answer",
+      "title": "Create Bazaarvoice bv answer",
+      "description": "Create a new bv answer record in Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/answers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Question ID"
+          },
+          "answer_text": {
+            "type": "string",
+            "description": "Brand or peer answer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "question_id",
+          "answer_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bv_answer",
+      "title": "Delete Bazaarvoice bv answer",
+      "description": "Permanently delete a bv answer from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/answers.json/{answer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "answer_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv answer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "answer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bv_products",
+      "title": "List Bazaarvoice bv products",
+      "description": "Retrieve a paginated list of bv products from Bazaarvoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/products.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bv products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bv_product",
+      "title": "Get Bazaarvoice bv product",
+      "description": "Fetch full details for one Bazaarvoice bv product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/products.json/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bv_products",
+      "title": "Search Bazaarvoice bv products",
+      "description": "Search and filter Bazaarvoice bv products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/products.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bv products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bv_product",
+      "title": "Update Bazaarvoice bv product",
+      "description": "Update fields on an existing Bazaarvoice bv product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/products.json/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Bazaarvoice bv product identifier"
+          },
+          "brand_external_id": {
+            "type": "string",
+            "description": "Brand ID"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bazaarvoice_statistics",
+      "title": "Get Bazaarvoice product rating statistics",
+      "description": "Fetch average overall rating, secondary ratings, and recommendation stats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/statistics.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "ProductId filter expression"
+          },
+          "stats": {
+            "type": "string",
+            "description": "Reviews,Questions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "filter",
+          "stats"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_bazaarvoice_feedback",
+      "title": "Submit Bazaarvoice review helpfulness",
+      "description": "Record helpfulness vote or moderation report on a retail product review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/submitfeedback.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "review or answer"
+          },
+          "content_id": {
+            "type": "string",
+            "description": "Content ID"
+          },
+          "feedback_type": {
+            "type": "string",
+            "description": "helpfulness or inappropriateness"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bazaarvoice.com",
+        "required": [
+          "content_type",
+          "content_id",
+          "feedback_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

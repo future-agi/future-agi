@@ -1,4 +1,5 @@
 import EmptyState from "src/components/empty-state";
+import { HOST_API } from "src/config-global";
 import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
@@ -28,8 +29,14 @@ import {
   toolActionErrorMessage,
 } from "src/sections/falcon-ai/components/connectorTools";
 import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
+import { useOAuthPopup } from "src/sections/falcon-ai/hooks/useOAuthPopup";
+import OAuthSignInNotice from "src/sections/falcon-ai/components/OAuthSignInNotice";
+import OAuthSignInError from "src/sections/falcon-ai/components/OAuthSignInError";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  falconAIQueryKeys,
   fetchConnectors,
+  getConnector,
   useConnector,
   createConnector,
   updateConnector,
@@ -70,6 +77,7 @@ function getStatusInfo(connector) {
 // ---------------------------------------------------------------------------
 export default function ConnectorSettingsPage() {
   const theme = useTheme();
+  const queryClient = useQueryClient();
   const [connectors, setConnectors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -127,27 +135,99 @@ export default function ConnectorSettingsPage() {
     [loadConnectors, refetchSelectedConnector, selectedId],
   );
 
-  useEffect(() => {
-    loadConnectors();
-  }, [loadConnectors]);
+  // Sign-in failures to show on a connector, keyed by connector id: an error
+  // callback from its popup. Held here so they follow the connector the popup
+  // was opened for and survive a reload whose record carries no last_error.
+  // Each is { message, serverMessage }: the app's own sentence and the text the
+  // callback page reported, which is shown apart from it under its own label.
+  const [signInErrors, setSignInErrors] = useState({});
+  const setSignInError = useCallback((connectorId, message, serverMessage) => {
+    setSignInErrors((prev) => {
+      if (message) {
+        return { ...prev, [connectorId]: { message, serverMessage } };
+      }
+      if (!(connectorId in prev)) return prev;
+      const next = { ...prev };
+      delete next[connectorId];
+      return next;
+    });
+  }, []);
 
-  // Listen for OAuth callback
-  useEffect(() => {
-    const handler = async (event) => {
-      if (event.data?.type !== "falcon_oauth_callback") return;
-      if (event.data.status !== "success") return;
-      if (selectedId) {
+  // Reloads one connector's list row and detail record.
+  const reloadConnector = useCallback(
+    (connectorId) => {
+      queryClient.invalidateQueries({
+        queryKey: falconAIQueryKeys.connector(connectorId),
+      });
+      return loadConnectors({ showSpinner: false });
+    },
+    [queryClient, loadConnectors],
+  );
+
+  const handleOAuthCallback = useCallback(
+    async ({ connectorId, status, message }) => {
+      // Every callback arrives here through the hook, which has already
+      // checked that it came from the popup this page opened.
+      if (connectorId == null) return;
+      if (status === "success") {
+        setSignInError(connectorId, null);
+        // The backend discovers tools during the callback; this covers a race
+        // where that had not finished.
         try {
-          await discoverConnectorTools(selectedId);
+          await discoverConnectorTools(connectorId);
         } catch {
           /* */
         }
+        if (connectorId === selectedId) {
+          await refreshSelected(connectorId);
+        } else {
+          await reloadConnector(connectorId);
+        }
+        return;
       }
-      await refreshSelected(selectedId);
-    };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [loadConnectors, refreshSelected, selectedId]);
+      if (status !== "error") return;
+      // The app's own sentence, with the callback's text kept apart from it:
+      // that text can be the sign-in server's own words. The hook passes it
+      // only for an attempt that is still pending.
+      setSignInError(
+        connectorId,
+        "Sign-in did not complete.",
+        typeof message === "string" && message.trim() ? message : undefined,
+      );
+      // No tool discovery: nothing was authorised.
+      reloadConnector(connectorId);
+    },
+    [reloadConnector, refreshSelected, selectedId, setSignInError],
+  );
+
+  // Asked by the popup hook when the popup reads as closed with no callback:
+  // the callback page may have signed the connector in without reaching us.
+  // When it did not, the connector is reloaded, as its record may carry the
+  // reason (a failed token exchange is stored as last_error); a success
+  // reloads through the callback path instead.
+  const isConnectorSignedIn = useCallback(
+    async (connectorId) => {
+      const detail = await getConnector(connectorId);
+      if (detail?.is_verified && !detail?.last_error) return true;
+      reloadConnector(connectorId);
+      return false;
+    },
+    [reloadConnector],
+  );
+
+  const {
+    notice: signInNotice,
+    startSignIn,
+    continueSignIn,
+    cancelPendingSignIn,
+  } = useOAuthPopup({
+    onCallback: handleOAuthCallback,
+    isSignedIn: isConnectorSignedIn,
+  });
+
+  useEffect(() => {
+    loadConnectors();
+  }, [loadConnectors]);
 
   const selectedFromList = connectors.find((c) => c.id === selectedId) || null;
   const selected =
@@ -380,6 +460,12 @@ export default function ConnectorSettingsPage() {
               onEdit={() => setIsEditing(true)}
               onDelete={() => handleDelete(selected.id)}
               onRefresh={() => refreshSelected(selected.id)}
+              signInNotice={signInNotice}
+              onStartSignIn={startSignIn}
+              onContinueSignIn={continueSignIn}
+              onCancelSignIn={cancelPendingSignIn}
+              signInError={signInErrors[selected.id]}
+              onSignInError={setSignInError}
             />
           ) : (
             <EmptyState
@@ -419,7 +505,19 @@ export default function ConnectorSettingsPage() {
 // ---------------------------------------------------------------------------
 // Connector Detail (read-only)
 // ---------------------------------------------------------------------------
-function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
+function ConnectorDetail({
+  connector,
+  loading,
+  onEdit,
+  onDelete,
+  onRefresh,
+  signInNotice,
+  onStartSignIn,
+  onContinueSignIn,
+  onCancelSignIn,
+  signInError,
+  onSignInError,
+}) {
   const theme = useTheme();
   const statusInfo = getStatusInfo(connector);
   const [testing, setTesting] = useState(false);
@@ -516,7 +614,12 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
   };
 
   const handleReauth = async () => {
+    onCancelSignIn?.();
     setFeedback(null);
+    onSignInError?.(connector.id, null);
+    const alreadyConnected = Boolean(
+      connector?.is_verified && !connector?.last_error,
+    );
     setReauthing(true);
     try {
       const result = await authenticateConnector(connector.id);
@@ -530,11 +633,9 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
       // Only an https authorization page is opened.
       const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
       if (safeAuthUrl) {
-        window.open(
-          safeAuthUrl.href,
-          "falcon_oauth",
-          "width=600,height=700,popup=yes",
-        );
+        // A blocked popup becomes a notice whose Continue button reuses this
+        // url; one that closes without reporting back offers a new sign-in.
+        onStartSignIn(connector.id, safeAuthUrl.href, { alreadyConnected });
       } else if (authUrl) {
         setFeedback({
           severity: "error",
@@ -688,6 +789,19 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
           {feedback.message}
         </Alert>
       )}
+
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={onContinueSignIn}
+          onSignInAgain={reauthing ? undefined : handleReauth}
+        />
+      )}
+
+      <OAuthSignInError
+        error={signInError}
+        storedError={connector.last_error}
+      />
 
       {toolError && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -854,6 +968,18 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
 
 ConnectorDetail.propTypes = {
   loading: PropTypes.bool,
+  signInNotice: PropTypes.shape({
+    connectorId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    reason: PropTypes.string,
+  }),
+  onStartSignIn: PropTypes.func,
+  onContinueSignIn: PropTypes.func,
+  onCancelSignIn: PropTypes.func,
+  signInError: PropTypes.shape({
+    message: PropTypes.string,
+    serverMessage: PropTypes.string,
+  }),
+  onSignInError: PropTypes.func,
   connector: PropTypes.shape({
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     name: PropTypes.string,

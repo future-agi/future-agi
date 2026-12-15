@@ -4,12 +4,17 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 
 from __future__ import annotations
 
+import base64
 import json
-from collections.abc import Callable, Mapping
+import os
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote, quote_plus
 from uuid import UUID, uuid4
 
 import structlog
@@ -24,7 +29,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
-from simulate.serializers.harness_job import HarnessJobCreateSerializer
+from simulate.serializers.harness_job import HarnessJobCreateSerializer, source_entry
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
     READING_DIR,
@@ -37,6 +42,7 @@ from simulate.services.agent_setup import (
     store_agent,
     store_setup_failure,
 )
+from simulate.services.connected_agent_config import runtime_connection
 from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.services.harness_usage import (
     record_agent_reading_usage,
@@ -58,10 +64,16 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
+    SandboxCommandRequest,
     SandboxLaunchSpec,
+    SandboxNotFoundError,
+    SandboxProviderError,
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -90,10 +102,19 @@ _PREPARE_TIMEOUT = 120
 _SANDBOX_OVERHEAD_SECONDS = 600
 _ALK_READING_MARGIN_SECONDS = 300
 _COLLECT_SECONDS = 120
+READING_SESSION = "agent-reading"
+_POLL_INTERVAL_SECONDS = 2.0
+_LIVE_DIAGNOSTICS_INTERVAL_SECONDS = 5.0
+_PROVIDER_REQUEST_TIMEOUT_SECONDS = 30
+_MAX_CONSECUTIVE_POLL_ERRORS = 5
+_COMMAND_DISAPPEARED = "disappeared without an exit marker"
+# A reading whose sandbox command did not exit before its timeout; retried on the next attempt.
+_READING_TIMED_OUT = "agent_reading_timed_out"
 # A crashed reading that left no failure file; the next attempt may succeed.
 CRASHED = "agent_reading_crashed"
 # The reading finished but not with the files agreed on; retried as well.
 INVALID = "agent_reading_invalid"
+READING_STOPPED = "reading_stopped"
 _READING_MATERIAL = frozenset(
     {
         "ALK_HARNESS",
@@ -118,6 +139,7 @@ class ReadOutcome:
     retryable: bool = False
     spend: dict[str, Any] | None = None
     commit_sha: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -132,14 +154,27 @@ class SandboxRun:
     secret_values: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ReadingProgress:
+    sandbox_id: str
+    output: str
+    command_status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    exit_code: int | None = None
+    secret_values: tuple[str, ...] = ()
+
+
 def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
-def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
-    simulator_env = _platform_simulator_material()
-    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
-    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+def _launch_spec(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    *,
+    run_id: str | None = None,
+):
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
     else:
@@ -148,11 +183,19 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
+    ttl_seconds = max(600, timeout + 300)
+    effective_run_id = run_id or f"reading-{uuid4().hex[:16]}"
+    simulator_env = _platform_simulator_material(
+        run_id=effective_run_id,
+        ttl_seconds=ttl_seconds,
+    )
+    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
         disk_gb=disk_gb,
-        ttl_seconds=max(600, timeout + 300),
+        ttl_seconds=ttl_seconds,
         os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
         labels=labels,
         allowed_domains=tuple(sorted(domains)),
@@ -168,6 +211,7 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     env = {
         **material,
         "PATH": _CHAT_RUNTIME_PATH,
+        "PYTHONUNBUFFERED": "1",
         "ALK_READING_MAX_DURATION_SECONDS": str(
             max(60, timeout - _ALK_READING_MARGIN_SECONDS - _COLLECT_SECONDS)
         ),
@@ -178,67 +222,547 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     return spec, env, material, timeout
 
 
+_CAPACITY_WAIT_STATE = threading.local()
+
+
+def _capacity_wait_locals() -> threading.local:
+    return _CAPACITY_WAIT_STATE
+
+
+@contextmanager
+def capacity_wait_mode(
+    *,
+    yield_on_capacity: bool = False,
+    environment_id: str | None = None,
+    deadline_monotonic: float | None = None,
+):
+    state = _capacity_wait_locals()
+    prev = getattr(state, "config", None)
+    state.config = (yield_on_capacity, environment_id, deadline_monotonic)
+    try:
+        yield
+    finally:
+        state.config = prev
+
+
+def _heartbeat_if_in_activity() -> None:
+    try:
+        from temporalio import activity
+    except ImportError:
+        return
+    if not activity.in_activity():
+        return
+    try:
+        activity.heartbeat("waiting_for_sandbox_capacity")
+    except RuntimeError:
+        logger.debug("agent_reading_activity_heartbeat_skipped", exc_info=True)
+
+
+def _reading_stopped() -> HostedHarnessError:
+    return HostedHarnessError(
+        READING_STOPPED,
+        "The build was stopped, so reading the agent stopped too.",
+        status_code=409,
+        retryable=False,
+    )
+
+
 @contextmanager
 def _sandbox(
     source_archive: bytes,
     job_document: Mapping[str, Any],
     labels,
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ):
-    """A sandbox with the source and job document in place, deleted on the way out."""
+    """A sandbox with the source and job document in place, deleted on the way out.
+    With ``still_wanted``, it is deleted as soon as that answers False, and the
+    reading ends with ``reading_stopped``."""
+    import random
+    import time
+    import uuid as uuid_mod
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        AgentReadingCapacityDeferred,
+        SandboxCapacityDeferred,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        release_waiting_slots_by_prefix,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
+        upsert_waiting_slot,
+    )
+
+    if still_wanted is not None and not still_wanted():
+        raise _reading_stopped()
+
     provider = _provider()
-    spec, env, material, timeout = _launch_spec(provider, labels)
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    key_run_id = f"reading-{uuid4().hex[:16]}"
+    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
+    yield_on_capacity, environment_id, deadline_monotonic = getattr(
+        _capacity_wait_locals(), "config", None
+    ) or (False, None, None)
+
+    call_hex = uuid_mod.uuid4().hex[:12]
+    owner_id = (
+        f"design:{environment_id}:{call_hex}"
+        if environment_id
+        else str(uuid_mod.uuid4())
+    )
+    loop_started_at = timezone.now()
+    attempt_wait = 0
+    sandbox = None
+    slot = None
+
     try:
-        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
-        sandbox.fs.upload_file(
-            json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
-            "/work/job.json",
-        )
-        sandbox.fs.upload_file(b"{}", SECRETS_PATH)
-        sandbox.fs.upload_file(
-            json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
-            SIMULATOR_SECRETS_PATH,
-        )
-        for path, body in (files or {}).items():
-            sandbox.fs.upload_file(body, path)
-        overlay = _alk_source_overlay()
-        if overlay is not None:
-            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
-            env = {**env, "PYTHONPATH": "/work/alk-src"}
-        prepared = sandbox.process.exec(
-            (
-                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
-                " && rm /work/alk-src.tar.gz && "
-                if overlay is not None
-                else ""
+        while True:
+            if still_wanted is not None and not still_wanted():
+                raise _reading_stopped()
+            slot = acquire_platform_slot(
+                SandboxSlot.Kind.AGENT_READING,
+                owner_id,
+                organization_id=None,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                caller_enqueued_at=loop_started_at,
             )
-            + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
-            "chown -R svc-control:svc-control /work/source && "
-            "chmod -R a-w /work/source && "
-            f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
-            timeout=_PREPARE_TIMEOUT,
+            if slot is None:
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        "agent reading waiting for platform capacity",
+                        retry_after_seconds=10.0,
+                    )
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            retry_after_seconds=15.0,
+                        )
+                    raise AgentReadingCapacityDeferred(retry_after_seconds=15.0)
+                if environment_id:
+                    upsert_waiting_slot(SandboxSlot.Kind.AGENT_READING, owner_id)
+                attempt_wait += 1
+                floor = min(5.0 * (2 ** min(attempt_wait - 1, 3)), 15.0)
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+
+            if environment_id:
+                release_waiting_slots_by_prefix(
+                    SandboxSlot.Kind.AGENT_READING,
+                    f"design:{environment_id}:",
+                    reason="admitted",
+                )
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+            try:
+                with slot_lease_heartbeat(
+                    slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+                ):
+                    sandbox = provider.create(
+                        spec, timeout=provider.create_timeout_seconds
+                    )
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                set_provider_cooldown(retry_after)
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        str(exc), retry_after_seconds=retry_after
+                    ) from exc
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                            retry_after_seconds=retry_after,
+                        )
+                    raise AgentReadingCapacityDeferred(
+                        retry_after_seconds=retry_after
+                    ) from exc
+                if environment_id:
+                    upsert_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id,
+                        wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                    )
+                attempt_wait += 1
+                floor = max(
+                    min(5.0 * (2 ** min(attempt_wait - 1, 3)), 60.0), retry_after
+                )
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                raise
+
+        assert sandbox is not None and slot is not None
+        activate_slot(
+            slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=spec.ttl_seconds,
+            kind=SandboxSlot.Kind.AGENT_READING,
+            owner_id=owner_id,
         )
-        if prepared.exit_code:
-            logger.warning(
-                "reading_source_prepare_failed",
-                exit_code=prepared.exit_code,
-                output_tail=str(prepared.result or "")[-500:],
-            )
-            raise HostedHarnessError(
-                "reading_source_prepare_failed",
-                "The source couldn't be prepared for reading. Try again.",
-                status_code=502,
-                retryable=True,
-            )
-        yield sandbox, env, timeout
+        with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
+            try:
+                if on_created is not None:
+                    on_created(sandbox)
+                with slot_lease_heartbeat(slot.id, acquiring=False):
+                    ready, ready_env = _prepared(
+                        sandbox, source_archive, job_document, material, files, env
+                    )
+                    yield ready, ready_env, timeout
+                if stopped.is_set():
+                    raise _reading_stopped()
+            except Exception:
+                if stopped.is_set():
+                    raise _reading_stopped() from None
+                raise
+            finally:
+                absent = False
+                try:
+                    absent = (
+                        provider.delete(sandbox, timeout=120, wait=True) is not False
+                    )
+                except SandboxNotFoundError:
+                    absent = True
+                except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+                    logger.warning(
+                        "reading_sandbox_not_deleted",
+                        sandbox=str(sandbox.id),
+                        exc_info=True,
+                    )
+                if absent:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
+        revoke_ephemeral_sandbox_key(key_run_id)
+
+
+def _prepared(sandbox, source_archive, job_document, material, files, env):
+    sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+    sandbox.fs.upload_file(
+        json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+        "/work/job.json",
+    )
+    sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+    sandbox.fs.upload_file(
+        json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+        SIMULATOR_SECRETS_PATH,
+    )
+    for path, body in (files or {}).items():
+        sandbox.fs.upload_file(body, path)
+    overlay = _alk_source_overlay()
+    if overlay is not None:
+        sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+        env = {**env, "PYTHONPATH": "/work/alk-src"}
+    prepared = sandbox.process.exec(
+        (
+            "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+            " && rm /work/alk-src.tar.gz && "
+            if overlay is not None
+            else ""
+        )
+        + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+        "chown -R svc-control:svc-control /work/source && "
+        "chmod -R a-w /work/source && "
+        f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+        timeout=_PREPARE_TIMEOUT,
+    )
+    if prepared.exit_code:
+        logger.warning(
+            "reading_source_prepare_failed",
+            exit_code=prepared.exit_code,
+            output_tail=str(prepared.result or "")[-500:],
+        )
+        raise HostedHarnessError(
+            "reading_source_prepare_failed",
+            "The source couldn't be prepared for reading. Try again.",
+            status_code=502,
+            retryable=True,
+        )
+    return sandbox, env
+
+
+def _supports_async_session(process: Any) -> bool:
+    return all(
+        callable(getattr(process, method, None))
+        for method in (
+            "create_session",
+            "execute_session_command",
+            "get_session_command",
+            "get_session_command_logs",
+        )
+    )
+
+
+def _emit_reading_progress(
+    on_progress: Callable[[ReadingProgress], None] | None,
+    progress: ReadingProgress,
+    *,
+    command_id: str = "",
+) -> bool:
+    if on_progress is None:
+        return False
+    try:
+        on_progress(progress)
+        return True
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_live_diagnostics_failed",
+            sandbox_id=progress.sandbox_id,
+            command_id=command_id,
+            command_status=progress.command_status,
+            exc_info=True,
+        )
+        return False
+
+
+def _run_async_reading(
+    sandbox: Any,
+    *,
+    command: str,
+    env: dict[str, str],
+    timeout: int,
+    started_at: datetime,
+    secret_values: tuple[str, ...],
+    on_progress: Callable[[ReadingProgress], None] | None,
+) -> tuple[int, str, datetime]:
+    """Start a reading command in a sandbox session, streaming live logs until exit."""
+    sandbox_id = str(sandbox.id)
+    sandbox.process.create_session(READING_SESSION)
+    delete_session = getattr(sandbox.process, "delete_session", None)
+    cmd_id = ""
+    last_output = ""
+    last_flushed_output: str | None = None
+    last_flush_monotonic = 0.0
+    last_log_check_monotonic = 0.0
+    deadline = time.monotonic() + max(0, timeout)
+
+    def _read_logs() -> str:
+        nonlocal last_output
+        if not cmd_id:
+            return last_output
         try:
-            provider.delete(sandbox, timeout=120, wait=True)
-        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
-            logger.warning(
-                "reading_sandbox_not_deleted", sandbox=str(sandbox.id), exc_info=True
+            logs = sandbox.process.get_session_command_logs(
+                READING_SESSION,
+                cmd_id,
+                request_timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
             )
+            output = str(getattr(logs, "output", "") or "")
+            if output:
+                last_output = output
+            return output or last_output
+        except Exception:  # noqa: BLE001 - transient log read failure must not abort polling
+            logger.warning(
+                "reading_live_logs_read_failed",
+                sandbox_id=sandbox_id,
+                command_id=cmd_id,
+                exc_info=True,
+            )
+            return last_output
+
+    def _flush(
+        output: str,
+        *,
+        command_status: str,
+        finished_at: datetime | None = None,
+        exit_code: int | None = None,
+        force: bool = False,
+    ) -> None:
+        nonlocal last_flushed_output, last_flush_monotonic
+        if not force and output == last_flushed_output:
+            return
+        succeeded = _emit_reading_progress(
+            on_progress,
+            ReadingProgress(
+                sandbox_id=sandbox_id,
+                output=output,
+                command_status=command_status,
+                started_at=started_at,
+                finished_at=finished_at,
+                exit_code=exit_code,
+                secret_values=secret_values,
+            ),
+            command_id=cmd_id,
+        )
+        last_flush_monotonic = time.monotonic()
+        if succeeded:
+            last_flushed_output = output
+
+    final_flushed = False
+    consecutive_poll_errors = 0
+    try:
+        started_cmd = sandbox.process.execute_session_command(
+            READING_SESSION,
+            SandboxCommandRequest(
+                command=command,
+                env=env,
+                run_async=True,
+                suppress_input_echo=True,
+            ),
+        )
+        cmd_id = str(started_cmd.cmd_id)
+        first_poll = True
+
+        while True:
+            if first_poll and getattr(started_cmd, "exit_code", None) is not None:
+                status: Any = started_cmd
+                first_poll = False
+            else:
+                first_poll = False
+                try:
+                    status = sandbox.process.get_session_command(
+                        READING_SESSION,
+                        cmd_id,
+                        request_timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
+                    )
+                except SandboxNotFoundError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - retry bounded transient status poll glitches
+                    if isinstance(
+                        exc, SandboxProviderError
+                    ) and _COMMAND_DISAPPEARED in str(exc):
+                        raise
+                    consecutive_poll_errors += 1
+                    logger.warning(
+                        "reading_status_poll_failed",
+                        sandbox_id=sandbox_id,
+                        command_id=cmd_id,
+                        consecutive_errors=consecutive_poll_errors,
+                        exc_info=True,
+                    )
+                    if consecutive_poll_errors >= _MAX_CONSECUTIVE_POLL_ERRORS:
+                        raise
+                    status = None
+                else:
+                    consecutive_poll_errors = 0
+
+            if status is not None and status.exit_code is not None:
+                exit_code = int(status.exit_code)
+                finished_at = timezone.now()
+                raw_output = _read_logs()
+                _flush(
+                    raw_output,
+                    command_status="finished" if exit_code == 0 else "failed",
+                    finished_at=finished_at,
+                    exit_code=exit_code,
+                    force=True,
+                )
+                final_flushed = True
+                return exit_code, raw_output, finished_at
+
+            now = time.monotonic()
+            if now >= deadline:
+                finished_at = timezone.now()
+                raw_output = _read_logs()
+                _flush(
+                    raw_output,
+                    command_status="timed_out",
+                    finished_at=finished_at,
+                    exit_code=None,
+                    force=True,
+                )
+                final_flushed = True
+                raise HostedHarnessError(
+                    _READING_TIMED_OUT,
+                    "Reading the agent timed out. Try again.",
+                    status_code=504,
+                    retryable=True,
+                )
+
+            if status is not None and on_progress is not None:
+                interval_elapsed = (
+                    last_flushed_output is None
+                    or now - last_log_check_monotonic
+                    >= _LIVE_DIAGNOSTICS_INTERVAL_SECONDS
+                )
+                if interval_elapsed or not last_flushed_output:
+                    current_output = _read_logs()
+                    last_log_check_monotonic = now
+                    if (
+                        last_flushed_output is None
+                        or (not last_flushed_output and bool(current_output))
+                        or now - last_flush_monotonic
+                        >= _LIVE_DIAGNOSTICS_INTERVAL_SECONDS
+                    ):
+                        _flush(
+                            current_output,
+                            command_status="running",
+                            force=last_flushed_output is None,
+                        )
+
+            remaining = deadline - time.monotonic()
+            if remaining > 0 and _POLL_INTERVAL_SECONDS > 0:
+                time.sleep(min(_POLL_INTERVAL_SECONDS, remaining))
+    except Exception:
+        if not final_flushed:
+            raw_output = _read_logs()
+            _flush(
+                raw_output,
+                command_status="failed",
+                finished_at=timezone.now(),
+                exit_code=None,
+                force=True,
+            )
+        raise
+    except BaseException:
+        if not final_flushed:
+            # Cancellation / KeyboardInterrupt: avoid blocking on a remote log RPC.
+            _flush(
+                last_output,
+                command_status="failed",
+                finished_at=timezone.now(),
+                exit_code=None,
+                force=True,
+            )
+        raise
+    finally:
+        if callable(delete_session):
+            try:
+                delete_session(READING_SESSION)
+            except Exception:  # noqa: BLE001 - sandbox deletion cleans up regardless
+                logger.debug(
+                    "reading_session_delete_failed",
+                    sandbox_id=sandbox_id,
+                    session_id=READING_SESSION,
+                    exc_info=True,
+                )
 
 
 def run_reading(
@@ -249,32 +773,113 @@ def run_reading(
     labels: dict[str, str],
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
+    still_wanted: Callable[[], bool] | None = None,
+    on_progress: Callable[[ReadingProgress], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files) as (
+    with _sandbox(
+        source_archive,
+        job_document,
+        labels,
+        files,
+        on_created,
+        still_wanted=still_wanted,
+    ) as (
         sandbox,
         env,
         timeout,
     ):
         started_at = timezone.now()
-        run = sandbox.process.exec(
-            f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}", env=env, timeout=timeout
-        )
-        finished_at = timezone.now()
-        raw_output = str(run.result or "")
+        command = f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}"
+        secret_values = redaction_values(env)
+        if _supports_async_session(sandbox.process):
+            exit_code, raw_output, finished_at = _run_async_reading(
+                sandbox,
+                command=command,
+                env=env,
+                timeout=timeout,
+                started_at=started_at,
+                secret_values=secret_values,
+                on_progress=on_progress,
+            )
+        else:
+            try:
+                run = sandbox.process.exec(command, env=env, timeout=timeout)
+            except BaseException:
+                _emit_reading_progress(
+                    on_progress,
+                    ReadingProgress(
+                        sandbox_id=str(sandbox.id),
+                        output="",
+                        command_status="failed",
+                        started_at=started_at,
+                        finished_at=timezone.now(),
+                        exit_code=None,
+                        secret_values=secret_values,
+                    ),
+                )
+                raise
+            finished_at = timezone.now()
+            exit_code = int(run.exit_code or 0)
+            raw_output = str(run.result or "")
+            _emit_reading_progress(
+                on_progress,
+                ReadingProgress(
+                    sandbox_id=str(sandbox.id),
+                    output=raw_output,
+                    command_status="finished" if exit_code == 0 else "failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    exit_code=exit_code,
+                    secret_values=secret_values,
+                ),
+            )
         return collect(
             SandboxRun(
-                exit_code=int(run.exit_code or 0),
+                exit_code=exit_code,
                 output=raw_output[-_OUTPUT_TAIL:],
                 sandbox_id=str(sandbox.id),
                 sandbox=sandbox,
                 full_output=raw_output,
                 started_at=started_at,
                 finished_at=finished_at,
-                secret_values=redaction_values(env),
+                secret_values=secret_values,
             )
         )
+
+
+def _persist_live_diagnostics(
+    progress: ReadingProgress,
+    *,
+    scope: str,
+    organization_id: Any,
+    resource_id: Any,
+) -> dict[str, Any] | None:
+    """Best-effort redacted S3 capture for an in-flight or finished reading/scan."""
+    try:
+        return persist_ephemeral_diagnostics(
+            scope=scope,
+            organization_id=organization_id,
+            resource_id=resource_id,
+            sandbox_id=progress.sandbox_id,
+            entrypoint_log=progress.output,
+            exit_code=progress.exit_code,
+            command_status=progress.command_status,
+            started_at=progress.started_at,
+            finished_at=progress.finished_at,
+            cleaned_at=None,
+            secret_values=progress.secret_values,
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_diagnostics_not_persisted",
+            scope=scope,
+            resource_id=str(resource_id),
+            exc_info=True,
+        )
+        return None
 
 
 def _persist_reading_diagnostics(
@@ -285,28 +890,20 @@ def _persist_reading_diagnostics(
     resource_id: Any,
 ) -> dict[str, Any] | None:
     """Best-effort redacted S3 capture of an ephemeral reading/scan sandbox run."""
-    try:
-        return persist_ephemeral_diagnostics(
-            scope=scope,
-            organization_id=organization_id,
-            resource_id=resource_id,
+    return _persist_live_diagnostics(
+        ReadingProgress(
             sandbox_id=run.sandbox_id,
-            entrypoint_log=run.full_output or run.output or "",
-            exit_code=run.exit_code,
+            output=run.full_output or run.output or "",
             command_status="finished" if run.exit_code == 0 else "failed",
-            started_at=run.started_at,
+            started_at=run.started_at or timezone.now(),
             finished_at=run.finished_at,
-            cleaned_at=None,
+            exit_code=run.exit_code,
             secret_values=run.secret_values,
-        )
-    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
-        logger.warning(
-            "reading_diagnostics_not_persisted",
-            scope=scope,
-            resource_id=str(resource_id),
-            exc_info=True,
-        )
-        return None
+        ),
+        scope=scope,
+        organization_id=organization_id,
+        resource_id=resource_id,
+    )
 
 
 def _save_runtime_diagnostics(
@@ -333,6 +930,102 @@ def _save_runtime_diagnostics(
         logger.warning(
             "runtime_diagnostics_metadata_not_saved",
             runtime_id=str(runtime_id),
+            exc_info=True,
+        )
+
+
+class _DiagnosticsRecorder:
+    """Persists live reading/scan progress and retries terminal capture inside ``collect``
+    if the final flush transiently failed."""
+
+    def __init__(
+        self,
+        *,
+        scope: str,
+        organization_id: Any,
+        resource_id: Any,
+        save_meta: Callable[[dict[str, Any] | None], None],
+    ) -> None:
+        self.scope = scope
+        self.organization_id = organization_id
+        self.resource_id = resource_id
+        self._save_meta = save_meta
+        self.meta: dict[str, Any] | None = None
+        self.terminal_saved = False
+
+    def on_progress(self, progress: ReadingProgress) -> None:
+        meta = _persist_live_diagnostics(
+            progress,
+            scope=self.scope,
+            organization_id=self.organization_id,
+            resource_id=self.resource_id,
+        )
+        if meta is None:
+            return
+        self.meta = meta
+        self._save_meta(meta)
+        if progress.finished_at is not None or progress.command_status != "running":
+            self.terminal_saved = True
+
+    def ensure_final(self, run: SandboxRun) -> dict[str, Any] | None:
+        if not self.terminal_saved:
+            meta = _persist_reading_diagnostics(
+                run,
+                scope=self.scope,
+                organization_id=self.organization_id,
+                resource_id=self.resource_id,
+            )
+            if meta is not None:
+                self.meta = meta
+                self._save_meta(meta)
+                self.terminal_saved = True
+        return self.meta
+
+
+def _runtime_diagnostics_recorder(
+    runtime: HarnessAgentVersionRuntime,
+) -> _DiagnosticsRecorder:
+    return _DiagnosticsRecorder(
+        scope="connect",
+        organization_id=runtime.organization_id,
+        resource_id=runtime.agent_version_id,
+        save_meta=lambda meta: _save_runtime_diagnostics(runtime.id, meta),
+    )
+
+
+def _runtime_progress_saver(
+    runtime: HarnessAgentVersionRuntime,
+) -> Callable[[ReadingProgress], None]:
+    return _runtime_diagnostics_recorder(runtime).on_progress
+
+
+def _save_scan_diagnostics(
+    scan_id: UUID, diagnostics_meta: dict[str, Any] | None
+) -> None:
+    if not diagnostics_meta:
+        return
+    try:
+        with transaction.atomic():
+            locked = (
+                AgentScan.no_workspace_objects.select_for_update()
+                .only("id", "status", "report")
+                .filter(id=scan_id)
+                .first()
+            )
+            if locked is None or locked.status not in (
+                AgentScan.Status.PENDING,
+                AgentScan.Status.RUNNING,
+            ):
+                return
+            report = dict(locked.report or {})
+            report["_diagnostics"] = diagnostics_meta
+            AgentScan.no_workspace_objects.filter(id=locked.id).update(
+                report=report, updated_at=timezone.now()
+            )
+    except Exception:  # noqa: BLE001 - diagnostics metadata save is fail-open
+        logger.warning(
+            "scan_diagnostics_metadata_not_saved",
+            scan_id=str(scan_id),
             exc_info=True,
         )
 
@@ -388,24 +1081,32 @@ def _job_defaults() -> dict[str, Any]:
     }
 
 
-def _source_document(kind: str, source: Mapping[str, Any], access: Mapping[str, Any]):
+def _source_document(
+    kind: str,
+    source: Mapping[str, Any],
+    access: Mapping[str, Any],
+    entry: str = "",
+):
     if kind in PROFILE_KINDS:
         return {"kind": "provider", "visibility": "public"}
     if kind == SourceKind.ARCHIVE:
-        return {
+        document = {
             "kind": "archive",
             "archive_artifact_id": source.get("archive_artifact_id"),
         }
-    document = {
-        "kind": "github",
-        "repository": source.get("repository"),
-        "visibility": access.get("visibility") or "public",
-    }
-    for name in ("ref", "commit_sha", "subfolder"):
-        if source.get(name):
-            document[name] = source[name]
-    if access.get("installation_id"):
-        document["installation_id"] = str(access["installation_id"])
+    else:
+        document = {
+            "kind": "github",
+            "repository": source.get("repository"),
+            "visibility": access.get("visibility") or "public",
+        }
+        for name in ("ref", "commit_sha", "subfolder"):
+            if source.get(name):
+                document[name] = source[name]
+        if access.get("installation_id"):
+            document["installation_id"] = str(access["installation_id"])
+    if entry:
+        document["entry"] = entry
     return document
 
 
@@ -449,6 +1150,7 @@ def reading_job_document(
             runtime.source_kind,
             runtime.source or {},
             payload.get("source_access") or {},
+            source_entry(payload.get("entry")),
         ),
         "agent": agent,
         "scenario_count": 1,
@@ -557,6 +1259,7 @@ def read_version(
     definition = runtime.agent_definition
     try:
         require_harness_authoring(str(runtime.organization_id))
+        job_document = reading_job_document(runtime.agent_definition, runtime)
     except HostedHarnessError as exc:
         return ReadOutcome("failed", code=exc.code, message=exc.message)
     source_archive, _commit = acquire_source_archive(
@@ -565,21 +1268,18 @@ def read_version(
         version_source(runtime),
         label=str(version_id),
     )
+    subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    if subfolder:
+        source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
         "futureagi.agent_version": str(version_id),
         "futureagi.reading": "agent",
     }
 
-    job_document = reading_job_document(definition, runtime)
+    diagnostics = _runtime_diagnostics_recorder(runtime)
 
     def _collect_with_diagnostics(run: SandboxRun):
-        meta = _persist_reading_diagnostics(
-            run,
-            scope="connect",
-            organization_id=runtime.organization_id,
-            resource_id=runtime.agent_version_id,
-        )
-        _save_runtime_diagnostics(runtime.id, meta)
+        diagnostics.ensure_final(run)
         return _collected(run)
 
     failure, agent, contract, spend = run_reading(
@@ -588,6 +1288,7 @@ def read_version(
         args=READ_ARGS,
         labels=labels,
         collect=_collect_with_diagnostics,
+        on_progress=diagnostics.on_progress,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -597,49 +1298,150 @@ def read_version(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     return _store_reading(
         runtime, definition, agent, contract, spend, document_only=document_only
     )
 
 
+def _secret_variants(secrets: Iterable[str]) -> list[str]:
+    """Expand raw secrets into raw, base64, URL-encoded, hex, and JSON-escaped variants."""
+    variants: set[str] = set()
+    for secret in secrets:
+        if not isinstance(secret, str) or len(secret) < 6:
+            continue
+        raw_bytes = secret.encode("utf-8")
+        std_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        url_b64 = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
+        hex_lower = raw_bytes.hex()
+        json_escaped = json.dumps(secret)[1:-1]
+        json_ascii = json.dumps(secret, ensure_ascii=True)[1:-1]
+        json_double = json.dumps(json_escaped)[1:-1]
+        candidates = (
+            secret,
+            std_b64,
+            std_b64.rstrip("="),
+            url_b64,
+            url_b64.rstrip("="),
+            quote(secret, safe=""),
+            quote_plus(secret),
+            hex_lower,
+            hex_lower.upper(),
+            json_escaped,
+            json_ascii,
+            json_double,
+        )
+        for candidate in candidates:
+            if len(candidate) >= 6:
+                variants.add(candidate)
+    # Longest first so encoded/escaped forms match cleanly before shorter substrings.
+    return sorted(variants, key=len, reverse=True)
+
+
+def _scrub_with_variants(value: Any, variants: list[str]) -> Any:
+    if isinstance(value, str):
+        scrubbed = value
+        for token in variants:
+            if token in scrubbed:
+                scrubbed = scrubbed.replace(token, "[REDACTED]")
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_with_variants(item, variants) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_with_variants(item, variants) for item in value)
+    if isinstance(value, dict):
+        return {
+            (
+                _scrub_with_variants(k, variants) if isinstance(k, str) else k
+            ): _scrub_with_variants(v, variants)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively redact raw and encoded sandbox/platform secrets from keys and values."""
+    variants = _secret_variants(secrets)
+    if not variants:
+        return value
+    return _scrub_with_variants(value, variants)
+
+
+def _process_reading_secrets() -> tuple[str, ...]:
+    vals: list[str] = []
+    for env_key in (
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+    ):
+        v = str(os.environ.get(env_key) or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
+def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
+    vals = list(run.secret_values or ())
+    for v in _process_reading_secrets():
+        if v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
 def _collected(
     run: SandboxRun,
 ) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    secrets = _all_reading_secrets(run)
     try:
         reading = collect_reading(run.sandbox)
     except ReadingResultInvalid as error:
         failure = _crashed(run) if run.exit_code else _invalid(error)
-        return failure, None, None, _spend(run.sandbox)
+        return _scrub_reading_value(failure, secrets), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return reading.failure, None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(reading.failure, secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _crashed(run), None, None, _spend(run.sandbox)
-    return None, reading.agent, reading.contract, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(_crashed(run), secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
+    return (
+        None,
+        _scrub_reading_value(reading.agent, secrets),
+        _scrub_reading_value(reading.contract, secrets),
+        _spend(run.sandbox),
+    )
 
 
 def hosted_reading_agent(
     runtime: HarnessAgentVersionRuntime, agent: dict[str, Any]
 ) -> dict[str, Any]:
-    if runtime.source_kind not in PROFILE_KINDS:
+    agent = runtime_connection(runtime, agent, hosted=True)
+    if runtime.source_kind != SourceKind.PROVIDER or agent.get("connector") in (
+        "phone",
+        "livekit",
+    ):
         return agent
     config = dict(agent.get("config") or {})
     source = runtime.source or {}
     connector = str(agent.get("connector") or "")
     if connector in ("", "auto"):
         connector = str(source.get("provider") or runtime.source_kind)
-    if runtime.source_kind == SourceKind.PROVIDER:
-        key = "assistant_id" if connector == "vapi" else "agent_id"
-        config[key] = str(
-            config.get(key)
-            or config.get("assistant_id")
-            or source.get("assistant_id")
-            or ""
-        )
-    elif not str(config.get("target_system_prompt") or "").strip():
-        config["target_system_prompt"] = str(
-            runtime.agent_version.description or ""
-        ).strip()
+    key = "assistant_id" if connector == "vapi" else "agent_id"
+    config[key] = str(
+        config.get(key)
+        or config.get("assistant_id")
+        or source.get("assistant_id")
+        or ""
+    )
     return {
         **agent,
         "connector": connector,
@@ -705,9 +1507,11 @@ def read_version_contract(
     *,
     check_id: str | None = None,
     environment_id: UUID | str | None = None,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> ReadOutcome:
     """Read a version's agent into its stored contract. With ``environment_id``, only
-    a version of that environment's organization and workspace is read."""
+    a version of that environment's organization and workspace is read; with
+    ``still_wanted``, the reading stops once that answers False."""
     from simulate.services.agent_contracts import (
         has_reading_record,
         read_contract,
@@ -732,6 +1536,7 @@ def read_version_contract(
         return ReadOutcome("skipped", code="not_found")
     try:
         require_harness_authoring(str(runtime.organization_id))
+        job_document = reading_job_document(runtime.agent_definition, runtime)
     except HostedHarnessError as exc:
         return ReadOutcome("failed", code=exc.code, message=exc.message)
     hosted = runtime.source_kind in PROFILE_KINDS
@@ -763,19 +1568,18 @@ def read_version_contract(
         {"kind": "provider"} if hosted else version_source(runtime),
         label=str(version_id),
     )
-    job_document = reading_job_document(runtime.agent_definition, runtime)
     source = job_document["source"]
+    if not hosted and source.get("subfolder"):
+        source_archive = scope_archive_to_subfolder(
+            source_archive, str(source["subfolder"])
+        )
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
 
+    diagnostics = _runtime_diagnostics_recorder(runtime)
+
     def _collect_contract_with_diagnostics(run: SandboxRun):
-        meta = _persist_reading_diagnostics(
-            run,
-            scope="connect",
-            organization_id=runtime.organization_id,
-            resource_id=runtime.agent_version_id,
-        )
-        _save_runtime_diagnostics(runtime.id, meta)
+        diagnostics.ensure_final(run)
         return _collected(run)
 
     failure, agent, contract, spend = run_reading(
@@ -788,6 +1592,8 @@ def read_version_contract(
         },
         collect=_collect_contract_with_diagnostics,
         files=files,
+        still_wanted=still_wanted,
+        on_progress=diagnostics.on_progress,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -797,6 +1603,7 @@ def read_version_contract(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     outcome = _store_contract_reading(
         runtime, runtime.agent_definition, agent, contract, spend
@@ -930,6 +1737,13 @@ def _store_reading(
         )
     channel = _channel(document)
     with transaction.atomic():
+        # The agent before its version's row, the order a bind takes them in:
+        # the reading may write the agent's type below.
+        list(
+            AgentDefinition._base_manager.select_for_update()
+            .filter(id=definition.id)
+            .values_list("id", flat=True)
+        )
         locked = (
             HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
             .defer("credential_blob")
@@ -1072,9 +1886,11 @@ def scan_source(scan_id: UUID | str) -> None:
     scan = AgentScan.no_workspace_objects.select_related("organization").get(id=scan_id)
     if scan.status not in (AgentScan.Status.PENDING, AgentScan.Status.RUNNING):
         return
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
-        status=AgentScan.Status.RUNNING, started_at=timezone.now()
-    )
+    if not AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(status=AgentScan.Status.RUNNING, started_at=timezone.now()):
+        return
     try:
         require_harness_authoring(str(scan.organization_id))
         source = dict(scan.source or {})
@@ -1097,38 +1913,89 @@ def scan_source(scan_id: UUID | str) -> None:
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
 
-    captured_diagnostics: list[dict[str, Any] | None] = [None]
+    if getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        from simulate.services.harness_source_inspection import (
+            blocker_error_message,
+            inspect_source,
+        )
+
+        inspection = inspect_source(source_archive, subfolder=source.get("subfolder"))
+        blocker = inspection.first_blocker
+        if blocker is not None:
+            blocker_exc = HostedHarnessError(
+                blocker.reason_code or "source_folder_unusable",
+                blocker_error_message(blocker),
+                status_code=422,
+                details={
+                    "attribution": blocker.attribution,
+                    "reason_code": blocker.reason_code,
+                    "evidence": [
+                        {"path": path, "line": line} for path, line in blocker.evidence
+                    ],
+                },
+            )
+            _finish_scan(
+                scan, AgentScan.Status.FAILED, failure=_platform_failure(blocker_exc)
+            )
+            return
+
+    diagnostics = _DiagnosticsRecorder(
+        scope="scan",
+        organization_id=scan.organization_id,
+        resource_id=scan.id,
+        save_meta=lambda meta: _save_scan_diagnostics(scan.id, meta),
+    )
 
     def collect(run: SandboxRun):
-        captured_diagnostics[0] = _persist_reading_diagnostics(
-            run,
-            scope="scan",
-            organization_id=scan.organization_id,
-            resource_id=scan.id,
-        )
+        secrets = _all_reading_secrets(run)
+        diagnostics.ensure_final(run)
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
+            failure = _crashed(run) if run.exit_code else _invalid(error)
             return (
-                (_crashed(run) if run.exit_code else _invalid(error)),
+                _scrub_reading_value(failure, secrets),
                 None,
                 _spend(run.sandbox),
             )
         if found.failure is not None:
-            return found.failure, None, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(found.failure, secrets),
+                None,
+                _spend(run.sandbox),
+            )
         if run.exit_code:
-            return _crashed(run), None, _spend(run.sandbox)
-        return None, found.scan, _spend(run.sandbox)
+            return (
+                _scrub_reading_value(_crashed(run), secrets),
+                None,
+                _spend(run.sandbox),
+            )
+        return None, _scrub_reading_value(found.scan, secrets), _spend(run.sandbox)
+
+    def keep_sandbox_id(sandbox) -> None:
+        kept = AgentScan.no_workspace_objects.filter(
+            id=scan.id, status=AgentScan.Status.RUNNING
+        ).update(source={**source, SCAN_SANDBOX_KEY: str(sandbox.id)})
+        if not kept:
+            raise ScanStopped(str(scan.id))
 
     job_document = scan_job_document(scan)
-    failure, report, spend = run_reading(
-        source_archive,
-        job_document,
-        args=SCAN_ARGS,
-        labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
-        collect=collect,
-    )
-    diagnostics_meta = captured_diagnostics[0]
+    try:
+        failure, report, spend = run_reading(
+            source_archive,
+            job_document,
+            args=SCAN_ARGS,
+            labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
+            collect=collect,
+            on_created=keep_sandbox_id,
+            on_progress=diagnostics.on_progress,
+        )
+    except Exception:
+        if _scan_stopped(scan.id):
+            logger.info("agent_scan_stopped_while_reading", scan_id=str(scan.id))
+            return
+        raise
+    diagnostics_meta = diagnostics.meta
     if spend:
         try:
             record_agent_reading_usage(
@@ -1164,6 +2031,64 @@ def scan_source(scan_id: UUID | str) -> None:
 
 SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
+SCAN_STOPPED = "scan_stopped"
+SCAN_SANDBOX_KEY = "sandbox_id"
+
+
+class ScanStopped(Exception):
+    """The scan was stopped while its sandbox was starting."""
+
+
+def _scan_stopped(scan_id: UUID | str) -> bool:
+    return not AgentScan.no_workspace_objects.filter(
+        id=scan_id, status=AgentScan.Status.RUNNING
+    ).exists()
+
+
+def stop_scan(scan: AgentScan) -> bool:
+    """Stop a scan still looking, and delete its sandbox if one is up. A finished
+    scan is left alone. Returns whether this call stopped it."""
+    now = timezone.now()
+    stopped = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure={
+            "domain": "environment",
+            "stage": "reading",
+            "code": SCAN_STOPPED,
+            "message": "This scan was stopped.",
+            "retryable": True,
+            "details": {},
+        },
+        finished_at=now,
+        updated_at=now,
+    )
+    if not stopped:
+        return False
+    source = (
+        AgentScan.no_workspace_objects.filter(id=scan.id)
+        .values_list("source", flat=True)
+        .first()
+        or {}
+    )
+    sandbox_id = str(source.get(SCAN_SANDBOX_KEY) or "")
+    logger.info("agent_scan_stopped", scan_id=str(scan.id), sandbox=sandbox_id or None)
+    if sandbox_id:
+        try:
+            provider = _provider()
+            provider.delete(
+                provider.get(sandbox_id, request_timeout=30), timeout=30, wait=False
+            )
+        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+            logger.warning(
+                "agent_scan_sandbox_not_deleted",
+                scan_id=str(scan.id),
+                sandbox=sandbox_id,
+                exc_info=True,
+            )
+    return True
 
 
 def fail_scan(
@@ -1231,13 +2156,24 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+    process_secrets = _process_reading_secrets()
+    if process_secrets:
+        if report is not None:
+            report = _scrub_reading_value(report, process_secrets)
+        if failure is not None:
+            failure = _scrub_reading_value(failure, process_secrets)
+    finished = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
         status=status,
         report=report,
         failure=failure,
         finished_at=timezone.now(),
         updated_at=timezone.now(),
     )
+    if not finished:
+        return
     logger.info(
         "agent_scan_finished",
         scan_id=str(scan.id),

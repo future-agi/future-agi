@@ -14,6 +14,7 @@ import pytest
 from agentic_eval.core.llm import llm as llm_module
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.llm.provider_keys import (
+    ProviderKeyMissingError,
     optional_provider_key,
     required_provider_key,
 )
@@ -66,8 +67,51 @@ class TestProviderKeyHelpers:
 
     def test_required_key_raises_naming_provider_and_env_var(self, clean_env):
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
-        with pytest.raises(ValueError, match="'xai'.*XAI_API_KEY"):
+        with pytest.raises(ProviderKeyMissingError, match="'xai'.*XAI_API_KEY") as exc:
             required_provider_key("xai", None, "XAI_API_KEY")
+        assert exc.value.provider == "xai"
+        assert exc.value.env_var == "XAI_API_KEY"
+
+    def test_gateway_byok_key_is_consulted_when_env_and_supplied_missing(
+        self, clean_env
+    ):
+        with patch(
+            "agentic_eval.core.llm.provider_keys._lookup_gateway_byok_key",
+            return_value="test-gateway-byok-openrouter-key",
+        ) as lookup:
+            resolved = optional_provider_key(
+                None,
+                "OPENROUTER_API_KEY",
+                provider="openrouter",
+                organization_id="org-123",
+                workspace_id="ws-456",
+            )
+        assert resolved == "test-gateway-byok-openrouter-key"
+        lookup.assert_called_once_with(
+            "openrouter", organization_id="org-123", workspace_id="ws-456"
+        )
+
+    def test_openrouter_client_populates_provider_slot_from_gateway_byok(
+        self, clean_env, sdk_clients
+    ):
+        sync_cls, async_cls = sdk_clients
+        with patch(
+            "agentic_eval.core.llm.provider_keys._lookup_gateway_byok_key",
+            return_value="test-gateway-byok-openrouter-key",
+        ):
+            llm = LLM(
+                provider="openrouter",
+                model_name="openrouter-test-model",
+                api_key=None,
+                org_id="org-123",
+            )
+        assert llm.provider_api_keys["openrouter"] == "test-gateway-byok-openrouter-key"
+        assert llm.api_key == "test-gateway-byok-openrouter-key"
+        for cls in (sync_cls, async_cls):
+            cls.assert_called_once_with(
+                base_url="https://openrouter.ai/api/v1",
+                api_key="test-gateway-byok-openrouter-key",
+            )
 
 
 class TestEndpointClientKeys:
@@ -152,13 +196,20 @@ class TestEndpointClientKeys:
         for other in ("openai", "anthropic", "openrouter", "groq"):
             assert llm.provider_api_keys[other] is None
 
-    def test_openai_slot_keeps_env_key_first(self, clean_env, sdk_clients):
+    def test_openai_slot_uses_env_for_placeholder_and_refuses_org_key_conflict(
+        self, clean_env, sdk_clients
+    ):
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
 
-        llm = _build("openai", "test-org-openai-key")
-
-        assert llm.provider_api_keys["openai"] == PLATFORM_OPENAI_KEY
+        placeholder_llm = _build("openai", "api_key")
+        assert placeholder_llm.provider_api_keys["openai"] == PLATFORM_OPENAI_KEY
         sdk_clients[0].assert_called_once_with(api_key=PLATFORM_OPENAI_KEY)
+
+        sdk_clients[0].reset_mock()
+        org_llm = _build("openai", "test-org-openai-key")
+        assert org_llm.provider_api_keys["openai"] is None
+        assert org_llm.llm_client is None
+        sdk_clients[0].assert_not_called()
 
     def test_anthropic_slot_uses_caller_key_when_env_unset(self, clean_env):
         with (

@@ -14,7 +14,6 @@ from model_hub.serializers.prompt_folder import (
     PromptFolderSerializer,
 )
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
 )
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
@@ -38,7 +37,9 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         )
 
     def get_queryset(self):
-        organization = request_organization(self.request)
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptFolder.no_workspace_objects.none()
         custom_scope = models.Q(organization=organization) & request_workspace_filter(
             self.request
         )

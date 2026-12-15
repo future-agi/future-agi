@@ -90,6 +90,7 @@ CREATE TABLE spans
     attrs_bool Map(LowCardinality(String), UInt8),
     attributes_extra String DEFAULT '{}',
     metadata String DEFAULT '{}',
+    resource_attrs JSON(max_dynamic_paths=512),
     input String DEFAULT '',
     output String DEFAULT '',
     input_length UInt32 MATERIALIZED lengthUTF8(input),
@@ -720,9 +721,12 @@ def test_usage_sort_is_global_stable_and_exact_across_pages(stored, column, dire
             page_size=10,
         )
         sort = [{"column_id": column, "direction": direction}]
-        rows = stored.ch.execute(*builder.build_usage_sorted_query(sort))
+        rows = stored.ch.execute(
+            *builder.build_usage_sorted_query(sort, include_total=True)
+        )
         pages.extend(rows)
         assert len(rows) == (10 if number == 0 else 3)
+        assert all(int(row["_total_rows"]) == 13 for row in rows)
         assert stored.ch.execute(
             *builder.build_usage_sorted_query(sort, count_only=True)
         ) == [{"total": 13}]

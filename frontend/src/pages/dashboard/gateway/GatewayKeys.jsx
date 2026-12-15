@@ -5,7 +5,7 @@ import KeyManagementSection from "src/sections/gateway/keys/KeyManagementSection
 const GatewayKeys = () => (
   <>
     <Helmet>
-      <title>Gateway Keys | Future AGI</title>
+      <title>Gateway API keys | Future AGI</title>
     </Helmet>
     <KeyManagementSection />
   </>

@@ -10,11 +10,13 @@ import {
   pollWhileChecking,
   toRun,
   toVersion,
+  toVersionValues,
   useAgentDetail,
   useAgentEnvironments,
   useAgentRuns,
   useAgentVersion,
   useDeleteAgent,
+  useRetryVersion,
   useSetObservability,
   useStoredAgent,
 } from "../agentDetail";
@@ -30,7 +32,7 @@ import {
 } from "../_fixtures/agentDetail";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
@@ -41,6 +43,8 @@ vi.mock("src/utils/axios", () => ({
       runs: (id) => `/simulate/agent-definitions/${id}/runs/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
+      retryVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
     },
   },
 }));
@@ -167,8 +171,22 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      noCodeChangesFrom: null,
+      readingEnvironment: null,
       source: null,
       librarySkills: [],
+    });
+  });
+
+  it("carries the environment still reading a version", () => {
+    const raw = {
+      ...HOSTED_AGENT_DETAIL.versions[0],
+      preflight_status: "passed",
+      reading_environment: { id: "env-1", name: "Checkout read" },
+    };
+    expect(toVersion(raw).readingEnvironment).toEqual({
+      id: "env-1",
+      name: "Checkout read",
     });
   });
 
@@ -232,6 +250,61 @@ describe("mapAgentDetail", () => {
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
   });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
+
+  it("reports initialCheckStep only while no ready version exists and newest is pending", () => {
+    const reading = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      active_version: null,
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    });
+    expect(reading.initialCheckStep).toBe("reading");
+
+    const withReady = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      versions: [
+        {
+          id: "v2",
+          version_number: 2,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "passed",
+          check_step: null,
+        },
+      ],
+    });
+    expect(withReady.initialCheckStep).toBeNull();
+  });
 });
 
 describe("mapVersionDetail", () => {
@@ -259,9 +332,11 @@ describe("mapVersionDetail", () => {
       preflight_status: "failed",
       check_step: null,
       check_failure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
       environments_count: 2,
     };
@@ -273,9 +348,11 @@ describe("mapVersionDetail", () => {
       isDraft: true,
       environmentsCount: 2,
       checkFailure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
     });
     expect(v).toMatchObject({ ...toVersion(failed), agentKind: "source" });
@@ -465,6 +542,32 @@ describe("useDeleteAgent", () => {
   });
 });
 
+describe("useRetryVersion", () => {
+  it("marks the agent's version logs stale and leaves another agent's alone", async () => {
+    axios.post.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const own = ["sandbox-logs", "agent-version", "a1", "v1", {}];
+    const ownOther = ["sandbox-logs", "agent-version", "a1", "v2", {}];
+    const other = ["sandbox-logs", "agent-version", "a2", "v1", {}];
+    [own, ownOther, other].forEach((queryKey) =>
+      client.setQueryData(queryKey, { live: false }),
+    );
+    const { result } = renderHook(() => useRetryVersion("a1"), {
+      wrapper: Wrapper,
+    });
+
+    await act(() => result.current.mutateAsync({ versionId: "v1" }));
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/agent-definitions/a1/versions/v1/retry/",
+      {},
+    );
+    expect(client.getQueryState(own).isInvalidated).toBe(true);
+    expect(client.getQueryState(ownOther).isInvalidated).toBe(true);
+    expect(client.getQueryState(other).isInvalidated).toBe(false);
+  });
+});
+
 describe("pollWhileChecking", () => {
   const query = (...pages) => ({
     state: { data: { pages: pages.map((results) => ({ results })) } },
@@ -488,5 +591,29 @@ describe("pollWhileChecking", () => {
       ),
     ).toBe(false);
     expect(pollWhileChecking({ state: {} })).toBe(false);
+  });
+});
+
+describe("toVersionValues", () => {
+  it("reads the groups a version needs one of and the ones it lacks", () => {
+    const values = toVersionValues({
+      names: [{ name: "OPENAI_API_KEY", required: false }],
+      missing_required_names: [],
+      required_choices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      missing_required_choices: [["A_KEY", "B_KEY"]],
+      made_by_environment: [],
+    });
+
+    expect(values.requiredChoices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(values.missingRequiredChoices).toEqual([["A_KEY", "B_KEY"]]);
+  });
+
+  it("reads no groups from an older backend", () => {
+    const values = toVersionValues({ names: [], missing_required_names: [] });
+
+    expect(values.requiredChoices).toEqual([]);
+    expect(values.missingRequiredChoices).toEqual([]);
   });
 });

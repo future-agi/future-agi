@@ -9,9 +9,11 @@ import { CodeBlock, LocalSteps } from "./startBits";
 import {
   AGENT_PROMPT,
   BUILD_FROM_CODE_NEEDS,
+  CLI_ENV_LOCATION,
   CLI_STEPS,
   MCP_ADD_CMD,
   PYTHON_BUILD_AND_RUN,
+  PYTHON_BUILD_HELPER,
 } from "./fromCode";
 
 const MODES = [
@@ -54,8 +56,7 @@ export default function FromCodeForm() {
             </Typography>
             <CodeBlock code={PYTHON_BUILD_AND_RUN} />
             <Typography sx={{ ...T12, color: "text.secondary" }}>
-              Uploads your local agent files and builds and runs in Future AGI.
-              Create an API key pair under Build → Keys.
+              {PYTHON_BUILD_HELPER}
             </Typography>
           </Stack>
         )}
@@ -114,7 +115,7 @@ export default function FromCodeForm() {
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography sx={{ ...T12, color: "text.secondary", flex: 1 }}>
-          Once the build finishes, the environment shows up in My environments.
+          {CLI_ENV_LOCATION}
         </Typography>
       </Stack>
     </Box>

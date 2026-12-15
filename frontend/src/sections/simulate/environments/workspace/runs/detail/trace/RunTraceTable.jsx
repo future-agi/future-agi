@@ -38,6 +38,7 @@ import {
   trialCallIds,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
+import { MAX_ASK_CALLS } from "src/api/simulate-environments/runAsks";
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
@@ -269,6 +270,7 @@ function TraceRowsSkeleton({
   selectable,
   groups,
   evalMenus,
+  isBenchmark = false,
 }) {
   const keys = TRACE_CELL_KEYS.filter((key) => columns.has(key));
   // The band's segments, as the real table groups its columns.
@@ -289,7 +291,7 @@ function TraceRowsSkeleton({
   return (
     <Box
       aria-busy="true"
-      aria-label="Loading scenarios"
+      aria-label={isBenchmark ? "Loading tasks" : "Loading scenarios"}
       sx={{ height: "100%", overflow: "hidden" }}
     >
       <Table size="small" aria-hidden sx={skeletonTableSx}>
@@ -396,6 +398,7 @@ TraceRowsSkeleton.propTypes = {
   // "open" or "closed" while grouped, as the real table's groups are.
   groups: PropTypes.oneOf(["open", "closed"]),
   evalMenus: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // The calls a re-run can take: only those that carry their scenario.
@@ -414,11 +417,15 @@ export default function RunTraceTable({
   evalActions = null,
   onRerunScenarios = null,
   onRerunInRun = null,
+  onRerunEvalsInRun = null,
   runTrials = 1,
   trialsInPlan = false,
   rerunDisabledReason = null,
+  onAskCalls = null,
+  askDisabledReason = null,
   onTickableChange,
   onLoadErrorChange,
+  isBenchmark = false,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -583,8 +590,9 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
-  // The header reads the run from this table's response on this tab, so a
-  // failed calls request is its failed load too.
+  // Unless a filter narrows its counts, the header reads the run from this
+  // table's response on this tab, so a failed calls request is its failed
+  // load too.
   useEffect(() => {
     onLoadErrorChange?.(error ?? null);
   }, [error, onLoadErrorChange]);
@@ -662,10 +670,67 @@ export default function RunTraceTable({
       callIds: trialCallIds(calls),
     };
   };
+  // The ticked calls' ids, for a question about them. A scenario row is every
+  // trial it ran, as a re-run in this run makes them all again. "All matching"
+  // reads the rows the table never loaded. Past the ask's limit it is held
+  // back: before reading when the ticked rows already pass it (for "all
+  // matching", the scenarios alone do: each ran at least once), after reading
+  // when their trials do.
+  const unitSingular = isBenchmark ? "task" : "scenario";
+  const unitPlural = isBenchmark ? "tasks" : "scenarios";
+  const askLimitText = (calls, what = "") =>
+    `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} ${what}are selected.`;
+  const tickedCalls = allMatching
+    ? selection.count
+    : selection.idList.reduce(
+        (sum, id) => sum + (trialIdsByIdRef.current.get(id)?.length || 1),
+        0,
+      );
+  const askLimitReason =
+    tickedCalls > MAX_ASK_CALLS
+      ? askLimitText(tickedCalls, allMatching ? `${unitPlural} ` : "")
+      : null;
+  // Which selection a read is for: a read that ends after the selection
+  // changed, or after the table went away, hands nothing over.
+  const selectionKey = `${selection.mode}:${selection.count}:${selection.idList.join(",")}`;
+  const selectionReadRef = useRef(0);
+  useEffect(() => {
+    selectionReadRef.current += 1;
+  }, [selectionKey]);
+  useEffect(
+    () => () => {
+      selectionReadRef.current += 1;
+    },
+    [],
+  );
+  const askCalls = async () => {
+    const read = selectionReadRef.current;
+    const stale = () => read !== selectionReadRef.current;
+    let rows;
+    try {
+      rows = allMatching
+        ? await listMatchingCalls(executionId, serverFilters, selection.idList)
+        : selection.idList.map((id) => ({
+            id,
+            trialIds: trialIdsByIdRef.current.get(id),
+          }));
+    } catch (failure) {
+      // A failed read of an earlier selection says nothing about this one.
+      if (stale()) return;
+      throw failure;
+    }
+    if (stale()) return;
+    const callIds = trialCallIds(rows);
+    if (callIds.length > MAX_ASK_CALLS)
+      throw Object.assign(new Error("over the ask limit"), {
+        askReason: askLimitText(callIds.length),
+      });
+    onAskCalls(callIds);
+  };
   const banner = !hasSelection ? null : allMatching ? (
     <>
       <span>
-        {`All ${count.toLocaleString()} matching scenarios are selected${
+        {`All ${count.toLocaleString()} matching ${unitPlural} are selected${
           selection.idList.length
             ? ` except ${selection.idList.length} you unticked`
             : ""
@@ -679,15 +744,15 @@ export default function RunTraceTable({
     <>
       <span>
         {pageIds.length === 1
-          ? "The 1 scenario on this page is selected."
-          : `All ${pageIds.length} scenarios on this page are selected.`}
+          ? `The 1 ${unitSingular} on this page is selected.`
+          : `All ${pageIds.length} ${unitPlural} on this page are selected.`}
       </span>
       <Button
         size="small"
         onClick={selection.selectAllMatching}
         sx={bannerButtonSx}
       >
-        {`Select all ${count.toLocaleString()} matching scenarios`}
+        {`Select all ${count.toLocaleString()} matching ${unitPlural}`}
       </Button>
     </>
   ) : null;
@@ -705,6 +770,15 @@ export default function RunTraceTable({
         : visibleColumns,
     [chatRun, visibleColumns],
   );
+
+  const anyGroupOpen = groupView.all || groupView.expanded.size > 0;
+  const tableColumns = useMemo(() => {
+    if (!groupBy || anyGroupOpen || !shownColumns.has("scenario"))
+      return shownColumns;
+    const next = new Set(shownColumns);
+    next.delete("scenario");
+    return next;
+  }, [groupBy, anyGroupOpen, shownColumns]);
 
   // The eval columns to render come from the data-driven column descriptors.
   const evals = useMemo(
@@ -730,7 +804,14 @@ export default function RunTraceTable({
     () =>
       columns
         .filter((c) => c.group === "Sub-goal Results")
-        .map((c) => ({ id: c.key, name: c.label })),
+        .map((c) => ({
+          id: c.key,
+          name: c.label,
+          kind: "sub_goal",
+          ...(c.subjectKind ? { subjectKind: c.subjectKind } : {}),
+          ...(c.subject ? { subject: c.subject } : {}),
+          ...(c.workerId ? { workerId: c.workerId } : {}),
+        })),
     [columns],
   );
 
@@ -1003,6 +1084,17 @@ export default function RunTraceTable({
                   onRerunInRun(callIds, { onSuccess: selection.clear })
               : null
           }
+          // Re-grading also stays on this run, so it clears the ticks once
+          // queued too; a refusal leaves them in place to try again.
+          onRerunEvalsInRun={
+            onRerunEvalsInRun
+              ? (callIds) =>
+                  onRerunEvalsInRun(callIds, { onSuccess: selection.clear })
+              : null
+          }
+          onAsk={onAskCalls ? askCalls : null}
+          askDisabledReason={askDisabledReason || askLimitReason}
+          selectionKey={selectionKey}
           onClear={selection.clear}
         />
       )}
@@ -1023,7 +1115,8 @@ export default function RunTraceTable({
             flexWrap="wrap"
             useFlexGap
             justifyContent="space-between"
-            sx={{ columnGap: 2, rowGap: 1.25 }}
+            // The run's tabs above already leave a gap; no top padding on top of it.
+            sx={{ columnGap: 2, rowGap: 1.25, pt: 0 }}
           >
             {title}
             {action}
@@ -1069,7 +1162,7 @@ export default function RunTraceTable({
               <TraceTableSkeleton />
             ) : isLoading ? (
               <TraceRowsSkeleton
-                columns={shownColumns}
+                columns={tableColumns}
                 scored={[
                   ...(shownColumns.has("subGoalEvals")
                     ? subGoalEvals.map((e) => ({
@@ -1085,6 +1178,7 @@ export default function RunTraceTable({
                 }
                 selectable={!!tableSelection}
                 evalMenus={!!evalActions}
+                isBenchmark={isBenchmark}
                 groups={
                   !groupBy
                     ? undefined
@@ -1102,7 +1196,11 @@ export default function RunTraceTable({
             ) : tasks.length === 0 ? (
               <EmptyState
                 icon="solar:filter-linear"
-                title="No scenarios match that filter"
+                title={
+                  isBenchmark
+                    ? "No tasks match that filter"
+                    : "No scenarios match that filter"
+                }
                 action={
                   filterCount > 0 && (
                     <Button
@@ -1118,7 +1216,7 @@ export default function RunTraceTable({
             ) : (
               <TraceTable
                 key={groupBy}
-                columns={shownColumns}
+                columns={tableColumns}
                 groups={groups}
                 rows={groupBy ? null : tasks}
                 evals={shownEvals}
@@ -1135,6 +1233,8 @@ export default function RunTraceTable({
                 activeCallId={activeCallId}
                 scrollRef={tableScrollRef}
                 runActive={runActive}
+                chatRun={chatRun}
+                isBenchmark={isBenchmark}
                 renderEvalHeaderAction={
                   evalActions
                     ? (e) => (
@@ -1252,12 +1352,19 @@ RunTraceTable.propTypes = {
   // Given, ticked calls can also be re-run inside this run: called with the
   // call ids and `{ onSuccess }`.
   onRerunInRun: PropTypes.func,
+  // Given, ticked calls can be graded again inside this run, with no new
+  // calls: called with the call ids and `{ onSuccess }`.
+  onRerunEvalsInRun: PropTypes.func,
   runTrials: PropTypes.number,
   // A new simulation opens the run plan, which sets its trials.
   trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
+  // Given, ticked calls can be asked about: called with their ids.
+  onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.
   onLoadErrorChange: PropTypes.func,
+  isBenchmark: PropTypes.bool,
 };

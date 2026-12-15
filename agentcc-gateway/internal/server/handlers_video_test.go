@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
@@ -64,13 +65,13 @@ func newVideoHTTPScript(t *testing.T, script videotest.Script, modify ...func(*c
 	cfg.Auth.Enabled = true
 	cfg.Admin.Token = "test-admin-token"
 	ks := auth.NewKeyStore(cfg.Auth)
-	_, a := ks.Create("a", "owner", nil, nil, map[string]string{"org_id": "a"})
-	_, b := ks.Create("b", "owner", nil, nil, map[string]string{"org_id": "b"})
-	_, missing := ks.Create("missing", "owner", nil, nil, nil)
-	m, mk := ks.Create("managed", "owner", nil, nil, map[string]string{"org_id": "a"})
+	_, a := ks.Create("a", "owner", nil, nil, map[string]string{"org_id": "a"}, "off")
+	_, b := ks.Create("b", "owner", nil, nil, map[string]string{"org_id": "b"}, "off")
+	_, missing := ks.Create("missing", "owner", nil, nil, nil, "off")
+	m, mk := ks.Create("managed", "owner", nil, nil, map[string]string{"org_id": "a"}, "off")
 	m.KeyType = "managed"
-	_, deny := ks.Create("denied", "owner", []string{"different-model"}, nil, map[string]string{"org_id": "a"})
-	rev, rk := ks.Create("revoked", "owner", nil, nil, map[string]string{"org_id": "a"})
+	_, deny := ks.Create("denied", "owner", []string{"different-model"}, nil, map[string]string{"org_id": "a"}, "off")
+	rev, rk := ks.Create("revoked", "owner", nil, nil, map[string]string{"org_id": "a"}, "off")
 	ks.Revoke(rev.ID)
 	engine := pipeline.NewEngine(authplugin.New(ks, true))
 	registry, e := providers.NewRegistry(cfg)
@@ -305,9 +306,13 @@ func TestVideoKillSwitchStoreOutageAndStatusOnly(t *testing.T) {
 }
 func TestVideoAllowedProvidersAndRBAC(t *testing.T) {
 	f := newVideoHTTP(t)
-	_, key := f.s.keyStore.Create("provider-denied", "owner", nil, []string{"openai"}, map[string]string{"org_id": "a"})
+	_, key := f.s.keyStore.Create("provider-denied", "owner", nil, []string{"openai"}, map[string]string{"org_id": "a"}, "off")
 	w := f.request("POST", "/v1/videos", key, "denied", videoTestBody)
-	if w.Code != 403 || !strings.Contains(w.Body.String(), "provider_not_allowed") {
+	var denied models.ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &denied); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 403 || denied.Error.Code != "provider_not_allowed" || denied.Error.Type != models.ErrTypeInvalidRequest || denied.Error.Message != "provider not allowed" {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	// The actual RBAC plugin must run even though no chat provider is resolved.

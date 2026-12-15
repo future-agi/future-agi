@@ -165,6 +165,23 @@ def test_a_manager_added_to_the_draft_reads_back_and_the_saved_version_waits_for
     assert environment.environment_version_id != saved_before
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_whole_actor_requires_unicode_text(
+    method, user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, "actor-text")
+    url = f"{BASE}/{environment.id}/actors/"
+    if method == "PUT":
+        assert _add(auth_client, environment, MANAGER).status_code == 200
+        url += "manager/"
+    actor = {**MANAGER, "constraints": {"private": ["\ud800"]}}
+    response = auth_client.generic(
+        method, url, json.dumps({"actor": actor}), content_type="application/json"
+    )
+    assert response.status_code == 400, response.content
+    assert "Unicode" in json.dumps(response.json())
+
+
 def test_edits_are_refused_when_stale_repeated_or_structurally_wrong(
     user, workspace, storage, auth_client
 ):

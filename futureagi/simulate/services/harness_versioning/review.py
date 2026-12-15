@@ -15,6 +15,7 @@ from simulate.services.harness_versioning.draft_pieces import (
     open_draft,
     piece_files,
     prepare_tree,
+    reading_once,
     version_error,
 )
 from simulate.services.harness_versioning.references import affects, depends_on
@@ -39,6 +40,11 @@ from simulate.services.harness_versioning.review_items import (
 from simulate.services.hosted_harness import HostedHarnessError
 
 DECISIONS = ("accepted", "rejected")
+# Bound how long record_decisions waits on draft row locks (and its DB-only merge
+# transaction) so contention fails fast with 409 draft_busy instead of blocking until
+# the front proxy times out.
+DECISION_LOCK_TIMEOUT_MS = 5_000
+DECISION_STATEMENT_TIMEOUT_MS = 10_000
 
 
 class RecordedDecision(TypedDict):
@@ -230,6 +236,10 @@ def _scenarios(environment: Any, *, base: bool = False) -> dict[str, dict[str, A
     as the saved suite has them."""
 
     draft = open_draft(environment, "suite")
+    # A suite draft started from a default that has since moved is not what a Save would carry; read the saved suite.
+    parent_id = getattr(draft, "parent_id", None)
+    if parent_id and parent_id != environment.suite_version_id:
+        draft = None
     if base:
         version = (draft.parent if draft is not None and draft.parent_id else None) or (
             environment.suite_version if draft is None else None
@@ -328,72 +338,137 @@ def draft_review(environment: Any) -> DraftReview:
     A decision holds only for the content it was taken on: once the draft changes that item again, the item is
     undecided until someone decides it again.
     """
-
-    drafts: dict[str, DraftRef] = {}
-    changes: list[ReviewChange] = []
-    decided: dict[str, str] = {}
-    defaults: list[str] = []
-    for piece in DRAFT_PIECES:
-        draft = open_draft(environment, piece)
-        if draft is None:
-            continue
-        drafts[piece] = DraftRef(
-            id=str(draft.id),
-            revision=draft.revision,
-            parent_id=str(draft.parent_id or ""),
-        )
-        defaults.append(str(getattr(draft.parent, "hash", "") or ""))
-        recorded = _decisions(draft)
-        sources: dict[str, list[ChangeSource]] = (draft.documents or {}).get(
-            "provenance"
-        ) or {}
-        for change in _piece_changes(environment, piece, draft):
-            change["sources"] = list(reversed(sources.get(change["id"]) or []))
-            entry = recorded.get(change["id"])
-            decision = (
-                entry["decision"]
-                if entry is not None
-                and entry.get("draft_digest") == change["draft_digest"]
-                else None
+    with reading_once():
+        drafts: dict[str, DraftRef] = {}
+        changes: list[ReviewChange] = []
+        decided: dict[str, str] = {}
+        defaults: list[str] = []
+        for piece in DRAFT_PIECES:
+            draft = open_draft(environment, piece)
+            if draft is None:
+                continue
+            drafts[piece] = DraftRef(
+                id=str(draft.id),
+                revision=draft.revision,
+                parent_id=str(draft.parent_id or ""),
             )
-            change["decision"] = decision
-            if decision:
-                decided[change["id"]] = decision
-            changes.append(change)
-    scenarios = _scenarios(environment)
-    base = _scenarios(environment, base=True)
-    actors = (
-        _saved_actors(environment)
-        if any(one["kind"] == "tool" for one in changes)
-        else {}
-    )
-    for change in changes:
-        change["affects"] = affects(change, scenarios, base, actors)
-        change["depends_on"] = depends_on(
-            change, changes, scenarios, base, base_actors=actors
+            defaults.append(str(getattr(draft.parent, "hash", "") or ""))
+            recorded = _decisions(draft)
+            sources: dict[str, list[ChangeSource]] = (draft.documents or {}).get(
+                "provenance"
+            ) or {}
+            for change in _piece_changes(environment, piece, draft):
+                change["sources"] = list(reversed(sources.get(change["id"]) or []))
+                entry = recorded.get(change["id"])
+                decision = (
+                    entry["decision"]
+                    if entry is not None
+                    and entry.get("draft_digest") == change["draft_digest"]
+                    else None
+                )
+                change["decision"] = decision
+                if decision:
+                    decided[change["id"]] = decision
+                changes.append(change)
+        scenarios = _scenarios(environment)
+        base = _scenarios(environment, base=True)
+        actors = (
+            _saved_actors(environment)
+            if any(one["kind"] == "tool" for one in changes)
+            else {}
         )
-        change["graded"] = graded(change)
-        named = change["affects"]
-        touched = sorted(scenarios) if isinstance(named, str) else named
-        change["revalidate"] = touched if change["graded"] else []
-        restored = _restore_summary(environment, change)
-        if restored:
-            change["summary"] = restored
-    accepted = sum(one["decision"] == "accepted" for one in changes)
-    rejected = sum(one["decision"] == "rejected" for one in changes)
-    counts = ReviewCounts(
-        total=len(changes),
-        accepted=accepted,
-        rejected=rejected,
-        undecided=len(changes) - accepted - rejected,
-    )
-    return DraftReview(
-        drafts=drafts,
-        changes=changes,
-        counts=counts,
-        review_digest=review_digest("|".join(defaults), changes, decided),
-        can_save=bool(changes) and counts["undecided"] == 0,
-    )
+        for change in changes:
+            change["affects"] = affects(change, scenarios, base, actors)
+            change["depends_on"] = depends_on(
+                change, changes, scenarios, base, base_actors=actors
+            )
+            change["graded"] = graded(change)
+            named = change["affects"]
+            # Every scenario, as the draft leaves it and as the saved suite has it, so one the draft renames or removes is
+            # still listed.
+            touched = (
+                sorted(set(scenarios) | set(base)) if isinstance(named, str) else named
+            )
+            change["revalidate"] = touched if change["graded"] else []
+            restored = _restore_summary(environment, change)
+            if restored:
+                change["summary"] = restored
+        accepted = sum(one["decision"] == "accepted" for one in changes)
+        rejected = sum(one["decision"] == "rejected" for one in changes)
+        counts = ReviewCounts(
+            total=len(changes),
+            accepted=accepted,
+            rejected=rejected,
+            undecided=len(changes) - accepted - rejected,
+        )
+        return DraftReview(
+            drafts=drafts,
+            changes=changes,
+            counts=counts,
+            review_digest=review_digest("|".join(defaults), changes, decided),
+            can_save=bool(changes) and counts["undecided"] == 0,
+        )
+
+
+def _is_lock_not_available(exc: BaseException | None) -> bool:
+    """Whether a Django OperationalError wraps PostgreSQL 55P03 (lock_timeout)."""
+    import psycopg.errors
+
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, psycopg.errors.LockNotAvailable):
+            return True
+        if getattr(exc, "sqlstate", None) == "55P03":
+            return True
+        exc = exc.__cause__
+    return False
+
+
+def _resolve_decision_targets(
+    decisions: list[DecisionRequest],
+    changes: list[ReviewChange],
+) -> list[tuple[Decision, bool, list[ReviewChange]]]:
+    """Validate every decision selector and resolve it to the changes it applies to."""
+    by_id = {change["id"]: change for change in changes}
+    resolved: list[tuple[Decision, bool, list[ReviewChange]]] = []
+    for item in decisions:
+        decision = item.get("decision")
+        if decision not in DECISIONS:
+            raise version_error(
+                "decision_invalid", "A decision is accepted or rejected", 400
+            )
+        if [
+            bool(item.get("id")),
+            bool(item.get("kind")),
+            item.get("remaining") is True,
+        ].count(True) != 1:
+            raise version_error(
+                "decision_selector_invalid",
+                "Name one change, one kind, or every remaining change",
+                400,
+            )
+        if item.get("id"):
+            if item["id"] not in by_id:
+                raise version_error(
+                    "change_not_found",
+                    "That change is not in the draft any more",
+                    404,
+                    id=item["id"],
+                )
+            targets = [by_id[item["id"]]]
+        elif item.get("kind"):
+            targets = [change for change in changes if change["kind"] == item["kind"]]
+        else:
+            targets = changes
+        resolved.append(
+            (
+                "accepted" if decision == "accepted" else "rejected",
+                bool(item.get("remaining")),
+                targets,
+            )
+        )
+    return resolved
 
 
 def record_decisions(
@@ -408,78 +483,95 @@ def record_decisions(
     A decision is kept with the content it was taken on. A draft that moved since the person looked refuses the
     whole request (`draft_changed`), so nobody decides on content they did not see.
     """
-    from django.db import transaction
+    from django.db import OperationalError, transaction
 
-    with transaction.atomic():
-        opened = {
-            piece: open_draft(environment, piece, lock=True) for piece in DRAFT_PIECES
+    from tfc.temporal.common.db_limits import local_limits
+
+    with reading_once():
+        # Read storage and diff unlocked; row locks are held only for the DB merge below.
+        seen = {
+            piece: draft
+            for piece in DRAFT_PIECES
+            if (draft := open_draft(environment, piece)) is not None
         }
-        current = {piece: draft for piece, draft in opened.items() if draft is not None}
-        if not current:
+        if not seen:
             raise version_error("draft_not_found", "No unsaved changes", 404)
-        for piece, draft in current.items():
+        for piece, draft in seen.items():
             if expected_revisions.get(piece) != draft.revision:
                 raise draft_changed(piece=piece)
         changes = [
             change
-            for piece, draft in current.items()
+            for piece, draft in seen.items()
             for change in _piece_changes(environment, piece, draft)
         ]
-        by_id = {change["id"]: change for change in changes}
-        for item in decisions:
-            decision = item.get("decision")
-            if decision not in DECISIONS:
-                raise version_error(
-                    "decision_invalid", "A decision is accepted or rejected", 400
-                )
-            if [
-                bool(item.get("id")),
-                bool(item.get("kind")),
-                item.get("remaining") is True,
-            ].count(True) != 1:
-                raise version_error(
-                    "decision_selector_invalid",
-                    "Name one change, one kind, or every remaining change",
-                    400,
-                )
-            if item.get("id"):
-                if item["id"] not in by_id:
-                    raise version_error(
-                        "change_not_found",
-                        "That change is not in the draft any more",
-                        404,
-                        id=item["id"],
-                    )
-                targets = [by_id[item["id"]]]
-            elif item.get("kind"):
-                targets = [
-                    change for change in changes if change["kind"] == item["kind"]
-                ]
-            else:
-                targets = changes
-            for change in targets:
-                draft = current[change["piece"]]
-                recorded = _decisions(draft)
-                if (
-                    item.get("remaining")
-                    and change["id"] in recorded
-                    and recorded[change["id"]].get("draft_digest")
-                    == change["draft_digest"]
-                ):
-                    continue
-                recorded[change["id"]] = RecordedDecision(
-                    decision="accepted" if decision == "accepted" else "rejected",
-                    draft_digest=change["draft_digest"],
-                )
-                review = {
-                    **((draft.documents or {}).get("review") or {}),
-                    "decisions": recorded,
+        resolved = _resolve_decision_targets(decisions, changes)
+        seen_identity = {
+            piece: (draft.id, draft.revision) for piece, draft in seen.items()
+        }
+
+        try:
+            with (
+                transaction.atomic(),
+                local_limits(
+                    statement_ms=DECISION_STATEMENT_TIMEOUT_MS,
+                    lock_ms=DECISION_LOCK_TIMEOUT_MS,
+                ),
+            ):
+                locked = {
+                    piece: draft
+                    for piece in DRAFT_PIECES
+                    if (draft := open_draft(environment, piece, lock=True)) is not None
                 }
-                draft.documents = {**(draft.documents or {}), "review": review}
-        for draft in current.values():
-            draft.last_edited_by = user
-            draft.save(update_fields=["documents", "last_edited_by", "updated_at"])
-    return draft_review(environment)
+                locked_identity = {
+                    piece: (draft.id, draft.revision) for piece, draft in locked.items()
+                }
+                if locked_identity != seen_identity:
+                    moved = next(
+                        (
+                            piece
+                            for piece in DRAFT_PIECES
+                            if locked_identity.get(piece) != seen_identity.get(piece)
+                        ),
+                        None,
+                    )
+                    raise draft_changed(**({"piece": moved} if moved else {}))
+
+                for decision, only_remaining, targets in resolved:
+                    for change in targets:
+                        draft = locked[change["piece"]]
+                        # Merge into the locked row's documents so concurrent decisions are kept.
+                        recorded = _decisions(draft)
+                        if (
+                            only_remaining
+                            and change["id"] in recorded
+                            and recorded[change["id"]].get("draft_digest")
+                            == change["draft_digest"]
+                        ):
+                            continue
+                        recorded[change["id"]] = RecordedDecision(
+                            decision=decision,
+                            draft_digest=change["draft_digest"],
+                        )
+                        review = {
+                            **((draft.documents or {}).get("review") or {}),
+                            "decisions": recorded,
+                        }
+                        draft.documents = {**(draft.documents or {}), "review": review}
+                for draft in locked.values():
+                    draft.last_edited_by = user
+                    draft.save(
+                        update_fields=["documents", "last_edited_by", "updated_at"]
+                    )
+        except OperationalError as exc:
+            if _is_lock_not_available(exc):
+                raise version_error(
+                    "draft_busy",
+                    "These changes are being edited right now. Try again in a moment.",
+                    409,
+                ) from exc
+            raise
+
+        return draft_review(environment)
 
 
 def review_in_progress() -> HostedHarnessError:

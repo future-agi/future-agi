@@ -30,6 +30,7 @@ from tracer.services.clickhouse.v2.span_reader import (
     CHSpanReader,
     UnscopedSpanReadError,
     _active_select_sql,
+    _dedup_sql,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
 from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
@@ -136,8 +137,11 @@ def _dev_sql():
     return {
         "get": (
             lambda r: r.get("span-1", project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE id = %(span_id)s AND project_id = %(pid)s LIMIT 1",
+            _dedup_sql(
+                "id = %(span_id)s AND project_id = %(pid)s",
+                "LIMIT 1",
+                include_heavy=True,
+            ),
             {"span_id": "span-1", "pid": OWN},
         ),
         "list_by_trace": (
@@ -209,7 +213,8 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     sent_sql, sent_params, sent_settings = client.calls[0]
     assert sent_sql == sql
     assert sent_params == params
-    assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
+    expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
+    assert sent_settings == expected_settings
 
 
 def _items_v1_row(project_id, *, span_id, input_hash, content):
@@ -699,13 +704,19 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
         assert call["project_id"] is None
         assert set(call["project_ids"]) == expected
         assert str(foreign.id) not in call["project_ids"]
+    # The child trees are read for the organization they are copied into.
+    assert tree_call["owner_org_id"] == str(organization.id)
 
     dataset_tasks._serialize_span_trees_batch(["span-1"], project_id=str(project.id))
     assert reader.trace_map_calls[-1] == {
         "project_id": str(project.id),
         "project_ids": None,
     }
-    assert reader.tree_calls[-1] == {"project_id": str(project.id), "project_ids": None}
+    assert reader.tree_calls[-1] == {
+        "project_id": str(project.id),
+        "project_ids": None,
+        "owner_org_id": None,
+    }
 
 
 def test_span_to_trace_map_binds_the_project_scope():
@@ -919,6 +930,39 @@ def test_error_analysis_reads_bills_and_stores_in_the_given_project(
     assert reader.calls == [{"project_ids": [str(project.id)]}]
     assert [a["project_id"] for a in agents] == [str(project.id)]
     assert billed == [(str(project.organization_id), str(project.id))]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
+    monkeypatch, project
+):
+    """A trace whose root span is not in the project's ClickHouse data ends
+    the claimed run as failed, so the feed stops showing it as running and a
+    retry can claim it again."""
+    from tracer.queries import deep_analysis_state
+    from tracer.tasks import error_analysis as task_module
+
+    trace_id = str(uuid.uuid4())
+    # The worker's DB-lifecycle hook would close the test transaction.
+    monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
+    reader = _RootIdReader([])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    deep_analysis_state.clear(trace_id)
+    try:
+        assert deep_analysis_state.set_running(trace_id) is True
+
+        result = task_module.analyze_single_trace(
+            trace_id, None, ingest_embeddings=False, project_id=str(project.id)
+        )
+
+        assert result["success"] is False
+        assert result["error"] == "Trace not found"
+        assert reader.calls == [{"project_ids": [str(project.id)]}]
+        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
+        assert deep_analysis_state.set_running(trace_id) is True
+    finally:
+        deep_analysis_state.clear(trace_id)
 
 
 @pytest.mark.django_db
