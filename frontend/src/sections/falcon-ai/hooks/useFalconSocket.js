@@ -368,7 +368,7 @@ export const useFalconSocket = ({
             // The server could not load (or skipped) some attachments of the
             // message just sent. Flag them on that message's chips now, so the
             // warning shows in this turn and not only after a reload.
-            const store = useFalconStore.getState();
+            const store = falconStore.getState();
             const notices = data?.files;
             if (
               !notices ||
