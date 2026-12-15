@@ -1740,18 +1740,17 @@ class MemberRemoveAPIView(APIView):
                     else:
                         # Soft-deactivate org membership (row preserved for audit trail
                         # and future re-invite via update_or_create).
-                        removal_ts = timezone.now()
                         target_membership.is_active = False
-                        target_membership.updated_at = removal_ts
                         target_membership.save(
                             update_fields=["is_active", "updated_at"]
                         )
+                        removal_ts = target_membership.updated_at
 
                         # Removal covers the member's seats in this organization,
                         # including legacy seats without an organization_membership FK.
-                        # Stamp the same removal timestamp so reactivation restores
-                        # only seats switched off by this removal (leaving seats
-                        # deactivated earlier by an admin or prior removal off).
+                        # Stamp the exact post-save removal timestamp (after auto_now)
+                        # so reactivation restores only seats switched off by this
+                        # removal (leaving seats deactivated earlier off).
                         WorkspaceMembership.no_workspace_objects.filter(
                             user_id=target_membership.user_id,
                             workspace__organization=organization,
