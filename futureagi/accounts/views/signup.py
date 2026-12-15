@@ -1448,20 +1448,23 @@ def reset_password_confirm(request, uidb64, token):
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
         # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits.
-        clear_account_limits(user)
-        # It also clears the account's sign-in count and block, and those of
-        # this peer for the account, so the owner signs in with the new
-        # password at once, from this peer as from any other.
-        cache.delete_many(
-            [
-                *account_attempt_keys(user.email),
-                *login_attempt_keys(user.email, get_auth_peer(request)),
-            ]
-        )
-        # A sign-in that passed the old password and still waits for its
-        # second factor cannot finish now (marked again, after the commit).
-        invalidate_challenges(user)
+        # against the account's second-factor limits. Always invalidate open
+        # challenges even if cache cleanup raises.
+        try:
+            clear_account_limits(user)
+            # It also clears the account's sign-in count and block, and those of
+            # this peer for the account, so the owner signs in with the new
+            # password at once, from this peer as from any other.
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1609,14 +1612,16 @@ def change_password(request):
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
         cache.delete(attempt_key)
-        clear_account_limits(user)
-        cache.delete_many(
-            [
-                *account_attempt_keys(user.email),
-                *login_attempt_keys(user.email, get_auth_peer(request)),
-            ]
-        )
-        invalidate_challenges(user)
+        try:
+            clear_account_limits(user)
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            invalidate_challenges(user)
 
         return _gm.success_response(
             {

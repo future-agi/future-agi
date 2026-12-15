@@ -5,7 +5,7 @@ import {
 } from "./versionLabels";
 
 // What the person does about a preflight check that didn't pass. `action` is
-// one of: retry, newVersion, keys, pickVersion, agents, definition, or null
+// one of: retry, newVersion, keys, pickVersion, agents, definition, confirm, or null
 // when nothing on our side fixes it (the text then says who to ask).
 export const FIX = {
   RETRY: "retry",
@@ -14,10 +14,16 @@ export const FIX = {
   PICK_VERSION: "pickVersion",
   AGENTS: "agents",
   DEFINITION: "definition",
+  CONFIRM: "confirm",
 };
 
 // Actions that change the agent, so a viewer or a managed agent can't take them.
-export const EDIT_FIXES = new Set([FIX.RETRY, FIX.NEW_VERSION, FIX.KEYS]);
+export const EDIT_FIXES = new Set([
+  FIX.RETRY,
+  FIX.NEW_VERSION,
+  FIX.KEYS,
+  FIX.CONFIRM,
+]);
 
 const CONTACT = "If this keeps happening, contact support.";
 // The backend's message as a sentence, so more can follow it.
@@ -220,8 +226,8 @@ export function checkFix(check, ctx) {
         };
       }
       return {
-        text: "Check what we found about this agent on the Definition tab before building.",
-        action: FIX.DEFINITION,
+        text: "Confirm the entry, prompt, tools and model we found. You can also review them on the Definition tab.",
+        action: version?.check === "passed" ? FIX.CONFIRM : null,
       };
     default:
       if (CONNECTION_TEXT[check.name] && newVersion) {
@@ -237,4 +243,5 @@ export const FIX_LABEL = {
   [FIX.PICK_VERSION]: "Pick another version",
   [FIX.AGENTS]: "Open Agents",
   [FIX.DEFINITION]: "Review what we found",
+  [FIX.CONFIRM]: "Looks right",
 };

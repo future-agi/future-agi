@@ -6490,7 +6490,10 @@ export interface FalconMemoryCreateApi {
    * @maxLength 200
    */
   key: string;
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
   value: string;
 }
 
