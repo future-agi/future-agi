@@ -2270,14 +2270,22 @@ class CellErrorLocalizerView(APIView):
 
             org = getattr(request, "organization", None) or request.user.organization
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             try:
-                cell = Cell.objects.select_related("column", "row", "dataset").get(
-                    id=cell_id, deleted=False
+                cell = (
+                    Cell.objects.select_related("column", "row", "dataset")
+                    .filter(
+                        request_workspace_filter(
+                            request, field_name="column__dataset__workspace"
+                        ),
+                        id=cell_id,
+                        deleted=False,
+                        column__dataset__organization=org,
+                    )
+                    .get()
                 )
             except Cell.DoesNotExist:
-                return self._gm.not_found("Cell not found.")
-
-            if cell.dataset and cell.dataset.organization_id != org.id:
                 return self._gm.not_found("Cell not found.")
 
             column = cell.column
