@@ -62,6 +62,9 @@ _ROUTES = {
     "/accounts/login/": "signin",
     "/accounts/token/": "signin",
     "/accounts/token/refresh/": "refresh",
+    "/accounts/2fa/verify/totp/": "2fa-verify",
+    "/accounts/2fa/verify/recovery/": "2fa-verify",
+    "/accounts/2fa/verify/passkey/": "2fa-verify",
     "/accounts/signup/": "signup",
     "/accounts/password-reset-initiate/": "reset",
     "/accounts/aws-marketplace/signup/": "aws-signup",
@@ -73,6 +76,7 @@ _ROUTES = {
 _GROUPS = {
     "signin": "signin",
     "refresh": "signin",
+    "2fa-verify": "signin",
     "signup": "signup",
     "aws-signup": "signup",
     "gcp-signup": "signup",
@@ -86,7 +90,9 @@ _TOKEN_FIELDS = {
     "gcp-verify": "x-gcp-marketplace-token",
 }
 # Routes whose successes give back their reservation.
-_RELEASED_ON_SUCCESS = frozenset({"signin", "refresh", "aws-verify", "gcp-verify"})
+_RELEASED_ON_SUCCESS = frozenset(
+    {"signin", "refresh", "2fa-verify", "aws-verify", "gcp-verify"}
+)
 _BODY_LIMIT = 64 * 1024
 _LOCAL_LOCK = threading.Lock()
 _LOCAL_PEER_FAILURES: dict[str, list[float]] = {}
@@ -542,10 +548,22 @@ def admit(request, route, get_response):
         and isinstance(result, dict)
         and result.get("error_code") == "LOGIN_UNEXPECTED_ERROR"
     )
+    challenge_stage = route == "signin" and (
+        (isinstance(data, dict) and bool(data.get("requires_2fa")))
+        or (isinstance(result, dict) and bool(result.get("requires_2fa")))
+    )
+    pre_auth_validation = bool(
+        getattr(request, "_pre_auth_validation_error", False)
+    ) and route in ("signin", "signup", "aws-signup", "gcp-signup", "2fa-verify")
     if (
         response.status_code >= 500
         or unexpected
-        or (route in _RELEASED_ON_SUCCESS and response.status_code < 400)
+        or pre_auth_validation
+        or (
+            route in _RELEASED_ON_SUCCESS
+            and response.status_code < 400
+            and not challenge_stage
+        )
     ):
         # Every key the request reserved, the peer key as well as the pair key.
         _release(reservation, route)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,7 @@ import (
 
 const (
 	revocationChannel        = "fi:auth:revoke"
+	revokedKeyPrefix         = "fi:auth:revoked:"
 	projectInvalidateChannel = "fi:project:invalidate"
 )
 
@@ -74,6 +76,7 @@ type Authenticator struct {
 	dropped             [len(dropReasons)]atomic.Int64
 	dropLog             LogLimiter
 	clock               func() time.Time // nil: time.Now
+	revokedChecker      func(context.Context, string) int64
 	onProjectInvalidate func(string)
 
 	// Project PII redaction settings: the store, the reader that fills it
@@ -390,9 +393,14 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 			return nil, ErrKeyExpired
 		}
 		switch status {
-		case "fresh":
-			return entry.result, nil
-		case "warm":
+		case "fresh", "warm":
+			if revokedMs := a.revokedAtMs(ctx, ck); revokedMs > 0 && revokedMs >= entry.fetchedAt.UnixMilli() {
+				a.cache.invalidateKey(ck)
+				break
+			}
+			if status == "fresh" {
+				return entry.result, nil
+			}
 			go a.sfKey.Do(ck+":refresh", func() (any, error) {
 				a.refreshKey(context.Background(), apiKey, secretKey)
 				return nil, nil
@@ -408,6 +416,26 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 		return result, err
 	}
 	return nil, &ProjectAuthChangedError{}
+}
+
+func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey string) int64 {
+	if a == nil {
+		return 0
+	}
+	if a.revokedChecker != nil {
+		return a.revokedChecker(ctx, cacheKey)
+	}
+	if a.rdb == nil {
+		return 0
+	}
+	val, err := a.rdb.Get(ctx, revokedKeyPrefix+cacheKey).Result()
+	if err != nil || val == "" {
+		return 0
+	}
+	if ms, parseErr := strconv.ParseInt(val, 10, 64); parseErr == nil && ms > 0 {
+		return ms
+	}
+	return time.Now().UnixMilli()
 }
 
 func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secretKey, ck string) (*ResolveResult, error) {

@@ -505,6 +505,15 @@ func isUndefinedColumn(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
+// credentialPool returns the primary pool for credential state validation so
+// revocation checks read committed state even when a read replica lags.
+func (r *PGResolver) credentialPool() *pgxpool.Pool {
+	if r.write != nil {
+		return r.write
+	}
+	return r.read
+}
+
 func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
 	var orgID, keyType string
 	var workspaceID, userID *string
@@ -515,14 +524,15 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	var enabled bool
 	var expiresAt *time.Time
 
+	pool := r.credentialPool()
 	var err error
 	if withAgent {
-		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+		err = pool.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&wsRowID, &wsOrgID, &wsActive, &wsDeleted,
 			&agentID, &agentOrgID, &agentDeleted)
 	} else {
-		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
+		err = pool.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&wsRowID, &wsOrgID, &wsActive, &wsDeleted)
 	}

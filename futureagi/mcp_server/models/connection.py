@@ -58,6 +58,11 @@ class MCPConnection(BaseModel):
                 condition=models.Q(deleted=False),
                 name="unique_mcp_connection_per_user_workspace",
             ),
+            models.UniqueConstraint(
+                fields=["user", "organization"],
+                condition=models.Q(deleted=False, workspace__isnull=True),
+                name="unique_mcp_connection_per_user_org_null_workspace",
+            ),
         ]
 
     def save(self, *args, **kwargs):
