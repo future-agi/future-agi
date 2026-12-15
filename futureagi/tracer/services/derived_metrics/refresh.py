@@ -444,7 +444,6 @@ class RefreshWriter:
         collect_payloads=True,
         transient=False,
         row_limit=MAX_BATCH_ROWS,
-        byte_paged=False,
     ):
         """Freeze SELECT output while PREPARED, with bounded sequence allocation.
 
@@ -452,8 +451,6 @@ class RefreshWriter:
         discovery pages are at most 500 rows. Checkpoint and anonymous pages have
         separate row/byte bounds. Only non-transient output is durable and
         stageable; anonymous pages are never staged. Empty tables need no INSERT.
-        ``byte_paged`` pages are also bounded by bytes (freeze_select), so a
-        short page is no proof of the end: they continue until an empty page.
         """
         if transient and table != RETIRED_PARTS:
             raise ValueError("only anonymous bucket parts may be transient")
@@ -519,12 +516,7 @@ class RefreshWriter:
                 "stamp_limit": row_limit,
             }
             payload = self.store.freeze_select(
-                physical,
-                stamped,
-                bound,
-                key_columns=keys,
-                row_limit=row_limit,
-                byte_paged=byte_paged,
+                physical, stamped, bound, key_columns=keys, row_limit=row_limit
             )
             if not payload.rows:
                 break
@@ -551,11 +543,7 @@ class RefreshWriter:
             if collect_payloads:
                 result.append(payload)
             batch_no += 1
-            if (
-                row_limit == MAX_BATCH_ROWS
-                and not byte_paged
-                and len(payload.rows) < row_limit
-            ):
+            if row_limit == MAX_BATCH_ROWS and len(payload.rows) < row_limit:
                 break
             if payload.last_key is None:
                 raise MetricLedgerConflict("full frozen page lacks a keyset cursor")
