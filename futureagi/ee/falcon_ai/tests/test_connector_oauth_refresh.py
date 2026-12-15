@@ -18,8 +18,9 @@ from django.db import connections
 from django.utils import timezone
 
 from ee.falcon_ai import oauth_client, outbound
+from ee.falcon_ai.credentials import AUTH_REQUIRED, FalconCredentialError
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
-from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
+from ee.falcon_ai.models import MCPConnector
 
 SERVER_URL = "https://mcp.example.com/mcp"
 TOKEN_URL = "https://auth.example.com/token"
@@ -231,7 +232,7 @@ def test_connector_repointed_after_load_sends_nothing(remote, expired_connector)
         server_url="https://other-mcp.example.com/mcp"
     )
 
-    with pytest.raises(ConnectorChanged):
+    with pytest.raises(FalconCredentialError):
         oauth_client.get_valid_access_token(expired_connector)
 
     assert remote["token_requests"] == []
@@ -244,7 +245,8 @@ def test_connector_repointed_after_load_sends_nothing(remote, expired_connector)
     )
 
     assert result["is_error"]
-    assert CONNECTOR_CHANGED in result["content"]
+    assert result["content"] == AUTH_REQUIRED
+    assert result["code"] == AUTH_REQUIRED
     assert remote["token_requests"] == []
     assert remote["mcp_authorization"] == []
 
@@ -275,7 +277,8 @@ def test_refresh_losing_to_a_newer_sign_in_sends_no_headerless_call(
     )
 
     assert result["is_error"]
-    assert CONNECTOR_CHANGED in result["content"]
+    assert result["content"] == AUTH_REQUIRED
+    assert result["code"] == AUTH_REQUIRED
     assert len(remote["token_requests"]) == 1
     assert remote["mcp_authorization"] == []
     assert expired_connector.oauth_access_token == ""
@@ -305,7 +308,8 @@ def test_connector_signed_out_after_load_sends_nothing(remote, expired_connector
     )
 
     assert result["is_error"]
-    assert CONNECTOR_CHANGED in result["content"]
+    assert result["content"] == AUTH_REQUIRED
+    assert result["code"] == AUTH_REQUIRED
     assert remote["token_requests"] == []
     assert remote["mcp_authorization"] == []
     assert expired_connector.oauth_access_token == ""

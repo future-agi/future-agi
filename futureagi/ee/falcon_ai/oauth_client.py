@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from ee.falcon_ai import outbound
 from ee.falcon_ai.credentials import (
+    AUTH_REQUIRED,
     FalconCredentialError,
     decrypt_falcon_token,
     encrypt_falcon_token,
@@ -686,7 +687,7 @@ def get_valid_access_token(connector) -> str:
         # No token, so no request goes out without an Authorization header,
         # and nothing stale stays in memory.
         connector.clear_credentials()
-        raise ConnectorChanged()
+        raise FalconCredentialError(AUTH_REQUIRED)
 
     connector.oauth_access_token = fresh.oauth_access_token
     connector.oauth_refresh_token = fresh.oauth_refresh_token
