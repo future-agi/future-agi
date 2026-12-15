@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "chronosphere"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/chronosphere/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "API-Token"
+      secret: true
+      label: "Chronosphere API key"
+      help: "API credential from your Chronosphere developer settings."
+      helpUrl: "https://docs.chronosphere.io/tooling/api-info"
+  verify:
+    tool: "list_chrono_monitors"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.chronosphere.io/tooling/api-info"
+    format: "openapi-3"
+    sha256: "c20004c3aa1b98bef42581bc45260f043f9a814fff5d3525146d62aecb4fbfc6"
+    licence: "Vendor API specification at chronosphere.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.chronosphere.io/tooling/api-info"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

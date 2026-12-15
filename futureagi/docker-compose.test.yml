@@ -19,6 +19,8 @@ services:
       - -c
       - max_prepared_transactions=16
       - -c
+      - max_locks_per_transaction=256
+      - -c
       - fsync=off
       - -c
       - synchronous_commit=off

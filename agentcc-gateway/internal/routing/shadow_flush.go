@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
 // ShadowFlusher periodically drains the ShadowStore and POSTs batches
@@ -84,6 +86,12 @@ func (f *ShadowFlusher) flush(ctx context.Context) {
 	results := f.store.DrainAll()
 	if len(results) == 0 {
 		return
+	}
+	// A failed mirror call's error is the provider client's, and its text can
+	// carry the URL that call was made to, key included. The control plane
+	// gets it as an attempt record does: credentials replaced by [redacted].
+	for i := range results {
+		results[i].ShadowError = privacy.RedactCredentials(results[i].ShadowError, attemptRedacted)
 	}
 
 	payload := shadowFlushPayload{

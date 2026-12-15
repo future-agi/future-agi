@@ -15,6 +15,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
+import { AdapterDateFns } from "@mui/x-date-pickers/AdapterDateFns";
 import { enqueueSnackbar } from "notistack";
 import { handleError } from "src/utils/queryErrorHandler";
 import { palette } from "src/theme/palette";
@@ -78,7 +80,9 @@ function renderWithMutationCache(ui) {
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={createTheme({ palette: palette("light") })}>
-        <MemoryRouter>{ui}</MemoryRouter>
+        <LocalizationProvider dateAdapter={AdapterDateFns}>
+          <MemoryRouter>{ui}</MemoryRouter>
+        </LocalizationProvider>
       </ThemeProvider>
     </QueryClientProvider>,
   );
@@ -142,12 +146,12 @@ describe("Single error toast on key mutations", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Failed to update API key", {
-      variant: "error",
-    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Key name already exists/i,
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("shows inline alert without duplicate toast on legacy CreateApiKey duplicate-key error", async () => {

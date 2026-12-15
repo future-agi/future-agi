@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "integrately"
+version: "1.0.0"
+name: "Integrately"
+description: "One-click SaaS automation workflows, custom webhook hooks, and execution logs."
+vendor:
+  name: "Integrately"
+  domains:
+    - "integrately.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "workflow-automation"
+  - "no-code"
+  - "ipaas"
+tags:
+  - "integrately"
+  - "automations"
+  - "webhooks"
+  - "no-code"
+docsUrl: "https://integrately.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://integrately.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

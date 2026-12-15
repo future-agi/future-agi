@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "imgix"
+version: "1.0.0"
+name: "imgix"
+description: "Manage imgix image CDN sources, origin buckets, asset metadata, and instant cache purges."
+vendor:
+  name: "imgix"
+  domains:
+    - "imgix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "imaging"
+  - "cdn"
+  - "media-pipeline"
+tags:
+  - "imgix"
+  - "avif"
+  - "responsive-images"
+  - "cdn"
+docsUrl: "https://docs.imgix.com/apis/management"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.imgix.com/apis/management"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

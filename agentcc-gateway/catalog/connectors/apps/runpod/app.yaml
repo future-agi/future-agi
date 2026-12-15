@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: runpod
+version: 1.0.0
+name: Runpod
+description: "Manage Runpod GPU Pods, Serverless endpoints, templates, network volumes and container registries."
+vendor:
+  name: Runpod
+  domains: [runpod.io]
+eeCategory: developer
+group: other
+categories: [developer, infrastructure]
+tags: [gpu, serverless, pods]
+docsUrl: https://docs.runpod.io/get-started/mcp-servers.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.runpod.io/get-started/mcp-servers.md
+    fetchedAt: 2026-11-21

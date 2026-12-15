@@ -888,7 +888,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@4ff33353758439b3baf62f4b44d205ae33c6f2d2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
@@ -1327,9 +1327,17 @@ jobs:
 
       - name: Run the races against two workers
         run: |
+          saml_lic=$(mktemp /tmp/saml-license.XXXXXXXX.env)
+          .venv/bin/python -I ../e2e/scripts/create-error-feed-license.py --output "$saml_lic"
+          set -a
+          # shellcheck disable=SC1090
+          source "$saml_lic"
+          set +a
+          rm -f "$saml_lic"
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
+            CLOUD_DEPLOYMENT=DEV \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
               .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
@@ -1429,7 +1437,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@4ff33353758439b3baf62f4b44d205ae33c6f2d2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1574,7 +1582,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@4ff33353758439b3baf62f4b44d205ae33c6f2d2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:

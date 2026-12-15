@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "polytomic"
+version: "1.0.0"
+name: "Polytomic"
+description: "Bulk ELT and model-based reverse ETL synchronization across apps and warehouses."
+vendor:
+  name: "Polytomic"
+  domains:
+    - "polytomic.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reverse-etl"
+  - "bulk-etl"
+  - "data-integration"
+tags:
+  - "polytomic"
+  - "sync"
+  - "etl"
+  - "reverse-etl"
+docsUrl: "https://apidocs.polytomic.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.polytomic.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

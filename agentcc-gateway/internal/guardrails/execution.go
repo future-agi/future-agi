@@ -35,15 +35,12 @@ func failureMessage(name string, err error) string {
 // failureReply is the refusal for a blocking check that failed to run.
 func failureReply(err error, message string) *models.APIError {
 	if errors.Is(err, ErrMisconfigured) {
-		return models.ErrGuardrailMisconfigured(message)
-	}
-	return models.ErrGuardrailUnavailable(message)
-}
-
-// resultFailureReply is failureReply for an Unavailable static engine result.
-func resultFailureReply(result *PipelineResult, message string) *models.APIError {
-	if result.Misconfigured {
-		return models.ErrGuardrailMisconfigured(message)
+		return &models.APIError{
+			Status:  503,
+			Type:    "guardrail",
+			Code:    "guardrail_misconfigured",
+			Message: message,
+		}
 	}
 	return models.ErrGuardrailUnavailable(message)
 }

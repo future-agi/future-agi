@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "bazaarvoice"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bazaarvoice/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-BV-Passkey"
+      secret: true
+      label: "Bazaarvoice API key"
+      help: "API credential from your Bazaarvoice developer settings."
+      helpUrl: "https://developer.bazaarvoice.com/"
+  verify:
+    tool: "list_bv_reviews"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.bazaarvoice.com/"
+    format: "openapi-3"
+    sha256: "da983e2178096b2a30b5838ca0de164172ffbeb814d9abb4e58719fc4ce09c22"
+    licence: "Vendor API specification at bazaarvoice.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.bazaarvoice.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
