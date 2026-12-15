@@ -296,6 +296,8 @@ def _normalized_artifact_content_type(
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
         return "audio/wav"
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "audio/opus"
     if header.startswith(b"\x1a\x45\xdf\xa3"):
         return "video/webm" if kind == "recording_video" else "audio/webm"
     if len(header) >= 12 and header[4:8] == b"ftyp":
@@ -760,6 +762,7 @@ def ingest_artifact(
                 artifact = HostedHarnessArtifact.no_workspace_objects.get(
                     job=job, sha256=digest
                 )
+                _attach_late_media_artifact(locked, job, artifact)
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
@@ -771,6 +774,7 @@ def ingest_artifact(
             locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            _attach_late_media_artifact(locked, job, artifact)
             return artifact, True
     except HostedHarnessError as exc:
         if exc.code == "artifact_budget_exceeded":
@@ -1278,6 +1282,70 @@ def _assert_receipt_artifacts(job: HostedHarnessJob, body: dict[str, Any]) -> No
             "artifact_unknown",
             f"receipt references unacknowledged artifact: {missing[0]}",
             status_code=422,
+        )
+
+
+_LATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {
+        "transcript",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+)
+
+
+def _attach_late_media_artifact(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    artifact: HostedHarnessArtifact,
+) -> None:
+    """Attach a media artifact acknowledged after its scenario's receipt was projected."""
+    if artifact.kind not in _LATE_MEDIA_ARTIFACT_KINDS or not artifact.scenario_key:
+        return
+    scenario_key = artifact.scenario_key
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job=job, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        allocation: Any = execution
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job=job, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return
+        allocation = registration
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, scenario=registration, execution__isnull=True, attempt=attempt
+        ).first()
+    if receipt is None or allocation.call_execution is None:
+        return
+    artifact_id = f"sha256:{artifact.sha256}"
+    existing_ids = list(
+        (allocation.call_execution.call_metadata or {}).get(
+            "hosted_harness_recovered_artifact_ids"
+        )
+        or []
+    )
+    merged_ids = (
+        existing_ids if artifact_id in existing_ids else [*existing_ids, artifact_id]
+    )
+    if _receipt_needs_recovered_media(allocation, merged_ids):
+        _apply_receipt_to_call(
+            allocation, receipt.body, recovered_artifact_ids=merged_ids
         )
 
 

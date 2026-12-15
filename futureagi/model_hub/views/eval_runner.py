@@ -544,6 +544,17 @@ def _resolve_column_reference(column_ref, dataset_id):
         return Column.objects.get(name=column_ref, dataset_id=dataset_id)
     except Column.DoesNotExist:
         return None
+    except Column.MultipleObjectsReturned:
+        logger.warning(
+            "Multiple columns named %r in dataset %s; selecting earliest column deterministically",
+            column_ref,
+            dataset_id,
+        )
+        return (
+            Column.objects.filter(name=column_ref, dataset_id=dataset_id)
+            .order_by("created_at", "id")
+            .first()
+        )
 
 
 # Special mapping value keys for experiment eval context
@@ -1077,6 +1088,7 @@ class EvaluationRunner:
         feedback_ids: list[str] | None = None
         organization_id = self.organization_id
         workspace_id = None
+        dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
 
