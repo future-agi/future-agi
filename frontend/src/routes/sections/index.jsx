@@ -1,7 +1,9 @@
-import React, { Suspense, useMemo } from "react";
+import React, { Suspense, useLayoutEffect, useMemo } from "react";
+import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
+import * as Sentry from "@sentry/react";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
@@ -17,27 +19,16 @@ import {
 } from "src/hooks/useDeploymentMode";
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
-import { useFeatureRouteAnswer } from "src/routes/hooks/use-feature-route-answer";
-import { CAPABILITY } from "src/hooks/useCapabilities";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 
+// Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
+// on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
+// have run, and main.jsx imports this module before calling it.
+let useSentryRoutes;
+
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
-import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
-import { madeRealSurfaceIds } from "src/launch/madeReal";
-// Public capability links are routable when unreleased parts are shown, or
-// once the review surface is claimed. A prototype build retains its existing
-// preview route.
-const PROTOTYPE_BUILD =
-  import.meta.env.VITE_ENVIRONMENT === "local" &&
-  import.meta.env.VITE_PROTOTYPE_MODE === "true";
-const ReviewLinkPage =
-  PROTOTYPE_BUILD ||
-  SHOW_UNRELEASED_PARTS ||
-  madeRealSurfaceIds().has("dataset.collab.reviews")
-    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
-    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -69,25 +60,15 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
-  // Falcon AI Connectors is a route only where the deployment allows Falcon
-  // AI; before sign-in and until the capabilities answer, its URL is kept.
-  const falconAI = useFeatureRouteAnswer(CAPABILITY.FALCON_AI, {
-    enabled: Boolean(user),
-  });
-  // The Omega switch (sections/omega/shell/flags.js). With VITE_OMEGA_CONSOLE
-  // unset it follows the gateway probe main.jsx starts: while it is out the
-  // Omega paths are held on the loading screen, and the table is built again
-  // when it answers, so the routes and the nav's tabs appear together.
   const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
     () =>
       dashboardRoutes(user, currentWorkspaceRole, {
         isCloud,
-        falconAI,
         omega: { enabled: omegaEnabled, pending: omegaPending },
       }),
-    [user, currentWorkspaceRole, isCloud, falconAI, omegaEnabled, omegaPending],
+    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -103,106 +84,94 @@ export default function Router() {
     rootTarget = paths.ossSetup;
   }
 
-  const element = useRoutes([
-    {
-      path: "/",
-      // Where "/" goes depends on the Omega switch (usePostLoginPath), so it
-      // waits the probe out (2 s at most) rather than pick a page too early.
-      element: omegaPending ? (
-        <SplashScreen />
-      ) : (
-        <Navigate to={rootTarget} replace />
-      ),
-    },
-    {
-      path: paths.ossSetup,
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <OssSetupView />
-        </Suspense>
-      ),
-    },
-    {
-      path: "/sos",
-      element: <SOSLoginPage />,
-    },
-    {
-      path: "/setup-org",
-      element: <Navigate to={paths.auth.jwt.setup_org} replace />,
-    },
-    {
-      path: "/console",
-      element: <ConsoleAliasRedirect />,
-    },
-    {
-      path: "/console/*",
-      element: <ConsoleAliasRedirect />,
-    },
-
-    // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-    {
-      path: "/mcp/authorize",
-      element: (
-        <AuthGuard>
+  // Stable between renders, so the GA binding below only rebinds when the
+  // route tree actually changes.
+  const routes = useMemo(
+    () => [
+      {
+        path: "/",
+        element: omegaPending ? (
+          <SplashScreen />
+        ) : (
+          <Navigate to={rootTarget} replace />
+        ),
+      },
+      {
+        path: paths.ossSetup,
+        element: (
           <Suspense fallback={<SplashScreen />}>
-            <OAuthConsent />
+            <OssSetupView />
           </Suspense>
-        </AuthGuard>
-      ),
-    },
+        ),
+      },
+      {
+        path: "/sos",
+        element: <SOSLoginPage />,
+      },
+      {
+        path: "/setup-org",
+        element: <Navigate to={paths.auth.jwt.setup_org} replace />,
+      },
+      {
+        path: "/console",
+        element: <ConsoleAliasRedirect />,
+      },
+      {
+        path: "/console/*",
+        element: <ConsoleAliasRedirect />,
+      },
 
-    // Auth routes
-    ...authRoutes,
+      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
+      {
+        path: "/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
 
-    // Dashboard routes
-    ...dashboardRoutesArray,
+      // Auth routes
+      ...authRoutes,
 
-    // Omega Console: full width, outside the dashboard layout (flagged)
-    ...omegaStandaloneRoutes({ enabled: omegaEnabled, pending: omegaPending }),
+      // Standalone Omega routes
+      ...omegaStandaloneRoutes({
+        enabled: omegaEnabled,
+        pending: omegaPending,
+      }),
 
-    // Shared resource viewer (public — no dashboard layout, no auth guard)
-    {
-      path: "/shared/:token",
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <SharedView />
-        </Suspense>
-      ),
-    },
-    // Outside reviewer's capability link (public; launch claim required).
-    ...(ReviewLinkPage
-      ? [
-          {
-            path: "/review/:token",
-            element: (
-              <Suspense fallback={<SplashScreen />}>
-                <ReviewLinkPage />
-              </Suspense>
-            ),
-          },
-        ]
-      : []),
+      // Dashboard routes
+      ...dashboardRoutesArray,
 
-    // CLI & TUI billing shortcuts
-    {
-      path: "/billing",
-      element: <Navigate to="/dashboard/settings/billing" replace />,
-    },
-    {
-      path: "/billing/credits",
-      element: <Navigate to="/dashboard/settings/billing#credits" replace />,
-    },
-    {
-      path: "/billing/subscribe",
-      element: <Navigate to="/dashboard/settings/pricing" replace />,
-    },
+      // Shared resource viewer (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedView />
+          </Suspense>
+        ),
+      },
 
-    // Main routes
-    ...mainRoutes,
+      // Main routes
+      ...mainRoutes,
 
-    // No match 404
-    { path: "*", element: <Navigate to="/404" replace /> },
-  ]);
+      // No match 404
+      { path: "*", element: <Navigate to="/404" replace /> },
+    ],
+    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
+  );
+  useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
+  const element = useSentryRoutes(routes);
+
+  // Publish exactly the tree useRoutes committed, before passive redirects.
+  // Abandoned renders and the provisional deployment-mode tree never start GA.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
 
   // Wait for deployment-mode resolution before rendering the route tree.
   // Otherwise the first render uses the hook's default (self-hosted), which

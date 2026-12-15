@@ -136,6 +136,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
 		rc.Inspection.Require(models.InspectionInput)
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		return pipeline.ResultError(models.ErrGuardrailBlocked("input_guardrail_unsupported",
 			"input_guardrail_unsupported: "+rc.GuardrailInputUnsupported))
 	}
@@ -150,6 +151,8 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		// only logged.
 		kp, rp, err := p.resolvePolicy(rc)
 		if err != nil {
+			// No guardrail ran, so this is not a trigger for logs or analytics.
+			rc.Flags.GuardrailRefused = true
 			return pipeline.ResultError(err)
 		}
 		keyPolicy, reqPolicy = kp, rp
@@ -179,8 +182,10 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		input := &CheckInput{
-			Request:  requestForChecks(ctx, rc),
-			Metadata: checkMetadata(rc),
+			Request:            requestForChecks(ctx, rc),
+			InspectionRequest:  rc.SelectedGuardrailRequest,
+			Metadata:           checkMetadata(rc),
+			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
@@ -634,9 +639,10 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		}
 
 		input := &CheckInput{
-			Request:  requestForAnswerChecks(ctx, rc),
-			Response: view.resp,
-			Metadata: checkMetadata(rc),
+			Request:            requestForAnswerChecks(ctx, rc),
+			Response:           view.resp,
+			Metadata:           checkMetadata(rc),
+			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
 		var result *PipelineResult
@@ -648,6 +654,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 
 		if result.Blocked {
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			if len(result.Triggered) > 0 {
 				tg := result.Triggered[0]
 				rc.Metadata["guardrail_name"] = tg.Name
@@ -835,6 +842,7 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
 		}
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		rc.Metadata["guardrail_name"] = blocker
 		rc.Metadata["guardrail_action"] = "blocked"
 		blockErr := models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result))
@@ -862,8 +870,12 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 // judges the answer's shape does not apply to a model's refusal).
 func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, stage Stage, metadata map[string]string) *CheckInput {
 	input := &CheckInput{
-		Request:  requestForChecks(ctx, rc),
-		Metadata: metadata,
+		Request:            requestForChecks(ctx, rc),
+		Metadata:           metadata,
+		CallerMetadataKeys: rc.CustomMetadataKeys,
+	}
+	if stage == StagePre {
+		input.InspectionRequest = rc.SelectedGuardrailRequest
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)
@@ -924,6 +936,9 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 
 // orgCheckBlocks reports whether a check outcome blocks the request.
 func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
+	if remediatorFailureBlocks(c.g, cr) {
+		return true
+	}
 	action := c.action
 	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
 		action = parseAction(c.check.Action)
@@ -1005,7 +1020,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 // result. Block decisions are made by the caller.
 func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult) {
 	threshold := c.check.ConfidenceThreshold
-	if !shouldTrigger(cr, threshold) {
+	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
 
@@ -1015,6 +1030,8 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	}
 	if cr.FailureAdmitted {
 		action = ActionLog
+	} else if remediatorFailureBlocks(c.g, cr) {
+		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	result.Triggered = append(result.Triggered, TriggeredGuardrail{
@@ -1440,6 +1457,7 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 	}
 	if result.Blocked {
 		rc.Flags.GuardrailTriggered = true
+		rc.Flags.GuardrailRefused = true
 		if len(result.Triggered) > 0 {
 			tg := result.Triggered[0]
 			rc.Metadata["guardrail_name"] = tg.Name

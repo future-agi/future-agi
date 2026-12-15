@@ -122,7 +122,7 @@ describe("PolicyDialog", () => {
 
   const monitorNote = "Monitor mode only logs, so content is not redacted.";
   const enforceNote =
-    "Content is not redacted on pass-through routes, which forward the request unchanged.";
+    "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
   const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
 
   it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {

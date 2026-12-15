@@ -3,7 +3,6 @@ import json
 import structlog
 from django.db.models import Prefetch
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
@@ -37,8 +36,8 @@ from agent_playground.utils.reference_locks import (
     port_reference_unusable,
     reference_allowed,
 )
-from common.utils.page_limits import enforce_page_size
 from common.utils.pagination import paginate_queryset
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -206,8 +205,11 @@ class GraphExecutionViewSet(GenericViewSet):
 
     def get_queryset(self, exclude_children=True):
         """GraphExecution filtered by user's organization and workspace."""
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
+
+        if organization is None:
+            return GraphExecution.no_workspace_objects.none()
 
         queryset = GraphExecution.no_workspace_objects.filter(
             graph_version__graph__organization=organization,
@@ -217,8 +219,15 @@ class GraphExecutionViewSet(GenericViewSet):
         if exclude_children:
             queryset = queryset.filter(parent_node_execution__isnull=True)
 
-        if workspace:
-            queryset = queryset.filter(graph_version__graph__workspace=workspace)
+        if workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                return GraphExecution.no_workspace_objects.none()
+            return queryset.filter(graph_version__graph__workspace=workspace)
+
+        if not reads_every_workspace_of(self.request, organization):
+            return GraphExecution.no_workspace_objects.none()
 
         return queryset
 
@@ -239,7 +248,6 @@ class GraphExecutionViewSet(GenericViewSet):
     def list(self, request, graph_id=None):
         """List all executions for a graph, with optional status filter."""
         try:
-            enforce_page_size(request.query_params.get("page_size"))
             queryset = (
                 self.get_queryset()
                 .filter(graph_version__graph_id=graph_id)
@@ -252,8 +260,6 @@ class GraphExecutionViewSet(GenericViewSet):
             return self._gm.success_response(
                 {"executions": serializer.data, "metadata": metadata}
             )
-        except APIException:
-            raise
         except Exception as e:
             logger.exception("Error listing executions", error=str(e))
             return self._gm.internal_server_error_response(

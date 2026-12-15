@@ -49,6 +49,12 @@ GITHUB = {
 def reading_on(settings):
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
+    settings.ALK_DAYTONA_SNAPSHOT_DIGEST = "sha256:rev1"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+    settings.ALK_HOSTED_SOURCE_OVERLAY = ""
 
 
 @pytest.fixture(autouse=True)
@@ -245,6 +251,40 @@ class TestGitHubReuse:
         assert SCAN_CONTENT_KEY not in first.source
         assert SCAN_CONTENT_KEY not in again.source
 
+    def test_legacy_unversioned_and_runtimeless_github_keys_are_bypassed(
+        self, scanned, organization, workspace, user
+    ):
+        for stale_key in (
+            f"github:acme/agent:{COMMIT}:",
+            f"v2:github:acme/agent:{COMMIT}:",
+        ):
+            AgentScan.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+                source={**GITHUB, SCAN_CONTENT_KEY: stale_key},
+                status=AgentScan.Status.FOUND,
+                report=REPORT,
+                started_at=timezone.now(),
+                finished_at=timezone.now(),
+            )
+
+        fresh, schedule = scanned(GITHUB)
+
+        schedule.assert_called_once_with(fresh.id)
+        assert fresh.status == AgentScan.Status.PENDING
+        expected_key = (
+            f"v2:daytona|alk-hosted-v1|sha256:rev1:github:acme/agent:{COMMIT}:"
+        )
+        assert fresh.source[SCAN_CONTENT_KEY] == expected_key
+        _settled(fresh)
+
+        reused, schedule = scanned(GITHUB)
+
+        schedule.assert_not_called()
+        assert reused.status == AgentScan.Status.FOUND
+        assert reused.source[SCAN_CONTENT_KEY] == expected_key
+
 
 class TestArchiveReuse:
     def test_the_same_files_saved_at_other_times_share_a_key(self, scanned, uploads):
@@ -299,6 +339,222 @@ class TestArchiveReuse:
         again, schedule = scanned(_upload(artifact_id))
 
         schedule.assert_called_once_with(again.id)
+        assert SCAN_CONTENT_KEY not in again.source
+
+    def test_legacy_unversioned_and_runtimeless_archive_keys_are_bypassed(
+        self, scanned, uploads, organization, workspace, user
+    ):
+        import hashlib
+
+        first_id, second_id = str(uuid.uuid4()), str(uuid.uuid4())
+        content = b"export const ok = true;\n"
+        files = {"src/main.ts": content}
+        uploads[first_id] = _archive(files, mtime=1_700_000_000)
+        uploads[second_id] = _archive(files, mtime=1_800_000_000)
+        file_sha = hashlib.sha256(content).hexdigest()
+        legacy_digest = hashlib.sha256(f"src/main.ts:{file_sha}".encode()).hexdigest()
+        for stale_key in (
+            f"archive:{legacy_digest}:",
+            f"v2:archive:{legacy_digest}:",
+        ):
+            AgentScan.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+                source={**_upload(first_id), SCAN_CONTENT_KEY: stale_key},
+                status=AgentScan.Status.FOUND,
+                report=REPORT,
+                started_at=timezone.now(),
+                finished_at=timezone.now(),
+            )
+
+        fresh, schedule = scanned(_upload(first_id))
+
+        schedule.assert_called_once_with(fresh.id)
+        assert fresh.status == AgentScan.Status.PENDING
+        expected_key = f"v2:daytona|alk-hosted-v1|sha256:rev1:archive:{legacy_digest}:"
+        assert fresh.source[SCAN_CONTENT_KEY] == expected_key
+        _settled(fresh)
+
+        reused, schedule = scanned(_upload(second_id))
+
+        schedule.assert_not_called()
+        assert reused.status == AgentScan.Status.FOUND
+        assert reused.source[SCAN_CONTENT_KEY] == expected_key
+
+
+class TestRuntimeCacheIsolation:
+    def test_e2b_build_promotion_invalidates_github_and_archive_scans(
+        self, scanned, uploads, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+
+        artifact_id = str(uuid.uuid4())
+        uploads[artifact_id] = _archive(
+            {"src/main.ts": b"export const x = 1;\n"}, mtime=1
+        )
+
+        first_gh, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(first_gh.id)
+        assert first_gh.source[SCAN_CONTENT_KEY].startswith(
+            "v2:e2b|alk-hosted:build-1|build-1:github:"
+        )
+        _settled(first_gh)
+
+        first_arch, schedule = scanned(_upload(artifact_id))
+        schedule.assert_called_once_with(first_arch.id)
+        assert first_arch.source[SCAN_CONTENT_KEY].startswith(
+            "v2:e2b|alk-hosted:build-1|build-1:archive:"
+        )
+        _settled(first_arch)
+
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-2"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-2"
+
+        promoted_gh, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(promoted_gh.id)
+        assert promoted_gh.status == AgentScan.Status.PENDING
+        assert promoted_gh.source[SCAN_CONTENT_KEY].startswith(
+            "v2:e2b|alk-hosted:build-2|build-2:github:"
+        )
+        _settled(promoted_gh)
+
+        reused_gh, schedule = scanned(GITHUB)
+        schedule.assert_not_called()
+        assert reused_gh.status == AgentScan.Status.FOUND
+        assert (
+            reused_gh.source[SCAN_CONTENT_KEY] == promoted_gh.source[SCAN_CONTENT_KEY]
+        )
+
+        promoted_arch, schedule = scanned(_upload(artifact_id))
+        schedule.assert_called_once_with(promoted_arch.id)
+        assert promoted_arch.status == AgentScan.Status.PENDING
+        assert promoted_arch.source[SCAN_CONTENT_KEY].startswith(
+            "v2:e2b|alk-hosted:build-2|build-2:archive:"
+        )
+        _settled(promoted_arch)
+
+        reused_arch, schedule = scanned(_upload(artifact_id))
+        schedule.assert_not_called()
+        assert reused_arch.status == AgentScan.Status.FOUND
+        assert (
+            reused_arch.source[SCAN_CONTENT_KEY]
+            == promoted_arch.source[SCAN_CONTENT_KEY]
+        )
+
+    @pytest.mark.parametrize(
+        ("setting_name", "new_value"),
+        [
+            ("ALK_DAYTONA_SNAPSHOT_DIGEST", "sha256:rev2"),
+            ("ALK_DAYTONA_SNAPSHOT", "alk-hosted-v2"),
+        ],
+        ids=["digest", "snapshot"],
+    )
+    def test_daytona_runtime_change_invalidates_cached_scan(
+        self, scanned, settings, setting_name, new_value
+    ):
+        first, _ = scanned(GITHUB)
+        _settled(first)
+
+        setattr(settings, setting_name, new_value)
+        again, schedule = scanned(GITHUB)
+
+        schedule.assert_called_once_with(again.id)
+        assert again.status == AgentScan.Status.PENDING
+        assert again.source[SCAN_CONTENT_KEY] != first.source[SCAN_CONTENT_KEY]
+
+    @pytest.mark.parametrize(
+        "digest",
+        ["", "sha256:rev1"],
+        ids=["empty-digest", "with-digest"],
+    )
+    def test_daytona_dockerfile_mode_fails_closed(self, scanned, settings, digest):
+        settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+        settings.ALK_DAYTONA_DOCKERFILE = "Dockerfile"
+        settings.ALK_DAYTONA_SNAPSHOT_DIGEST = digest
+
+        first, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(first.id)
+        assert SCAN_CONTENT_KEY not in first.source
+        _settled(first)
+
+        again, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(again.id)
+        assert again.status == AgentScan.Status.PENDING
+        assert SCAN_CONTENT_KEY not in again.source
+
+    @pytest.mark.parametrize(
+        "runtime_settings",
+        [
+            {
+                "HOSTED_SANDBOX_PROVIDER": "daytona",
+                "ALK_DAYTONA_SNAPSHOT": "alk-hosted-v1",
+                "ALK_DAYTONA_SNAPSHOT_DIGEST": "sha256:rev1",
+                "ALK_DAYTONA_DOCKERFILE": "",
+            },
+            {
+                "HOSTED_SANDBOX_PROVIDER": "e2b",
+                "ALK_E2B_TEMPLATE_REFERENCE": "alk-hosted:build-1",
+                "ALK_E2B_TEMPLATE_BUILD_ID": "build-1",
+            },
+        ],
+        ids=["daytona", "e2b"],
+    )
+    def test_source_overlay_fails_closed(self, scanned, settings, runtime_settings):
+        for key, value in runtime_settings.items():
+            setattr(settings, key, value)
+        settings.ALK_HOSTED_SOURCE_OVERLAY = "/tmp/alk-overlay"
+
+        first, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(first.id)
+        assert SCAN_CONTENT_KEY not in first.source
+        _settled(first)
+
+        again, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(again.id)
+        assert again.status == AgentScan.Status.PENDING
+        assert SCAN_CONTENT_KEY not in again.source
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {
+                "HOSTED_SANDBOX_PROVIDER": "daytona",
+                "ALK_DAYTONA_SNAPSHOT": "",
+                "ALK_DAYTONA_DOCKERFILE": "",
+            },
+            {
+                "HOSTED_SANDBOX_PROVIDER": "e2b",
+                "ALK_E2B_TEMPLATE_REFERENCE": "alk-hosted",
+                "ALK_E2B_TEMPLATE_BUILD_ID": "",
+            },
+            {
+                "HOSTED_SANDBOX_PROVIDER": "e2b",
+                "ALK_E2B_TEMPLATE_REFERENCE": "",
+                "ALK_E2B_TEMPLATE_BUILD_ID": "build-1",
+            },
+            {
+                "HOSTED_SANDBOX_PROVIDER": "unsupported",
+            },
+        ],
+        ids=["daytona-empty", "e2b-no-build", "e2b-no-ref", "invalid-provider"],
+    )
+    def test_unpinned_or_invalid_runtime_fails_closed(
+        self, scanned, settings, overrides
+    ):
+        for key, value in overrides.items():
+            setattr(settings, key, value)
+
+        first, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(first.id)
+        assert SCAN_CONTENT_KEY not in first.source
+        _settled(first)
+
+        again, schedule = scanned(GITHUB)
+        schedule.assert_called_once_with(again.id)
+        assert again.status == AgentScan.Status.PENDING
         assert SCAN_CONTENT_KEY not in again.source
 
 

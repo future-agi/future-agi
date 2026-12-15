@@ -18,7 +18,10 @@ def soft_delete_expired_data_activity():
             "soft_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
-            detail="retention deletion did not run; builds without the optional retention package never delete expired data",
+            detail=(
+                "Retention deletion did not run; builds without the optional "
+                "retention package never delete expired data."
+            ),
         )
         return {}
 
@@ -44,7 +47,10 @@ def hard_delete_expired_data_activity():
             "hard_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
-            detail="retention deletion did not run; builds without the optional retention package never delete expired data",
+            detail=(
+                "Retention deletion did not run; builds without the optional "
+                "retention package never delete expired data."
+            ),
         )
         return {}
 

@@ -72,10 +72,10 @@ class PublicAutomationRuleSerializer(serializers.Serializer):
 
 
 class PublicAutomationRuleListResponseSerializer(serializers.Serializer):
-    data = PublicAutomationRuleSerializer(many=True)
+    data = PublicAutomationRuleSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     next_cursor = serializers.CharField(allow_null=True)
     has_more = serializers.BooleanField()
 
 
 class PublicAutomationRuleResponseSerializer(serializers.Serializer):
-    data = PublicAutomationRuleSerializer()
+    data = PublicAutomationRuleSerializer()  # type: ignore[assignment]  # shadows Serializer.data

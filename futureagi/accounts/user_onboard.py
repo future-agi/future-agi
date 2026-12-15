@@ -3,6 +3,7 @@ import os
 import uuid
 from copy import deepcopy
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.db import IntegrityError, connection, transaction
@@ -42,8 +43,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.views.utils.utils import replace_column_ids
-from tfc.middleware.workspace_context import workspace_context
-from tfc.migration_database import migration_database
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -69,47 +68,9 @@ def update_id(existing_id, column_mapping):
     return column_mapping[existing_id]
 
 
-def get_or_create_default_workspace(organization, user_id):
-    """Return the organization's active default workspace, creating it if missing.
-
-    The demo seed runs in a background activity with no request and no
-    workspace bound, so nothing assigns a workspace to what it saves. Both
-    seeding paths resolve the workspace here and pass it to every object they
-    create that has a workspace field.
-    """
-    try:
-        return Workspace.objects.get(
-            organization=organization, is_default=True, is_active=True
-        )
-    except Workspace.DoesNotExist:
-        # Create default workspace if it doesn't exist
-        try:
-            default_workspace = Workspace.objects.create(
-                name="Default Workspace",
-                organization=organization,
-                is_default=True,
-                is_active=True,
-                created_by_id=user_id,
-            )
-            logger.info(f"Created default workspace for organization {organization.id}")
-            return default_workspace
-        except IntegrityError:
-            # Race condition - another process created it
-            default_workspace = Workspace.objects.filter(
-                organization=organization, is_default=True, is_active=True
-            ).first()
-            if default_workspace is None:
-                raise RuntimeError(
-                    f"Failed to get/create default workspace for org {organization.id}"
-                ) from None
-            return default_workspace
-
-
-@migration_database
-def create_image_dataset(organization_id, user_id, *, using=None):
+def create_image_dataset(organization_id, user_id):
     try:
         organization = Organization.objects.get(id=organization_id)
-        workspace = get_or_create_default_workspace(organization, user_id)
         dataset_id = str(uuid.uuid4())
         image_dataset_serializer = DatasetSerializer(
             data={
@@ -122,7 +83,7 @@ def create_image_dataset(organization_id, user_id, *, using=None):
         )
         image_dataset_serializer.is_valid(raise_exception=True)
         if image_dataset_serializer.is_valid():
-            image_dataset = image_dataset_serializer.save(workspace=workspace)
+            image_dataset = image_dataset_serializer.save()
             img_col_map = {}
             img_column_config = {}
             img_column_order = []
@@ -162,7 +123,6 @@ def create_image_dataset(organization_id, user_id, *, using=None):
                     user_eval_metric = UserEvalMetric.objects.create(
                         name=column.get("name"),
                         organization=organization,
-                        workspace=workspace,
                         model=ModelChoices.TURING_LARGE.value,
                         dataset_id=image_dataset.id,
                         template_id=eval_image_ins_template.id,
@@ -294,11 +254,9 @@ def create_image_dataset(organization_id, user_id, *, using=None):
         raise
 
 
-@migration_database
-def upload_demo_dataset(organization_id, user_id, *, using=None):
+def upload_demo_dataset(organization_id, user_id):
     try:
         organization = Organization.objects.get(id=organization_id)
-        workspace = get_or_create_default_workspace(organization, user_id)
 
         dataset_id = str(uuid.uuid4())
         dataset_serializer = DatasetSerializer(
@@ -313,7 +271,7 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
 
         dataset_serializer.is_valid(raise_exception=True)
         if dataset_serializer.is_valid():
-            dataset = dataset_serializer.save(workspace=workspace)
+            dataset = dataset_serializer.save()
             # image_dataset = image_dataset_serializer.save()
 
             col_map = {}
@@ -371,7 +329,6 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
                         name=rp_config.get("name", column["name"]),
                         model=rp_config.get("model", ""),
                         organization=organization,
-                        workspace=workspace,
                         messages=rp_config.get("messages", []),
                         temperature=rp_config.get("temperature", 0.7),
                         frequency_penalty=rp_config.get("frequency_penalty", 0.0),
@@ -490,7 +447,7 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
             experiment.experiments_datasets.add(exp_dataset)
 
             # --- Create EVALUATION Columns and Metrics (Pass 1) ---
-            ans_similarity_template = EvalTemplate.no_workspace_objects.get(eval_id=101)
+            ans_similarity_template = EvalTemplate.no_workspace_objects.get(eval_id=57)
             groundedness_template = EvalTemplate.no_workspace_objects.get(eval_id=47)
             eval_metrics_map = {}
             eval_cols_map = {}
@@ -498,23 +455,32 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
             for column in dataset_data["column_config"]:
                 if column["origin_type"] == SourceChoices.EVALUATION.value:
                     eval_template = None
-                    user_eval_config = {}
-                    user_eval_config["reason_column"] = True
+                    user_eval_config: dict[str, Any] = {"reason_column": True}
 
                     try:
+                        instance_config: dict[str, Any]
                         if column["name"] == "Answer Similarity":
                             eval_template = EvalTemplate.no_workspace_objects.get(
-                                eval_id=101
+                                eval_id=57
                             )
                             instance_config = {
-                                "config": {},
+                                "config": {
+                                    "comparator": {
+                                        "type": "option",
+                                        "default": "CosineSimilarity",
+                                    },
+                                    "failure_threshold": {
+                                        "type": "float",
+                                        "default": 0.5,
+                                    },
+                                },
                                 "mapping": {
-                                    "reference": rev_col_map[
+                                    "expected_response": rev_col_map[
+                                        "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"
+                                    ],  # 'answer' column ID
+                                    "response": rev_col_map[
                                         "4a502202-ad6e-4cea-a295-426cf977dfb4"
                                     ],  # 'generated answer' column ID
-                                    "hypothesis": rev_col_map[
-                                        "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"
-                                    ],  # 'expected answer' column ID
                                 },
                             }
                         elif column["name"] == "Groundedness":
@@ -530,6 +496,9 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
                                     "input": rev_col_map[
                                         "cf635e5b-92af-460d-a62b-8b22c64287d9"
                                     ],  # 'question' column ID
+                                    "context": rev_col_map[
+                                        "2e25aa95-7fb0-4804-8319-219cb7981c63"
+                                    ],  # 'context' column ID
                                 },
                             }
                         else:
@@ -541,12 +510,15 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
                         if not eval_template:
                             continue
 
-                        current_eval_config = instance_config["config"]
+                        current_eval_config: dict[str, Any] = instance_config["config"]
 
-                        user_eval_config["config"] = {
+                        resolved_defaults = {
                             key: value.get("default")
                             for key, value in current_eval_config.items()
                         }
+                        user_eval_config["config"] = resolved_defaults
+                        if resolved_defaults and column["name"] == "Answer Similarity":
+                            user_eval_config["params"] = dict(resolved_defaults)
                         user_eval_config["mapping"] = instance_config["mapping"]
                         logger.info(
                             f"Eval mapping AFTER operation for '{column['name']}': {user_eval_config['mapping']}"
@@ -555,7 +527,6 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
                         user_eval_metric = UserEvalMetric.objects.create(
                             name=column.get("name"),
                             organization=organization,
-                            workspace=workspace,
                             dataset_id=dataset.id,
                             model=ModelChoices.TURING_LARGE.value,
                             template_id=eval_template.id,
@@ -740,7 +711,6 @@ def upload_demo_dataset(organization_id, user_id, *, using=None):
             optimization_eval_metric = UserEvalMetric.objects.create(
                 name="Factual Accuracy",
                 organization=organization,
-                workspace=workspace,
                 dataset_id=dataset.id,
                 model=ModelChoices.TURING_LARGE.value,
                 template_id=EvalTemplate.no_workspace_objects.get(eval_id=66).id,
@@ -921,9 +891,7 @@ Include a brief note explaining how your answer connects to the context.
             ]
             label_serializer = AnnotationsLabelsSerializer(data=label_data)
             if label_serializer.is_valid():
-                label_obj = label_serializer.save(
-                    organization=organization, workspace=workspace
-                )
+                label_obj = label_serializer.save(organization=organization)
                 annotation_data = {
                     "name": "Context Relevancy",
                     "static_fields": [
@@ -952,18 +920,9 @@ Include a brief note explaining how your answer connects to the context.
                 }
                 assigned_users = [user_id]
                 annot_serializer = AnnotationsSerializer(data=annotation_data)
-                # The serializer resolves the dataset and the labels within the
-                # caller's organization. A worker seeds with no request, so the
-                # new organization is bound as the caller for this step only.
-                with workspace_context(None, organization=organization):
-                    annotation = (
-                        annot_serializer.save(
-                            organization=organization, workspace=workspace
-                        )
-                        if annot_serializer.is_valid()
-                        else None
-                    )
-                if annotation is not None:
+                if annot_serializer.is_valid():
+                    annotation = annot_serializer.save(organization=organization)
+
                     annotation.assigned_users.set(assigned_users)
                     annotation.labels.set(annotation_data["labels"])
 
@@ -1088,7 +1047,7 @@ Include a brief note explaining how your answer connects to the context.
                             logger.exception(
                                 f"Error creating experiment cell for row {i}, column {old_exp_col_id}: {exp_cell_exc}"
                             )
-            create_image_dataset(organization_id, user_id, using=using)
+            create_image_dataset(organization_id, user_id)
         else:
             logger.error(
                 f"Failed to create dataset. Errors: {dataset_serializer.errors}"
@@ -1166,10 +1125,7 @@ def _create_default_workspace(organization, user):
     return workspace
 
 
-@migration_database
-def create_demo_traces_and_spans(
-    organization_id, user_id=None, *, using=None, publish=True
-):
+def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
     publish = publish and _demo_publication_table_ready()
     try:
         organization = Organization.objects.get(id=organization_id)
@@ -1327,12 +1283,7 @@ def create_demo_traces_and_spans(
             trace = Trace.objects.create(**trace_kwargs)
 
             create_observation_spans(
-                project,
-                trace,
-                organization,
-                project_version,
-                using=using,
-                publish=publish,
+                project, trace, organization, project_version, publish=publish
             )
 
     except Exception as e:
@@ -1359,9 +1310,8 @@ def get_input_output_span(otel_span: dict, decoder):
     return input_val, output_val
 
 
-@migration_database
 def create_observation_spans(
-    project, trace, organization, project_version, *, using=None, publish=True
+    project, trace, organization, project_version, *, publish=True
 ):
     decoder = AttributeDecoder()
     main_span_id = str(os.urandom(8).hex())
@@ -4518,7 +4468,6 @@ def create_observation_spans(
         DemoTracePublication.objects.get_or_create(trace=trace)
         transaction.on_commit(
             lambda trace_id=str(trace.id): _enqueue_demo_trace_publication(trace_id),
-            using=using,
             robust=True,
         )
 

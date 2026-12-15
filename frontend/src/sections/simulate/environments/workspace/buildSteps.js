@@ -162,10 +162,13 @@ export const stepTotal = (step) => stepsOf(step).length;
 
 const BEFORE_FIRST_STEP = new Set([
   "queued",
+  "waiting_for_capacity",
   "admitted",
   "received",
   HELD_FOR_CHECK_STAGE,
   "acquiring_source",
+  "awaiting_source_review",
+  "source_review_dispatch_pending",
 ]);
 
 const STAGE_ALIAS = {
@@ -274,6 +277,7 @@ export const stoppingStep = ({ events, outputs, designApproved } = {}) =>
   );
 
 export const buildStartTime = (status, { events, approvedAt } = {}) => {
+  if (status?.stage === "waiting_for_capacity") return null;
   if (status?.stage !== "queued" && status?.attempt_started_at)
     return status.attempt_started_at;
   // A later attempt counts only its own time, so it has none while it queues:

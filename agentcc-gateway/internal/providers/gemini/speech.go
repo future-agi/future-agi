@@ -81,13 +81,14 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", models.ErrGatewayTimeout("gemini: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, "gemini: speech request failed: "+withoutURL(err))
+		return nil, "", models.ErrUpstreamProvider(0, "gemini: speech request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -100,7 +101,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, "", parseGeminiError(resp.StatusCode, respBody)
+		return nil, "", p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiResponse

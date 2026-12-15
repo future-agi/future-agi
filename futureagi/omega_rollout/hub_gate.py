@@ -63,31 +63,41 @@ def _reachable_workspaces(user, membership) -> list[str | None]:
     organization = membership.organization
     # Owners and admins open every workspace of the org (has_global_workspace_access).
     if membership.level_or_legacy >= Level.ADMIN:
-        rows = Workspace.no_workspace_objects.filter(
-            organization=organization, is_active=True
-        ).values_list("pk", flat=True)
+        raw_ids = {
+            str(pk)
+            for pk in Workspace.no_workspace_objects.filter(
+                organization=organization, is_active=True
+            ).values_list("pk", flat=True)
+        }
     else:
-        rows = WorkspaceMembership.no_workspace_objects.filter(
-            user=user,
-            workspace__organization=organization,
-            workspace__is_active=True,
-            is_active=True,
-        ).values_list("workspace_id", flat=True)
-    ids = sorted({str(pk) for pk in rows})
-    return ids or [None]
+        raw_ids = {
+            str(pk)
+            for pk in WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization=organization,
+                workspace__is_active=True,
+                is_active=True,
+            ).values_list("workspace_id", flat=True)
+        }
+    ids: list[str | None] = []
+    ids.extend(sorted(raw_ids))
+    if not ids:
+        ids.append(None)
+    return ids
 
 
-def _token_scopes(token) -> list[tuple[str, str | None]]:
+def _token_scopes(token) -> list[tuple[str | None, str | None]]:
     from omega_rollout.authority import active_memberships
 
     memberships = active_memberships(token.user)
     if token.publisher.owner_org_id:
         memberships = memberships.filter(organization_id=token.publisher.owner_org_id)
-    return [
-        (str(membership.organization_id), workspace_id)
-        for membership in memberships
-        for workspace_id in _reachable_workspaces(token.user, membership)
-    ]
+    scopes: list[tuple[str | None, str | None]] = []
+    for membership in memberships:
+        org_id = str(membership.organization_id)
+        for workspace_id in _reachable_workspaces(token.user, membership):
+            scopes.append((org_id, workspace_id))
+    return scopes
 
 
 def hub_scopes(request) -> list[tuple[str | None, str | None]]:
@@ -161,12 +171,6 @@ CHECKER_NEW_WORK = frozenset({"ClaimView", "JobHeartbeatView"})
 
 def check_checker_request(view, request=None) -> None:
     """The checker is not an org: it is never 'not admitted'. While the Hub is paused it drains."""
-    if (
-        request is not None
-        and hasattr(view, "method")
-        and not hasattr(request, "method")
-    ):
-        view, request = request, view
     if type(view).__name__ not in CHECKER_NEW_WORK:
         return
     from omega_rollout import service

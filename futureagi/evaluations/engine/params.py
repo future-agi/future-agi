@@ -1,7 +1,7 @@
 """
 Run params preparation for non-dataset callers.
 
-Handles: few-shot injection, criteria, eval_name, required_keys,
+Handles: few-shot injection, criteria, eval_name, required_keys, optional_keys,
 param_modalities, config_params_desc — the common parts of
 EvaluationRunner.map_fields() used by standalone, tracer, simulate, playground.
 
@@ -37,7 +37,7 @@ def prepare_run_params(
 
     Takes pre-resolved inputs (key→value mapping) and injects the extra
     params that evaluators expect: few_shots, criteria, eval_name,
-    required_keys, param_modalities, config_params_desc.
+    required_keys, optional_keys, param_modalities, config_params_desc.
 
     Args:
         inputs: dict of pre-resolved key→value pairs (from caller)
@@ -45,7 +45,7 @@ def prepare_run_params(
         is_futureagi: whether this is a FutureAGI eval type
         criteria: criteria override (from version resolution or config)
         organization_id: for few-shot RAG retrieval
-        workspace_id: admitted run workspace for few-shot RAG retrieval
+        workspace_id: for few-shot RAG retrieval
 
     Returns:
         dict: The complete run_params ready for eval_instance.run()
@@ -86,10 +86,14 @@ def prepare_run_params(
                 "config_params_desc"
             ]
 
-    # CustomPromptEvaluator and AgentEvaluator: inject required_keys
+    # required_keys includes template variables that are optional at run time.
     if eval_type_id in ("CustomPromptEvaluator", "AgentEvaluator"):
-        if "required_keys" not in run_params:
-            run_params["required_keys"] = eval_template.config.get("required_keys", [])
+        run_params.setdefault(
+            "required_keys", eval_template.config.get("required_keys", [])
+        )
+        optional_keys = eval_template.config.get("optional_keys")
+        if optional_keys is not None:
+            run_params.setdefault("optional_keys", optional_keys)
 
     return run_params
 
@@ -104,15 +108,10 @@ def _get_few_shot_examples(
     Retrieve few-shot examples via RAG embedding similarity.
 
     Returns a list of processed few-shot examples for the evaluator.
-    Returns empty list if retrieval fails or the admitted run lacks tenant scope.
-    The caller supplies the executing EvalRequest's scope, not template ownership
-    or ambient request context. Legacy unbound runs receive no feedback.
+    Returns empty list if retrieval fails or no org context.
     """
     if not organization_id:
-        logger.warning("feedback_retrieval_missing_organization")
-        return []
-    if not workspace_id:
-        logger.warning("feedback_retrieval_missing_workspace")
+        # print(f"[FEEDBACK RETRIEVAL] Skipped — no organization_id for eval_template={eval_template.id}", flush=True)
         return []
 
     try:
@@ -143,24 +142,31 @@ def _get_few_shot_examples(
                 inputs=input_values,
                 input_cols=input_keys,
                 organization_id=organization_id,
-                workspace_id=workspace_id,
+                # Feedback retrieval is org-scoped; writes still tag workspace_id.
+                workspace_id=None,
             )
             # print(f"[FEEDBACK RETRIEVAL] RAG returned {len(examples)} examples for eval_template={eval_template.id}", flush=True)
 
-            few_shots = embedding_manager.process_examples(
+            from agentic_eval.core.embeddings.feedback_image_guard import (
+                process_feedback_examples_safely,
+            )
+
+            few_shots = process_feedback_examples_safely(
+                embedding_manager,
                 examples,
                 inputs=input_keys,
                 feedback_col_name="feedback_comment",
                 corrected_label_col_name="feedback_value",
+                organization_id=organization_id,
             )
 
-            shot_count = (  # noqa: F841
+            shot_count = (
                 len(few_shots)
                 if isinstance(few_shots, list)
                 else (1 if few_shots else 0)
             )
             # print(f"[FEEDBACK RETRIEVAL] Processed {shot_count} few-shot content blocks for eval_template={eval_template.id}", flush=True)
-            return few_shots or []
+            return few_shots
         finally:
             embedding_manager.close()
 

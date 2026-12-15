@@ -7,7 +7,6 @@ from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import allows_no_workspace
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import (
     RequiresIndependentAuth,
@@ -58,13 +57,14 @@ class PasskeyRegisterOptionsView(APIView):
         responses={200: PasskeyOptionsResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         try:
             options_json, _ = get_registration_options(request.user)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_register_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning(
+                "passkey_register_options_failed", error_type=type(e).__name__
+            )
             return self._gm.bad_request("Failed to generate registration options.")
 
 
@@ -87,7 +87,6 @@ class PasskeyRegisterVerifyView(APIView):
         },
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         credential_response = request.validated_data["credential"]
         name = request.validated_data.get("name", "")
@@ -144,8 +143,8 @@ class PasskeyRegisterVerifyView(APIView):
 
             return Response(response_data, status=status.HTTP_201_CREATED)
 
-        except Exception as e:
-            logger.exception("passkey_registration_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_registration_failed", error_type=type(e).__name__)
             if "origin" in str(e).lower():
                 configured_origin = get_configured_origin()
                 return self._gm.bad_request(
@@ -192,7 +191,6 @@ class PasskeyDetailView(APIView):
         responses={200: PasskeyRenameResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("PATCH")
     def patch(self, request, pk):
         try:
             passkey = WebAuthnCredential.objects.get(id=pk, user=request.user)
@@ -205,7 +203,6 @@ class PasskeyDetailView(APIView):
         return Response({"id": str(passkey.id), "name": passkey.name})
 
     @validated_request(responses={204: "Passkey deleted.", **ACCOUNTS_ERROR_RESPONSES})
-    @allows_no_workspace("DELETE")
     def delete(self, request, pk):
         try:
             passkey = WebAuthnCredential.objects.get(id=pk, user=request.user)
@@ -258,8 +255,8 @@ class PasskeyAuthenticateOptionsView(APIView):
         try:
             options_json, _ = get_authentication_options(user=None)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_auth_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_auth_options_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Failed to generate authentication options.")
 
 
@@ -312,7 +309,7 @@ class PasskeyAuthenticateVerifyView(APIView):
             cache.delete(f"webauthn_auth_challenge:{session_id}")
 
             # Issue tokens
-            tokens = issue_tokens(user, interactive=True)
+            tokens = issue_tokens(user)
             return Response(tokens)
 
         except WebAuthnCredential.DoesNotExist:

@@ -1,8 +1,9 @@
+import math
 import uuid
 
 import jsonschema
 from django.core.exceptions import ValidationError
-from django.db import models, router, transaction
+from django.db import models, transaction
 
 from agent_playground.models.choices import (
     RESERVED_NAME_CHARS,
@@ -58,7 +59,6 @@ class Node(BaseModel):
         help_text="Node-specific configuration (validated against node_template.config_schema for atomic nodes)",
     )
 
-    # TODO: Need to add a Validation for this structure
     position = models.JSONField(
         default=dict, help_text='UI coordinates {"x": 0, "y": 0}'
     )
@@ -127,7 +127,57 @@ class Node(BaseModel):
                 instance=self.config, schema=self.node_template.config_schema
             )
         except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid config: {e.message}")  # noqa: B904
+            raise ValidationError(f"Invalid config: {e.message}")
+
+    def _validate_position(self) -> None:
+        """
+        Validate position is UI coordinates: {"x": <number>, "y": <number>}.
+
+        Deliberately narrow, so no row the system already writes can be
+        rejected:
+
+        - ``{}`` is valid. The field defaults to it and several write paths omit
+          position entirely (``node_crud.create_node``, ``version_content``), so
+          an empty dict means "not positioned yet", not "malformed".
+        - Extra keys are allowed. Positions carrying a ``z`` are already
+          persisted and round-tripped (see
+          tests/serializers/test_node_serializers.py), so this checks that x and
+          y are present and numeric rather than pinning the whole object.
+
+        What it does reject is the shape that reaches the UI as a broken node:
+        a non-object, a missing axis, or an axis that is not a finite number.
+        """
+        if not self.position:
+            return
+
+        if not isinstance(self.position, dict):
+            raise ValidationError(
+                f"Node position must be an object like "
+                f'{{"x": 0, "y": 0}}, got {type(self.position).__name__}'
+            )
+
+        missing = [axis for axis in ("x", "y") if axis not in self.position]
+        if missing:
+            raise ValidationError(
+                f"Node position is missing required {'key' if len(missing) == 1 else 'keys'}: "
+                f"{', '.join(missing)}"
+            )
+
+        for axis in ("x", "y"):
+            value = self.position[axis]
+            # bool is a subclass of int; True as a coordinate is a bug, not a 1.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValidationError(
+                    f"Node position '{axis}' must be a number, "
+                    f"got {type(value).__name__}"
+                )
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An integer too large for a float is no usable coordinate either.
+                finite = False
+            if not finite:
+                raise ValidationError(f"Node position '{axis}' must be finite")
 
     def _validate_subgraph_node_config(self) -> None:
         """
@@ -237,37 +287,32 @@ class Node(BaseModel):
         self._validate_atomic_node_fields()
         self._validate_config_schema()
         self._validate_subgraph_node_config()
+        self._validate_position()
         self._validate_no_self_reference()
         self._validate_ref_is_validated_version()
         self._validate_single_version_per_graph()
         self._validate_no_graph_reference_cycle()
 
     def save(self, *args, **kwargs):
-        from agent_playground.services.engine.output_sinks.scope import (
-            validate_node_sink_save,
-        )
-
-        using = kwargs.get("using") or router.db_for_write(type(self))
-        kwargs["using"] = using
         skip_validation = kwargs.pop("skip_validation", False)
-        with transaction.atomic(using=using):
-            if self.ref_graph_version_id and not self.deleted:
-                from agent_playground.utils.reference_locks import lock_reference_graphs
+        if self.ref_graph_version_id and not self.deleted:
+            from agent_playground.utils.reference_locks import lock_reference_graphs
 
-                # Draft saves skip content validation, not referential integrity.
+            # Draft saves skip content validation, not referential integrity.
+            with transaction.atomic():
                 owner = (
-                    GraphVersion.no_workspace_objects.using(using)
+                    GraphVersion.no_workspace_objects.using("default")
                     .select_related("graph")
                     .get(pk=self.graph_version_id)
                 )
                 lock_reference_graphs(
-                    owner.graph, [owner.pk, self.ref_graph_version_id]
+                    owner.graph,
+                    [self.ref_graph_version_id],
+                    owner_version_id=owner.pk,
                 )
-            # Compare to persisted primary state, not a stale/cached instance.
-            # Draft/schema bypasses never bypass exact tenant authorization.
-            validate_node_sink_save(
-                self, using=using, update_fields=kwargs.get("update_fields")
-            )
-            if not skip_validation:
-                self.clean()
-            return super().save(*args, **kwargs)
+                if not skip_validation:
+                    self.clean()
+                return super().save(*args, **kwargs)
+        if not skip_validation:
+            self.clean()
+        return super().save(*args, **kwargs)

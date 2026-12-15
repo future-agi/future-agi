@@ -1,53 +1,27 @@
-import { Box, Button, Skeleton, Typography } from "@mui/material";
-import SwitcherSubmenu from "./SwitcherSubmenu";
-import {
-  NoMatches,
-  SwitcherRow,
-  SwitcherSearch,
-  listPanelSx,
-  listScrollSx,
-  rowTextSx,
-  touchTargetSx,
-  useListSearch,
-} from "./SwitcherList";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Box, Button, Popper, Skeleton, Typography } from "@mui/material";
+import React, { useEffect, useRef } from "react";
 import PropTypes from "prop-types";
+import { useMutation } from "@tanstack/react-query";
 import { useWorkspacesList } from "src/api/workspaces/list";
 import SVGColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { useCreateWorkspaceModal } from "../states";
 import { useScrollEnd } from "../../../hooks/use-scroll-end";
 import { ShowComponent } from "../../../components/show";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import { isPrototypeMode } from "src/utils/prototype";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useOrganization } from "src/contexts/OrganizationContext";
-import { useLocation } from "react-router";
-import { usePendingSave } from "src/sections/gateway/hooks/usePendingSave";
-import {
-  markWorkspaceSwitchFocus,
-  workspaceSwitchLanding,
-} from "./switchFocus";
-import {
-  requestWorkspaceChoice,
-  applyWorkspaceChoice,
-} from "./workspaceChoice";
 
 const SelectWorkspaceChild = React.forwardRef(
   ({ setOpen }, popperTimeoutRef) => {
     const {
       currentWorkspaceId,
       currentWorkspaceDisplayName,
-      wsLevel,
+      switchWorkspace,
       updateWorkspaceName,
     } = useWorkspace();
-    const { orgLevel, currentOrganizationId } = useOrganization();
-    const { pathname } = useLocation();
-    const panelRef = useRef(null);
-    const switchRequest = useRef(null);
-    const workspaceSwitch = usePendingSave();
-    const retryButtonRef = useRef(null);
-    const [isRetrying, setIsRetrying] = useState(false);
-    const [retryHasFocus, setRetryHasFocus] = useState(false);
+    const { orgLevel } = useOrganization();
+    const newWorkspaceId = useRef(null);
     const canCreateWorkspace = typeof orgLevel === "number" && orgLevel >= 8;
 
     const {
@@ -55,75 +29,22 @@ const SelectWorkspaceChild = React.forwardRef(
       fetchNextPage,
       isPending,
       isFetchingNextPage,
-      isError,
-      isOrgUnavailable,
-      refetch,
     } = useWorkspacesList();
-    const showFailure = isError || isRetrying;
-    const showRetry = !isOrgUnavailable && (showFailure || retryHasFocus);
 
-    // Keep a focused Retry mounted for the recovery render, so focus can move
-    // directly to the new list without falling out to the parent dialog.
-    useLayoutEffect(() => {
-      if (showFailure || !retryHasFocus) return;
-      const button = retryButtonRef.current;
-      if (button && button === document.activeElement) {
-        const group = button.closest('[role="group"]');
-        const next =
-          group?.querySelector("input, button[aria-pressed]:not(:disabled)") ||
-          group;
-        next?.focus();
-      }
-      setRetryHasFocus(false);
-    }, [showFailure, retryHasFocus]);
-
-    const retry = async () => {
-      if (isRetrying) return;
-      setIsRetrying(true);
-      try {
-        await refetch();
-      } finally {
-        setIsRetrying(false);
-      }
-    };
-
-    useEffect(() => () => switchRequest.current?.abort(), []);
-
-    const chooseWorkspace = (workspace) => {
-      if (workspace.id === currentWorkspaceId) return;
-      const landing = workspaceSwitchLanding(pathname);
-      const token = workspaceSwitch.run(
-        workspace,
-        () => {
-          // A retry replaces the old request, even if the server has not replied.
-          switchRequest.current?.abort();
-          switchRequest.current = new AbortController();
-          return requestWorkspaceChoice(
-            workspace.id,
-            currentWorkspaceId,
-            landing,
-            switchRequest.current.signal,
-          );
-        },
-        {
-          onSuccess: (choice) => {
-            switchRequest.current = null;
-            markWorkspaceSwitchFocus();
-            setOpen(false);
-            trackEvent(Events.workspaceNewWorkspaceSelected, {
-              workspaces: {
-                oldWorkSpaceId: currentWorkspaceId,
-                newWorkspaceId: workspace.id,
-              },
-            });
-            applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
+    const { mutate: doSwitch, isPending: isSwitching } = useMutation({
+      mutationFn: (newId) => switchWorkspace(newId, currentWorkspaceId),
+      onSuccess: (_response, newId) => {
+        trackEvent(Events.workspaceNewWorkspaceSelected, {
+          workspaces: {
+            oldWorkSpaceId: currentWorkspaceId,
+            newWorkspaceId: newId,
           },
-        },
-      );
-      // The row will be disabled. Keep focus inside the flyout so Escape
-      // still dismisses it and a successful switch can restore its anchor.
-      if (token) panelRef.current?.focus();
-    };
+        });
+      },
+      onError: () => {
+        // switchWorkspace already shows a snackbar on error
+      },
+    });
 
     // Sync sidebar display name with the authoritative workspace list
     useEffect(() => {
@@ -142,30 +63,14 @@ const SelectWorkspaceChild = React.forwardRef(
 
     const { setOpen: setCreateWorkspaceModalOpen } = useCreateWorkspaceModal();
 
-    const { query, setQuery, showSearch, visible } = useListSearch(
-      workspaces || [],
-      (workspace) => workspace.display_name || workspace.name,
-    );
-
     const scrollRef = useScrollEnd(() => {
-      // Like Retry, manual pagination can run even when the query is disabled.
-      if (isOrgUnavailable || isPending || isFetchingNextPage || isRetrying)
-        return;
+      if (isPending || isFetchingNextPage) return;
       fetchNextPage();
-    }, [
-      fetchNextPage,
-      isOrgUnavailable,
-      isFetchingNextPage,
-      isPending,
-      isRetrying,
-    ]);
+    }, [fetchNextPage, isFetchingNextPage, isPending]);
 
     return (
       <Box
-        ref={panelRef}
-        tabIndex={-1}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== "mouse") return;
+        onMouseEnter={() => {
           // Clear any existing timeout when entering popper
           if (popperTimeoutRef.current) {
             clearTimeout(popperTimeoutRef.current);
@@ -173,49 +78,36 @@ const SelectWorkspaceChild = React.forwardRef(
           }
           setOpen(true);
         }}
-        onPointerLeave={(event) => {
-          if (event.pointerType !== "mouse") return;
-          if (event.currentTarget.contains(document.activeElement)) return;
+        onMouseLeave={() => {
           // Add a small delay before closing
           popperTimeoutRef.current = setTimeout(() => {
             setOpen(false);
           }, 100);
         }}
-        sx={listPanelSx}
+        sx={{
+          backgroundColor: "background.paper",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          boxShadow: (theme) => theme.customShadows?.dropdown,
+          p: 1,
+          minWidth: "200px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "12px",
+        }}
       >
-        {workspaceSwitch.pending && (
-          <Typography
-            role="status"
-            sx={{ ...rowTextSx, px: 1, py: 0.5, overflowWrap: "anywhere" }}
-          >
-            Switching to {workspaceSwitch.submitted.name}…
-          </Typography>
-        )}
-        {workspaceSwitch.error && (
-          <Box sx={{ px: 1 }}>
-            <Typography role="alert" sx={rowTextSx}>
-              {workspaceSwitch.timedOut
-                ? "The server did not reply."
-                : "Couldn't switch workspaces."}
-            </Typography>
-            <Button
-              size="small"
-              sx={touchTargetSx}
-              onClick={() => chooseWorkspace(workspaceSwitch.submitted)}
-            >
-              Try again
-            </Button>
-          </Box>
-        )}
-        {showSearch && (
-          <SwitcherSearch
-            label="Search workspaces"
-            value={query}
-            onChange={setQuery}
-          />
-        )}
-        <Box sx={listScrollSx} ref={scrollRef}>
-          <ShowComponent condition={isPending && !isRetrying}>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            maxHeight: "200px",
+            overflowY: "auto",
+          }}
+          ref={scrollRef}
+        >
+          <ShowComponent condition={isPending}>
             <Skeleton
               variant="rectangular"
               sx={{ borderRadius: "4px" }}
@@ -232,58 +124,51 @@ const SelectWorkspaceChild = React.forwardRef(
               height={20}
             />
           </ShowComponent>
-          {(showFailure || showRetry) && (
-            <Box sx={{ px: 1 }}>
-              {showFailure && (
-                <Typography
-                  role="alert"
-                  sx={{ ...rowTextSx, color: "text.secondary" }}
-                >
-                  {workspaces?.length
-                    ? "Couldn't refresh workspaces."
-                    : "Couldn't load workspaces."}
-                </Typography>
-              )}
-              {showRetry && (
-                <Button
-                  ref={retryButtonRef}
-                  size="small"
-                  aria-disabled={isRetrying}
-                  onClick={retry}
-                  onFocus={() => setRetryHasFocus(true)}
-                  onBlur={() => setRetryHasFocus(false)}
-                  sx={touchTargetSx}
-                >
-                  {isRetrying ? "Trying again…" : "Try again"}
-                </Button>
-              )}
-            </Box>
-          )}
-          {!isPending &&
-            !isError &&
-            !isRetrying &&
-            workspaces?.length === 0 && (
-              <Typography sx={{ ...rowTextSx, color: "text.secondary", px: 1 }}>
-                No workspaces available.
-              </Typography>
-            )}
           <ShowComponent condition={!isPending}>
-            {visible.map((workspace) => (
-              <SwitcherRow
+            {workspaces?.map((workspace) => (
+              <Box
                 key={workspace.id}
-                name={workspace.display_name || workspace.name}
-                role={workspace.user_ws_role}
-                current={workspace.id === currentWorkspaceId}
-                disabled={workspaceSwitch.pending}
-                onClick={() =>
-                  chooseWorkspace({
-                    id: workspace.id,
-                    name: workspace.display_name || workspace.name,
-                  })
-                }
-              />
+                onClick={() => {
+                  if (isSwitching || workspace.id === currentWorkspaceId)
+                    return;
+                  setOpen(false); // Close popper after selection
+
+                  newWorkspaceId.current = workspace.id;
+                  doSwitch(workspace.id);
+                }}
+                sx={{
+                  px: 1,
+                  py: 0.5,
+                  cursor: isSwitching ? "wait" : "pointer",
+                  borderRadius: "4px",
+                  backgroundColor:
+                    workspace.id === currentWorkspaceId
+                      ? "background.neutral"
+                      : "background.paper",
+                  "&:hover": {
+                    backgroundColor: "background.neutral",
+                  },
+                  opacity: isSwitching ? 0.6 : 1,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Typography
+                  typography="s2_1"
+                  color="text.primary"
+                  fontWeight={500}
+                >
+                  {workspace.display_name || workspace.name}
+                </Typography>
+                <ShowComponent condition={workspace.id === currentWorkspaceId}>
+                  <Iconify
+                    icon="solar:check-linear"
+                    sx={{ width: 16, height: 16, color: "primary.main" }}
+                  />
+                </ShowComponent>
+              </Box>
             ))}
-            {showSearch && visible.length === 0 && <NoMatches />}
           </ShowComponent>
           <ShowComponent condition={isFetchingNextPage}>
             <Skeleton
@@ -301,24 +186,19 @@ const SelectWorkspaceChild = React.forwardRef(
           </ShowComponent>
         </Box>
         <Box>
-          {/* L7b absent-sweep: not mocked, so absent in prototype builds. */}
-          <ShowComponent condition={canCreateWorkspace && !isPrototypeMode()}>
+          <ShowComponent condition={canCreateWorkspace}>
             <Button
               variant="text"
               color="primary"
               fullWidth
-              size="medium"
-              disabled={workspaceSwitch.pending}
+              size="small"
               startIcon={
                 <SVGColor
                   src="/assets/icons/ic_add.svg"
                   sx={{ color: "inherit" }}
                 />
               }
-              sx={{
-                justifyContent: "flex-start",
-                ...touchTargetSx,
-              }}
+              sx={{ justifyContent: "flex-start" }}
               onClick={() => {
                 trackEvent(Events.workspaceCreateClicked, {
                   [PropertyName.click]: "click",
@@ -326,7 +206,7 @@ const SelectWorkspaceChild = React.forwardRef(
                 setCreateWorkspaceModalOpen(true);
               }}
             >
-              Create workspace
+              Create Workspace
             </Button>
           </ShowComponent>
         </Box>
@@ -342,27 +222,31 @@ SelectWorkspaceChild.propTypes = {
 };
 
 const SelectWorkspace = React.forwardRef(
-  ({ open, anchorEl, setOpen, autoFocus, openedByTouch }, popperTimeoutRef) => (
-    <SwitcherSubmenu
-      open={open}
-      anchorEl={anchorEl}
-      setOpen={setOpen}
-      autoFocus={autoFocus}
-      openedByTouch={openedByTouch}
-      label="Workspaces"
-    >
-      {(changeOpen) => (
-        <SelectWorkspaceChild setOpen={changeOpen} ref={popperTimeoutRef} />
-      )}
-    </SwitcherSubmenu>
-  ),
+  ({ open, anchorEl, setOpen }, popperTimeoutRef) => {
+    return (
+      <Popper
+        open={open}
+        anchorEl={anchorEl}
+        placement="right-start"
+        modifiers={[
+          {
+            name: "offset",
+            options: {
+              offset: [0, 8],
+            },
+          },
+        ]}
+        style={{ zIndex: 1300 }}
+      >
+        <SelectWorkspaceChild setOpen={setOpen} ref={popperTimeoutRef} />
+      </Popper>
+    );
+  },
 );
 
 SelectWorkspace.displayName = "SelectWorkspace";
 
 SelectWorkspace.propTypes = {
-  autoFocus: PropTypes.bool,
-  openedByTouch: PropTypes.bool,
   open: PropTypes.bool,
   anchorEl: PropTypes.object,
   setOpen: PropTypes.func,

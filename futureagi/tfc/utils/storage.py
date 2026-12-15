@@ -10,30 +10,32 @@ import tempfile
 import time
 import traceback
 import uuid
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlparse
 
 import numpy as np
+from tfc.utils.lazy_extras import av
+from tfc.utils.lazy_extras import soundfile as sf
 import structlog
 from PIL import Image
+from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
 # from pydub import AudioSegment
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
 
+logger = structlog.get_logger(__name__)
 from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.lazy_extras import soundfile as sf
-from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage_client import (
     ensure_bucket,
     extract_object_key,
     get_object_url,
+    get_presigned_object_url,
     get_storage_client,
 )
-
-logger = structlog.get_logger(__name__)
 
 MAX_VIDEO_FILE_SIZE = 200 * 1024 * 1024
 # safe_fetch default max_bytes is 25 MiB (a general safety cap); real
@@ -126,7 +128,7 @@ def _ssrf_safe_get(url, *, headers=None, timeout=20, max_bytes=None):
     except SsrfBlocked:
         raise
     except ValueError as e:
-        raise RequestException(str(e)) from e
+        raise RequestException(redact_media_error(e, raw_url=url)) from None
 
 
 def get_compare_local_root():
@@ -148,6 +150,7 @@ _FORMAT_TO_MIME = {
     "mpeg": "audio/mpeg",
     "wav": "audio/wav",
     "ogg": "audio/ogg",
+    "opus": "audio/opus",
     "flac": "audio/flac",
     "aac": "audio/aac",
     "m4a": "audio/mp4",
@@ -168,6 +171,7 @@ _MIME_TO_EXT = {
     "audio/wav": "wav",
     "audio/x-wav": "wav",
     "audio/ogg": "ogg",
+    "audio/opus": "opus",
     "audio/flac": "flac",
     "audio/aac": "aac",
     "audio/mp4": "m4a",
@@ -430,10 +434,16 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
         except SsrfBlocked as e:
             # Permanent rejection (private IP, bad scheme, redirect to blocked
             # target). Retrying will not help — surface immediately.
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_DOCUMENT: {e}") from e
+            safe_err = redact_media_error(e, raw_url=doc_url)
+            logger.warning("document_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_DOCUMENT: {safe_err}") from e
         except RequestException as e:
-            logger.error(f"Attempt {attempt + 1} failed with error: {e}")
+            safe_err = redact_media_error(e, raw_url=doc_url)
+            logger.error(
+                "document_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             if attempt < max_retries - 1:
                 time.sleep(2**attempt)
 
@@ -596,167 +606,136 @@ def upload_document_to_s3(
         ) from e
 
 
-_SUPPORTED_IMAGE_FORMATS = {
-    "jpeg": "image/jpeg",
-    "jpg": "image/jpg",
-    "png": "image/png",
-    "gif": "image/gif",
-    "webp": "image/webp",
-}
-
-
-def _image_upload_errors(func):
-    """Raise every upload failure as ValueError, as upload_image_to_s3 does."""
-
-    def wrapped(*args, **kwargs):
-        try:
-            return func(*args, **kwargs)
-        except ValueError:
-            raise
-        except Exception as e:
-            logger.error(f"Error uploading image to S3: {str(e)}")
-            traceback.print_exc()
-            raise ValueError(
-                get_error_message("ERROR_IMAGE_UPLOAD").format(str(e))
-            ) from e
-
-    return wrapped
-
-
-@_image_upload_errors
-def prepare_image_upload(img_base64_str):
-    """Decode an image input without storing it.
-
-    Returns ``(img_bytes, format)``, or ``(None, url)`` when the input is
-    already one of our storage URLs and must be kept as it is.
-    """
-    if not img_base64_str:
-        raise ValueError(get_error_message("EMPTY_DATA"))
-
-    bucket_name = UPLOAD_BUCKET_NAME
-
-    if isinstance(img_base64_str, Image.Image):
-        in_mem_file = io.BytesIO()
-        img_base64_str.save(in_mem_file, format=img_base64_str.format)
-        img_bytes = in_mem_file.getvalue()
-
-    else:
-        if is_own_storage_url(img_base64_str, bucket_name):
-            return None, img_base64_str
-
-        # Check if the input is already a URL
-        parsed_url = urlparse(img_base64_str)
-        if parsed_url.scheme in ("http", "https"):
-            # Check if the provided URL is valid
-            if is_valid_url(img_base64_str):
-                img_bytes = download_image_from_url(img_base64_str)
-            else:
-                raise ValueError(get_storage_error_message("INVALID_URL"))
-        else:
-            # Handle base64 input
-            try:
-                # If it's a data URI, extract the base64 part
-                if img_base64_str.startswith("data:"):
-                    img_base64_str = img_base64_str.split(",")[1]
-
-                # Decode the base64 string back to bytes
-                img_bytes = base64.b64decode(img_base64_str)
-
-            except binascii.Error as e:
-                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-            except Exception as e:
-                traceback.print_exc()
-                raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
-
-    try:
-        img = Image.open(BytesIO(img_bytes))
-    except Image.UnidentifiedImageError as e:
-        logger.warning(
-            f"Skipping image upload: payload is not a valid image file: {str(e)}"
-        )
-        raise ValueError(get_error_message("INVALID_IMAGE")) from e
-    format_detected = img.format
-    if format_detected:
-        format_detected = format_detected.lower()
-
-    if not format_detected or format_detected not in _SUPPORTED_IMAGE_FORMATS:
-        in_mem_file = io.BytesIO()
-        img.convert("RGB").save(in_mem_file, format="JPEG")
-        in_mem_file.seek(0)
-        img_bytes = in_mem_file.getvalue()
-        format_detected = "jpeg"
-
-    return img_bytes, format_detected
-
-
-@_image_upload_errors
-def put_image_bytes(img_bytes, format_detected, object_key=None):
-    """Store prepared image bytes and return their public URL. A given
-    object_key is written as is, so repeating a put replaces one object."""
-    bucket_name = UPLOAD_BUCKET_NAME
-    if object_key is None:
-        # Generated keys carry an extension (.png/.jpg/...). Frontend
-        # renderers detect media by extension, so a key like
-        # "tempcust/{uuid}" without one would render as a plain link.
-        object_key = f"tempcust/{uuid.uuid4()}.{format_detected}"
-
-    minio_client = get_storage_client()
-    ensure_bucket(minio_client, bucket_name)
-    minio_client.put_object(
-        bucket_name=bucket_name,
-        object_name=object_key,
-        data=BytesIO(img_bytes),
-        length=len(img_bytes),
-        content_type=_SUPPORTED_IMAGE_FORMATS[format_detected],
-    )
-    return get_object_url(bucket_name, object_key)
-
-
-@_image_upload_errors
-def emit_image_usage(org_id, amount, usage_event_id=None):
-    """Publish the usage event for one stored image, if usage is available."""
-    if not org_id:
-        return
-    try:
-        from ee.usage.schemas.event_types import BillingEventType
-    except ImportError:
-        BillingEventType = None
-    try:
-        from ee.usage.schemas.events import UsageEvent
-    except ImportError:
-        UsageEvent = None
-    try:
-        from ee.usage.services.emitter import emit
-    except ImportError:
-        emit = None
-
-    if emit is not None and UsageEvent is not None and BillingEventType is not None:
-        emit(
-            UsageEvent(
-                **({"event_id": usage_event_id} if usage_event_id else {}),
-                org_id=str(org_id),
-                event_type=BillingEventType.OBSERVE_ADD,
-                amount=amount,
-                properties={"source": "trace_image"},
-            )
-        )
-
-
 def upload_image_to_s3(
     img_base64_str,
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     object_key=None,
     org_id=None,
-    *,
-    usage_event_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
-    """Upload an image, optionally identifying its usage across retries."""
-    img_bytes, prepared = prepare_image_upload(img_base64_str)
-    if img_bytes is None:
-        return prepared
-    url = put_image_bytes(img_bytes, prepared, object_key)
-    emit_image_usage(org_id, len(img_bytes), usage_event_id)
-    return url
+    try:
+        # Supported image formats
+        supported_formats = {
+            "jpeg": "image/jpeg",
+            "jpg": "image/jpg",
+            "png": "image/png",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }
+        if not img_base64_str:
+            raise ValueError(get_error_message("EMPTY_DATA"))
+
+        # Defer object_key generation until we know the format so the
+        # URL carries an extension (.png/.jpg/...). Frontend renderers
+        # detect media by extension, so a key like "tempcust/{uuid}"
+        # without one would render as a plain link.
+        _generated_object_key = object_key is None
+
+        bucket_name = UPLOAD_BUCKET_NAME
+
+        if isinstance(img_base64_str, Image.Image):
+            in_mem_file = io.BytesIO()
+            img_base64_str.save(in_mem_file, format=img_base64_str.format)
+            img_bytes = in_mem_file.getvalue()
+
+        else:
+            if is_own_storage_url(img_base64_str, bucket_name):
+                return img_base64_str
+
+            # Check if the input is already a URL
+            parsed_url = urlparse(img_base64_str)
+            if parsed_url.scheme in ("http", "https"):
+                # Check if the provided URL is valid
+                if is_valid_url(img_base64_str):
+                    img_bytes = download_image_from_url(img_base64_str)
+                else:
+                    raise ValueError(get_storage_error_message("INVALID_URL"))
+            else:
+                # Handle base64 input
+                try:
+                    # If it's a data URI, extract the base64 part
+                    if img_base64_str.startswith("data:"):
+                        img_base64_str = img_base64_str.split(",")[1]
+
+                    # Decode the base64 string back to bytes
+                    img_bytes = base64.b64decode(img_base64_str)
+
+                except binascii.Error as e:
+                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+                except Exception as e:
+                    traceback.print_exc()
+                    raise ValueError(get_error_message("INVALID_BASE64_STRING")) from e
+
+        try:
+            img = Image.open(BytesIO(img_bytes))
+        except Image.UnidentifiedImageError as e:
+            logger.warning(
+                f"Skipping image upload: payload is not a valid image file: {str(e)}"
+            )
+            raise ValueError(get_error_message("INVALID_IMAGE")) from e
+        format_detected = img.format
+        if format_detected:
+            format_detected = format_detected.lower()
+
+        if not format_detected or format_detected not in supported_formats:
+            in_mem_file = io.BytesIO()
+            img.convert("RGB").save(in_mem_file, format="JPEG")
+            in_mem_file.seek(0)
+            img_bytes = in_mem_file.getvalue()
+            format_detected = "jpeg"
+
+        if _generated_object_key:
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{format_detected}"
+
+        minio_client = get_storage_client()
+        ensure_bucket(minio_client, bucket_name)
+        # Upload the image bytes to S3
+        minio_client.put_object(
+            bucket_name=bucket_name,
+            object_name=object_key,
+            data=BytesIO(img_bytes),
+            length=len(img_bytes),
+            content_type=supported_formats[format_detected],
+        )
+
+        if org_id:
+            try:
+                from ee.usage.schemas.event_types import BillingEventType
+            except ImportError:
+                BillingEventType = None
+            try:
+                from ee.usage.schemas.events import UsageEvent
+            except ImportError:
+                UsageEvent = None
+            try:
+                from ee.usage.services.emitter import emit
+            except ImportError:
+                emit = None
+
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
+                emit(
+                    UsageEvent(
+                        org_id=str(org_id),
+                        event_type=BillingEventType.OBSERVE_ADD,
+                        amount=len(img_bytes),
+                        properties={"source": "trace_image"},
+                    )
+                )
+
+        # Generate and return the public URL of the uploaded image
+        url = get_object_url(bucket_name, object_key)
+
+        return url
+    except ValueError as e:
+        raise e
+    except Exception as e:
+        logger.error(f"Error uploading image to S3: {str(e)}")
+        traceback.print_exc()
+        raise ValueError(get_error_message("ERROR_IMAGE_UPLOAD").format(str(e))) from e
 
 
 def detect_audio_format(audio_bytes):
@@ -784,6 +763,16 @@ def detect_audio_format(audio_bytes):
         if "Input #0" in line:
             format_name = line.split(",")[1].strip().split(" ")[-1]
             break
+
+    if format_name == "ogg" and (
+        "Audio: opus" in output
+        or (
+            isinstance(audio_bytes, (bytes, bytearray))
+            and audio_bytes.startswith(b"OggS")
+            and b"OpusHead" in audio_bytes[:64]
+        )
+    ):
+        return "opus"
 
     return format_name
 
@@ -841,7 +830,7 @@ def upload_audio_to_s3_duration(
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
         audio_format = None
-        supported_formats = {"mp3", "wav", "mpeg"}
+        supported_formats = {"mp3", "wav", "mpeg", "opus"}
         if audio_base64_str in (None, "", "None"):
             raise ValueError(get_storage_error_message("EMPTY_AUDIO_DATA"))
         if isinstance(audio_base64_str, dict):
@@ -870,14 +859,14 @@ def upload_audio_to_s3_duration(
         else:
             if is_own_storage_url(audio_base64_str, bucket_name):
                 if not duration_seconds:
-                    if is_valid_url(audio_base64_str):
-                        audio_bytes = download_audio_from_url(audio_base64_str)
+                    audio_bytes = _read_own_storage_object(
+                        audio_base64_str,
+                        bucket_name,
+                        organization_id=org_id,
+                    )
 
-                        # Get duration using the new utility function
-                        duration_seconds = get_audio_duration(audio_bytes)
-
-                    else:
-                        raise ValueError(get_storage_error_message("INVALID_URL"))
+                    # Get duration using the new utility function
+                    duration_seconds = get_audio_duration(audio_bytes)
                 return audio_base64_str, float(duration_seconds)
 
             # Check if the input is already a URL
@@ -1064,12 +1053,16 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
         )
     }
 
-    logger.info(f"[DEBUG] download_image_from_url called with URL: {image_url}")
+    redacted_url = redact_media_url(image_url)
+    logger.info("download_image_from_url_started", url=redacted_url)
 
     for attempt in range(max_retries):
         try:
             logger.info(
-                f"[DEBUG] Attempt {attempt + 1}/{max_retries} for URL: {image_url}"
+                "download_image_attempt",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                url=redacted_url,
             )
             with _ssrf_safe_get(
                 image_url,
@@ -1078,7 +1071,9 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                 max_bytes=MAX_IMAGE_FILE_SIZE,
             ) as response:
                 logger.info(
-                    f"[DEBUG] Response status: {response.status_code}, URL: {image_url}"
+                    "download_image_response",
+                    status_code=response.status_code,
+                    url=redacted_url,
                 )
 
                 if response.status_code == 200:
@@ -1103,23 +1098,29 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                     time.sleep(2**attempt)
                 else:
                     logger.error(
-                        f"[DEBUG] Unexpected status code {response.status_code} for URL: {image_url}"
+                        "download_image_unexpected_status",
+                        status_code=response.status_code,
+                        url=redacted_url,
                     )
-                    logger.error(f"[DEBUG] Response headers: {dict(response.headers)}")
                     raise ValueError(
                         f"Unable to process link. Status Code: {response.status_code}"
                     )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {e}") from e
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.warning("image_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
+            safe_err = redact_media_error(e, raw_url=image_url)
             logger.error(
-                f"[DEBUG] Attempt {attempt + 1} failed with RequestException: {e}, URL: {image_url}"
+                "download_image_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+                url=redacted_url,
             )
             time.sleep(2**attempt)  # Exponential backoff
 
-    logger.error(f"[DEBUG] Max retries exceeded for URL: {image_url}")
+    logger.error("download_image_max_retries_exceeded", url=redacted_url)
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
 
 
@@ -1159,10 +1160,16 @@ def convert_image_from_url_to_base64(image_url, max_retries=5, timeout=120):
                 )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {e}") from e
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.warning("image_base64_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
-            logger.error(f"Attempt {attempt + 1} failed with error: {e}")
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.error(
+                "image_base64_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             time.sleep(2**attempt)  # Exponential backoff
 
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
@@ -1381,7 +1388,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
@@ -1480,13 +1488,24 @@ def resolve_owned_kb_id(
     return kb_uuid
 
 
-def get_file_from_s3(
-    kb_id,
-    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
-    *,
-    organization_id=None,
-    workspace_id=None,
-):
+# Knowledge base files are private: models read them through signed links that
+# stay valid for an hour, long enough for a multi-stage evaluation; users read
+# them through the authenticated download route.
+KB_FILE_URL_EXPIRY = timedelta(hours=1)
+
+
+def kb_file_url(key):
+    """A short-lived signed read link for one knowledge base object key."""
+    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+
+
+def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
+    """Object keys of a knowledge base's files, when the caller owns the KB.
+
+    Returns an empty list when the KB does not resolve for ``organization_id``
+    (and ``workspace_id``, see :func:`resolve_owned_kb_id`). Raises
+    ``ValueError`` when the bucket is missing or the listing fails.
+    """
     owned_kb_id = resolve_owned_kb_id(
         kb_id,
         organization_id=organization_id,
@@ -1507,16 +1526,33 @@ def get_file_from_s3(
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
-
-        file_urls = []
-
-        for obj in objects:
-            url = get_object_url(bucket_name, obj.object_name)
-            file_urls.append(url)
-
-        return file_urls
+        return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
+        raise ValueError("Error retrieving files from S3")
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    """``(object_key, signed_url)`` for each file of a KB the caller owns.
+
+    The key identifies the file (for de-duplication and its format); the
+    signed URL is what a model is given to read it.
+    """
+    keys = list_kb_object_keys(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    try:
+        return [(key, kb_file_url(key)) for key in keys]
+    except Exception as e:
+        logger.exception("kb_file_url_signing_failed")
         raise ValueError("Error retrieving files from S3") from e
 
 
@@ -1525,13 +1561,15 @@ def audio_bytes_from_url_or_base64(
     min_duration_seconds: float | None = 1.0,
     pad_silence: bool = True,
     timeout: int = 60,
+    *,
+    organization_id: str | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
     with validation for format and size.
     """
     audio_bytes = None
-    supported_formats = {"mp3", "wav", "ogg", "m4a", "mpeg"}
+    supported_formats = {"mp3", "wav", "ogg", "opus", "m4a", "mpeg"}
 
     try:
         if isinstance(audio_input, dict):
@@ -1547,6 +1585,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
         elif isinstance(audio_input, str):
             s = audio_input.strip()
@@ -1556,6 +1595,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
             elif s.startswith("data:"):
                 try:
@@ -1604,7 +1644,42 @@ def audio_bytes_from_url_or_base64(
     return audio_bytes
 
 
-def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
+def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
+    """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
+    parts = [part for part in object_key.strip("/").split("/") if part]
+    if "\\" in object_key or any(part in (".", "..") for part in parts):
+        raise PermissionError("Storage object key contains invalid path segments.")
+    org_str = str(organization_id)
+    if len(parts) < 2:
+        raise PermissionError("Storage object key does not identify an organization.")
+    if parts[1] == org_str:
+        return
+    if parts[0] == "call-recordings":
+        try:
+            from tracer.models.project import Project
+
+            if Project.no_workspace_objects.filter(
+                id=parts[1], organization_id=org_str
+            ).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid project identifier in storage object key.")
+    if parts[0] == "audio":
+        try:
+            from model_hub.models.develop_dataset import Dataset
+
+            if Dataset.objects.filter(id=parts[1], organization_id=org_str).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid dataset identifier in storage object key.")
+    raise PermissionError(
+        "Storage object does not belong to the caller's organization."
+    )
+
+
+def _read_own_storage_object(
+    file_url: str, bucket_name: str, *, organization_id: str | None = None
+) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
     Internal object-store hostnames correctly fail the generic SSRF guard.
@@ -1619,6 +1694,8 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
         raise ValueError("Storage URL does not contain an object key")
+    if organization_id is not None:
+        _verify_own_storage_key_owner(object_key, organization_id)
 
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
@@ -1642,15 +1719,54 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     return b"".join(chunks)
 
 
+def _is_mp3_bytes(audio_bytes: bytes) -> bool:
+    """Probe raw audio bytes via PyAV to determine whether they are MP3."""
+    if not audio_bytes:
+        return False
+    audio_input = BytesIO(audio_bytes)
+    try:
+        container = av.open(audio_input)
+        try:
+            return container.format.name == "mp3" or bool(
+                container.streams.audio
+                and container.streams.audio[0].codec_context.name in ("mp3", "mp3float")
+            )
+        finally:
+            container.close()
+    except Exception:
+        return False
+    finally:
+        audio_input.close()
+
+
+def read_own_storage_audio(
+    file_url: str,
+    bucket_name: str = UPLOAD_BUCKET_NAME,
+    *,
+    organization_id: str | None = None,
+    convert_non_mp3: bool = True,
+) -> bytes:
+    """Read an own-bucket audio object and probe its bytes before skipping MP3 conversion."""
+    audio_bytes = _read_own_storage_object(
+        file_url, bucket_name, organization_id=organization_id
+    )
+    if convert_non_mp3 and not _is_mp3_bytes(audio_bytes):
+        audio_bytes, _ = convert_to_mp3(audio_bytes)
+    return audio_bytes
+
+
 def _audio_bytes_from_url(
     audio_url: str,
     *,
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
+    organization_id: str | None = None,
 ) -> bytes:
     if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
+        return _read_own_storage_object(
+            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
+        )
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,
@@ -1679,6 +1795,7 @@ def download_audio_from_url(
         VapiRecordingService,
     )
 
+    redacted_url = redact_media_url(audio_url)
     if VapiRecordingService.is_authenticated_download(
         provider, api_key, call_id, artifact_type
     ):
@@ -1694,10 +1811,10 @@ def download_audio_from_url(
         except Exception as exc:
             logger.warning(
                 "vapi_authenticated_download_failed_falling_back",
-                audio_url=audio_url,
+                audio_url=redacted_url,
                 call_id=call_id,
                 artifact_type=artifact_type,
-                error=str(exc),
+                error=redact_media_error(exc, raw_url=audio_url),
             )
 
     for attempt in range(max_retries):
@@ -1719,60 +1836,28 @@ def download_audio_from_url(
                                     )
                     except (ConnectionError, ChunkedEncodingError) as stream_error:
                         # Connection aborted during streaming - log and re-raise to trigger retry
+                        safe_err = redact_media_error(stream_error, raw_url=audio_url)
                         logger.warning(
-                            f"connection_error_during_streaming - Attempt {attempt + 1}, audio_url={audio_url}, error={stream_error}"
+                            "connection_error_during_streaming",
+                            attempt=attempt + 1,
+                            audio_url=redacted_url,
+                            error=safe_err,
                         )
                         # Reset audio_data since streaming was incomplete
                         audio_data = b""
                         raise RequestException(
-                            f"Connection error during streaming: {stream_error}"
-                        ) from stream_error
+                            f"Connection error during streaming: {safe_err}"
+                        ) from None
 
-                    # Check if the file is already in MP3 format
-                    is_mp3 = False
-                    try:
-                        # Create a temporary file-like object in memory
-                        audio_input = BytesIO(audio_data)
-                        # Check if it's already an MP3 file
-                        if (
-                            audio_url.lower().endswith(".mp3")
-                            or response.headers.get("Content-Type", "").lower()
-                            == "audio/mpeg"
-                        ):
-                            # Verify it's a valid MP3 file
-                            try:
-                                audio_input.seek(0)  # Reset position
-
-                                # Use PyAV to check format
-                                container = av.open(audio_input)
-
-                                # Check if format is MP3
-                                is_mp3 = container.format.name == "mp3" or (
-                                    container.streams.audio
-                                    and container.streams.audio[0].codec_context.name
-                                    in ["mp3", "mp3float"]
-                                )
-
-                                container.close()
-                                audio_input.seek(0)  # Reset for later use
-
-                                if is_mp3:
-                                    logger.debug(
-                                        "audio_already_mp3",
-                                        audio_url=audio_url,
-                                        content_type=response.headers.get(
-                                            "Content-Type"
-                                        ),
-                                    )
-
-                            except Exception:
-                                is_mp3 = False
-                    except Exception as e:
-                        logger.error(f"Error checking audio format: {e}")
-                        is_mp3 = False
-
-                        if "audio_input" in locals():
-                            audio_input.close()
+                    # Probe the downloaded bytes rather than trusting the URL extension.
+                    audio_input = BytesIO(audio_data)
+                    is_mp3 = _is_mp3_bytes(audio_data)
+                    if is_mp3:
+                        logger.debug(
+                            "audio_already_mp3",
+                            audio_url=redacted_url,
+                            content_type=response.headers.get("Content-Type"),
+                        )
 
                     # If it's already MP3, potentially validate duration
                     if is_mp3:
@@ -1855,11 +1940,17 @@ def download_audio_from_url(
                     )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked audio URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_AUDIO: {e}") from e
+            safe_err = redact_media_error(e, raw_url=audio_url)
+            logger.warning("audio_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_AUDIO: {safe_err}") from e
         except RequestException as e:
-            logger.exception(
-                f"download_audio_retry - Attempt {attempt + 1}/{max_retries}, audio_url={audio_url}, error={e}"
+            safe_err = redact_media_error(e, raw_url=audio_url)
+            logger.error(
+                "download_audio_retry",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                audio_url=redacted_url,
+                error=safe_err,
             )
             # Don't sleep on the last attempt
             if attempt < max_retries - 1:
@@ -1902,10 +1993,8 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
         sf.write(wav_buf, y_padded, sr, format="WAV", subtype="PCM_16")
         wav_bytes = wav_buf.getvalue()
 
-        # Explicitly release large arrays before conversion to free memory
-        y = None
-        y_padded = None
-        silence = None
+        # Explicitly delete large arrays before conversion to free memory
+        del y, y_padded, silence
 
         mp3_bytes, _ = convert_to_mp3(wav_bytes)
         return mp3_bytes
@@ -1928,10 +2017,16 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
             except Exception:
                 pass
 
-        # Explicitly release numpy arrays if they still exist
-        y = None
-        y_padded = None
-        silence = None
+        # Explicitly delete numpy arrays if they still exist
+        try:
+            if y is not None:
+                del y
+            if y_padded is not None:
+                del y_padded
+            if silence is not None:
+                del silence
+        except Exception:
+            pass
 
 
 def upload_audio_to_s3(
@@ -2009,7 +2104,16 @@ def upload_audio_to_s3(
             # Handle local file paths - simplified to only check exact path
             elif "." in str(audio_data) and os.path.splitext(str(audio_data))[
                 1
-            ].lower() in [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".wma"]:
+            ].lower() in [
+                ".mp3",
+                ".wav",
+                ".ogg",
+                ".opus",
+                ".m4a",
+                ".aac",
+                ".flac",
+                ".wma",
+            ]:
                 file_path = str(audio_data)
 
                 # Check if file exists
@@ -2219,7 +2323,10 @@ def open_image_from_url(image_url, save_as=None):
         return Image.open(img)
 
     except Exception as e:
-        logger.error(f"Error opening image from URL: {e}")
+        logger.error(
+            "open_image_from_url_failed",
+            error=redact_media_error(e, raw_url=image_url),
+        )
         return None
 
 
@@ -2255,8 +2362,11 @@ def open_audio_from_url(audio_url):
 
         return audio_waveform, sampling_rate
 
-    except Exception as e:
-        logger.exception(f"Error opening audio from URL: {e}")
+    except Exception as e:  # noqa: BLE001 - best-effort open; no URL traceback
+        logger.error(
+            "open_audio_from_url_failed",
+            error=redact_media_error(e, raw_url=audio_url),
+        )
         return None
 
 

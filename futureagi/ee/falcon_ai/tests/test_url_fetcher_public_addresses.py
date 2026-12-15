@@ -21,6 +21,7 @@ import httpx
 import pytest
 
 from ee.falcon_ai import url_fetcher
+from tfc.utils.path_redaction import redact_url_for_label
 
 PUBLIC_IP = "93.184.216.34"
 OTHER_PUBLIC_IP = "93.184.215.14"
@@ -31,7 +32,8 @@ INSIDE_TEXT = "inside-only-text"
 
 
 def _not_fetched(link):
-    return f"[This link could not be fetched: {link}]"
+    # The line names the link by its label: no user info, query or token.
+    return f"[This link could not be fetched: {redact_url_for_label(link)}]"
 
 
 def _addresses(pools):
@@ -184,9 +186,6 @@ NOT_FETCHED = [
     ),
     pytest.param("https://[fe80::1]/", {}, id="ipv6-link-local"),
     pytest.param("https://168.63.129.16/", {}, id="metadata-address-in-public-space"),
-    pytest.param(
-        "https://user@10.0.0.7/reports", {}, id="user-info-before-a-private-address"
-    ),
     pytest.param("https://unknown.example.com/", {}, id="name-with-no-answer"),
 ]
 
@@ -194,6 +193,9 @@ NOT_FETCHED = [
 # so the test answers every lookup with a public address to show that the
 # answer plays no part.
 NOT_LOOKED_UP = [
+    pytest.param(
+        "https://user@10.0.0.7/reports", id="user-info-before-a-private-address"
+    ),
     pytest.param("https://localhost/status", id="localhost"),
     pytest.param("https://localhost./status", id="localhost-with-a-trailing-dot"),
     pytest.param("https://reports/", id="single-label"),

@@ -196,36 +196,51 @@ class _EnvironmentProxyPoolManager(urllib3.PoolManager):
             manager.clear()
 
 
-def storage_http_client() -> urllib3.PoolManager:
+def storage_http_client(
+    timeout: urllib3.Timeout | None = None,
+    retries: urllib3.Retry | None = None,
+) -> urllib3.PoolManager:
     # Minio's settings for its own transport (minio.api.Minio.__init__), so the
     # proxy changes only the route: the same timeouts, retries and trusted CAs.
+    # A caller with its own client may pass shorter timeouts and fewer retries.
+    if timeout is None:
+        timeout = urllib3.Timeout(connect=300, read=300)
+    if retries is None:
+        retries = urllib3.Retry(
+            total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
+        )
     return _EnvironmentProxyPoolManager(
-        timeout=urllib3.Timeout(connect=300, read=300),
+        timeout=timeout,
         maxsize=10,
         cert_reqs="CERT_REQUIRED",
         ca_certs=os.environ.get("SSL_CERT_FILE") or certifi.where(),
-        retries=urllib3.Retry(
-            total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
-        ),
+        retries=retries,
     )
 
 
 def get_storage_client() -> Minio:
     """Return a Minio client pointing at S3, MinIO, or GCS."""
     global _client
-    if _client is not None:
-        return _client
+    if _client is None:
+        _client = build_storage_client(storage_http_client())
+    return _client
 
+
+def build_storage_client(http_client: urllib3.PoolManager) -> Minio:
+    """A new, uncached Minio client for STORAGE_BACKEND over http_client.
+
+    Same endpoint, credentials and region as get_storage_client(); only the
+    transport is the caller's.
+    """
     if STORAGE_BACKEND == "gcs":
-        _client = Minio(
+        return Minio(
             "storage.googleapis.com",
             access_key=os.getenv("GCS_HMAC_ACCESS_KEY", ""),
             secret_key=os.getenv("GCS_HMAC_SECRET_KEY", ""),
             region=os.getenv("MINIO_REGION") or "auto",
             secure=True,
-            http_client=storage_http_client(),
+            http_client=http_client,
         )
-        return _client
 
     raw_endpoint = os.getenv("S3_ENDPOINT") or os.getenv(
         "S3_ENDPOINT_URL", "s3.amazonaws.com"
@@ -240,15 +255,14 @@ def get_storage_client() -> Minio:
     else:
         secure = STORAGE_BACKEND == "s3"
 
-    _client = Minio(
+    return Minio(
         host,
         access_key=os.getenv("S3_ACCESS_KEY") or os.getenv("AWS_ACCESS_KEY_ID", ""),
         secret_key=os.getenv("S3_SECRET_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY", ""),
         region=os.getenv("S3_REGION") or os.getenv("AWS_DEFAULT_REGION", ""),
         secure=secure,
-        http_client=storage_http_client(),
+        http_client=http_client,
     )
-    return _client
 
 
 def reset_storage_client():
@@ -367,10 +381,8 @@ def extract_object_key(file_url: str, bucket_name: str) -> str:
 
 ANONYMOUS_READ_ACTION = "s3:GetObject"
 
-# Everything the app reads only with its own keys is private; prefixes served by
-# public URL (get_object_url) are the exceptions: run recordings and artifacts
-# (alk-harness/, alk-sim/), Falcon attachments (falcon-ai/) and user uploads. A
-# new prefix read only with the app's keys goes here.
+# Prefixes the app reads only with its own keys or serves through short-lived
+# signed URLs. A new prefix read that way goes here.
 PRIVATE_PREFIXES = (
     # Agent code: fix runs, uploaded sources, connected repository checkouts,
     # chat workspaces and the contracts read from them.
@@ -389,6 +401,7 @@ PRIVATE_PREFIXES = (
     "harness-bundles/",
     "harness-bundle-uploads/",
     "harness-releases/",
+    "harness-customizations/",
     "harness-diagnostics/",
     # Source files and design documents chosen for an environment.
     "environment-source-imports/",
@@ -397,6 +410,12 @@ PRIVATE_PREFIXES = (
     # Trial visual media (browser/desktop screenshots and replay videos) that may capture
     # authenticated portals and must only be served through short-lived presigned URLs.
     "harness-trial-media/",
+    # Knowledge base files: models read them through short-lived signed URLs,
+    # users through the authenticated download route.
+    "knowledge-base/",
+    # RL training/session logs and approved environment contracts.
+    "rl-logs/",
+    "environment-contracts/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
@@ -557,7 +576,15 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
                 _private_objects_statement(bucket_name),
             ],
         }
-        client.set_bucket_policy(bucket_name, json.dumps(policy))
+        try:
+            client.set_bucket_policy(bucket_name, json.dumps(policy))
+        except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+            logger.warning(
+                "storage_bucket_policy_create_failed",
+                bucket=bucket_name,
+                error=str(exc),
+            )
+            return
         _checked_bucket_policies.add(bucket_name)
         return
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,
@@ -568,3 +595,28 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
         and _tighten_existing_bucket_policy(client, bucket_name)
     ):
         _checked_bucket_policies.add(bucket_name)
+
+
+def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
+    """Tighten the bundled MinIO upload bucket policy on app startup so upgraded
+    installs immediately protect newly added private prefixes without waiting for
+    the next upload. Never raises on startup."""
+    if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
+        return False
+    target_bucket = bucket_name or os.getenv("S3_BUCKET", "futureagi")
+    if not target_bucket or target_bucket in _checked_bucket_policies:
+        return False
+    try:
+        client = get_storage_client()
+        if not client.bucket_exists(target_bucket):
+            return False
+        if _tighten_existing_bucket_policy(client, target_bucket):
+            _checked_bucket_policies.add(target_bucket)
+            return True
+    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+        logger.warning(
+            "storage_bucket_policy_startup_tighten_failed",
+            bucket=target_bucket,
+            error=str(exc),
+        )
+    return False

@@ -78,7 +78,7 @@ const SERVER_APPROVED = [
 const SERVER_MESSAGE = `Hugging Face embedding model is not approved. Approved models: ${SERVER_APPROVED.join(", ")}.`;
 const VECTOR_DB_REQUEST_FIELDS = [
   ...CONTRACTS.match(
-    /class VectorDBColumnRequestSerializer\(serializers\.Serializer\):\n([\s\S]*?)\n\n/,
+    /class VectorDBColumnRequestSerializer\([^)]*\):\n([\s\S]*?)\n\n/,
   )[1].matchAll(/^ {4}(\w+) = serializers\./gm),
 ].map((m) => m[1]);
 

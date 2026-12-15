@@ -13,8 +13,8 @@ compares against the row as stored now; a different authorization server
 means a new registration; listing without a workspace follows the same rule
 as reading one connector; an old workspace-admin role name stored on an
 organization membership grants nothing there; the admin form leaves the
-address, credentials and verification out and refuses a page loaded before
-another edit, the app's own saves included; a refresh is not saved over a newer
+credentials and verification out and refuses a page loaded before another
+edit, the app's own saves included; a refresh is not saved over a newer
 sign-in, and a call whose refresh loses sends nothing; and a connector holding
 a credential is called at its configured URL only.
 
@@ -915,31 +915,18 @@ VERIFIED_POST = {
 
 @pytest.mark.django_db
 class TestAdminSave:
-    def test_an_admin_save_cannot_repoint_or_restore_what_a_repoint_cleared(
-        self, staff_client, auth_client, user, workspace, dns
+    def test_an_admin_repoint_clears_credentials_and_tools(
+        self, staff_client, user, workspace
     ):
-        # The admin shows the address read-only: a repoint goes through the
-        # connector API, which clears the old server's credentials and tools.
         connector = _verified_connector(user, workspace)
-        api = auth_client.patch(
-            f"{LIST_URL}{connector.id}/", {"server_url": NEW_SERVER_URL}, format="json"
-        )
-        assert api.status_code == 200, api.content
-        _assert_row_keeps_the_repoint(connector)
         data = _load_change_page(staff_client, connector)
-        data["name"] = "Renamed connector"
-        # Posted as if they were still form fields: the old address and the
-        # old server's verification and tools.
-        data.update(server_url=OLD_SERVER_URL, transport="sse", **VERIFIED_POST)
+        data["server_url"] = NEW_SERVER_URL
 
         resp = staff_client.post(_change_url(connector), data)
 
         assert resp.status_code == 302, resp.content
         _assert_row_keeps_the_repoint(connector)
-        row = _row(connector)
-        assert row.name == "Renamed connector"
-        assert row.transport == "streamable_http"
-        assert row.auth_header_value == ""
+        assert _row(connector).auth_header_value == ""
 
     def test_an_admin_rename_keeps_credentials_and_tools(
         self, staff_client, user, workspace
@@ -1055,10 +1042,7 @@ class TestAdminSave:
         assert form_fields.isdisjoint(CREDENTIAL_FORM_FIELDS)
         assert form_fields.isdisjoint(VERIFIED_POST)
         assert "last_discovery_at" not in form_fields
-        # The address is left out too: a repoint goes through the API, which
-        # clears the credentials with it.
-        assert form_fields.isdisjoint({"server_url", "transport"})
-        assert {"name", "is_active"} <= form_fields
+        assert {"name", "server_url", "transport"} <= form_fields
 
     def test_the_change_page_carries_the_page_version(
         self, staff_client, user, workspace

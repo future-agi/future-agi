@@ -146,11 +146,11 @@ def check(
             reason_code=DenialReason.FEATURE_UNKNOWN.value,
         )
 
-    # 1.5 A hosted Omega product → the rollout step decides (READINESS 3.13), on every flavor
+    # 1.5 Hosted/self-hosted Omega product -> controlled rollout
     if feature.rollout_product is not None:
         return check_rollout(feature, org_id=org_id, workspace_id=workspace_id)
 
-    # 1.6 A part of one → readiness decides: shown only when it works today, on every flavor
+    # 1.6 Omega readiness part -> shown only when ready
     if feature.readiness_part is not None:
         return check_readiness_part(feature)
 
@@ -182,8 +182,6 @@ def check(
     return _check_self_hosted_ee(feature, org_id)
 
 
-# Passed as `admission` when the caller already failed to read the rollout store (one read for all
-# products): the answer is RESOLVER_UNAVAILABLE without another read.
 ROLLOUT_UNREADABLE = object()
 
 
@@ -194,11 +192,6 @@ def check_rollout(
     workspace_id: str | None,
     admission=None,
 ) -> CapabilityDecision:
-    """The rollout step: admitted and active → allowed; admitted and paused → PRODUCT_PAUSED; not
-    admitted → PRODUCT_NOT_ADMITTED; an unreadable rollout store → RESOLVER_UNAVAILABLE (fail closed).
-
-    `admission` lets a caller that decided several products from one read pass the answer in.
-    """
     from omega_rollout import service as rollout
     from omega_rollout.store import RolloutUnavailable
 
@@ -209,6 +202,7 @@ def check_rollout(
             reason_code=DenialReason.RESOLVER_UNAVAILABLE.value,
         )
     if admission is None:
+        assert feature.rollout_product is not None
         try:
             admission = rollout.admission(
                 feature.rollout_product,
@@ -238,12 +232,9 @@ def check_rollout(
 
 
 def check_readiness_part(feature: FeatureDefinition) -> CapabilityDecision:
-    """A part of a hosted Omega product (omega_rollout.readiness): allowed when it works today.
-    Otherwise a declared part answers PRODUCT_NOT_ADMITTED, so the UI hides it exactly as it hides
-    a dark product, and an observed part answers SERVICE_UNAVAILABLE: its screens stay and say
-    what this server is missing (hub_publish: no Hub checker)."""
     from omega_rollout import readiness
 
+    assert feature.readiness_part is not None
     if readiness.part_ready(feature.readiness_part):
         return CapabilityDecision(allowed=True, feature_id=feature.id)
     reason = (
@@ -266,7 +257,10 @@ def check_or_raise(
     activity: bool = False,
 ) -> CapabilityDecision:
     """check() + raise on denial. Use in views, activities, and tools."""
-    decision = check(feature_id, org_id=org_id, workspace_id=workspace_id)
+    # Pass workspace_id only when a caller gives one, so existing callers keep
+    # calling check(feature_id, org_id=...) exactly as before.
+    extra = {"workspace_id": workspace_id} if workspace_id is not None else {}
+    decision = check(feature_id, org_id=org_id, **extra)
     if not decision.allowed:
         _raise_denied(decision, activity=activity)
     return decision

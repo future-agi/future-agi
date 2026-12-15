@@ -1094,4 +1094,16 @@ describe("AgentDefinitionTab", () => {
       }),
     ).toBeInTheDocument();
   });
+
+  it("disables observability toggle and link-project button for environment-managed agents", async () => {
+    const managedHosted = {
+      ...HOSTED_AGENT_DETAIL,
+      managed_by_environment: true,
+    };
+    serve(managedHosted, { "v2-id": HOSTED_VERSION_DETAIL });
+    renderAt(managedHosted);
+    expect(
+      await screen.findByRole("checkbox", { name: "Observability" }),
+    ).toBeDisabled();
+  });
 });

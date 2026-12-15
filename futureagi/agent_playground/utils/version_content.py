@@ -26,13 +26,17 @@ from agent_playground.services.node_crud import (
     _create_input_ports_from_prompt,
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
+    _resolve_ref_port,
+    lock_prompt_templates,
 )
 from agent_playground.utils.reference_locks import reference_versions
+from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
 
 
 @transaction.atomic
+@primary_required
 def update_version_content(
     graph,
     version: GraphVersion,
@@ -63,7 +67,7 @@ def update_version_content(
 
     Args:
         graph: The Graph instance this version belongs to.
-        version: The GraphVersion instance to update.
+        version: The version to replace, or an unsaved version to insert.
         nodes_data: List of node data dicts with temp_ids.
         new_status: Target status ("draft" or "active").
         commit_message: Optional commit message for the version.
@@ -75,45 +79,54 @@ def update_version_content(
     Raises:
         ValidationError: If temp_ids cannot be resolved or validation fails.
     """
-    from agent_playground.services.engine.output_sinks.scope import validate_node_sinks
-
-    # Authorize the complete snapshot before deleting or creating any content.
-    for node_data in nodes_data:
-        validate_node_sinks(node_data.get("config", {}), graph)
-
     if node_connections_data is None:
         node_connections_data = []
-    # Referenced versions and ports must come from graphs the caller can use.
-    if organization is None:
-        organization = getattr(graph, "organization", None)
 
-    now = timezone.now()
-    Edge.no_workspace_objects.filter(graph_version=version).update(
-        deleted=True, deleted_at=now
-    )
-    NodeConnection.no_workspace_objects.filter(graph_version=version).update(
-        deleted=True, deleted_at=now
-    )
-    nodes = Node.no_workspace_objects.filter(graph_version=version)
-    Port.no_workspace_objects.filter(node__in=nodes).update(
-        deleted=True, deleted_at=now
-    )
-    PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
-        deleted=True, deleted_at=now
-    )
-    nodes.update(deleted=True, deleted_at=now)
+    # Resolve node types once, without saving. Only dynamic nodes use the
+    # supplied prompt; new prompts have no existing parent to lock.
+    prepared = [(_build_node(version, data), data) for data in nodes_data]
+    template_ids = set()
+    for node, data in prepared:
+        if node.node_template and node.node_template.input_mode == PortMode.DYNAMIC:
+            template_id = (data.get("prompt_template") or {}).get("prompt_template_id")
+            if template_id:
+                template_ids.add(template_id)
+
+    if not version._state.adding:
+        # A replacement also writes existing nodes. Match PATCH's node-before-
+        # template order rather than waiting on those nodes with a template held.
+        list(
+            Node.no_workspace_objects.filter(graph_version=version)
+            .order_by("pk")
+            .select_for_update(no_key=True)
+            .values_list("pk", flat=True)
+        )
+    lock_prompt_templates(template_ids, organization, workspace)
+
+    if version._state.adding:
+        version.save(force_insert=True)
+    else:
+        now = timezone.now()
+        Edge.no_workspace_objects.filter(graph_version=version).update(
+            deleted=True, deleted_at=now
+        )
+        NodeConnection.no_workspace_objects.filter(graph_version=version).update(
+            deleted=True, deleted_at=now
+        )
+        nodes = Node.no_workspace_objects.filter(graph_version=version)
+        Port.no_workspace_objects.filter(node__in=nodes).update(
+            deleted=True, deleted_at=now
+        )
+        PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
+            deleted=True, deleted_at=now
+        )
+        nodes.update(deleted=True, deleted_at=now)
 
     skip_validation = new_status != GraphVersionStatus.ACTIVE
 
     node_id_to_node: dict[UUID, Node] = {}
-    for node_data in nodes_data:
-        node = create_node(
-            version,
-            node_data,
-            skip_validation=skip_validation,
-            organization=organization,
-            workspace=workspace,
-        )
+    for node, node_data in prepared:
+        node.save(skip_validation=skip_validation)
         node_id_to_node[node.id] = node
 
         prompt_data = node_data.get("prompt_template")
@@ -132,13 +145,7 @@ def update_version_content(
             # Use FE-supplied output ports if provided, otherwise create default output
             if fe_ports:
                 for port_data in fe_ports:
-                    create_port(
-                        node,
-                        port_data,
-                        skip_validation=skip_validation,
-                        organization=organization,
-                        workspace=workspace,
-                    )
+                    create_port(node, port_data, skip_validation=skip_validation)
             else:
                 effective_prompt = prompt_data or _default_prompt_data()
                 _create_default_output_port_from_prompt(node, effective_prompt)
@@ -157,24 +164,12 @@ def update_version_content(
 
             # Create output ports from FE data
             for port_data in fe_ports:
-                create_port(
-                    node,
-                    port_data,
-                    skip_validation=skip_validation,
-                    organization=organization,
-                    workspace=workspace,
-                )
+                create_port(node, port_data, skip_validation=skip_validation)
 
         # 3. Use FE ports if provided (fixes the bug - FE ports were being ignored)
         elif fe_ports:
             for port_data in fe_ports:
-                create_port(
-                    node,
-                    port_data,
-                    skip_validation=skip_validation,
-                    organization=organization,
-                    workspace=workspace,
-                )
+                create_port(node, port_data, skip_validation=skip_validation)
 
         # 4. Fallback: template-based auto-creation (preserves backward compatibility)
         elif node.node_template:
@@ -369,28 +364,10 @@ def _resolve_ref_graph_version(
         ) from None
 
 
-def _reference_scope(
-    version: GraphVersion, organization: Any, workspace: Any
-) -> tuple[Any, Any]:
-    """Default omitted reference scope to the destination graph, not the reference.
-
-    An omitted workspace inherits the destination workspace even when the caller
-    supplies an organization. Only a destination without a workspace defaults to
-    organization-wide references. Explicit scope and template access are unchanged.
-    """
-    if organization is None:
-        organization = version.graph.organization_id
-    if workspace is None:
-        workspace = version.graph.workspace_id
-    return organization, workspace
-
-
 def create_node(
     version: GraphVersion,
     node_data: dict[str, Any],
     skip_validation: bool = False,
-    organization: Any = None,
-    workspace: Any = None,
 ) -> Node:
     """
     Create a node from node_data dictionary.
@@ -398,6 +375,8 @@ def create_node(
     Args:
         version: The GraphVersion this node belongs to.
         node_data: Dictionary containing node fields (must include 'id' field).
+            ref_graph_version_id resolves only within the reference scope of
+            the version's own graph.
 
     Returns:
         The created Node instance.
@@ -405,18 +384,18 @@ def create_node(
     Raises:
         ValidationError: If referenced node_template or graph_version not found.
     """
-    if organization is None:
-        organization = version.graph.organization
-    if workspace is None:
-        workspace = version.graph.workspace
+    node = _build_node(version, node_data)
+    node.save(skip_validation=skip_validation)
+    return node
+
+
+def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
     node_template = _resolve_node_template(node_data.get("node_template_id"))
-    if node_data.get("ref_graph_version_id"):
-        organization, workspace = _reference_scope(version, organization, workspace)
     ref_graph_version = _resolve_ref_graph_version(
         version.graph, node_data.get("ref_graph_version_id")
     )
 
-    node = Node(
+    return Node(
         id=node_data["id"],  # Use frontend-provided UUID
         graph_version=version,
         type=node_data["type"],
@@ -427,43 +406,31 @@ def create_node(
         position=node_data.get("position", {}),
     )
 
-    node.save(skip_validation=skip_validation)
-    return node
-
-
-def _resolve_ref_port(node: Node, ref_port_id: str | None) -> Port | None:
-    """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
-    if not ref_port_id:
-        return None
-    try:
-        return Port.no_workspace_objects.using("default").get(
-            pk=ref_port_id,
-            node__graph_version_id=node.ref_graph_version_id,
-            node__deleted=False,
-        )
-    except Port.DoesNotExist:
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found") from None
-
 
 def create_port(
     node: Node,
     port_data: dict[str, Any],
     skip_validation: bool = False,
-    organization: Any = None,
-    workspace: Any = None,
 ) -> Port:
     """
     Create a port from port_data dictionary.
 
     Args:
         node: The Node this port belongs to.
-        port_data: Dictionary containing port fields.
+        port_data: Dictionary containing port fields. ref_port_id resolves
+            only to a same-direction port of the node's referenced version.
         skip_validation: If True, skip model-level validation (for drafts).
 
     Returns:
         The created Port instance.
     """
-    ref_port = _resolve_ref_port(node, port_data.get("ref_port_id"))
+    owner = node.graph_version.graph
+    ref_port = _resolve_ref_port(
+        node,
+        port_data.get("ref_port_id"),
+        port_data["direction"],
+        reference_versions(owner.organization_id, owner.workspace_id),
+    )
 
     port = Port(
         node=node,

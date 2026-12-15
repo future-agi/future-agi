@@ -117,3 +117,26 @@ def test_catalog_view_loader_falls_back_to_gateway_bundle_with_nonzero_apps(
     ids = {app["id"] for app in bundle["apps"]}
     for app_id, _, _ in _SELF_HOSTED_APPS:
         assert app_id in ids
+
+
+def test_backend_catalog_bundle_packaged_for_docker_images(monkeypatch, tmp_path):
+    packaged = catalog_views._DEFAULT_GZ_BUNDLE_PATH
+    assert packaged.exists(), f"expected packaged backend catalog at {packaged}"
+    assert packaged.read_bytes() == _GATEWAY_BUNDLE.read_bytes()
+
+    # Simulate container layout where sibling agentcc-gateway checkout is absent.
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.setattr(
+        catalog_views, "_DEFAULT_BUNDLE_PATH", tmp_path / "missing-catalog.json"
+    )
+    monkeypatch.setattr(
+        catalog_views,
+        "_GATEWAY_FALLBACK_BUNDLE_PATH",
+        tmp_path / "missing-gateway-catalog.json.gz",
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    assert catalog_views._bundle_path() == packaged
+    bundle = catalog_views._load_catalog_bundle()
+    assert len(bundle["apps"]) > 0

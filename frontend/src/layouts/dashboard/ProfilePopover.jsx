@@ -12,7 +12,6 @@ import {
 import React from "react";
 import { useNavigate } from "react-router";
 import { useAuthContext } from "src/auth/hooks";
-import { signOutToSignIn } from "src/auth/sign-out";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
 import { trackEvent, Events } from "src/utils/Mixpanel";
@@ -26,7 +25,10 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
 
   const navigate = useNavigate();
 
-  const onLogoutClick = () => signOutToSignIn(logout, navigate);
+  const onLogoutClick = () => {
+    logout();
+    navigate("/", { replace: true });
+  };
 
   // const ShieldIcon = ({ ...props }) => {
   //   return (
@@ -167,7 +169,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
                 sx={{ padding: 1 }}
                 onClick={() => {
                   onClose();
-                  navigate("/dashboard/keys");
+                  navigate("/dashboard/settings/api_keys");
                   trackEvent(Events.apiKeysButtonClicked);
                 }}
               >
@@ -241,7 +243,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
               />
             </ListItemIcon>
             <ListItemText
-              primary="Log out"
+              primary="Logout"
               primaryTypographyProps={{
                 fontSize: "12px",
                 fontWeight: 400,

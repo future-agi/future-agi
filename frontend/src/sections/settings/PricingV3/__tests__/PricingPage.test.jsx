@@ -280,6 +280,21 @@ describe("PricingPage", () => {
     });
   });
 
+  it("states that storage is billed monthly on the data ingested", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    // The amount pattern accepts the real "$2" and this file's mocked "$2.0000".
+    expect(
+      await screen.findByText(
+        /^Storage is billed monthly on the data ingested\. The first 50 GB each month are included; above that, tiered rates start at \$2(\.0+)? per GB\.$/,
+      ),
+    ).toBeInTheDocument();
+    // Each of the three storage tiers shows its rate per GB ingested per month.
+    expect(screen.getAllByText("per GB/mo")).toHaveLength(3);
+    expect(screen.queryByText("per GB")).not.toBeInTheDocument();
+  });
+
   it("renders custom pricing from the v2 camelCase contract", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -315,6 +330,10 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your plan features")).toBeInTheDocument();
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
+    // As above: the real "$1.25" or this file's mocked "$1.2500".
+    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent(
+      /^\$1\.25(0+)? per GB\/mo$/,
+    );
   });
 
   it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {
@@ -802,5 +821,128 @@ describe("PricingPage", () => {
     expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
+  });
+
+  describe("Dedicated Warm Pool purchase gate (OME-1592)", () => {
+    const UNAVAILABLE =
+      "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+    const warmPoolReply = (warmPool, extraAddons = []) => ({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "payg",
+          plan_v2: "team",
+          addons: [
+            {
+              key: "sandbox_burst",
+              display_name: "Dedicated Warm Pool",
+              platform_fee_monthly: 200,
+              ...warmPool,
+            },
+            ...extraAddons,
+          ],
+        },
+      },
+    });
+
+    it("disables the Add button with honest copy when the API turns purchase off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          features: {
+            eligible_plans: ["team", "business"],
+            purchase_enabled: false,
+          },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      const note = await screen.findByTestId("addon-unavailable-sandbox_burst");
+      expect(note).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.getByRole("button", { name: "Temporarily unavailable" }),
+      ).toBeDisabled();
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    it("fails closed when the API sends no purchase flag for the warm pool", async () => {
+      mockGet.mockResolvedValue(warmPoolReply({ features: {} }));
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(
+        await screen.findByTestId("addon-unavailable-sandbox_burst"),
+      ).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sells the warm pool only when the API says purchase is enabled", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: true } }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Add Dedicated Warm Pool"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Add Dedicated Warm Pool Add-on/i),
+        ).toBeInTheDocument();
+      });
+      expect(
+        screen.queryByTestId("addon-unavailable-sandbox_burst"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps Remove working for an active warm pool while purchase is off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          is_current: true,
+          features: { purchase_enabled: false },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Remove add-on"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Remove Dedicated Warm Pool/i),
+        ).toBeInTheDocument();
+      });
+    });
+
+    it("leaves other add-ons purchasable unless the API sends purchase_enabled: false", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: false } }, [
+          {
+            key: "security_pack",
+            display_name: "Security Pack",
+            platform_fee_monthly: 250,
+            features: { has_audit_logs: true },
+          },
+          {
+            key: "boost",
+            display_name: "Boost",
+            platform_fee_monthly: 250,
+            features: { purchase_enabled: false },
+          },
+        ]),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(await screen.findByText("Add Security Pack")).toBeEnabled();
+      expect(screen.getByTestId("addon-unavailable-boost")).toHaveTextContent(
+        "This add-on is temporarily unavailable.",
+      );
+      expect(screen.queryByText("Add Boost")).not.toBeInTheDocument();
+    });
   });
 });

@@ -1,40 +1,25 @@
 """Deliver one webhook to a public, DNS-pinned destination without redirects."""
 
-import ipaddress
 import json as json_module
-import math
 from urllib.parse import urlsplit
 
-from tfc.utils import ssrf_guard
-from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool
-
-_DNS_TIMEOUT_SECONDS = 2
-_DESTINATION_ERROR = "Webhook URL must use an allowed scheme and a public destination without credentials."
+from tfc.utils.redaction import http_client_span_url_scope
+from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
 
 
-def validate_webhook_url(url: str, *, resolve=True, https_only=False) -> None:
-    """Validate syntax; optionally check DNS with a bounded wait.
-
-    Task mutations use resolve=False and https_only=True. Keep the bounded DNS
-    preflight for existing callers; it never authorizes a later delivery.
-    """
-    parsed, _ = _destination(url, https_only=https_only)
-    if resolve:
-        try:
-            _resolve_address(
-                parsed.hostname, ssrf_guard._monotonic() + _DNS_TIMEOUT_SECONDS
-            )
-        except TimeoutError:
-            raise SsrfBlocked("Webhook destination lookup timed out.") from None
+def validate_webhook_url(
+    url: str, *, resolve: bool = True, https_only: bool = False
+) -> None:
+    """Validate stored destinations; delivery must resolve and pin them again."""
+    _destination(url, resolve=resolve, https_only=https_only)
 
 
-def _destination(url, *, https_only=False):
-    """Parse and reject unsafe literal destinations without any network I/O."""
+def _destination(url, *, resolve: bool = True, https_only: bool = False):
+    allowed_schemes = ("https",) if https_only else ("http", "https")
     try:
         parsed = urlsplit(url)
-        schemes = ("https",) if https_only else ("http", "https")
         if (
-            parsed.scheme not in schemes
+            parsed.scheme not in allowed_schemes
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
@@ -48,49 +33,31 @@ def _destination(url, *, https_only=False):
             port = 443 if parsed.scheme == "https" else 80
         if not 1 <= port <= 65535:
             raise ValueError
-        try:
-            address = ipaddress.ip_address(parsed.hostname)
-        except ValueError:
-            address = None
-        if (
-            address is not None
-            and ssrf_guard.classify_ip(address) is not ssrf_guard.IPClass.PUBLIC
-        ):
-            raise ValueError
-    except (ValueError, UnicodeError):
-        raise SsrfBlocked(_DESTINATION_ERROR) from None
-    return parsed, port
-
-
-def _resolve_address(host, deadline):
-    try:
-        return ssrf_guard._resolve_before_deadline(host, deadline)
+        address = _resolve_pinned_ip(parsed.hostname) if resolve else None
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
-        raise SsrfBlocked(_DESTINATION_ERROR) from None
+        raise SsrfBlocked(
+            "Webhook URL must resolve only to public HTTP(S) destinations."
+        ) from None
+    return parsed, port, address
 
 
 def post_webhook(
-    url: str, *, json: dict, headers: dict, timeout: float, https_only=False
+    url: str,
+    *,
+    json: dict,
+    headers: dict,
+    timeout: float,
+    expected_status: int | None = None,
 ) -> None:
-    """POST once under a total deadline, refusing every redirect.
+    """POST once, refusing every redirect so the payload cannot change audience.
 
-    ``https_only`` re-checks the scheme at delivery time, so a cleartext URL
-    written to a row outside the serializer is refused before any network I/O.
-
-    DNS has a separate short cap within the attempt budget. Reuse safe_fetch's
-    bounded resolver, pinned public address, TLS verification and deadline-aware
-    connection so slow headers cannot extend the wait via socket activity.
-    Responses are not consumed; their contents are not part of the contract.
+    Reuse the same public-address classification, DNS pinning, TLS hostname
+    verification and proxy-independent connection pool as safe_fetch. Responses
+    are not consumed; their contents are not part of the notification contract.
     """
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("Webhook timeout must be finite and positive.")
-    deadline = ssrf_guard._monotonic() + timeout
-    parsed, port = _destination(url, https_only=https_only)
+    parsed, port, address = _destination(url)
     host = parsed.hostname
-    address = _resolve_address(
-        host, min(deadline, ssrf_guard._monotonic() + _DNS_TIMEOUT_SECONDS)
-    )
     host_header = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme == "https" else 80
     if port != default_port:
@@ -99,27 +66,24 @@ def post_webhook(
     if parsed.query:
         path += f"?{parsed.query}"
     body = json_module.dumps(json, allow_nan=False).encode("utf-8")
-    ssrf_guard._remaining(deadline)
     pool = _open_pinned_pool(parsed.scheme, address, host, port, timeout)
-    pool.ConnectionCls = (
-        ssrf_guard._DeadlineHTTPSConnection
-        if parsed.scheme == "https"
-        else ssrf_guard._DeadlineHTTPConnection
-    )
-    pool.conn_kw["deadline"] = deadline
     response = None
     try:
-        response = pool.request(
-            "POST",
-            path,
-            body=body,
-            headers={**headers, "Host": host_header},
-            redirect=False,
-            retries=False,
-            preload_content=False,
-        )
-        ssrf_guard._remaining(deadline)
-        if not 200 <= response.status < 300:
+        with http_client_span_url_scope(
+            redact_path=True, host_override=str(host_header)
+        ):
+            response = pool.request(
+                "POST",
+                path,
+                body=body,
+                headers={**headers, "Host": host_header},
+                redirect=False,
+                retries=False,
+                preload_content=False,
+            )
+        if not 200 <= response.status < 300 or (
+            expected_status is not None and response.status != expected_status
+        ):
             raise ValueError("Webhook destination did not accept the notification.")
     finally:
         if response is not None:

@@ -36,7 +36,6 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
-      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -45,12 +44,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
-      webhookEndpoint: (id) =>
-        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
-      workspaceWebhookEndpoint: (workspaceId, id) =>
-        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
-      // The personal Keys page as a Settings page (Organization > API keys).
-      keys: `${ROOTS.DASHBOARD}/settings/keys`,
+      apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -169,8 +163,8 @@ export const paths = {
       root: `${ROOTS.DASHBOARD}/gateway`,
       overview: `${ROOTS.DASHBOARD}/gateway`,
       keys: `${ROOTS.DASHBOARD}/gateway/keys`,
-      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
+      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
       models: `${ROOTS.DASHBOARD}/gateway/models`,
@@ -199,7 +193,6 @@ export const paths = {
       webhooks: `${ROOTS.DASHBOARD}/gateway/webhooks`,
       sessions: `${ROOTS.DASHBOARD}/gateway/sessions`,
       runs: `${ROOTS.DASHBOARD}/gateway/runs`,
-      // Run ids come from the caller's x-agentcc-run-id header, so encode them.
       runDetail: (runId) =>
         `${ROOTS.DASHBOARD}/gateway/runs/${encodeURIComponent(runId)}`,
       customProperties: `${ROOTS.DASHBOARD}/gateway/custom-properties`,
@@ -212,13 +205,14 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
-    // Agent infrastructure (Omega). Registered only when VITE_OMEGA_CONSOLE=1.
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
     studio: `${ROOTS.DASHBOARD}/studio`,
     deployments: {
       root: `${ROOTS.DASHBOARD}/deployments`,
@@ -227,7 +221,6 @@ export const paths = {
         `${ROOTS.DASHBOARD}/deployments/${encodeURIComponent(id)}${
           tab ? `/${encodeURIComponent(tab)}` : ""
         }`,
-      // The agent registry (D5): hosted and local agents in one list.
       agents: {
         root: `${ROOTS.DASHBOARD}/deployments/agents`,
         detail: (source, id) =>
@@ -246,10 +239,7 @@ export const paths = {
     console: {
       root: `${ROOTS.DASHBOARD}/console`,
     },
-    // Where sign-in lands when the Omega switch is on: Console Chat for a
-    // workspace admitted to the Console, else the usual page (DEMO-FIX-2).
     omegaLanding: `${ROOTS.DASHBOARD}/home`,
-    // Omega Hub. The page links themselves come from sections/omega/hub/constants.js.
     hub: {
       root: `${ROOTS.DASHBOARD}/hub`,
     },

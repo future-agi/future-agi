@@ -10,6 +10,7 @@ network access or ML models inside the sandbox.
 
 import base64
 import json
+import os
 import subprocess
 
 import structlog
@@ -17,7 +18,9 @@ import structlog
 from agentic_eval.core.embeddings.serving_client import (
     ServingUnavailableError,
     require_serving,
+    serving_base_url,
 )
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -53,7 +56,7 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_bad_status",
                 status=response.status_code,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         ct = (
@@ -66,13 +69,15 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_rejected_content_type",
                 content_type=ct,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         return response.content, ct or "application/octet-stream"
     except Exception as e:
         logger.warning(
-            "image_preprocess_fetch_failed", url=stripped[:120], error=str(e)
+            "image_preprocess_fetch_failed",
+            url=redact_media_url(stripped),
+            error=redact_media_error(e, raw_url=stripped),
         )
         return None
 
@@ -193,22 +198,25 @@ def preprocess_inputs(eval_name, inputs):
         # Fail the eval with the reason, not a score computed without data.
         raise
     except Exception as e:
-        logger.warning(f"Preprocessing failed for {eval_name}: {e}")
+        logger.warning(
+            "eval_preprocessing_failed",
+            eval_name=eval_name,
+            error=redact_media_error(e),
+        )
         return inputs
 
 
 @register_preprocessor("embedding_similarity")
 @register_preprocessor("semantic_list_contains")
 def _preprocess_serving_embeddings(inputs):
-    """The built-in embedding evals, which score in the backend through model
-    serving (``calculate_embedding_similarity`` and
-    ``calculate_semantic_list_contains``).
+    """Evals whose sandbox code calls model serving directly.
 
-    Fails fast with the reason when serving is not running, before the eval
-    runs. The inputs carry no serving URL: the backend has it, and the
-    result echoes its inputs.
+    Fails fast when serving is not running, instead of letting the sandbox
+    time out on it and report a 0 score, and hands the sandbox the configured
+    ``MODEL_SERVING_URL`` in place of its built-in ``http://serving:8080``.
     """
     require_serving()
+    inputs["_model_serving_url"] = serving_base_url()
     return inputs
 
 
@@ -296,7 +304,8 @@ def _preprocess_clip(inputs):
         # the eval body will see no embeddings and return its standard
         # "preprocessing required" error, which is the right UX.
         logger.warning(
-            f"CLIP preprocessing failed (eval will return preprocessing-required error): {e}"
+            "clip_preprocessing_failed",
+            error=redact_media_error(e),
         )
 
     return inputs
@@ -317,7 +326,7 @@ def _preprocess_fid(inputs):
         return inputs
 
     try:
-        import numpy as np  # noqa: F401 - availability check
+        import numpy as np
         import torch
         from torchmetrics.image.fid import FrechetInceptionDistance
 
@@ -357,8 +366,8 @@ def _preprocess_fid(inputs):
             fid_metric.update(x, real=False)
 
         # Extract the raw features
-        _real_features = fid_metric.real_features_sum.cpu().numpy()
-        _fake_features = fid_metric.fake_features_sum.cpu().numpy()
+        real_features = fid_metric.real_features_sum.cpu().numpy()
+        fake_features = fid_metric.fake_features_sum.cpu().numpy()
 
         # Actually, we need per-image features, not sums.
         # Simpler approach: compute FID directly and pass the score
@@ -376,7 +385,10 @@ def _preprocess_fid(inputs):
     except ImportError as e:
         logger.warning(f"FID preprocessing requires torch/torchmetrics: {e}")
     except Exception as e:
-        logger.warning(f"FID preprocessing failed: {e}")
+        logger.warning(
+            "fid_preprocessing_failed",
+            error=redact_media_error(e),
+        )
 
     return inputs
 
@@ -429,20 +441,25 @@ def _preprocess_dead_air_detection(inputs):
         inputs["_dead_air_error"] = f"Audio loader unavailable: {e}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as e:
-        logger.warning("dead_air_preprocess_load_failed", error=str(e))
+        logger.warning(
+            "dead_air_preprocess_load_failed",
+            error=redact_media_error(e, raw_url=audio_value),
+        )
         inputs["_dead_air_error"] = f"Could not load audio: {e}"
         return inputs
 
     try:
         import io
-
         import librosa
     except ImportError as e:
         logger.warning("dead_air_preprocess_librosa_missing", error=str(e))
@@ -481,37 +498,26 @@ def _preprocess_dead_air_detection(inputs):
 
     frame_length = max(1, int(0.1 * sr))
     hop_length = max(1, frame_length // 2)
-    rms = librosa.feature.rms(
-        y=y, frame_length=frame_length, hop_length=hop_length, center=True
-    )[0]
+    rms = librosa.feature.rms(y=y, frame_length=frame_length, hop_length=hop_length)[0]
 
     silent_frames = rms < silence_threshold
     total_frames = len(rms)
-    total_samples = len(y)
-    silent_samples = 0
-    gap_samples = 0
-    max_gap_samples = 0
-    frame_start = 0
-    for i, is_silent in enumerate(silent_frames):
-        # Split real samples at midpoints between the centered RMS frames.
-        # The first/last bins stop at the clip boundaries, including any tail;
-        # analysis padding must not contribute to silence or gap duration.
-        frame_end = (
-            min(total_samples, (i + 1) * hop_length - hop_length // 2)
-            if i + 1 < total_frames
-            else total_samples
-        )
-        frame_samples = frame_end - frame_start
-        if is_silent:
-            silent_samples += frame_samples
-            gap_samples += frame_samples
-            max_gap_samples = max(max_gap_samples, gap_samples)
-        else:
-            gap_samples = 0
-        frame_start = frame_end
+    dead_air_duration = float(silent_frames.sum()) * (hop_length / sr)
+    dead_air_percentage = (dead_air_duration / duration) * 100.0
 
-    dead_air_percentage = (silent_samples / total_samples) * 100.0
-    max_gap_ms = float(max_gap_samples / sr * 1000.0)
+    gaps_ms = []
+    in_gap = False
+    gap_start = 0
+    for i, is_silent in enumerate(silent_frames):
+        if is_silent and not in_gap:
+            in_gap = True
+            gap_start = i
+        elif not is_silent and in_gap:
+            in_gap = False
+            gaps_ms.append((i - gap_start) * (hop_length / sr) * 1000.0)
+    if in_gap:
+        gaps_ms.append((total_frames - gap_start) * (hop_length / sr) * 1000.0)
+    max_gap_ms = float(max(gaps_ms)) if gaps_ms else 0.0
 
     inputs["_dead_air_percentage"] = float(dead_air_percentage)
     inputs["_dead_air_max_gap_ms"] = max_gap_ms
@@ -543,15 +549,19 @@ def _preprocess_audio_signal_metrics(inputs):
         inputs["_audio_metrics_error"] = f"Audio loader unavailable: {exc}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
         logger.warning(
-            "audio_metrics_preprocess_load_failed", error=str(exc), exc_info=True
+            "audio_metrics_preprocess_load_failed",
+            error=redact_media_error(exc, raw_url=audio_value),
         )
         inputs["_audio_metrics_error"] = f"Could not load audio: {exc}"
         return inputs

@@ -23,12 +23,11 @@ Usage:
 import functools
 import logging
 import os
-import threading
+import time
 import uuid
-from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 import redis
 from redis.exceptions import LockError, LockNotOwnedError, RedisError
@@ -75,8 +74,8 @@ class DistributedLockManager:
 
     def __init__(
         self,
-        redis_url: str | None = None,
-        config: LockConfig | None = None,
+        redis_url: Optional[str] = None,
+        config: Optional[LockConfig] = None,
         fallback_to_local: bool = True,
     ):
         """
@@ -96,7 +95,7 @@ class DistributedLockManager:
         self._redis_url = redis_url or os.getenv(
             "REDIS_LOCK_URL", os.getenv("REDIS_URL", "redis://localhost:6379/2")
         )
-        self._redis_client: redis.Redis | None = None
+        self._redis_client: Optional[redis.Redis] = None
         self._redis_available = False
 
         self._connect_redis()
@@ -134,8 +133,8 @@ class DistributedLockManager:
     def lock(
         self,
         name: str,
-        timeout: int | None = None,
-        blocking_timeout: int | None = None,
+        timeout: Optional[int] = None,
+        blocking_timeout: Optional[int] = None,
         blocking: bool = True,
     ):
         """
@@ -245,7 +244,7 @@ class DistributedLockManager:
             logger.debug(f"Released local lock (fallback): {name}")
 
     def try_lock(
-        self, name: str, timeout: int | None = None
+        self, name: str, timeout: Optional[int] = None
     ) -> Optional["AcquiredLock"]:
         """
         Try to acquire a lock without blocking.
@@ -332,7 +331,7 @@ class DistributedLockManager:
             return result > 0
         return False
 
-    def get_lock_info(self, name: str) -> dict | None:
+    def get_lock_info(self, name: str) -> Optional[dict]:
         """
         Get information about a lock.
 
@@ -505,7 +504,7 @@ def DistributedLock(
 
 
 # Global singleton instance
-_lock_manager: DistributedLockManager | None = None
+_lock_manager: Optional[DistributedLockManager] = None
 
 
 def get_distributed_lock_manager() -> DistributedLockManager:

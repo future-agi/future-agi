@@ -33,6 +33,8 @@ def test_overview_kpis_passes_499_exclusion_filter():
     mock_qs.filter.return_value = filtered
     filtered.aggregate.return_value = {
         "total_requests": 5,
+        "priced_requests": 5,
+        "unpriced_requests": 0,
         "total_tokens": 100,
         "total_cost": 0,
         "avg_latency_ms": 100.0,

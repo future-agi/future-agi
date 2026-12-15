@@ -3,7 +3,6 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
@@ -26,10 +25,10 @@ from agent_playground.utils.graph import (
     get_linked_only_input_names,
     get_usable_input_names,
 )
-from common.utils.page_limits import enforce_page_size
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
 from tfc.routers import primary_required
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -60,8 +59,11 @@ class GraphDatasetViewSet(GenericViewSet):
 
     def get_queryset(self):
         """GraphDataset filtered by user's organization and workspace."""
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
+
+        if organization is None:
+            return GraphDataset.no_workspace_objects.none()
 
         queryset = GraphDataset.no_workspace_objects.select_related(
             "graph", "dataset"
@@ -70,8 +72,15 @@ class GraphDatasetViewSet(GenericViewSet):
             graph__is_template=False,
         )
 
-        if workspace:
-            queryset = queryset.filter(graph__workspace=workspace)
+        if workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                return GraphDataset.no_workspace_objects.none()
+            return queryset.filter(graph__workspace=workspace)
+
+        if not reads_every_workspace_of(self.request, organization):
+            return GraphDataset.no_workspace_objects.none()
 
         return queryset
 
@@ -99,7 +108,6 @@ class GraphDatasetViewSet(GenericViewSet):
         omitted the latest version (by version_number) is used.
         """
         try:
-            enforce_page_size(request.query_params.get("page_size"))
             graph_dataset = self.get_object()
             dataset = graph_dataset.dataset
             graph = graph_dataset.graph
@@ -176,8 +184,6 @@ class GraphDatasetViewSet(GenericViewSet):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
-        except APIException:
-            raise
         except Exception as e:
             logger.exception("Error getting dataset detail", error=str(e))
             return self._gm.internal_server_error_response(
@@ -213,7 +219,7 @@ class GraphDatasetViewSet(GenericViewSet):
                     return self._gm.bad_request(get_error_message("NO_COLUMNS_EXIST"))
 
                 max_order = (
-                    Row.all_objects.filter(dataset=dataset)
+                    Row.no_workspace_objects.filter(dataset=dataset)
                     .order_by("-order")
                     .values_list("order", flat=True)
                     .first()

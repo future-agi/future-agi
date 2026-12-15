@@ -1481,4 +1481,34 @@ describe("LaunchFixDialog", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("lists the engine models as proposers and submits the one picked", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.engine_models = ["anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"];
+    pinOptions(base);
+    renderDialog();
+
+    await openMore(user);
+    await pickOption(user, "Proposer model", "openai/gpt-6.1-sol");
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.proposer_model).toBe("openai/gpt-6.1-sol");
+  });
+
+  it("sends no proposer when Automatic stays picked", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.engine_models = ["openai/gpt-6.1-sol"];
+    pinOptions(base);
+    renderDialog();
+
+    await openMore(user);
+    expect(screen.getByLabelText("Proposer model")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).not.toHaveProperty("proposer_model");
+  });
 });

@@ -40,13 +40,7 @@ class FeatureDefinition:
     air_gap_behavior: AirGapBehavior = AirGapBehavior.AVAILABLE
     allowed_during_grace: bool = True
     quota_key: str | None = None
-    # A hosted Omega product under controlled rollout (READINESS 3.13, 1.10): its decision is the
-    # rollout step in service.check() (omega_rollout), combined by AND with any plan row, never the
-    # license path. The product id is omega_rollout.products' (console, sandboxes, ...).
     rollout_product: str | None = None
-    # One part of a hosted Omega product that is shown only when it works today (omega_rollout
-    # readiness: a released CLI command, a configured Hub checker). Decided by readiness alone, for
-    # every org; the part's product keeps its own rollout gate.
     readiness_part: str | None = None
 
 
@@ -316,11 +310,6 @@ FEATURE_REQUIRED_LABELS = FeatureDefinition(
 )
 
 
-# --- Hosted Omega products (controlled rollout, READINESS 3.13) ---
-# Not plan features and not license features: each ships dark and enters each stage by a server-side
-# rollout flag. `/api/capabilities/` reports them with PRODUCT_NOT_ADMITTED or PRODUCT_PAUSED.
-
-
 def _omega_product(product: str, display_name: str) -> FeatureDefinition:
     return FeatureDefinition(
         id=f"omega_{product}",
@@ -338,11 +327,6 @@ FEATURE_OMEGA_SANDBOXES = _omega_product("sandboxes", "Sandboxes")
 FEATURE_OMEGA_DEPLOYMENTS = _omega_product("deployments", "Deployments")
 FEATURE_OMEGA_STUDIO_TAB = _omega_product("studio_tab", "Studio")
 FEATURE_OMEGA_HUB = _omega_product("hub", "Omega Hub")
-
-
-# --- Parts of the hosted Omega products, shown only when they work today (omega_rollout.readiness) ---
-# A declared part answers PRODUCT_NOT_ADMITTED until it is released, so the UI hides it. An observed
-# part (hub_publish) answers SERVICE_UNAVAILABLE until it is usable: its screens stay and say why.
 
 
 def _omega_part(part: str, display_name: str) -> FeatureDefinition:
@@ -363,7 +347,6 @@ FEATURE_OMEGA_PART_DEPLOY_CLI = _omega_part("deploy_cli", "Deploy from the CLI")
 FEATURE_OMEGA_PART_DEPLOYMENT_STUDIO = _omega_part(
     "deployment_studio", "Open a deployment in Studio"
 )
-# The parity program's hide switches (omega_rollout/readiness.py SWITCH_PARTS).
 FEATURE_OMEGA_PART_DEPLOY_NO_DOWNTIME = _omega_part(
     "deploy_no_downtime", "Revision switches without downtime"
 )
@@ -380,7 +363,6 @@ FEATURE_OMEGA_PART_HOSTED_SANDBOXES = _omega_part(
 FEATURE_OMEGA_PART_HOSTED_DEPLOYMENTS = _omega_part(
     "hosted_deployments", "Deployments on hosted Future AGI"
 )
-# The managed learning service's parts (omega_rollout/readiness.py LEARNING_PARTS).
 FEATURE_OMEGA_PART_AGENT_OBSERVE = _omega_part(
     "agent_observe", "An Observe project for each Console agent"
 )
@@ -416,6 +398,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_DEDICATED_SUPPORT,
     FEATURE_AGREEMENT_METRICS,
     FEATURE_REQUIRED_LABELS,
+    FEATURE_JEV_MODELS,
     FEATURE_OMEGA_CONSOLE,
     FEATURE_OMEGA_SANDBOXES,
     FEATURE_OMEGA_DEPLOYMENTS,
@@ -433,7 +416,6 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_OMEGA_PART_HOSTED_DEPLOYMENTS,
     FEATURE_OMEGA_PART_AGENT_OBSERVE,
     FEATURE_OMEGA_PART_LEARNING_CURVES,
-    FEATURE_JEV_MODELS,
 )
 
 
@@ -462,16 +444,6 @@ MANAGED_SERVICE_FEATURES: frozenset[str] = frozenset(
     if f.execution_location == ExecutionLocation.FUTUREAGI_SERVICE
     and f.rollout_product is None
     and f.readiness_part is None
-)
-
-# The hosted Omega products, decided by the rollout step.
-ROLLOUT_FEATURES: frozenset[str] = frozenset(
-    f.id for f in _ALL_FEATURES if f.rollout_product is not None
-)
-
-# Parts of those products, decided by readiness.
-READINESS_FEATURES: frozenset[str] = frozenset(
-    f.id for f in _ALL_FEATURES if f.readiness_part is not None
 )
 
 

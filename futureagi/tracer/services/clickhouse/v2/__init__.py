@@ -28,6 +28,8 @@ permanent historical record.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from django.conf import settings
@@ -112,4 +114,20 @@ def get_reader():
     )
 
 
-__all__ = ["get_v2_config", "get_reader"]
+@contextmanager
+def reader_with_server_cap(
+    execution_cap_ms: int,
+    reader_factory: Callable[[], Any] | None = None,
+) -> Iterator[Any]:
+    """Open a ``CHSpanReader`` under an explicit application execution cap."""
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_context,
+    )
+
+    factory = reader_factory or get_reader
+    with application_read_context(True, execution_cap_ms=int(execution_cap_ms)):
+        with factory() as reader:
+            yield reader
+
+
+__all__ = ["get_v2_config", "get_reader", "reader_with_server_cap"]

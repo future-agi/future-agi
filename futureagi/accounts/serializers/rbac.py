@@ -4,6 +4,7 @@ Serializers for the new RBAC endpoints.
 
 from rest_framework import serializers
 
+from accounts.serializers.contracts import CreatedGatewayKeyRefSerializer
 from tfc.constants.levels import Level
 from tfc.utils.email_fields import IDNAEmailField
 
@@ -83,7 +84,6 @@ class InviteLinkSerializer(serializers.Serializer):
 
 class InviteCreateResultSerializer(serializers.Serializer):
     invited = serializers.ListField(child=IDNAEmailField())
-    delivery_failed = serializers.ListField(child=IDNAEmailField(), required=False)
     already_members = serializers.ListField(
         child=IDNAEmailField(),
         required=False,
@@ -108,12 +108,6 @@ class InviteResendSerializer(serializers.Serializer):
     """POST /accounts/organization/invite/resend/"""
 
     invite_id = serializers.UUIDField()
-    workspace_access = WorkspaceAccessInputSerializer(many=True, required=False)
-    send_email = serializers.BooleanField(required=False, default=True)
-
-    def validate_workspace_access(self, value):
-        return InviteCreateSerializer().validate_workspace_access(value)
-
     org_level = serializers.ChoiceField(
         choices=Level.CHOICES,
         required=False,
@@ -279,6 +273,7 @@ class MemberRemoveSerializer(serializers.Serializer):
 class MemberUserMutationResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_id = serializers.UUIDField()
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class MemberUserMutationResponseSerializer(serializers.Serializer):
@@ -355,7 +350,9 @@ class WorkspaceMemberListRequestSerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=100, default=20)
     search = serializers.CharField(required=False, allow_blank=True, default="")
     filter_status = serializers.ListField(
-        child=serializers.ChoiceField(choices=["Active", "Pending", "Expired"]),
+        child=serializers.ChoiceField(
+            choices=["Active", "Pending", "Expired", "Deactivated"]
+        ),
         required=False,
         default=list,
     )

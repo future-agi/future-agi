@@ -197,4 +197,29 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(onClose).toHaveBeenCalled();
     openSpy.mockRestore();
   });
+
+  it("uses the same workspace OAuth Client ID subject and next step for both missing-client paths", async () => {
+    const expectedMessage =
+      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below or connect via Terminal / CLI.";
+
+    // Path 1: authorization_url returned without client_id
+    mockPost.mockResolvedValueOnce({
+      data: {
+        provider: "google",
+        authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+      },
+    });
+    const { unmount } = renderDialog({ initialProvider: "google" });
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+    unmount();
+
+    // Path 2: startOAuth rejects with oauth_client_not_configured and no message
+    mockPost.mockRejectedValueOnce({
+      response: { data: { error: { code: "oauth_client_not_configured" } } },
+    });
+    renderDialog({ initialProvider: "google" });
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+  });
 });

@@ -14,6 +14,7 @@ with nothing added, never "not found".
 from __future__ import annotations
 
 import re
+from typing import Any, cast
 
 import structlog
 from rest_framework import status
@@ -224,14 +225,14 @@ class PublicQueueItemsView(_QueueView):
         try:
             with application_read_context(execution_cap_ms=_timeout_ms()):
                 # Raise mode: a failed ClickHouse read must not read as absent.
-                resolved = app_queues.resolve_source_objects_bulk(
+                resolved = cast(Any, app_queues).resolve_source_objects_bulk(
                     items_data,
                     project_id=str(project.pk),
                     organization=request.organization,
                     workspace=getattr(request, "workspace", None),
                     raise_on_error=True,
                 )
-                response = viewset._add_items_enumerated(
+                response = cast(Any, viewset)._add_items_enumerated(
                     request,
                     queue,
                     items_data,
@@ -247,7 +248,7 @@ class PublicQueueItemsView(_QueueView):
         for message in result["errors"]:
             match = _NOT_FOUND_ERROR.match(message)
             kind = _PUBLIC_TYPE_OF_SOURCE.get(match.group(1)) if match else None
-            if kind:
+            if match is not None and kind:
                 not_found.append({"object_type": kind, "object_id": match.group(2)})
         # The app gives only a reason for these, so name them from the sources
         # read above. It checks availability first: none is also in not_found.
@@ -315,7 +316,8 @@ class PublicQueueItemCompleteView(_QueueView):
             with application_read_context(execution_cap_ms=_timeout_ms()):
                 # The app's checks and saved state, without the next item
                 # the app's screen moves on to.
-                denied = QueueItemViewSet()._complete_item_state(request, item)
+                complete_item_state = cast(Any, QueueItemViewSet())._complete_item_state
+                denied = complete_item_state(request, item)
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_complete_failed", exc)
         if denied is not None:

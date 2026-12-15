@@ -399,6 +399,36 @@ describe("queue detail workspace mode helpers", () => {
         }),
       ).toEqual({ currentPosition: 5, total: 7 });
     });
+
+    it("falls back to queue-wide progress when user_progress is 1/1 while navigating across more queue items", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: false,
+          hasNext: true,
+          progress: {
+            total: 5,
+            current_position: 2,
+            user_progress: { total: 1, current_position: 1 },
+          },
+        }),
+      ).toEqual({ currentPosition: 2, total: 5 });
+    });
+
+    it("falls back to queue-wide progress when user_progress current_position is null", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: true,
+          hasNext: false,
+          progress: {
+            total: 6,
+            current_position: 4,
+            user_progress: { total: 1, current_position: null },
+          },
+        }),
+      ).toEqual({ currentPosition: 4, total: 6 });
+    });
   });
 
   describe("annotationSubmitSuccessMessage", () => {
@@ -915,7 +945,7 @@ describe("LabelPanel", () => {
       />,
     );
 
-    const itemNotes = screen.getByPlaceholderText(/^Why\? \(optional/);
+    const itemNotes = screen.getByPlaceholderText("Add notes for this item...");
     expect(itemNotes).toHaveValue("existing whole item note");
 
     await user.clear(itemNotes);
@@ -987,7 +1017,9 @@ describe("LabelPanel", () => {
         screen.getByPlaceholderText("Add notes for this label..."),
       ).toHaveValue("");
     });
-    expect(screen.getByPlaceholderText(/^Why\? \(optional/)).toHaveValue("");
+    expect(
+      screen.getByPlaceholderText("Add notes for this item..."),
+    ).toHaveValue("");
 
     expect(
       screen.getByRole("button", { name: /submit & next/i }),
@@ -1088,9 +1120,9 @@ describe("LabelPanel", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText(/^Why\? \(optional/)).toHaveValue(
-        "trace-level-only note",
-      );
+      expect(
+        screen.getByPlaceholderText("Add notes for this item..."),
+      ).toHaveValue("trace-level-only note");
       expect(
         screen.getByPlaceholderText("Add notes for this label..."),
       ).toHaveValue("");
@@ -2421,9 +2453,6 @@ describe("AnnotationComparisonPanel", () => {
     });
   });
 
-  // Six drafts typed key by key re-render the whole panel on every key; under
-  // the full suite's parallel load that alone takes about 30 s, so this test
-  // has its own 60 s allowance.
   it("keeps request actions reachable when targeted feedback drafts grow", async () => {
     const user = userEvent.setup();
     const manyLabels = Array.from({ length: 6 }, (_, index) => ({
@@ -2463,13 +2492,10 @@ describe("AnnotationComparisonPanel", () => {
           name: new RegExp(`feedback for ${label.name} / narda`, "i"),
         }),
       );
-      // Each draft is pasted whole: the panel re-renders on every change, and
-      // typing six drafts a key at a time took 9 s alone and ran past the 30 s
-      // test timeout in the full suite.
-      const draft = screen.getByLabelText(`Feedback for ${label.name} / Narda`);
-      await user.click(draft);
-      await user.paste(`adjust ${label.name}`);
-      expect(draft).toHaveValue(`adjust ${label.name}`);
+      await user.type(
+        screen.getByLabelText(`Feedback for ${label.name} / Narda`),
+        `adjust ${label.name}`,
+      );
     }
 
     const actionBar = screen.getByTestId("review-action-bar");
@@ -2488,7 +2514,7 @@ describe("AnnotationComparisonPanel", () => {
     expect(
       within(actionBar).getByRole("button", { name: /approve/i }),
     ).toBeDisabled();
-  }, 60000);
+  });
 
   it("does not offer targeted feedback for annotators without a submitted score", () => {
     render(

@@ -20,7 +20,7 @@ func runGatewayWithAdminToken(t *testing.T, token string, env ...string) (*exec.
 	port := freePort(t)
 	cfgPath := filepath.Join(t.TempDir(), "gateway.yaml")
 	cfg := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: %d\nadmin:\n  token: %q\n", port, token)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-config", cfgPath)

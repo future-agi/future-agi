@@ -30,6 +30,7 @@ const API_FORMAT_DISPLAY_NAMES = {
   gemini: "Gemini",
   azure: "Azure",
   bedrock: "Bedrock",
+  [DEEPGRAM_API_FORMAT]: "Deepgram",
 };
 
 // The name a person reads for an API format ("Google", not "google"). Unknown

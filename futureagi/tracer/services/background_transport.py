@@ -126,7 +126,7 @@ def _guarded_pool_classes():
     from urllib3.connection import HTTPConnection, HTTPSConnection
     from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-    class GuardedConnection:
+    class GuardedConnection(HTTPConnection):
         def send(self, data):
             # http.client.send can connect internally. Recheck after that wait,
             # immediately before sending bytes (including proxy CONNECT bodies).
@@ -159,7 +159,7 @@ def guarded_http_pool():
     guard = current_guard()
 
     class GuardedPool(PoolManager):
-        def urlopen(self, method, url, **kwargs):
+        def urlopen(self, method, url, **kwargs):  # type: ignore[override]
             with analysis_transport_scope(guard):
                 remaining = before_send()
                 configured = kwargs.get("timeout")
@@ -197,7 +197,7 @@ def requests_send(session, method, url, **kwargs):
             manager.pool_classes_by_scheme = pools
             return manager
 
-        def send(self, request, **options):
+        def send(self, request, **options):  # type: ignore[override]
             options["timeout"] = before_send(options.get("timeout"))
             return super().send(request, **options)
 

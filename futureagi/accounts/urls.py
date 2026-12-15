@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
+    aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
     aws_marketplace_verify_token,
@@ -15,9 +16,6 @@ from accounts.views.gcp_marketplace import (
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
-from accounts.views.omega_observe_target import OmegaObserveTargetView
-from accounts.views.omega_session import OmegaSessionExchangeView
-from accounts.views.omega_trigger_admission import OmegaTriggerAdmissionView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -53,12 +51,6 @@ from accounts.views.signup import (
     update_user_full_name,
     user_logout,
     user_signup,
-)
-from accounts.views.step_up import (
-    StepUpPasskeyOptionsView,
-    StepUpPasskeyView,
-    StepUpPasswordView,
-    StepUpSSOView,
 )
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
@@ -106,24 +98,8 @@ router = DefaultRouter()
 router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
 
 auth_urls = [
-    path(
-        "omega/trigger-admission/",
-        OmegaTriggerAdmissionView.as_view(),
-        name="omega-trigger-admission",
-    ),
-    path(
-        "omega/observe-target/",
-        OmegaObserveTargetView.as_view(),
-        name="omega-observe-target",
-    ),
-    path(
-        "omega/session-exchange/",
-        OmegaSessionExchangeView.as_view(),
-        name="omega-session-exchange",
-    ),
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
-    # CR-07: sign-in redirects carry a one-time code; the app redeems it here.
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
 ]
@@ -142,7 +118,6 @@ signup_urls = [
         reset_password_confirm,
         name="reset-password-confirm",
     ),
-    path("change-password/", change_password, name="change-password"),
     path(
         "change-password/",
         change_password,
@@ -356,6 +331,11 @@ aws_marketplace_urls = [
         aws_marketplace_launch_software,
         name="aws-marketplace-launch-software",
     ),
+    path(
+        "aws-marketplace/launch-claim/",
+        aws_marketplace_claim_launch,
+        name="aws-marketplace-launch-claim",
+    ),
 ]
 
 gcp_marketplace_urls = [
@@ -424,14 +404,6 @@ passkey_urls = [
         PasskeyRegisterVerifyView.as_view(),
         name="passkey_register_verify",
     ),
-    path("step-up/password/", StepUpPasswordView.as_view(), name="step_up_password"),
-    path(
-        "step-up/passkey/options/",
-        StepUpPasskeyOptionsView.as_view(),
-        name="step_up_passkey_options",
-    ),
-    path("step-up/passkey/", StepUpPasskeyView.as_view(), name="step_up_passkey"),
-    path("step-up/sso/", StepUpSSOView.as_view(), name="step_up_sso"),
     path("passkeys/", PasskeyListView.as_view(), name="passkey_list"),
     path("passkeys/<uuid:pk>/", PasskeyDetailView.as_view(), name="passkey_detail"),
     path(

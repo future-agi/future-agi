@@ -3,6 +3,7 @@ import json
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -10,7 +11,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
-from accounts.authentication import allows_no_workspace
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.permissions import (
     RefusesSupportSession,
@@ -45,7 +46,11 @@ from accounts.services.recovery_service import (
     get_remaining_count,
     verify_recovery_code,
 )
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import (
+    CredentialStateChanged,
+    issue_tokens,
+    lock_current_user,
+)
 from accounts.services.totp_service import (
     confirm_totp_device,
     create_totp_device,
@@ -55,12 +60,15 @@ from accounts.services.totp_service import (
 )
 from accounts.services.two_factor_challenge import (
     consume_challenge,
+    hashed_user_id,
+    log_challenge_outcome,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
@@ -78,16 +86,41 @@ _TOTP_SETUP_ERRORS = frozenset(
 )
 
 
+def _compute_new_org_flag(user: User) -> bool:
+    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user,
+            is_active=True,
+            deleted=False,
+        )
+        .select_related("organization")
+        .order_by("created_at")
+        .first()
+    )
+    if membership is None or membership.organization is None:
+        return False
+    return bool(
+        membership.organization.is_new
+        and membership.role == OrganizationRoles.OWNER.value
+    )
+
+
 class TOTPRateThrottle(UserRateThrottle):
     scope = "totp"
     rate = "5/min"
 
     def get_ident(self, request):
-        # Anonymous requests are keyed on the client address: through the
-        # configured proxies when AUTH_TRUSTED_PROXY_CIDRS is set.
-        if trusted_proxies_configured():
-            return get_client_ip(request)[0]
-        return super().get_ident(request)
+        # Anonymous requests are keyed on the client address: the connection's
+        # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
+        return get_client_ip(request)[0]
+
+    def get_cache_key(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            _, routable = get_client_ip(request)
+            if not trusted_proxies_configured() and not routable:
+                return None
+        return super().get_cache_key(request, view)
 
 
 class TwoFactorStatusView(APIView):
@@ -140,6 +173,7 @@ class TOTPSetupView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -149,7 +183,6 @@ class TOTPSetupView(APIView):
         responses={200: TOTPSetupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         try:
             device, provisioning_uri, secret = create_totp_device(request.user)
@@ -159,7 +192,7 @@ class TOTPSetupView(APIView):
                 return self._gm.bad_request(setup_error)
             logger.warning(
                 "totp_setup_failed",
-                user_id=str(request.user.id),
+                user_id_hash=hashed_user_id(request.user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Could not complete the two-factor step.")
@@ -181,6 +214,7 @@ class TOTPConfirmView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
@@ -190,7 +224,6 @@ class TOTPConfirmView(APIView):
         responses={200: TOTPConfirmResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         code = request.validated_data["code"]
         if not confirm_totp_device(request.user, code):
@@ -229,6 +262,7 @@ class TOTPDisableView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -237,7 +271,6 @@ class TOTPDisableView(APIView):
         responses={200: TOTPDisableResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("DELETE")
     def delete(self, request):
         code = request.validated_data["code"]
 
@@ -300,13 +333,18 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Verify TOTP code
         if not verify_totp_code(user, code):
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Invalid code. Please try again.")
 
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
-
-        return Response(tokens)
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="totp")
+            return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="totp")
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class TwoFactorVerifyRecoveryView(APIView):
@@ -337,15 +375,25 @@ class TwoFactorVerifyRecoveryView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
-        if not verify_recovery_code(user, code):
-            return self._gm.bad_request("Invalid or already used recovery code.")
-
-        consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
+        try:
+            with transaction.atomic():
+                user = lock_current_user(user)
+                if not verify_recovery_code(user, code):
+                    log_challenge_outcome("failed", user.id, method="recovery")
+                    return self._gm.bad_request(
+                        "Invalid or already used recovery code."
+                    )
+                consume_challenge(challenge_id)
+                tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="recovery")
+            return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
-        response_data = {**tokens}
+        response_data = {**tokens, "new_org": _compute_new_org_flag(user)}
         if remaining <= 2:
             response_data["recovery_codes_warning"] = (
                 f"You have {remaining} recovery codes remaining."
@@ -445,15 +493,20 @@ class TwoFactorVerifyPasskeyView(APIView):
         except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
             logger.warning(
                 "passkey_2fa_verification_failed",
-                user_id=str(user.id),
+                user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user, interactive=True)
-
-        return Response(tokens)
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="passkey")
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class RecoveryCodesView(APIView):
@@ -479,6 +532,7 @@ class RecoveryCodesRegenerateView(APIView):
         IsAuthenticated,
         RequiresIndependentAuth,
         RequiresPersonalSignIn,
+        RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
 
@@ -490,7 +544,6 @@ class RecoveryCodesRegenerateView(APIView):
         },
         reject_unknown_fields=True,
     )
-    @allows_no_workspace("POST")
     def post(self, request):
         user = request.user
         has_totp = False
