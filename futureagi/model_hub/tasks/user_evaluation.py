@@ -48,7 +48,7 @@ from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.views.develop_optimiser import DevelopOptimizer
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.experiment_runner import ExperimentRunner
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.temporal import temporal_activity
 
@@ -387,8 +387,14 @@ def process_single_evaluation(user_eval_metric):
 
     # Limit-checked as the model that runs (a live pin's model, else the
     # metric's own model as before).
-    api_call_type = _get_api_call_type(
+    column_model = (
         charged_model_for_metric(user_eval_metric) or ModelChoices.TURING_LARGE.value
+    )
+    api_call_type = _without_unconfigured_jev_label(
+        _get_api_call_type(column_model),
+        column_model,
+        user_eval_metric.template,
+        user_eval_metric.config,
     )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
@@ -560,9 +566,19 @@ def process_experiment_evaluation(user_eval_metric):
 
     # Limit-checked as the model that runs (a live pin's model, else the
     # metric's own model as before).
-    api_call_type = _get_api_call_type(
+    column_model = (
         charged_model_for_metric(user_eval_metric) or ModelChoices.TURING_LARGE.value
     )
+    if user_eval_metric.template.template_type == "composite":
+        # A composite's children choose their own models and are each checked when they run.
+        api_call_type = _get_api_call_type(column_model)
+    else:
+        api_call_type = _without_unconfigured_jev_label(
+            _get_api_call_type(column_model),
+            column_model,
+            user_eval_metric.template,
+            user_eval_metric.config,
+        )
     if check_usage is not None:
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:

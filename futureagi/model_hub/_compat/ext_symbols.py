@@ -73,7 +73,9 @@ def charged_model_for_metric(metric: Any, *args: Any, **kwargs: Any) -> str | No
         return _fn(metric, *args, **kwargs)
     except ImportError:
         cfg = getattr(metric, "config", None) or {}
-        return cfg.get("model") if isinstance(cfg, dict) else None
+        return (cfg.get("model") if isinstance(cfg, dict) else None) or getattr(
+            metric, "model", None
+        )
 
 
 def choice_score_override(*args: Any, **kwargs: Any):

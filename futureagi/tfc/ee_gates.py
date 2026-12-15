@@ -108,10 +108,16 @@ def jev_gate_for_template(model_name: object, template_id=None, eval_type=None):
     return None
 
 
-def ee_model_gate_for_template(model_name: object, template_id=None, eval_type=None):
+def ee_model_gate_for_template(
+    model_name: object, template_id=None, eval_type=None, organization=None
+):
     gate = jev_gate_for_template(model_name, template_id, eval_type)
     if gate is not None:
         return gate
+    if organization is not None:
+        return turing_oss_gate_for_template(
+            model_name, template_id, eval_type, organization
+        )
     return turing_oss_gate_for_template(model_name, template_id, eval_type)
 
 

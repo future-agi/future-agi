@@ -5,14 +5,14 @@ Run with: pytest model_hub/tests/test_user_evaluation_tasks.py -v
 """
 
 import uuid
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 pytest.importorskip("ee.evals.localizer.error_localizer", reason="requires ee/")
 pytestmark = pytest.mark.requires_ee
 
-from ee.evals.localizer.error_localizer import LocalizerResult
+from ee.evals.localizer.error_localizer import LocalizerResult  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -232,7 +232,6 @@ class TestProcessExperimentEvaluation:
         self, mock_mixpanel_props, mock_track, mock_row, mock_runner_class, mock_tracker
     ):
         """Test successful processing of an experiment evaluation."""
-        from model_hub.models.choices import StatusType
         from model_hub.tasks.user_evaluation import process_experiment_evaluation
 
         mock_tracker.is_running.return_value = False
@@ -420,38 +419,33 @@ class TestErrorLocalizerTask:
         mock_task = MagicMock()
         mock_task.id = task_id
 
-        # Create mock querysets for different filter calls
-        # First call: filter(status=PENDING).values_list("id", flat=True)[:50]
-        mock_qs_for_ids = MagicMock()
-        mock_values_list = MagicMock()
-        mock_values_list.__getitem__ = MagicMock(return_value=[task_id])
-        mock_qs_for_ids.values_list.return_value = mock_values_list
+        mock_task.pk = task_id
+        mock_task.source = "dataset"
+        mock_task.metadata = {}
 
-        # Second call: filter(id__in=...).update(...)
-        mock_qs_for_update = MagicMock()
-        mock_qs_for_update.update.return_value = 1
+        mock_qs_pending = MagicMock()
+        mock_qs_pending.only.return_value = [mock_task]
 
-        # Third call: filter(id__in=...) - needs to be iterable
-        mock_qs_for_tasks = MagicMock()
-        mock_qs_for_tasks.__iter__ = MagicMock(return_value=iter([mock_task]))
+        mock_claim_filtered = MagicMock()
+        mock_claim_filtered.update.return_value = 1
+        mock_claim_row = MagicMock()
+        mock_claim_row.filter.return_value = mock_claim_filtered
 
-        # Track filter calls and return appropriate mock
         call_count = [0]
 
         def filter_side_effect(**kwargs):
             call_count[0] += 1
             if call_count[0] == 1:
-                return mock_qs_for_ids
-            elif call_count[0] == 2:
-                return mock_qs_for_update
-            else:
-                return mock_qs_for_tasks
+                return mock_qs_pending
+            return mock_claim_row
 
-        mock_error_task.objects.filter.side_effect = filter_side_effect
+        mock_error_task.objects.using.return_value.filter.side_effect = (
+            filter_side_effect
+        )
 
         error_localizer_task()
 
-        mock_task.mark_as_running.assert_called_once()
+        mock_claim_filtered.update.assert_called_once_with(status="running")
         mock_process.apply_async.assert_called_once_with(args=(task_id,))
 
     @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
@@ -1302,7 +1296,7 @@ class TestErrorLocalizerGateE2E:
             eval_template=template,
             source=ErrorLocalizerSource.STANDALONE,
             source_id=uuid.uuid4(),
-            input_data={k: "x" for k in input_types},
+            input_data=dict.fromkeys(input_types, "x"),
             input_keys=list(input_types.keys()),
             input_types=input_types,
             eval_result="Failed",
@@ -1701,7 +1695,6 @@ class TestTriggerMetadataSnapshot:
     def test_span_writes_pass_threshold_on_create(
         self, mock_resolve, mock_task, _mock_workspace
     ):
-        from model_hub.models.error_localizer_model import ErrorLocalizerTask
         from model_hub.tasks.user_evaluation import (
             trigger_error_localization_for_span,
         )

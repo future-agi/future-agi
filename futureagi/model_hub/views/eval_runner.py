@@ -680,14 +680,15 @@ def _resolve_column_reference(column_ref, dataset_id):
         Column object or None if not found
     """
     # Try as UUID first
-    try:
-        return Column.objects.get(id=column_ref, dataset_id=dataset_id, deleted=False)
-    except (Column.DoesNotExist, ValueError):
-        pass
+    if is_uuid(str(column_ref)):
+        try:
+            return Column.objects.get(id=column_ref, dataset_id=dataset_id)
+        except (Column.DoesNotExist, ValueError, ValidationError):
+            pass
 
     # Try as column name within the dataset
     try:
-        return Column.objects.get(name=column_ref, dataset_id=dataset_id, deleted=False)
+        return Column.objects.get(name=column_ref, dataset_id=dataset_id)
     except Column.DoesNotExist:
         return None
 
@@ -2254,12 +2255,15 @@ class EvaluationRunner:
                 self._handle_api_call_status(api_call_log_row, CellStatus.PASS.value)
 
             # Post-eval cost-based usage emit
-            self._emit_cell_usage(
-                eval_instance,
-                api_call_log_row,
-                row,
-                judge_settlement=judge_settlement,
-            )
+            if judge_settlement is not None:
+                self._emit_cell_usage(
+                    eval_instance,
+                    api_call_log_row,
+                    row,
+                    judge_settlement=judge_settlement,
+                )
+            else:
+                self._emit_cell_usage(eval_instance, api_call_log_row, row)
 
             should_run_error_localizer = self._error_localizer_enabled(
                 selected_row=selected_row
@@ -2383,8 +2387,8 @@ class EvaluationRunner:
                 logger.error(
                     "Error in evaluation of row",
                     error_type=type(e).__name__,
-                    row_id=str(getattr(row, "id", "")),
-                    metric_id=str(getattr(self.user_eval_metric, "id", "")),
+                    row_id=row_id,
+                    metric_id=metric_id,
                     exception_traceback=sanitized_exception_traceback(e),
                 )
 
@@ -2515,7 +2519,11 @@ class EvaluationRunner:
         # out either way, so the record has the dataset_id and source the
         # runner was built with, or none (readers then use the row's own
         # source). The mappings below are also written after the stored keys.
-        server_only_keys = () if preview else ("dataset_id", "source")
+        server_only_keys = (
+            ("inputs_as_text",)
+            if preview
+            else ("dataset_id", "source", "inputs_as_text")
+        )
         api_call_config = merge_under_server_fields(
             server_fields, config, server_only_keys=server_only_keys
         )
@@ -2560,7 +2568,9 @@ class EvaluationRunner:
         )
 
         if not api_call_log_row:
-            raise ValueError("API call not allowed : Error validating the api call.")
+            raise EvalConfigError(
+                "API call not allowed : Error validating the api call."
+            )
 
         if api_call_log_row.status == APICallStatusChoices.RATE_LIMITED.value:
             # The usage limiter declined this row: nothing is sent to the
@@ -2569,7 +2579,7 @@ class EvaluationRunner:
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             error_message = get_error_for_api_status(api_call_log_row.status)
-            raise ValueError(error_message)
+            raise EvalConfigError(error_message)
 
         return api_call_log_row
 
@@ -3578,7 +3588,7 @@ class EvaluationRunner:
 
         eval_result = eval_instance.run(**_mapped)
         if _evaluator_returned_no_result(eval_result):
-            raise ValueError(EVAL_NO_RESULT_REASON)
+            raise EvalConfigError(EVAL_NO_RESULT_REASON)
 
         return (
             eval_result,

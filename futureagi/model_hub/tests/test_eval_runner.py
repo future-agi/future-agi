@@ -23,8 +23,10 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -872,6 +874,30 @@ class TestEvalUserTemplateCreateView(EvalRunnerBaseTestCase):
 @pytest.mark.django_db
 class TestDatasetEvalStatsView(EvalRunnerBaseTestCase):
     """Tests for GET /model-hub/dataset/{id}/eval-stats/ endpoint."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        OrganizationMembership.objects.get_or_create(
+            user=cls.user,
+            organization=cls.organization,
+            defaults={"role": OrganizationRoles.OWNER},
+        )
+        WorkspaceMembership.objects.get_or_create(
+            user=cls.user,
+            workspace=cls.workspace,
+            defaults={"role": OrganizationRoles.WORKSPACE_ADMIN},
+        )
+
+    def setUp(self):
+        super().setUp()
+        self.client = WorkspaceAwareAPIClient()
+        self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
+
+    def tearDown(self):
+        self.client.stop_workspace_injection()
+        super().tearDown()
 
     def test_get_eval_stats_success(self):
         """Successfully get eval stats for dataset."""

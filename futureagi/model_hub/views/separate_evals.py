@@ -206,6 +206,7 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
@@ -1367,8 +1368,19 @@ def _eval_metric_workspace(request):
 def _get_eval_metric_template(request, eval_template_id):
     # Same rule as opening the eval: the list shows no-workspace user evals
     # in every workspace.
+    organization = _request_organization(request)
+    workspace = _eval_metric_workspace(request)
+    workspace_filter = (
+        (Q(workspace=workspace) | Q(workspace__isnull=True))
+        if workspace
+        else _request_workspace_filter(request)
+    )
     return EvalTemplate.no_workspace_objects.filter(
-        accessible_eval_templates_q(request),
+        Q(owner=OwnerChoices.SYSTEM.value)
+        | (
+            Q(owner=OwnerChoices.USER.value, organization=organization)
+            & workspace_filter
+        ),
         id=eval_template_id,
         deleted=False,
     ).first()
@@ -3543,7 +3555,14 @@ class EvalTemplateCreateV2View(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
-        return self.create_from_validated(request, request.validated_data)
+        try:
+            return self.create_from_validated(request, request.validated_data)
+        except Exception as exc:
+            logger.exception(
+                "eval_template_create_failed",
+                error_type=type(exc).__name__,
+            )
+            return self._gm.bad_request("Evaluation template could not be created")
 
     def create_from_validated(self, request, data):
         """Create from fields that already passed the create serializer.
@@ -7484,6 +7503,39 @@ def _pending_eval_usage_payload(template_id, page, page_size):
 # rule Usage had before sources were recorded). Snapshots computed under an
 # earlier value ("source_project", "source_project_unique_in_org") are never
 # served.
+def _empty_eval_usage_payload(template_id, page, page_size):
+    """A complete Usage page with no runs and no rows."""
+
+    return {
+        "template_id": str(template_id),
+        "is_composite": False,
+        "completeness": EvalUsageReadCompleteness.COMPLETE.value,
+        "unavailable_fields": [],
+        "stats": {
+            "total_runs": 0,
+            "runs_period": 0,
+            "success_count": 0,
+            "error_count": 0,
+            "pass_rate": 0.0,
+        },
+        "chart": [],
+        "table": [],
+        "logs": {"total": 0, "page": page, "page_size": page_size},
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+        "query_completed_at": timezone.now().isoformat(),
+        "query_cached": False,
+    }
+
+
+def _refresh_scope_matches(request, cache_identity) -> bool:
+    """Whether a refresh computes the project scope it was scheduled for."""
+    if not hasattr(request, "_exact_source_scope"):
+        return True
+    return bool(request._exact_source_scope == cache_identity["source_scope"])
+
+
 EVAL_USAGE_TRACE_LOGS_BY = "recorded_source_project"
 
 
@@ -7635,27 +7687,7 @@ class EvalUsageStatsView(APIView):
             if APICallLog is None:
                 # OSS build — no usage app. Return an empty-but-contracted
                 # shape instead of a bare [] so the FE parses it uniformly.
-                empty = {
-                    "template_id": str(template_id),
-                    "is_composite": False,
-                    "completeness": EvalUsageReadCompleteness.COMPLETE.value,
-                    "unavailable_fields": [],
-                    "stats": {
-                        "total_runs": 0,
-                        "runs_period": 0,
-                        "success_count": 0,
-                        "error_count": 0,
-                        "pass_rate": 0.0,
-                    },
-                    "chart": [],
-                    "table": [],
-                    "logs": {"total": 0, "page": page, "page_size": page_size},
-                    "query_complete": True,
-                    "query_status": "complete",
-                    "query_sampled": False,
-                    "query_completed_at": timezone.now().isoformat(),
-                    "query_cached": False,
-                }
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
                 return self._gm.success_response(
                     EvalUsageStatsResponseResultSerializer(instance=empty).data
                 )
@@ -7664,6 +7696,16 @@ class EvalUsageStatsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             workspace = getattr(request, "workspace", None)
+            is_worker = getattr(request, "_exact_aggregation_worker", False)
+            if (
+                workspace is None
+                and not is_worker
+                and not reads_every_workspace(request)
+            ):
+                empty = _empty_eval_usage_payload(template_id, page, page_size)
+                return self._gm.success_response(
+                    EvalUsageStatsResponseResultSerializer(instance=empty).data
+                )
 
             # System templates are global (organization=NULL) and must stay
             # readable — only user-owned templates are org- and
@@ -7734,11 +7776,18 @@ class EvalUsageStatsView(APIView):
                     source_project_ids, configured_project_ids
                 ),
             }
-            if clickhouse_usage_enabled:
+            if is_worker and not _refresh_scope_matches(request, cache_identity):
+                return self._gm.custom_error_response(
+                    503,
+                    "Evaluation usage could not be loaded exactly. Please retry.",
+                    code="eval_usage_scope_changed",
+                )
+            uses_snapshots = clickhouse_usage_enabled and workspace is not None
+            if uses_snapshots:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
                 if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
-                if not getattr(request, "_exact_aggregation_worker", False):
+                if not is_worker:
                     served_payload = read_or_schedule_exact_snapshot(
                         "eval-usage",
                         cache_identity,
@@ -8249,10 +8298,10 @@ class EvalUsageStatsView(APIView):
             serialized = EvalUsageStatsResponseResultSerializer(instance=response).data
             serialized["trace_logs_by"] = EVAL_USAGE_TRACE_LOGS_BY
             serialized["range_end"] = EVAL_USAGE_RANGE_END
-            if getattr(request, "_exact_aggregation_worker", False):
+            if is_worker:
                 # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            if clickhouse_usage_enabled:
+            if uses_snapshots:
                 serialized = publish_exact_snapshot(
                     "eval-usage", cache_identity, serialized
                 )
@@ -10212,7 +10261,7 @@ class TestEvaluationTemplateAPIView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
-        from tfc.ee_gates import jev_gate_for_template, turing_oss_gate_for_template
+        from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
         template_type = validated_data.get("template_type", None)
@@ -10221,22 +10270,15 @@ class TestEvaluationTemplateAPIView(APIView):
             if template_type == EvalTemplateType.FUNCTION.value
             else validated_data.get("eval_type")
         )
-        # ee_model_gate_for_template's Jev gate, then its Turing gate with the
-        # template resolved within the caller's organization (positional:
-        # model, template_id, eval_type, organization).
-        gate = jev_gate_for_template(
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        gate = ee_model_gate_for_template(
             validated_data.get("model"),
             validated_data.get("template_id"),
             gate_eval_type,
+            organization=org,
         )
-        if gate is None:
-            gate = turing_oss_gate_for_template(
-                validated_data.get("model"),
-                validated_data.get("template_id"),
-                gate_eval_type,
-                getattr(request, "organization", None)
-                or getattr(request.user, "organization", None),
-            )
         if gate is not None:
             return gate
 
