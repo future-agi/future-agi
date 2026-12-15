@@ -3,7 +3,7 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Count
 from django.http import Http404
 from django.utils import timezone
@@ -599,6 +599,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             return self._gm.bad_request(serializer.errors)
 
+        except IntegrityError:
+            return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
         except Exception as e:
             logger.exception(f"Error in creating the project: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
@@ -725,7 +727,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 project = self._get_project_in_scope(project_id)
 
                 if not project:
-                    return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+                    return self._gm.not_found(get_error_message("PROJECT_NOT_FOUND"))
 
                 # Update project name
                 old_name = project.name
@@ -1798,3 +1800,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             logger.exception(f"Error in fetching system metrics: {str(e)}")
             return self._gm.bad_request("Error fetching system metrics")
+
+
+ProjectView.get_user_metrics._read_query_post = True
+ProjectView.get_users_aggregate_graph_data._read_query_post = True
+ProjectView.get_user_graph_data._read_query_post = True

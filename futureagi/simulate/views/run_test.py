@@ -288,6 +288,7 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -392,6 +393,18 @@ def _filter_run_test_list(
     if agent_type == AgentDefinition.AgentTypeChoices.TEXT:
         predicate |= Q(source_type=RunTest.SourceTypes.PROMPT)
     return queryset.filter(predicate)
+
+
+def _readable_run_tests(request, organization):
+    return limit_to_readable_workspace(
+        RunTest.objects.filter(
+            run_test_workspace_filter(request),
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
+    )
 
 
 def _run_test_read_queryset(queryset):
@@ -756,7 +769,7 @@ class RunTestListView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -1028,10 +1041,10 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                _run_test_read_queryset(RunTest.objects),
+                _run_test_read_queryset(
+                    _readable_run_tests(request, user_organization)
+                ),
                 id=run_test_id,
-                organization=user_organization,
-                deleted=False,
             )
 
             serializer = RunTestSerializer(run_test)
@@ -1659,7 +1672,8 @@ class TestExecutionStatusView(APIView):
 
             # Get the run test
             get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
             test_executor = TestExecutor(initialize_voice_service=False)
 
@@ -2025,7 +2039,7 @@ class RunTestAPIView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -2258,8 +2272,9 @@ class CallExecutionAPIView(APIView):
                     test_execution_id=test_execution_id
                 )
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination
             paginator = ExtendedPageNumberPagination()
@@ -2703,7 +2718,8 @@ class RunTestCallExecutionsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get query parameters for call executions
@@ -3378,8 +3394,9 @@ class TestExecutionDetailView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
-            # Order by updated date (newest/most recently rerun first) - only for non-grouped results
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination to call executions
             paginator = ExtendedPageNumberPagination()
@@ -4011,7 +4028,8 @@ class RunTestAnalyticsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get all test executions for this run test, ordered by creation time
@@ -5428,7 +5446,8 @@ class RunTestScenariosView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get search query parameter
@@ -6707,11 +6726,8 @@ class CSVExportView(APIView):
             if export_type == "runtest":
                 # Export RunTest data
                 run_test = get_object_or_404(
-                    RunTest,
-                    run_test_workspace_filter(request),
+                    _readable_run_tests(request, user_organization),
                     id=item_id,
-                    organization=user_organization,
-                    deleted=False,
                 )
 
                 # Get all call executions for all test executions of this run test
@@ -6752,8 +6768,9 @@ class CSVExportView(APIView):
             if status_filter:
                 call_executions = call_executions.filter(status=status_filter)
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test

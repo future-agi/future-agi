@@ -30,6 +30,7 @@ from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
     PermissionDenied,
+    Throttled,
 )
 from rest_framework.response import Response
 
@@ -531,7 +532,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
+            org_api_key = OrgApiKey.no_workspace_objects.select_related(
                 "organization", "workspace", "minted_by"
             ).get(
                 api_key=api_key,
@@ -588,6 +589,19 @@ class APIKeyAuthentication(BaseAuthentication):
         http_request = getattr(request, "_request", request)
         http_request._authenticated_request_scope = (organization, workspace)
         setattr(http_request, NO_WORKSPACE_ACCESS, no_workspace_access)
+        if organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, organization)
+            if denied is not None:
+                raise Throttled(
+                    wait=denied.retry_after,
+                    detail=denied.reason or "Rate limit exceeded",
+                    code="RATE_LIMITED",
+                )
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
@@ -598,6 +612,8 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
+            if hasattr(user, "role"):
+                user.role = None
             if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
                 _is_workspace_write(request)
                 and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
@@ -634,6 +650,10 @@ class APIKeyAuthentication(BaseAuthentication):
                 method=request.method,
             )
             raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
+
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        enforce_org_2fa_for_request(user, organization, request=request)
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -870,11 +890,33 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace is None:
             raise selection_denied(request, "workspace")
         if not self._user_has_workspace_access(user, workspace):
-            if getattr(request, "auth_scope", None) is not None:
+            if getattr(
+                request, "auth_scope", None
+            ) is not None or self._is_seatless_sub_admin(user, organization):
                 raise selection_denied(request, "workspace")
             # A live workspace with no membership is not a stale tab selection.
             raise PermissionDenied("Access denied to this workspace")
         return workspace
+
+    @staticmethod
+    def _is_seatless_sub_admin(user, organization) -> bool:
+        """Whether ``user`` is below org Admin and holds no active workspace seat in ``organization``."""
+        org_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization, is_active=True, deleted=False
+            )
+            .only("level", "role")
+            .first()
+        )
+        if org_membership is None or org_membership.level_or_legacy >= Level.ADMIN:
+            return False
+        return not WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).exists()
 
     def _key_default_workspace(self, key, user, organization):
         """The system key's workspace, used when nothing is selected.
@@ -1003,7 +1045,7 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
-        for existing_ws_membership in workspace_grants:
+        for existing_ws_membership in workspace_grants.all():
             if user.can_access_workspace(existing_ws_membership.workspace):
                 return existing_ws_membership.workspace
 
@@ -1018,7 +1060,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 if membership is None or not membership.is_active:
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
-                for existing_ws_membership in workspace_grants:
+                for existing_ws_membership in workspace_grants.all():
                     if user.can_access_workspace(existing_ws_membership.workspace):
                         return existing_ws_membership.workspace
                 return self._get_or_create_default_workspace(

@@ -85,6 +85,11 @@ const SHAREABLE_OFF_REASONS = messageAllowlist([
 ]);
 SHAREABLE_OFF_REASONS.set(messageKey("product_withheld"), WITHHELD_OFF_REASON);
 SHAREABLE_OFF_REASONS.set(messageKey("remote_only"), REMOTE_ONLY_OFF_REASON);
+// EE's machine-readable cause for the same refusal (createRefusal.cause).
+SHAREABLE_OFF_REASONS.set(
+  messageKey("sandbox_machine_required"),
+  REMOTE_ONLY_OFF_REASON,
+);
 SHAREABLE_OFF_REASONS.set(
   messageKey(
     "Sandboxes are not available on this deployment: it runs sandboxes on its sandbox machine only, and builds no local container engine.",
@@ -405,8 +410,11 @@ export function offCheckResult({
   }
   if (cause === "reason") {
     // The on-screen result can repeat the display-safe cause from the page;
-    // clipboard text is filtered separately through shareableOffReason.
-    const detail = isCustomerSafe(reason) ? reason : null;
+    // clipboard text is filtered separately through shareableOffReason. Our
+    // own allowlisted cause (product_withheld names the setting to declare)
+    // is shown as the page shows it.
+    const detail =
+      shareableOffReason(reason) || (isCustomerSafe(reason) ? reason : null);
     return {
       title: "Sandboxes are still unavailable",
       checked: checked("whether Sandboxes can run"),
