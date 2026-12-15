@@ -1,0 +1,21 @@
+# Prometheus alert rules for managed MCP billing durability and credit clamping.
+groups:
+  - name: gateway-mcp-billing
+    rules:
+      - alert: MCPCreditSettleFailures
+        expr: sum(increase(agentcc_mcp_credit_settlement_failures_total{op="settle"}[5m])) > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Managed MCP tool credit settlement failures detected and queued for retry
+      - alert: MCPCreditVoidFailures
+        expr: sum(increase(agentcc_mcp_credit_settlement_failures_total{op="void"}[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Managed MCP tool credit hold void failures detected and queued for retry
+      - alert: MCPCreditPlatformLossClamped
+        expr: sum(increase(agentcc_mcp_platform_loss_micros_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: Managed MCP tool spend exceeded org available balance and was clamped to platform loss
