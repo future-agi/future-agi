@@ -107,7 +107,7 @@ const firstOf = (items, more) =>
     : items.join(", ") || more;
 
 /* World: what the environment is, in one line each, and its sections in full on request. */
-function WorldTab({ world, onUse }) {
+function WorldTab({ world, onUse, onCustomize }) {
   const [details, setDetails] = useState(false);
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
@@ -296,7 +296,21 @@ function WorldTab({ world, onUse }) {
         </Stack>
       )}
 
-      <Stack direction="row" justifyContent="flex-end" sx={{ pt: 0.5 }}>
+      <Stack
+        direction="row"
+        justifyContent="flex-end"
+        spacing={1}
+        sx={{ pt: 0.5 }}
+      >
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onCustomize}
+          sx={{ ...BTN_SX, borderColor: "divider" }}
+        >
+          {isLockedBenchmark ? "Copy to edit" : "Customize"}
+        </Button>
         <Button
           size="small"
           variant="contained"
@@ -314,6 +328,7 @@ function WorldTab({ world, onUse }) {
 WorldTab.propTypes = {
   world: PropTypes.object.isRequired,
   onUse: PropTypes.func.isRequired,
+  onCustomize: PropTypes.func.isRequired,
 };
 
 const suiteLabel = (suite) =>
@@ -1096,7 +1111,14 @@ export default function ReadyEnvironmentPanel({
           {...tabProps("customize")}
         />
       </Tabs>
-      {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
+      {panel(
+        "world",
+        <WorldTab
+          world={world}
+          onUse={() => show("start")}
+          onCustomize={() => show("customize")}
+        />,
+      )}
       {panel(
         "start",
         <UseTab
