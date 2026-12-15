@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 /* eslint-disable react-refresh/only-export-components */
 import React, { useEffect, useId, useRef, useState } from "react";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import { createPortal } from "react-dom";
 import { Controller, useFormContext } from "react-hook-form";
 import { RouterLink } from "src/routes/components";
@@ -416,7 +417,12 @@ export function Field({
   const auto = useId();
   const id = idProp || auto;
   const [shown, setShown] = useState(false);
+  const isPasswordField = Boolean(eye || type === "password");
   const realType = eye ? (shown ? "text" : "password") : type;
+  const { className: inputClassName, ...restInputProps } = inputProps;
+  const resolvedInputClassName = isPasswordField
+    ? [inputClassName, REPLAY_BLOCK_CLASS].filter(Boolean).join(" ")
+    : inputClassName;
   const msgId = `${id}-msg`;
   return (
     <div className="sg-field">
@@ -436,7 +442,9 @@ export function Field({
           readOnly={readOnly}
           aria-invalid={error || invalid ? true : undefined}
           aria-describedby={error || help ? msgId : undefined}
-          {...inputProps}
+          data-sentry-mask={isPasswordField ? "" : undefined}
+          className={resolvedInputClassName}
+          {...restInputProps}
         />
         {readOnly && Ic.lock(14)}
         {trailing}

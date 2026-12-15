@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rxnorm-mcp"
+version: "1.0.0"
+name: "RxNorm NIH MCP"
+description: "Normalize medication names, RxCUI concepts, NDC mappings, and generics via RxNorm MCP."
+vendor:
+  name: "National Library of Medicine"
+  domains:
+    - "lhncbc.nlm.nih.gov"
+    - "nih.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "pharmacy"
+  - "terminology"
+  - "mcp"
+tags:
+  - "rxnorm"
+  - "rxcui"
+  - "ndc"
+  - "mcp"
+docsUrl: "https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

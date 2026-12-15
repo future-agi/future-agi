@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "everstream-mcp"
+version: "1.0.0"
+name: "Everstream Risk MCP"
+description: "Monitor port strikes, factory disruptions, and sub-tier supplier risks via Everstream MCP."
+vendor:
+  name: "Everstream Analytics"
+  domains:
+    - "everstream.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "supply-chain-risk"
+  - "visibility"
+  - "mcp"
+tags:
+  - "everstream"
+  - "disruptions"
+  - "weather-risk"
+  - "mcp"
+docsUrl: "https://www.everstream.ai/platform/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.everstream.ai/platform/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

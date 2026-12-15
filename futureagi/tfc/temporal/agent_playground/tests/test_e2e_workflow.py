@@ -21,9 +21,12 @@ from unittest import mock
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agent_playground.models import (
+    Graph,
     GraphExecution,
     NodeExecution,
     Port,
@@ -33,6 +36,7 @@ from agent_playground.models.choices import (
     NodeExecutionStatus,
 )
 from agent_playground.services.engine.output_sink import get_sink
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground.activities import ALL_ACTIVITIES
 from tfc.temporal.agent_playground.types import (
     ExecuteGraphInput,
@@ -79,6 +83,28 @@ def _child_executions_exist(graph_version):
     return GraphExecution.no_workspace_objects.filter(
         graph_version=graph_version
     ).exists()
+
+
+@sync_to_async
+def _refresh(instance):
+    """Reload a model instance from the database."""
+    instance.refresh_from_db()
+    return instance
+
+
+@sync_to_async
+def _move_to_other_org(graph_id, user):
+    """Move a graph into a new organization and workspace."""
+    other_org = Organization.objects.create(name=f"Other Org {uuid.uuid4().hex[:8]}")
+    other_workspace = Workspace.objects.create(
+        name=f"Other Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_active=True,
+        created_by=user,
+    )
+    Graph.no_workspace_objects.filter(id=graph_id).update(
+        organization=other_org, workspace=other_workspace
+    )
 
 
 # =============================================================================
@@ -446,6 +472,76 @@ class TestModuleNodes:
 
         # Verify child graph execution was created
         assert await _child_executions_exist(child_version)
+
+    async def test_out_of_scope_link_stops_the_run_and_replays(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """A run whose module node links a graph moved to another organization
+        fails at its input step with the fixed message: no node runs and no
+        inner run starts. Its history schedules only the analysis and the
+        input step, and replays on the current workflow."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        child_builder = GraphBuilder(organization, workspace, user)
+        child_builder.set_name("Moved Child")
+        child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Parent Of Moved Child")
+        parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["output1"],
+        )
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+        await _move_to_other_org(child_version.graph_id, user)
+        payload = {"input1": "hello"}
+        execution = await _create_graph_execution(parent_version, payload)
+
+        async with Worker(
+            workflow_environment.client,
+            task_queue=TASK_QUEUE,
+            workflows=[GraphExecutionWorkflow],
+            activities=ALL_ACTIVITIES,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await workflow_environment.client.start_workflow(
+                GraphExecutionWorkflow.run,
+                ExecuteGraphInput(
+                    graph_execution_id=str(execution.id),
+                    graph_version_id=str(parent_version.id),
+                    input_payload=payload,
+                    task_queue=TASK_QUEUE,
+                ),
+                id=f"graph-execution-{execution.id}",
+                task_queue=TASK_QUEUE,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+        await asyncio.sleep(0.1)
+        await sync_to_async(close_old_connections)()
+
+        assert result.status == "FAILED"
+        assert result.error == REFERENCE_NOT_FOUND_MESSAGE
+        assert await _get_node_executions(execution) == {}
+        assert not await _child_executions_exist(child_version)
+        execution = await _refresh(execution)
+        assert execution.status == GraphExecutionStatus.FAILED
+        assert execution.error_message == REFERENCE_NOT_FOUND_MESSAGE
+        assert execution.started_at is None
+        scheduled = [
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            for event in history.events
+            if event.HasField("activity_task_scheduled_event_attributes")
+        ]
+        assert scheduled == ["analyze_graph_activity", "inject_inputs_activity"]
+        replayer = Replayer(
+            workflows=[GraphExecutionWorkflow],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        )
+        replay = await replayer.replay_workflow(history, raise_on_replay_failure=False)
+        assert replay.replay_failure is None
 
 
 # =============================================================================

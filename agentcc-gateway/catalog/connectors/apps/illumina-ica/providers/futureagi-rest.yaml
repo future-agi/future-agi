@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "illumina-ica"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/illumina-ica/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Illumina Connected Analytics API key"
+      help: "API credential from your Illumina Connected Analytics developer settings."
+      helpUrl: "https://help.ica.illumina.com/reference/r-api"
+  verify:
+    tool: "list_ica_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.ica.illumina.com/reference/r-api"
+    format: "openapi-3"
+    sha256: "73f78bc101682462f60997071aeba7eb9241e3f8fc1fd138705208660ff0ab1e"
+    licence: "Vendor API specification at illumina.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.ica.illumina.com/reference/r-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

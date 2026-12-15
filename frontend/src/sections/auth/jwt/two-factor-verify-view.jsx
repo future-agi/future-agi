@@ -7,7 +7,7 @@ import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
-import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { setSession } from "src/auth/context/jwt/utils";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 
 import axiosInstance, { endpoints } from "src/utils/axios";
@@ -122,9 +122,9 @@ export default function TwoFactorVerifyView() {
     sessionStorage.removeItem(TWO_FA_SESSION_KEY);
 
     setSession(data.access, null);
-    if (data.refresh) setRefreshToken(data.refresh);
 
-    // login() expects a response-shaped object with { status, data }
+    // login() expects a response-shaped object with { status, data }, and
+    // records the refresh cookie the API set.
     await login({ status: 200, data });
 
     localStorage.setItem("initial-render", "done");

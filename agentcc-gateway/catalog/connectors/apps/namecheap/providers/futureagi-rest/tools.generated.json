@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.namecheap.com/support/api/intro/",
+    "sha256": "a49da23dc01a0f24957c61971ed399879a2bd5daf2547befbbe995e346dcb2ce"
+  },
+  "tools": [
+    {
+      "name": "list_nc_domains",
+      "title": "List Namecheap nc domains",
+      "description": "Retrieve a paginated list of nc domains from Namecheap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nc domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nc_domain",
+      "title": "Get Namecheap nc domain",
+      "description": "Fetch full details for one Namecheap nc domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Namecheap nc domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nc_domain",
+      "title": "Create Namecheap nc domain",
+      "description": "Create a new nc domain record in Namecheap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainName": {
+            "type": "string",
+            "description": "Domain to register"
+          },
+          "Years": {
+            "type": "integer",
+            "description": "Registration years"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "DomainName",
+          "Years"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nc_dns_hosts",
+      "title": "List Namecheap nc dns hosts",
+      "description": "Retrieve a paginated list of nc dns hosts from Namecheap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/{domain_name}/dns/hosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nc dns hosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nc_dns_host",
+      "title": "Get Namecheap nc dns host",
+      "description": "Fetch full details for one Namecheap nc dns host by host_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/{domain_name}/dns/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "host_id": {
+            "type": "string",
+            "description": "Namecheap nc dns host identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nc_dns_host",
+      "title": "Create Namecheap nc dns host",
+      "description": "Create a new nc dns host record in Namecheap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/domains/{domain_name}/dns/hosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "HostName": {
+            "type": "string",
+            "description": "Subdomain host"
+          },
+          "RecordType": {
+            "type": "string",
+            "description": "A, CNAME, MX, or TXT"
+          },
+          "Address": {
+            "type": "string",
+            "description": "Target value"
+          },
+          "TTL": {
+            "type": "integer",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "HostName",
+          "RecordType",
+          "Address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nc_dns_host",
+      "title": "Update Namecheap nc dns host",
+      "description": "Update fields on an existing Namecheap nc dns host.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xml.response/domains/{domain_name}/dns/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "host_id": {
+            "type": "string",
+            "description": "Namecheap nc dns host identifier"
+          },
+          "HostName": {
+            "type": "string",
+            "description": "Subdomain host"
+          },
+          "RecordType": {
+            "type": "string",
+            "description": "A, CNAME, MX, or TXT"
+          },
+          "Address": {
+            "type": "string",
+            "description": "Target value"
+          },
+          "TTL": {
+            "type": "integer",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nc_dns_host",
+      "title": "Delete Namecheap nc dns host",
+      "description": "Permanently delete a nc dns host from Namecheap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xml.response/domains/{domain_name}/dns/hosts/{host_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "host_id": {
+            "type": "string",
+            "description": "Namecheap nc dns host identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "host_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nc_ssl_certs",
+      "title": "List Namecheap nc ssl certs",
+      "description": "Retrieve a paginated list of nc ssl certs from Namecheap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/ssl/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nc ssl certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nc_ssl_cert",
+      "title": "Get Namecheap nc ssl cert",
+      "description": "Fetch full details for one Namecheap nc ssl cert by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/ssl/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Namecheap nc ssl cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nc_ssl_cert",
+      "title": "Create Namecheap nc ssl cert",
+      "description": "Create a new nc ssl cert record in Namecheap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/ssl/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Type": {
+            "type": "string",
+            "description": "PositiveSSL or Wildcard"
+          },
+          "Years": {
+            "type": "integer",
+            "description": "Validity years"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "Type",
+          "Years"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nc_transfers",
+      "title": "List Namecheap nc transfers",
+      "description": "Retrieve a paginated list of nc transfers from Namecheap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nc transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nc_transfer",
+      "title": "Get Namecheap nc transfer",
+      "description": "Fetch full details for one Namecheap nc transfer by transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/transfers/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Namecheap nc transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nc_transfer",
+      "title": "Create Namecheap nc transfer",
+      "description": "Create a new nc transfer record in Namecheap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/domains/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainName": {
+            "type": "string",
+            "description": "Domain to transfer"
+          },
+          "EPPCode": {
+            "type": "string",
+            "description": "Registrar auth code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "DomainName",
+          "EPPCode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_nc_domain_avail",
+      "title": "Check Namecheap domain availability",
+      "description": "Bulk-check availability for one or more domain names on Namecheap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml.response/domains/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DomainList": {
+            "type": "string",
+            "description": "Comma-separated domains"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "DomainList"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "renew_nc_domain",
+      "title": "Renew Namecheap domain",
+      "description": "Extend the registration term of an active Namecheap domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/domains/{domain_name}/renew"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "Years": {
+            "type": "integer",
+            "description": "Additional years"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "Years"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_nc_registrar_lock",
+      "title": "Toggle Namecheap registrar lock",
+      "description": "Lock or unlock transfer protection for a Namecheap domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml.response/domains/{domain_name}/lock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "LockAction": {
+            "type": "string",
+            "description": "LOCK or UNLOCK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namecheap.com",
+        "required": [
+          "domain_name",
+          "LockAction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

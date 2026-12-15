@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from ee.licensing import activation_client, heartbeat
-from ee.licensing.validator import hash_key
+from ee.licensing.validator import derive_activation_proof, hash_key
 
 
 @pytest.fixture(autouse=True)
@@ -26,20 +26,21 @@ def _reset_activation_state():
 
 
 def test_activation_proves_key_possession_and_hides_heartbeat_secret():
+    import importlib.util
+
     raw_key = "fagi_live_license_key_for_proof_test"
     instance_id = "11111111-2222-3333-4444-555555555555"
     state = SimpleNamespace(instance_id=instance_id)
 
-    def _fake_post(url, *, json, timeout):
-        assert "license_key_hash" not in json
-        assert json["license_key"] == raw_key
-        ts = json["activation_timestamp"]
-        assert isinstance(ts, int)
-        expected_proof = activation_client.compute_activation_proof(
-            raw_key, instance_id, ts
-        )
-        assert json["activation_proof"] == expected_proof
-        assert json["activation_proof"] != hash_key(raw_key)
+    def _fake_post(url, *, json, headers=None, timeout):
+        assert "license_key" not in json
+        assert json["license_key_hash"] == hash_key(raw_key)
+        assert isinstance(headers, dict)
+        ts = headers["X-FutureAGI-Activation-Timestamp"]
+        assert isinstance(ts, str) and ts.isdigit()
+        expected_proof = derive_activation_proof(raw_key, instance_id, ts)
+        assert headers["X-FutureAGI-Activation-Proof"] == expected_proof
+        assert headers["X-FutureAGI-Activation-Proof"] != hash_key(raw_key)
         return httpx.Response(
             200,
             json={
@@ -49,6 +50,11 @@ def test_activation_proves_key_possession_and_hides_heartbeat_secret():
             },
         )
 
+    post_target = (
+        "tracer.services.background_transport.httpx_post"
+        if importlib.util.find_spec("tracer.services.background_transport") is not None
+        else "httpx.post"
+    )
     with (
         patch.object(
             activation_client, "_get_configured_license_key", return_value=raw_key
@@ -58,7 +64,7 @@ def test_activation_proves_key_possession_and_hides_heartbeat_secret():
             return_value=state,
         ),
         patch("tfc.deployment_telemetry.config.get_version", return_value="2.0.0"),
-        patch("httpx.post", side_effect=_fake_post),
+        patch(post_target, side_effect=_fake_post),
     ):
         token = activation_client.get_service_token()
         assert token is not None
@@ -149,7 +155,7 @@ def test_heartbeat_fallback_derives_key_distinct_from_stored_hash():
     headers = captured["headers"]
     assert isinstance(body, bytes)
     assert isinstance(headers, dict)
-    assert headers["X-FutureAGI-Heartbeat-Key-Scheme"] == "derived-v2"
+    assert headers["X-FutureAGI-Heartbeat-Key-Scheme"] == "hmac-v2"
     expected_sig = hmac.new(
         heartbeat.derive_heartbeat_key(raw_key), body, hashlib.sha256
     ).hexdigest()

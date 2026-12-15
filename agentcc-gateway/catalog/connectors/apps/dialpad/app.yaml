@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dialpad"
+version: "1.0.0"
+name: "Dialpad"
+description: "AI-powered business communications platform offering cloud voice, SMS, and live transcripts."
+vendor:
+  name: "Dialpad"
+  domains:
+    - "dialpad.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-phone"
+  - "ai-voice"
+  - "ucaas"
+tags:
+  - "voip"
+  - "voice-ai"
+  - "sms"
+  - "call-centers"
+docsUrl: "https://developers.dialpad.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dialpad.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

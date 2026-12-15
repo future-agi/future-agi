@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plytix"
+version: "1.0.0"
+name: "Plytix PIM"
+description: "SMB-friendly Product Information Management (PIM) for product catalogs, assets, and channel feeds."
+vendor:
+  name: "Plytix"
+  domains:
+    - "plytix.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "pim"
+  - "product-catalog"
+  - "ecommerce"
+tags:
+  - "pim"
+  - "brand-portals"
+  - "feeds"
+  - "skus"
+docsUrl: "https://apidocs.plytix.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.plytix.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
