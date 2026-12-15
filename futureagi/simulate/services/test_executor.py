@@ -7008,13 +7008,15 @@ def _run_simulate_evaluations_task(
         # evaluations fail when, for example, Vapi credentials are absent for
         # a LiveKit, Retell, chat, or connect-only run.
         test_executor = TestExecutor(initialize_voice_service=False)
-        eval_kwargs = {
-            "eval_config_ids": eval_config_ids,
-            "skip_existing": skip_existing,
-        }
-        if expected_reset is not None:
-            eval_kwargs["expected_reset"] = expected_reset
-        test_executor._run_simulate_evaluations(call_execution, **eval_kwargs)
+        extra_kwargs = (
+            {"expected_reset": expected_reset} if expected_reset is not None else {}
+        )
+        test_executor._run_simulate_evaluations(
+            call_execution,
+            eval_config_ids=eval_config_ids,
+            skip_existing=skip_existing,
+            **extra_kwargs,
+        )
         return True
     except Exception as e:
         logger.error(
