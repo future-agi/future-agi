@@ -22,11 +22,12 @@ import { LineSkeleton } from "./bits";
 export default function ObservabilityToggle({ agent, isCode = false }) {
   const [override, setOverride] = useState(null);
   const [error, setError] = useState(null);
-  const mutation = useSetObservability(agent.id);
+  const mutation = useSetObservability(agent.id, { errorHandled: true });
   // Same gate as the old agent pages: viewers can't edit a simulation agent.
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
-  const locked = !canEdit || mutation.isPending;
+  const managed = Boolean(agent?.managedByEnvironment);
+  const locked = !canEdit || managed || mutation.isPending;
 
   const checked = override ?? !!agent.observabilityEnabled;
   const change = (next) => {
@@ -81,8 +82,12 @@ export default function ObservabilityToggle({ agent, isCode = false }) {
           }}
         >
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to change this"
+            show={!canEdit || managed}
+            title={
+              managed
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to change this"
+            }
             placement="top"
             arrow
             size="small"

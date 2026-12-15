@@ -43,6 +43,35 @@ class AgentFixVerifyWorkflow:
 
     @workflow.run
     async def run(self, input: AgentFixVerifyInput) -> None:
+        if input.needs_recheck_prepare and not self.cancel_requested:
+            try:
+                prep = await workflow.execute_activity(
+                    "prepare_agent_fix_recheck",
+                    input,
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=_LOOK_RETRY,
+                    result_type=AgentFixVerifyLook,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                await workflow.execute_activity(
+                    "close_agent_fix_run",
+                    AgentFixCloseInput(
+                        fix_run_id=input.fix_run_id,
+                        state="failed",
+                        code="fix_recheck_prepare_failed",
+                        message="Could not prepare the saved change on the current agent version.",
+                    ),
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=1),
+                    schedule_to_close_timeout=timedelta(hours=1),
+                    retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=1)),
+                )
+                return
+            if prep.done:
+                return
         consecutive_errors = 0
         while not self.cancel_requested:
             try:

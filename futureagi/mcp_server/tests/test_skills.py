@@ -17,7 +17,7 @@ from mcp_server.api_executor import (
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
 from mcp_server.response_limits import bounded_response
-from model_hub.models.skills_hub import HubSkillUsageDaily, HubSkillVersion
+from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
 from model_hub.services.skills_hub.types import Actor
 from model_hub.services.skills_hub.versions import publish_by_name
 
@@ -46,8 +46,8 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
     # dev's 136 generated tools, the 13 Skills tools, and the agent,
-    # environment, run and epoch tools.
-    assert registry.count() == 218
+    # environment, design review, run, RL and epoch tools.
+    assert registry.count() == 249
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
@@ -114,6 +114,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         integration_paths.update(
             {
                 base + "{resource_id}/draft/checkpoints/",
+                base + "{resource_id}/draft/checkpoints/{checkpoint_id}/",
                 base + "{resource_id}/draft/checkpoints/{checkpoint_id}/restore/",
                 base + "{context_id}/versions/{number}/inspection/",
                 base + "{context_id}/versions/{number}/inspection/files/",
@@ -283,7 +284,7 @@ def test_skills_openapi_has_all_routes_and_errors():
             legacy_paths[path]
         ) == allowed, path
     assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    assert len(paths) == 154
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -300,7 +301,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
     assert (
-        sum(len(methods.intersection(paths[path])) for path in integration_paths) == 23
+        sum(len(methods.intersection(paths[path])) for path in integration_paths) == 25
     )
     for item in paths.values():
         for method in methods.intersection(item):
@@ -421,6 +422,56 @@ def test_all_skill_tools_execute_against_generated_contract(
     )
     assert listed["count"] == 1
     assert listed["stats"]["in_production"] == 1
+
+
+@pytest.mark.django_db
+def test_publish_skill_dry_run_and_stale_head_write_nothing(
+    user, organization, workspace
+):
+    """The generated tool carries dry_run and the head guard to the endpoint.
+
+    A manifest that drops either field would turn these calls into real,
+    unguarded publishes.
+    """
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    tool = required_tool(registry, "publish_skill")
+    guarded_fields = {"dry_run", "expected_head_version", "expected_head_digest"}
+    assert guarded_fields <= set(tool.request["parameters"]["body"])
+    assert guarded_fields <= set(tool.input_schema["properties"])
+    content = "---\nname: guarded-skill\ndescription: Use when a workspace needs reusable instructions for reviewing a request.\n---\n\nRead the request.\n"
+    files = [{"path": "SKILL.md", "content": content}]
+    preview = executor.execute_sync(tool, {"files": files, "dry_run": True}, context)
+    assert preview["dry_run"] is True and preview["action"] == "create"
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+    pushed = executor.execute_sync(tool, {"files": files}, context)
+    pulled = pushed["version"]
+    executor.execute_sync(
+        tool,
+        {"files": [{"path": "SKILL.md", "content": content + "\nCheck the reply.\n"}]},
+        context,
+    )
+    skill_versions = HubSkillVersion.objects.filter(skill_id=pushed["skill"]["id"])
+    assert skill_versions.count() == 2
+    stale_files = [{"path": "SKILL.md", "content": content + "\nA stale edit.\n"}]
+    for extra in ({}, {"dry_run": True}):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(
+                tool,
+                {
+                    "files": stale_files,
+                    "expected_head_version": pulled["number"],
+                    "expected_head_digest": pulled["digest"],
+                    **extra,
+                },
+                context,
+            )
+        assert error.value.status_code == 409, extra
+    assert skill_versions.count() == 2
+    assert HubSkill.no_workspace_objects.filter(workspace=workspace).count() == 1
 
 
 @pytest.mark.django_db

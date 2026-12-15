@@ -29,6 +29,7 @@ from simulate.services.harness_design_review import (
     review_wanted,
     reviewable,
     stored_review,
+    unreviewed_build,
 )
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.services.hosted_harness_gateway import _seed_profile_for
@@ -97,7 +98,12 @@ def _received(user, workspace, **overrides):
 
 
 def _reading(user, workspace, runtime, capture):
-    job = _received(user, workspace)
+    agent = {}
+    if runtime.source_kind == SourceKind.PHONE:
+        agent = _phone()["agent"]
+        if runtime.agent_version.description:
+            del agent["config"]["target_system_prompt"]
+    job = _received(user, workspace, **({"agent": agent} if agent else {}))
     with (
         patch(STORED, return_value=None),
         patch(SCHEDULE) as schedule,
@@ -131,6 +137,15 @@ class TestGate:
     def test_a_runtime_is_judged_by_its_connector(self, hosted_on):
         assert review_applies(_runtime(SourceKind.PROVIDER, "retell"))
         assert not review_applies(_runtime(SourceKind.PROVIDER, "remote"))
+
+    def test_a_clone_build_on_a_connected_agent_is_not_reviewed(self, hosted_on):
+        runtime = _runtime(SourceKind.PROVIDER, "vapi", "connect_only")
+        clone = {"agent": {"connector": "vapi", "mode": "provider_import"}}
+        direct = {"agent": {"connector": "vapi", "mode": "connect_only"}}
+
+        assert not review_wanted(clone, runtime)
+        assert unreviewed_build(clone) and not unreviewed_build(direct)
+        assert review_wanted(direct, runtime)
 
     def test_nothing_is_reviewed_without_the_review_switches(self, settings):
         settings.HARNESS_DESIGN_REVIEW_ENABLED = False
@@ -218,10 +233,76 @@ class TestBeginReview:
         stored.assert_not_called()
         schedule.assert_not_called()
 
+    def test_build_with_no_dispatch_name_fails_before_scheduling(
+        self, user, workspace, hosted_on
+    ):
+        agent = _livekit()["agent"]
+        del agent["config"]["agent_name"]
+        job = _received(user, workspace, agent=agent)
+        runtime = _runtime(SourceKind.LIVEKIT, "livekit")
+        runtime.agent_version.configuration_snapshot = {}
+        runtime.agent_version.pk = runtime.agent_version_id
+        with patch(SCHEDULE) as schedule:
+            begin_design_review(job, runtime, None)
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure["code"] == "livekit_agent_name_missing"
+        assert job.failure["retryable"] is False
+        schedule.assert_not_called()
+
+    def test_a_build_naming_a_version_it_could_not_find_reads_no_other(
+        self, user, workspace, hosted_on
+    ):
+        from simulate.models import AgentDefinition
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Front desk",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            provider="livekit_bridge",
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        own = definition.create_version(
+            description="Greet callers.", commit_message="v1", status="active"
+        )
+        job = _received(user, workspace, agent=_livekit()["agent"])
+        named = str(uuid.uuid4())
+        job.payload["metadata"]["agent_version_id"] = named
+        job.agent_version = own
+        job.save(update_fields=["payload", "agent_version"])
+
+        with patch(SIDE_ROW) as side_row, patch(SCHEDULE) as schedule:
+            begin_design_review(job, None, None)
+
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure["code"] == "version_not_readable"
+        assert job.failure["retryable"] is False
+        assert stored_review(job)["agent_version_id"] == named
+        side_row.assert_not_called()
+        schedule.assert_not_called()
+
+    def test_build_with_no_prompt_names_the_version(self, user, workspace, hosted_on):
+        agent = _livekit()["agent"]
+        del agent["config"]["target_system_prompt"]
+        job = _received(user, workspace, agent=agent)
+        runtime = _runtime(SourceKind.LIVEKIT, "livekit")
+        runtime.agent_version.configuration_snapshot = {}
+        runtime.agent_version.pk = runtime.agent_version_id
+        runtime.agent_version.version_name = "v2"
+        with patch(SCHEDULE) as schedule:
+            begin_design_review(job, runtime, None)
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure["code"] == "agent_prompt_missing"
+        assert job.failure["message"].startswith("Version v2 has no prompt")
+        schedule.assert_not_called()
+
     def test_a_reading_that_cannot_start_fails_the_build(
         self, user, workspace, hosted_on, django_capture_on_commit_callbacks
     ):
-        job = _received(user, workspace)
+        job = _received(user, workspace, agent=_livekit()["agent"])
 
         with (
             patch(STORED, return_value=None),
@@ -234,6 +315,29 @@ class TestBeginReview:
         assert job.state == HostedHarnessJob.State.FAILED
         assert job.failure["code"] == "scheduler_unavailable"
         assert stored_review(job)["status"] == READING_FAILED
+
+    def test_build_failure_shows_the_invalid_agent_location(
+        self, client, user, workspace
+    ):
+        job = _received(user, workspace, agent=_livekit()["agent"])
+        job.failure = {
+            "domain": "agent",
+            "retryable": False,
+            "code": "reading_job_invalid",
+            "stage": READING_STAGE,
+            "message": "Invalid harness job (ValidationError: agent: value_error).",
+        }
+        job.save(update_fields=["failure"])
+        response = client.get(
+            f"/simulate/api/harness-jobs/{job.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200, response.content
+        failure = response.json()["status"]["failure"]
+        assert failure["code"] == "reading_job_invalid"
+        message = failure["person_message"]
+        assert "LiveKit agent needs an agent name and a prompt" in message
+        assert "agent: value_error" in message
 
     def test_the_design_api_has_nothing_to_show_while_the_agent_is_read(
         self, client, user, workspace, hosted_on, django_capture_on_commit_callbacks

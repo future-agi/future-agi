@@ -37,7 +37,8 @@ class GatewayWebhookView(APIView):
         if not expected_secret:
             return self._gm.bad_request("Webhook secret not configured")
         provided = request.headers.get("X-Webhook-Secret", "")
-        if not hmac.compare_digest(provided, expected_secret):
+        # Compared as bytes: compare_digest refuses non-ASCII str input.
+        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
             return self._gm.bad_request("Invalid webhook secret")
 
         logs = request.validated_data.get("logs", [])

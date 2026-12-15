@@ -23,6 +23,8 @@ from typing import Any, Mapping, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from scripts.update_rehearsal_shipping import artifact_log_summary, redacted_tail
+
 CONTEXT = "colima-fagi-update"
 PREFIX = "fagi-upd-e2e-real-"
 HOME = Path.home().resolve()
@@ -210,11 +212,13 @@ CRON_PERIOD_SECONDS = 300
 FAULT_SEAM = 'post-migration-stop-v1'  # Defined ONLY in deploy/tests, never in shipped runtime.
 
 
-def acceptance_policy(rows, *, source_boot_seconds=None):
+def acceptance_policy(rows, *, mode, source_boot_seconds=None):
     """Size CI timeouts from real signed rehearsal measurements, never fixtures.
 
     Runtime host-size admission remains mandatory; these are configured ceilings,
     not a replacement estimate or permission to exceed the job's wall clock.
+    `mode` is required: it selects the stability period (stability_seconds), so
+    a caller that forgets it fails instead of silently getting another mode's.
     """
     from dataclasses import replace
     from fractions import Fraction
@@ -262,7 +266,7 @@ def acceptance_policy(rows, *, source_boot_seconds=None):
         wait_timeout_seconds=startup, recovery_startup_timeout_seconds=startup,
         migration_timeout_seconds=migration, backup_timeout_seconds=transfer('backup_measurement'),
         restore_timeout_seconds=transfer('restore_measurement'), check_interval_seconds=CRON_PERIOD_SECONDS,
-        pull_timeout_seconds=300, stability_period_seconds=STABILITY_SECONDS)
+        pull_timeout_seconds=300, stability_period_seconds=stability_seconds(mode))
     # required_tick_budget covers pull plus the cold forward/recovery reserves
     # only. Every healthy-source observation before apply's pre-stop gate also
     # runs on the tick clock, each bounded by the installed probe timeout plus
@@ -294,11 +298,31 @@ def pending_migration_names(measurements):
 # Used only to reserve acceptance time BEFORE A exists; once A boots, the job's
 # own measurement sizes every updater policy (acceptance_policy above).
 MEASURED_FIRST_BOOT_SECONDS = 314
+# Healthy-source stability period the installed scheduler waits out on every
+# observation. The upgrade (latest-stable to PR, cold restore) legs keep 180 s.
 STABILITY_SECONDS = 180
+# The a-b-c one-opt-in acceptance waits out 120 s: still longer than the setup
+# probe timeout below, so each real observation outlasts the verification
+# window that apply renews, and still twice the shipped 60 s default. It runs
+# about twenty observations, so this saves about twenty minutes per run.
+ABC_STABILITY_SECONDS = 120
 # Host logical growth per volume role the acceptance backup/restore ceilings allow.
 HOST_GROWTH_ALLOWANCE = 3
 # enrollment.configuration installs this probe timeout for every setup.
 SETUP_PROBE_TIMEOUT_SECONDS = 90
+if not ABC_STABILITY_SECONDS > SETUP_PROBE_TIMEOUT_SECONDS:
+    raise RuntimeError('the a-b-c stability period must outlast the setup probe timeout')
+
+
+def stability_seconds(mode):
+    """Stability period the acceptance installs for `mode`; unknown modes refuse."""
+    if mode == 'a-b-c':
+        return ABC_STABILITY_SECONDS
+    if mode == 'upgrade':
+        return STABILITY_SECONDS
+    raise ValueError('unknown acceptance mode')
+
+
 # Healthy-source StandaloneStateObserver passes before the pre-stop cold gate:
 # select, the before_recovery guard (two facts), apply's repeated guard (two)
 # and the before_backup guard (two). Fresh setup runs four: two enrollment
@@ -337,9 +361,10 @@ def acceptance_reserve_seconds(mode, scenarios=None):
     """
     # Each fresh A also needs setup; each update its pre-stop source passes.
     # Only their full stability periods are certain, which keeps this a LOWER bound.
-    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*STABILITY_SECONDS
-    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + STABILITY_SECONDS
-              + PRE_COLD_SOURCE_OBSERVATIONS*STABILITY_SECONDS)
+    stability = stability_seconds(mode)
+    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*stability
+    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + stability
+              + PRE_COLD_SOURCE_OBSERVATIONS*stability)
     forward = boot + update
     restore = boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60
     if mode == 'a-b-c':
@@ -358,10 +383,30 @@ def acceptance_reserve_seconds(mode, scenarios=None):
 def scheduler_wait_budget(policy, deadline, *, now=None):
     """One real cron delivery, a possible not-due delivery, and protected recovery."""
     now = time.monotonic() if now is None else now
-    required = policy.tick_timeout_seconds + 2*CRON_PERIOD_SECONDS + 60
-    if deadline-now <= required:
-        raise TimeoutError('measured acceptance budgets exceed remaining native job time')
+    delivery = 2*CRON_PERIOD_SECONDS + 60
+    required = policy.tick_timeout_seconds + delivery
+    remaining = deadline-now
+    if remaining <= required:
+        # Name the terms so a refused job shows which budget outgrew the clock.
+        # %.0f keeps a non-finite remaining from masking this refusal.
+        raise TimeoutError(
+            'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+            'tick_timeout_seconds=%ds, scheduler_delivery_seconds=%ds, scheduler_wait_budget=%ds'
+            % (remaining, policy.tick_timeout_seconds, delivery, required))
     return required
+
+
+def require_setup_and_update_budget(remaining, setup_seconds, wait_seconds):
+    """Refuse a fresh install whose setup plus one scheduled update cannot fit.
+
+    Takes values the caller already computed, so callers keep resolving
+    setup_timeout_seconds and scheduler_wait_budget through their own names.
+    The message names every term so a refusal shows which one ran short.
+    """
+    if remaining <= setup_seconds + wait_seconds:
+        raise TimeoutError('setup and one scheduled update exceed remaining native job time: '
+                           'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'
+                           % (remaining, setup_seconds, wait_seconds))
 
 
 def native_launcher_path(environ):
@@ -390,17 +435,6 @@ def policy_cli_arguments(policy):
     return tuple(value for name in names for value in ('--'+name.replace('_','-'), str(getattr(policy,name))))
 
 
-def redacted_tail(value, secret_values=(), *, limit=8192):
-    """Bounded CI diagnostics only; never raw env/config/credential inventories."""
-    text = value.decode('utf-8', 'replace') if isinstance(value, bytes) else str(value)
-    for secret in sorted({str(v) for v in secret_values if len(str(v)) >= 6}, key=len, reverse=True):
-        text = text.replace(secret, '[REDACTED]')
-    text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+', r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
-    return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
-
-
 # Fixed subcommand words the harness runs. Failed-command diagnostics name only
 # these (for example `docker inspect`), never the argv, which can carry secrets.
 COMMAND_OPERATIONS = frozenset((
@@ -414,6 +448,7 @@ COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
 TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
 # Operations whose stderr is the product's own output rather than docker's.
 APP_OUTPUT_OPERATIONS = frozenset(('exec', 'run'))
+INSTALLED_REPORT = 'installed-releases.json'
 FAILED_COMMAND_TAIL_BYTES = 4096
 FAILED_COMMAND_TAIL_LINES = 20
 FAILED_COMMANDS_KEPT = 64
@@ -437,7 +472,7 @@ def command_operation(args):
 
 
 def tail_operation(args):
-    """The operation of a failed command whose stderr tail may be published, or None.
+    """The operation of a failed command whose stderr may be classified, or None.
 
     Only docker tools with a fixed operation qualify, and never exec or run,
     whose stderr is the product's own output.
@@ -487,6 +522,28 @@ def failed_command_tail(path, secret_values=()):
     lines = drop_credential_lines(lines)[-FAILED_COMMAND_TAIL_LINES:]
     kept = ''.join(line + '\n' for line in lines).encode('utf-8')
     return kept[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
+
+
+def failed_command_class(path, secret_values=()):
+    """Classify private command output for reports and registry decisions."""
+    from deploy.update.processes import stderr_class
+
+    # The bounded private window is read before any line is dropped or masked,
+    # so a message sharing a line with a credential-looking assignment is still
+    # seen. Only the fixed class leaves this function.
+    try:
+        with open(path, 'rb') as source:
+            start = max(0, os.fstat(source.fileno()).st_size - 32768)
+            source.seek(start)
+            private = source.read(32768).decode('utf-8', 'replace')
+    except OSError:
+        return 'unavailable'
+    if re.search(r'manifest unknown|no such manifest', private, re.I):
+        return 'manifest_unknown'
+    tail = failed_command_tail(path, secret_values)
+    if tail is None:
+        return 'unavailable'
+    return stderr_class(tail)
 
 
 def _leaf_identities(paths):
@@ -1203,12 +1260,25 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         status, _ = self.request(self.ports['BACKEND_PORT'], '/health/')
         if status != 200:
             raise AssertionError('installed target API is not ready')
-        self.record('installed-'+manifest['version']+'.json', dict(
+        self.record_installed_release(dict(
             version=manifest['version'], run_id=receipt['run_id'], images={s: c['Image'] for s,c in services.items()},
             manifest_sha256=manifest_hash(manifest), target_digest=target['digest'],
             migration_inventory_sha256=migrations['inventory_sha256'],
             applied_set_sha256=migrations['applied_sha256'], applied_count=len(migrations['applied']), pending_count=0))
         return migrations
+
+    def record_installed_release(self, row):
+        """Stage each verified installation under the one fixed report name.
+
+        The upload lists this exact name, never a pattern a similarly named
+        file could match. A release verified twice keeps its latest row.
+        """
+        path = self.evidence / INSTALLED_REPORT
+        rows = []
+        if path.exists():
+            rows = [old for old in json.loads(path.read_bytes())['releases']
+                    if old['version'] != row['version']]
+        self.record(INSTALLED_REPORT, dict(schema_version=1, releases=rows + [row]))
 
     def seed_and_check(self, generation='acceptance-a'):
         from scripts.update_rehearsal_shipping import ProductWitnesses
@@ -1436,32 +1506,21 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             entry = self.record_failed_command(name, args, "failed", result.returncode,
                                                started, stderr)
             if check:
-                # Same redacted, bounded tail as the artifact, so the test
-                # failure text says why without the private logs. A command
-                # whose operation is not on the closed list shows no tail.
-                described = entry["executable"]
-                if "stderr_tail" not in entry:
-                    if "operation" in entry:
-                        described += " " + entry["operation"]
-                    raise RuntimeError("{} failed ({}, exit {}); stderr tail withheld"
-                                       " (not a tool-only operation)".format(
-                                           name, described, result.returncode))
+                described = ' '.join(filter(None, (
+                    entry['executable'], entry.get('operation'),
+                )))
+                detail = entry.get('stderr_class', 'stderr tail withheld')
                 raise RuntimeError(
-                    "{} failed ({} {}, exit {}); stderr tail:\n{}".format(
-                        name, described, entry["operation"], result.returncode,
-                        entry["stderr_tail"] or "(unavailable)"))
+                    f'{name} failed ({described}, exit {result.returncode}); {detail}'
+                )
         return result
 
     def record_failed_command(self, name, args, outcome, returncode, started, stderr):
         """Add a failed or timed-out command to the uploaded command-diagnostics.json.
 
         The command-NNNN.* files stay private. This summary names only the
-        executable and fixed operation, never the argv. It keeps a redacted
-        stderr tail only when the operation is on the closed list and is not
-        exec or run (the product's own output); otherwise the stderr_tail key
-        is left out. A null stderr_tail means the stderr
-        file could not be read. Only the most recent failures are kept, so
-        polling loops cannot grow it without bound.
+        executable and fixed operation, never the argv. Tool-only failures also
+        include a closed stderr class. Only the most recent failures are kept.
         """
         entry = dict(name=name, executable=Path(str(args[0])).name, outcome=outcome,
                      seconds=round(time.monotonic() - started, 3))
@@ -1470,7 +1529,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             entry["operation"] = operation
             # exec and run print the product's own output, not docker's: no tail.
             if tail_operation(args) is not None:
-                entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
+                entry['stderr_class'] = failed_command_class(stderr, self._secret_values)
         if returncode is not None:
             entry["exit_code"] = returncode
         path = self.evidence / "command-diagnostics.json"
@@ -1480,6 +1539,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 commands = []
         except (OSError, ValueError, KeyError, TypeError):
             commands = []
+        commands = [row for row in commands if isinstance(row, dict)]
+        for row in commands:
+            row.pop('stderr_tail', None)
         commands = [*commands, entry][-FAILED_COMMANDS_KEPT:]
         try:
             self.record("command-diagnostics.json", dict(
@@ -1512,6 +1574,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                  'scripts/update_rehearsal_usage_reference.py',
                  'scripts/update_rehearsal_investigation_reference.py',
                  'scripts/update_rehearsal_call_snapshot_reference.py',
+                 'scripts/update_rehearsal_test_execution_reference.py',
                  'scripts/generate_update_manifest.py', 'deploy/standalone/bin/start',
                  'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
                  # Read at runtime by deploy/update/contracts.py; older retained
@@ -1898,8 +1961,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         """Read-only, bounded CI artifact; never a qualification/restore oracle.
 
         Inspect only this exact project's services, not private Docker configs,
-        database/witness data or host env. Raw logs stay private; tails are
-        scrubbed against every generated credential and common token formats.
+        database/witness data or host env. Raw logs stay private; the report
+        counts known event labels and omitted lines.
         Diagnostic failure cannot replace a failed test or authorize cleanup.
         """
         from deploy.update.contracts import AutomationPolicy, ReasonCode
@@ -1939,7 +2002,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 result['services'][service] = summary
                 logs = runner(['docker', '--context', CONTEXT, 'logs', '--timestamps', '--tail', '60', cid],
                               capture_output=True, timeout=5)
-                summary['logs'] = redacted_tail(logs.stdout+logs.stderr, self._secret_values)
+                summary["logs"] = artifact_log_summary(logs.stdout, logs.stderr)
+                if logs.returncode:
+                    result["collection_errors"].append("log_read_failed")
         except Exception as error:
             result['collection_errors'].append(type(error).__name__[:80])
         try:

@@ -1,4 +1,9 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paramsSerializer } from "src/utils/utils";
 
@@ -54,6 +59,7 @@ export const mapConnectedAgent = (raw) => ({
   environmentCount: raw.environment_count,
   // Whether anything still tests it, listed here or not: the server keeps it if so.
   testedByEnvironment: !!raw.tested_by_environment,
+  managedByEnvironment: !!raw.managed_by_environment,
   createdAt: raw.created_at ?? null,
   updatedAt: raw.updated_at ?? null,
 });
@@ -73,13 +79,33 @@ export function useConnectedAgents(
   { refetchOnWindowFocus, enabled } = {},
 ) {
   return useQuery({
-    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
-    ...(enabled !== undefined && { enabled }),
-    queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
-    queryFn: () => fetchConnectedAgents({ page, pageSize, search, filters }),
+    // ConnectedAgentsView shows a failed read as its own inline error, so it
+    // raises no toast.
+    meta: { errorHandled: true },
+    queryKey: connectedAgentsQueryKey({ page, pageSize, search }),
+    queryFn: () => fetchConnectedAgents({ page, pageSize, search }),
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
+    }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// The same list a page at a time, for a list that loads more as it scrolls.
+export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
+  return useInfiniteQuery({
+    queryKey: [
+      ...connectedAgentsQueryKey({ page: "all", pageSize, search, filters }),
+      "infinite",
+    ],
+    queryFn: ({ pageParam }) =>
+      fetchConnectedAgents({ page: pageParam, pageSize, search, filters }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last?.next ? pages.length : undefined),
+    select: (d) => ({
+      items: d.pages.flatMap((p) => (p.results ?? []).map(mapConnectedAgent)),
+      total: d.pages[0]?.count ?? 0,
     }),
     placeholderData: keepPreviousData,
   });

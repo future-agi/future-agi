@@ -1,4 +1,13 @@
+import { SHARED_FILTER_SOURCE } from "src/components/filter/fieldSchema";
+
 export const OBSERVE_FILTER_SOURCES = ["traces", "sessions", "users"];
+
+// Schema-driven panels (components/filter) carry their own options; the
+// dashboard filter_values API has no reader for them and rejects
+// source="filter".
+export function readsRemoteFilterValues(source) {
+  return source !== SHARED_FILTER_SOURCE;
+}
 
 export function usesFreeTextValue(fieldType, source) {
   if (fieldType === "text") return true;

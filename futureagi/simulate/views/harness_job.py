@@ -24,6 +24,10 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
+    BuildSecretAnswerResponseSerializer,
+    BuildSecretAnswerSerializer,
+    HarnessBundleUploadResponseSerializer,
+    HarnessBundleUploadSerializer,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -36,8 +40,10 @@ from simulate.serializers.harness_job import (
     HarnessScenarioAmendResponseSerializer,
     HarnessScenarioAmendSerializer,
     HarnessSecretFileUploadResponseSerializer,
+    HarnessSecretFileUploadSerializer,
     HarnessSecretValuesSerializer,
     HarnessSourceUploadResponseSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationHistoryPageSerializer,
@@ -46,15 +52,31 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
     HarnessJobReadQuerySerializer,
 )
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services.harness_credentials import (
     credential_file_ref,
     request_scope,
     staged_file_key,
     store_credential_file,
 )
-from simulate.services.harness_provider import get_harness_provider
+from simulate.services.harness_provider import _scoped_job, get_harness_provider
+from simulate.services.sandbox_logs import build_job_sandbox_logs
+from simulate.throttles import HarnessBundleUploadThrottle
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
+)
 
 
 class HarnessJobViewSet(viewsets.ViewSet):
@@ -123,6 +145,48 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def source_upload(self, request):
         return get_harness_provider().source_upload(request)
 
+    @viewer_denied("upload an environment bundle")
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bundles",
+        parser_classes=[MultiPartParser],
+        throttle_classes=[HarnessBundleUploadThrottle],
+    )
+    @validated_request(
+        request_serializer=HarnessBundleUploadSerializer,
+        responses={201: HarnessBundleUploadResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def bundle_upload(self, request):
+        from django.conf import settings
+
+        from simulate.services.harness_bundle_upload import store_uploaded_bundle
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        organization, workspace = request_scope(request)
+        uploaded = request.validated_data["file"]
+        limit = settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES
+        try:
+            if organization is None:
+                raise HostedHarnessError(
+                    "organization_not_found", "Organization not found", status_code=404
+                )
+            if uploaded.size > limit:
+                raise HostedHarnessError(
+                    "bundle_too_large",
+                    "The bundle is too large to upload",
+                    status_code=422,
+                )
+            result = store_uploaded_bundle(
+                organization_id=organization.id,
+                workspace_id=getattr(workspace, "id", None),
+                archive=uploaded.read(limit + 1),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(HarnessBundleUploadResponseSerializer(result).data, status=201)
+
     @viewer_denied("add or change secrets")
     @action(
         detail=False,
@@ -130,33 +194,14 @@ class HarnessJobViewSet(viewsets.ViewSet):
         url_path="secret-files",
         parser_classes=[MultiPartParser],
     )
-    @swagger_auto_schema(
-        manual_parameters=[
-            openapi.Parameter(
-                "file",
-                openapi.IN_FORM,
-                type=openapi.TYPE_FILE,
-                required=True,
-                description="Credential file; transferred without entering job JSON.",
-            ),
-            openapi.Parameter(
-                "environment_name",
-                openapi.IN_FORM,
-                type=openapi.TYPE_STRING,
-                required=True,
-                description="Environment variable that will point to the mounted file.",
-            ),
-        ],
+    @validated_request(
+        request_serializer=HarnessSecretFileUploadSerializer,
         responses={201: HarnessSecretFileUploadResponseSerializer},
+        reject_unknown_fields=True,
     )
     def secret_file_upload(self, request):
-        uploaded = request.FILES.get("file")
-        environment_name = str(request.data.get("environment_name") or "").strip()
-        if uploaded is None or not environment_name:
-            return Response(
-                {"detail": "file and environment_name are required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        uploaded = request.validated_data["file"]
+        environment_name = request.validated_data["environment_name"]
         if int(getattr(uploaded, "size", 0) or 0) > 5 * 1024 * 1024:
             return Response(
                 {"detail": "credential file may not exceed 5 MiB"},
@@ -168,45 +213,53 @@ class HarnessJobViewSet(viewsets.ViewSet):
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        # Managed sandboxes cannot dereference the local-sandbox
-        # ``harness_environment_file`` manager. Google ADC crosses the hosted seam as encrypted
-        # JSON; the guest recreates the 0600 file and exports GOOGLE_APPLICATION_CREDENTIALS.
-        if get_harness_provider().name == "hosted":
-            if environment_name != "GOOGLE_APPLICATION_CREDENTIALS":
-                return Response(
-                    {
-                        "detail": (
-                            "Hosted credential uploads currently support only "
-                            "GOOGLE_APPLICATION_CREDENTIALS JSON files"
-                        )
-                    },
-                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                )
-            # Named for the error reporters' scrubbers: it holds a private key.
-            secret_content = uploaded.read()
-            try:
-                secret_document = json.loads(secret_content.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return Response(
-                    {"detail": "Google credential file must contain valid UTF-8 JSON"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not isinstance(secret_document, dict):
-                return Response(
-                    {"detail": "Google credential JSON must contain an object"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            required_fields = {"type", "project_id", "client_email", "private_key"}
-            missing_fields = sorted(
-                field for field in required_fields if not secret_document.get(field)
-            )
-            if secret_document.get("type") != "service_account" or missing_fields:
-                detail = (
-                    "Google credential file must be service-account JSON containing "
-                    "type, project_id, client_email, and private_key"
-                )
-                return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+        from simulate.credential_validation import check_credential_values
+        from simulate.services.harness_credentials import encode_credential_file
 
+        problems = check_credential_values({environment_name: ""})
+        if problems:
+            return Response(
+                build_error_envelope("; ".join(problems), status_code=400),
+                status=400,
+            )
+        if get_harness_provider().name == "hosted":
+            secret_content = uploaded.read(5 * 1024 * 1024 + 1)
+            if len(secret_content) > 5 * 1024 * 1024:
+                return Response(
+                    {"detail": "credential file may not exceed 5 MiB"}, status=413
+                )
+            if environment_name == "GOOGLE_APPLICATION_CREDENTIALS":
+                try:
+                    secret_document = json.loads(secret_content.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return Response(
+                        {
+                            "detail": "Google credential file must contain valid UTF-8 JSON"
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not isinstance(secret_document, dict):
+                    return Response(
+                        {"detail": "Google credential JSON must contain an object"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                required_fields = {"type", "project_id", "client_email", "private_key"}
+                missing_fields = sorted(
+                    field for field in required_fields if not secret_document.get(field)
+                )
+                if secret_document.get("type") != "service_account" or missing_fields:
+                    detail = (
+                        "Google credential file must be service-account JSON containing "
+                        "type, project_id, client_email, and private_key"
+                    )
+                    return Response(
+                        {"detail": detail}, status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                secret_value = json.dumps(secret_document, separators=(",", ":"))
+                environment_name = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+            else:
+                secret_value = encode_credential_file(environment_name, secret_content)
             from simulate.models import HostedHarnessSecret
 
             key = staged_file_key(workspace)
@@ -214,10 +267,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
                 organization=organization,
                 name=key,
                 version="1",
-                encrypted_value=json.dumps(secret_document, separators=(",", ":")),
+                encrypted_value=secret_value,
             )
             result = {
-                "environment_name": "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+                "environment_name": environment_name,
                 "secret_ref": {
                     "manager": "platform-vault",
                     "key": key,
@@ -341,16 +394,30 @@ class HarnessJobViewSet(viewsets.ViewSet):
             return response
         if coding_agent_key(request) is not None:
             return Response(coding_agent_run(response.data))
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            viewer_audience,
+        )
+
         job_status = response.data.get("status") or {}
-        failure = job_status.get("failure")
-        if isinstance(failure, dict) and failure.get("message"):
-            metadata = (response.data.get("job") or {}).get("metadata") or {}
-            message = (
-                coding_agent_failure_message(failure)
-                if metadata.get("coding_agent_key_id")
-                else person_failure_message(failure)
-            )
-            job_status["failure"] = {**failure, "person_message": message}
+        audience = viewer_audience(request)
+        if not (attribution_enabled() and audience != "staff"):
+            failure = job_status.get("failure")
+            if isinstance(failure, dict) and failure.get("message"):
+                metadata = (response.data.get("job") or {}).get("metadata") or {}
+                message = (
+                    coding_agent_failure_message(failure)
+                    if metadata.get("coding_agent_key_id")
+                    else person_failure_message(
+                        failure,
+                        connectors=(response.data.get("credentials") or {}).get(
+                            "detected_connectors"
+                        )
+                        or (),
+                        audience=audience,
+                    )
+                )
+                job_status["failure"] = {**failure, "person_message": message}
         return response
 
     @viewer_denied("cancel a build")
@@ -371,6 +438,54 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["post"])
     def adjust(self, request, pk=None):
         return get_harness_provider().adjust(request, pk)
+
+    @viewer_denied("answer a build question")
+    @validated_request(
+        request_serializer=BuildSecretAnswerSerializer,
+        responses={
+            200: BuildSecretAnswerResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"build-questions/(?P<question_id>[^/.]+)/secret",
+    )
+    def build_question_secret(self, request, pk=None, question_id=None):
+        """Submit a secret value for an open secret build question (PLAT-3 §6.6).
+
+        The value is write-only, never stored in message rows or job payloads, and
+        triggers a park-and-relaunch with a freshly minted secret_ref.
+        """
+        from simulate.services.harness_build_questions import answer_build_secret
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = _scoped_job(request, pk)
+        if job is None or job.deleted or job.verify_of_id is not None:
+            return Response(
+                build_error_envelope(
+                    "Hosted harness job not found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            base_url = _public_base_url(request)
+            result = answer_build_secret(
+                job,
+                question_id=str(question_id or ""),
+                value=request.validated_data["value"],
+                user=request.user,
+                base_url=base_url,
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(result, status=status.HTTP_200_OK)
 
     @viewer_denied("extend a build")
     @validated_request(
@@ -406,7 +521,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
@@ -435,6 +553,43 @@ class HarnessJobViewSet(viewsets.ViewSet):
         """The builder chat's messages or events just before a sequence, oldest first, for reading back past the
         window a job read carries."""
         return get_harness_provider().conversation_history(request, pk)
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized sandbox logs for one harness job (build or run)."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = _scoped_job(request, pk)
+        if job is None or job.deleted or job.verify_of_id is not None:
+            return Response(
+                build_error_envelope(
+                    "Hosted harness job not found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(
+            job, filters=filters, audience=viewer_audience(request)
+        )
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"harness-job-{job.id}",
+        )
 
     @action(detail=False, methods=["get"])
     def health(self, request):

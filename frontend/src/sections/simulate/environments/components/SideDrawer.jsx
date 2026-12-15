@@ -22,6 +22,18 @@ import usePrefersReducedMotion from "./usePrefersReducedMotion";
  * `beside` leaves the page usable while the drawer is open (the builder chat next to Review changes): no backdrop, no
  * focus trap, and only the close button or Escape closes it. It gets a container of its own because a modal hides
  * everything else in its container from screen readers.
+ *
+ * @param {{
+ *   open?: boolean | null,
+ *   onClose?: ((...args: any[]) => void) | null,
+ *   width?: number | string | Record<string, number | string>,
+ *   keepMounted?: boolean,
+ *   hideClose?: boolean,
+ *   closeDisabled?: boolean,
+ *   beside?: boolean,
+ *   overlay?: boolean,
+ *   children?: import("react").ReactNode,
+ * }} props - `width` takes a breakpoint map, e.g. { xs: "100%", sm: 480 }
  */
 export default function SideDrawer({
   open,
@@ -29,11 +41,14 @@ export default function SideDrawer({
   width = 480,
   keepMounted = false,
   hideClose = false,
+  closeDisabled = false,
+  onExited,
   beside = false,
+  overlay = false,
   children,
 }) {
   const [host, setHost] = useState(null);
-  const covered = useDrawerCovered(open);
+  const covered = useDrawerCovered(open, { overlay });
   const reduce = usePrefersReducedMotion();
   // Nothing keeps focus in a drawer beside the page: a button that disables itself when pressed drops it to the body,
   // where the drawer's own Escape never fires.
@@ -54,6 +69,7 @@ export default function SideDrawer({
       open={Boolean(open) && (!beside || Boolean(host))}
       onClose={onClose}
       transitionDuration={reduce ? 0 : undefined}
+      SlideProps={onExited ? { onExited } : undefined}
       sx={{
         "&& .MuiDrawer-paper": {
           width,
@@ -87,6 +103,7 @@ export default function SideDrawer({
         <IconButton
           aria-label="Close"
           onClick={onClose}
+          disabled={closeDisabled}
           size="small"
           sx={{
             position: "absolute",
@@ -124,6 +141,11 @@ SideDrawer.propTypes = {
   keepMounted: PropTypes.bool,
   // For a drawer whose header places its own close button.
   hideClose: PropTypes.bool,
+  // Greys the close button while work in the drawer can't be left; the caller still ignores Escape.
+  closeDisabled: PropTypes.bool,
+  onExited: PropTypes.func,
   beside: PropTypes.bool,
+  // Slide over the current drawer while keeping it visible underneath.
+  overlay: PropTypes.bool,
   children: PropTypes.node,
 };

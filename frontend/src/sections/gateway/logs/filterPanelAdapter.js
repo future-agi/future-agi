@@ -46,6 +46,7 @@ const TEXTS = [
   { id: "session_id", label: "Session ID", key: "sessionId" },
 ];
 const FLAGS = [
+  { id: "metadata_error", label: "Metadata error", key: "metadataError" },
   { id: "is_error", label: "Errors only", key: "isError" },
   { id: "cache_hit", label: "Cache hits only", key: "cacheHit" },
   {
@@ -82,6 +83,8 @@ export const requestFilterFields = (
     type: "date",
     operators: DATE_OPERATORS,
   },
+  // Models and metadata values are suggestions (older logs can hold others),
+  // so a typed value is still accepted.
   {
     id: "model",
     label: "Model",
@@ -89,6 +92,7 @@ export const requestFilterFields = (
     multiple: true,
     options: availableModels,
     operators: ["in"],
+    allowCustomValue: true,
   },
   { id: "provider", label: "Provider", type: "text", operators: ["in"] },
   ...METADATA.map(({ id, label }) => ({
@@ -101,6 +105,7 @@ export const requestFilterFields = (
         ? (metadataValues?.tags ?? []).filter(isCustomTag)
         : metadataValues?.[id] ?? [],
     operators: ["in"],
+    allowCustomValue: true,
   })),
   ...RANGES.map(({ id, label }) => ({
     id,
@@ -120,7 +125,13 @@ export const requestFilterFields = (
     id,
     label,
     type: "enum",
-    options: [{ value: "true", label: "Yes" }],
+    options:
+      id === "metadata_error"
+        ? [
+            { value: "true", label: "Has error" },
+            { value: "false", label: "No error" },
+          ]
+        : [{ value: "true", label: "Yes" }],
     operators: ["equals"],
   })),
 ];
@@ -190,12 +201,15 @@ export const toPanelValue = (filters = {}) => {
     }
   });
   FLAGS.forEach(({ id, key }) => {
-    if (filters[key] === "true") {
+    if (
+      filters[key] === "true" ||
+      (id === "metadata_error" && filters[key] === "false")
+    ) {
       rows.push({
         field: id,
         fieldType: "categorical",
         operator: "equals",
-        value: ["true"],
+        value: [filters[key]],
       });
     }
   });
@@ -247,7 +261,12 @@ export const fromPanelValue = (rows = []) => {
     if (filled(value)) out[key] = String(value);
   });
   FLAGS.forEach(({ id, key }) => {
-    if (byField[id] && filled(first(byField[id].value))) out[key] = "true";
+    if (byField[id] && filled(first(byField[id].value))) {
+      out[key] =
+        id === "metadata_error" && first(byField[id].value) === "false"
+          ? "false"
+          : "true";
+    }
   });
   return out;
 };

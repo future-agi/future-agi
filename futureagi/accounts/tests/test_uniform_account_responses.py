@@ -17,6 +17,7 @@ from django.core.cache import cache
 from rest_framework import status
 
 from accounts.models import User
+from accounts.services.auth_security_rate import login_attempt_keys
 
 PASSWORD = "testpassword123"
 WRONG_PASSWORD = "not-the-password-1"
@@ -185,13 +186,17 @@ class TestLoginDeactivatedAccount:
     def test_wrong_password_counts_as_a_failed_attempt(
         self, api_client, deactivated_user
     ):
-        first = _login(api_client, deactivated_user.email, WRONG_PASSWORD)
-        second = _login(api_client, deactivated_user.email, WRONG_PASSWORD)
+        email = deactivated_user.email
+        address = "198.51.100.22"
+        attempts_key, _ = login_attempt_keys(email, address)
 
-        assert (
-            _result(second)["remaining_attempts"]
-            == _result(first)["remaining_attempts"] - 1
-        )
+        for expected_count in (1, 2):
+            response = _login(api_client, email, WRONG_PASSWORD, client_address=address)
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            result = _result(response)
+            assert result["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+            assert "remaining_attempts" not in result
+            assert cache.get(attempts_key) == expected_count
 
 
 @pytest.fixture
@@ -375,7 +380,11 @@ def test_confirming_a_reset_never_reactivates_an_account(api_client, user):
     from django.utils.http import urlsafe_base64_encode
 
     from accounts.authentication import generate_encrypted_message
-    from accounts.models.auth_token import AuthToken, AuthTokenType
+    from accounts.models.auth_token import (
+        PASSWORD_RESET_PURPOSE,
+        AuthToken,
+        AuthTokenType,
+    )
 
     # A reset link issued before an admin deactivated the account.
     access = AuthToken.objects.create(
@@ -384,7 +393,13 @@ def test_confirming_a_reset_never_reactivates_an_account(api_client, user):
         is_active=True,
         last_used_at=timezone.now(),
     )
-    token = generate_encrypted_message({"user_id": str(user.id), "id": str(access.id)})
+    token = generate_encrypted_message(
+        {
+            "user_id": str(user.id),
+            "id": str(access.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
+    )
     user.is_active = False
     user.save(update_fields=["is_active"])
     new_password = "Another-Pass-9341!"
@@ -409,7 +424,11 @@ def test_reset_link_after_a_row_update_deactivation_is_spent_unused(api_client, 
     from django.utils.http import urlsafe_base64_encode
 
     from accounts.authentication import generate_encrypted_message
-    from accounts.models.auth_token import AuthToken, AuthTokenType
+    from accounts.models.auth_token import (
+        PASSWORD_RESET_PURPOSE,
+        AuthToken,
+        AuthTokenType,
+    )
 
     # A reset link issued before the account was turned off with a direct row
     # update, which skips save() and every model signal.
@@ -419,7 +438,13 @@ def test_reset_link_after_a_row_update_deactivation_is_spent_unused(api_client, 
         is_active=True,
         last_used_at=timezone.now(),
     )
-    token = generate_encrypted_message({"user_id": str(user.id), "id": str(access.id)})
+    token = generate_encrypted_message(
+        {
+            "user_id": str(user.id),
+            "id": str(access.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
+    )
     User.objects.filter(pk=user.pk).update(is_active=False)
     password = User.objects.get(pk=user.pk).password
     new_password = "Another-Pass-5517!"

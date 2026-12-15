@@ -5,16 +5,18 @@ from django.test import override_settings
 from django.urls import path, re_path
 
 from mcp_server.generated_registry import (
+    DEFAULT_MANIFEST_PATH,
     GeneratedTool,
     GeneratedToolRegistry,
     GeneratedToolRegistryError,
 )
+from tfc.ee_gating import EE_FEATURES_OSS
 
 
 def test_committed_generated_registry_loads_all_tools():
     registry = GeneratedToolRegistry.from_manifest()
 
-    assert registry.count() == 218
+    assert registry.count() == 249
     for name in ("run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"):
         assert registry.get(name).group == "observability"
     for name, group in [
@@ -79,6 +81,10 @@ def test_agents_group_matches_legacy_agents_category():
     assert {tool.name for tool in registry.list_by_groups(["simulation"])} == {
         "create_agent",
         "update_agent",
+        "archive_agent",
+        "list_integration_connections",
+        "list_source_repositories",
+        "list_source_branches",
         "scan_agent_source",
         "get_agent_scan",
         "connect_agent",
@@ -93,6 +99,14 @@ def test_agents_group_matches_legacy_agents_category():
         "set_production_version",
         "list_agent_runs",
         "get_build_preflight",
+        "find_connected_agent",
+        "check_agent_version_compatibility",
+        "get_agent_connect_availability",
+        "get_agent_version_code_tree",
+        "get_agent_version_code_file",
+        "list_agent_version_code_changes",
+        "compare_agent_version_code",
+        "get_agent_version_code_patches",
         "list_harness_environments",
         "create_environment_build",
         "get_environment_build",
@@ -149,6 +163,23 @@ def test_agents_group_matches_legacy_agents_category():
         "rework_scenario_starting_record",
         "decide_environment_draft_changes",
         "discard_environment_draft",
+        "get_environment_design_review",
+        "edit_environment_design",
+        "undo_environment_design_edit",
+        "get_environment_design_impact",
+        "approve_environment_design",
+        "retry_environment_design_source",
+        "remove_environment_design_source",
+        "discard_environment_design",
+        "get_scratch_design_edits",
+        "edit_scratch_design",
+        "undo_scratch_design_edit",
+        "get_scratch_design_impact",
+        "approve_scratch_design",
+        "retry_environment_build",
+        "list_environment_scenario_tags",
+        "change_environment_scenario_tags",
+        "set_scenario_tags",
         "list_environment_runs",
         "list_run_calls",
         "get_run_analytics",
@@ -158,6 +189,8 @@ def test_agents_group_matches_legacy_agents_category():
         "compare_environment_runs",
         "add_run_evaluation",
         "rerun_run_evaluations",
+        "create_rl_run",
+        "list_rl_run_episodes",
     }
     assert not {tool.name for tool in registry.list_by_groups(["agents"])} & {
         tool.name for tool in registry.list_by_groups(["simulation"])
@@ -194,6 +227,32 @@ def test_registry_rejects_incorrect_manifest_count(tmp_path):
 
     with pytest.raises(GeneratedToolRegistryError, match="declares 1 tools"):
         GeneratedToolRegistry.from_manifest(path)
+
+
+def _committed_tools():
+    manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    return manifest["tools"]
+
+
+def test_every_catalog_entitlement_is_a_gated_feature():
+    entitlements = {t["entitlement"] for t in _committed_tools() if "entitlement" in t}
+
+    assert entitlements
+    assert entitlements <= EE_FEATURES_OSS
+
+
+@pytest.mark.parametrize("entitlement", ["no_such_feature", "Fix_My_Agent", 7])
+def test_a_tool_with_an_unknown_entitlement_is_rejected(entitlement):
+    tool = dict(_committed_tools()[0], entitlement=entitlement)
+
+    with pytest.raises(GeneratedToolRegistryError, match="Unknown tool entitlement"):
+        GeneratedTool.from_dict(tool)
+
+
+def test_a_tool_with_a_gated_entitlement_keeps_it():
+    tool = dict(_committed_tools()[0], entitlement="fix_my_agent")
+
+    assert GeneratedTool.from_dict(tool).entitlement == "fix_my_agent"
 
 
 CLOUD_ONLY_TOOLS = {"get_usage_overview"}

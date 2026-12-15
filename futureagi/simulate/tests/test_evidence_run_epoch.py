@@ -24,7 +24,7 @@ from simulate.selectors.agent_fix import launch_blocker
 from simulate.services import agent_fix_issue as jobs
 from simulate.services.evidence_import import add_to_suite
 from simulate.services.harness_versioning import drafts
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import DELETE_CANCEL_REASON, HostedHarnessError
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_issue import LAUNCH, _drafted, _import
 from simulate.tests.test_agent_fix_issue import boundaries as boundaries
@@ -48,8 +48,15 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
     storage as storage,
 )
 from simulate.tests.test_harness_versioning_record import _authoring
+from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def environments_entitled():
+    with patch("simulate.views.harness_environment.check_ee_feature") as gate:
+        yield gate
 
 
 def _reviewed(environment, project, *, statuses=("pending",)):
@@ -94,10 +101,45 @@ def test_run_epoch_waits_for_drafting_and_keeps_no_job(
 ):
     made, case = _reviewed(environment, project, statuses=("pending", "queued"))
 
-    with pytest.raises(HostedHarnessError) as refused:
+    with (
+        patch.object(jobs, "check_tree") as check,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
         jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
 
     assert refused.value.code == "evidence_drafting_busy"
+    check.assert_not_called()
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "change",
+    [{"deleted": True}, {"cancel_reason": DELETE_CANCEL_REASON}],
+    ids=["deleted", "deleting"],
+)
+def test_environment_deleted_after_import_checks_refuses_without_a_tree_read(
+    environment, project, user, change
+):
+    made, case = _reviewed(environment, project)
+    preflight = jobs._check_baseline_tree
+
+    def delete_before_preflight(*args):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(**change)
+        return preflight(*args)
+
+    with (
+        patch.object(jobs, "_check_baseline_tree", side_effect=delete_before_preflight),
+        patch.object(jobs, "check_tree") as check,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "environment_not_found",
+        404,
+    )
+    check.assert_not_called()
     assert not AgentFixIssueJob.no_workspace_objects.exists()
 
 
@@ -154,24 +196,68 @@ def test_unsaved_changes_are_what_the_review_says_blocks_run_epoch(
 
 
 def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
-    environment, project, auth_client, boundaries, django_capture_on_commit_callbacks
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
 ):
     made, case = _reviewed(environment, project)
     route = _route(environment, made, "run-epoch/")
-    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+    body = {
+        "case_ids": [str(case.id)],
+        "surfaces": ["prompt"],
+        "budget_credits": 500,
+        "notify_me": True,
+    }
 
     with django_capture_on_commit_callbacks(execute=True):
         response = auth_client.post(route, body, format="json")
     again = auth_client.post(route, body, format="json")
 
     assert response.status_code == 200, response.content
+    # The plan gate was asked about Epoch and allowed it.
+    assert environments_entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
     [only] = AgentFixIssueJob.no_workspace_objects.all()
     assert (only.evidence_import_id, only.sample) == (made.id, [])
+    assert only.launch["notify_user_ids"] == [str(only.created_by_id)]
     epoch = response.json()["epoch"]
     assert (epoch["state"], epoch["job_id"]) == ("measuring", str(only.id))
     boundaries.workflow.assert_called_once_with(str(only.id))
     assert again.status_code == 409, again.content
     assert AgentFixIssueJob.no_workspace_objects.count() == 1
+
+
+def test_run_epoch_over_http_without_the_plan_feature_starts_nothing(
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
+):
+    environments_entitled.side_effect = FeatureUnavailable(EEFeature.FIX_MY_AGENT)
+    made, case = _reviewed(environment, project)
+    runs_before = HostedHarnessJob.no_workspace_objects.count()
+    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error"]["code"] == "ENTITLEMENT_DENIED"
+    assert environments_entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
+    assert environments_entitled.call_args.kwargs == {
+        "org_id": str(environment.organization_id)
+    }
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+    assert HostedHarnessJob.no_workspace_objects.count() == runs_before
+    assert EvidenceImportCase.objects.get(id=case.id).status == "drafted"
+    boundaries.dispatch.assert_not_called()
+    boundaries.workflow.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -315,9 +401,11 @@ def test_after_a_completed_epoch_the_review_says_to_import_more_evidence(
 
     review = auth_client.get(_route(environment, made))
     body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
-    again = auth_client.post(
-        _route(environment, made, "run-epoch/"), body, format="json"
-    )
+    with patch.object(jobs, "check_tree") as check:
+        again = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+    check.assert_not_called()
 
     assert review.status_code == 200, review.content
     shown = review.json()
@@ -499,3 +587,30 @@ def test_an_imports_starting_epoch_blocks_others_without_naming_an_issue(
     assert blocked is not None and blocked.code == "issue_epoch_measuring"
     assert "issue" not in blocked.message
     assert blocked.details is None
+
+
+def test_an_import_epoch_reports_from_issue_false_over_http(
+    environment,
+    project,
+    user,
+    auth_client,
+    boundaries,
+    temporal,
+    entitled,
+    django_capture_on_commit_callbacks,
+):
+    """An epoch launched from a non-issue evidence import reuses AgentFixIssueJob
+    with source_issue=None and sample=[]; it must not serialize as from a deleted issue."""
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    job = _complete(job, [case.scenario_key], django_capture_on_commit_callbacks)
+
+    response = auth_client.get(f"/simulate/api/agent-fix-runs/{job.fix_run_id}/")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["issue"] is None
+    assert body["from_issue"] is False

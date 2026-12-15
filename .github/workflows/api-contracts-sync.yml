@@ -1,0 +1,177 @@
+name: Sync API Contracts (dev)
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "api_contracts/**"
+      - "frontend/src/api/contracts/**"
+      - "frontend/src/generated/api-contracts/**"
+      - "frontend/scripts/generate-*.mjs"
+      - "futureagi/accounts/serializers/**"
+      - "futureagi/accounts/views/**"
+      - "futureagi/agentcc/serializers/**"
+      - "futureagi/agentcc/views/**"
+      - "futureagi/model_hub/serializers/**"
+      - "futureagi/model_hub/views/**"
+      - "futureagi/mcp_server/serializers/**"
+      - "futureagi/mcp_server/views/**"
+      - "futureagi/simulate/serializers/**"
+      - "futureagi/simulate/views/**"
+      - "futureagi/tracer/serializers/**"
+      - "futureagi/tracer/views/**"
+      - "futureagi/agent_playground/serializers/**"
+      - "futureagi/agent_playground/views/**"
+      - "futureagi/integrations/serializers/**"
+      - "futureagi/integrations/views/**"
+      - "futureagi/sdk/serializers/**"
+      - "futureagi/sdk/views/**"
+      - "futureagi/*/serializers.py"
+      - "futureagi/*/views.py"
+      - "futureagi/*/urls.py"
+      - "futureagi/model_hub/urls_*.py"
+      - "futureagi/tracer/otel_compat_urls.py"
+      - "futureagi/integrations/schemas.py"
+      - "futureagi/ee/falcon_ai/urls.py"
+      - "futureagi/ee/falcon_ai/views*.py"
+      - "futureagi/ee/falcon_ai/serializers*.py"
+      - "futureagi/ee/usage/serializers/**"
+      - "futureagi/ee/usage/urls.py"
+      - "futureagi/tfc/capabilities/*.py"
+      - "futureagi/tfc/host_updates/**"
+      - "futureagi/tfc/views/**"
+      - "futureagi/tfc/ee_stub_urls.py"
+      - "futureagi/tfc/openapi_urls.py"
+      - "futureagi/tfc/settings/openapi.py"
+      - "futureagi/tfc/utils/api_serializers.py"
+      - "futureagi/tfc/utils/pagination.py"
+      - "futureagi/tfc/utils/schema_defaults.py"
+      - "futureagi/tfc/utils/serializer_fields.py"
+      - "futureagi/mcp_server/catalog/**"
+      - "futureagi/mcp_server/tool_generation.py"
+      - "scripts/generate-openapi-schema.sh"
+      - "scripts/generate-mcp-tools.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-contracts-sync-dev
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Regenerate and sync API contracts
+    if: github.repository == 'future-agi/future-agi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TESTING: "false"
+      SYNC_BRANCH: chore/sync-api-contracts-dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require private EE checkout token
+        env:
+          EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
+        run: |
+          if [ -z "${EE_REPO_READ_TOKEN}" ]; then
+            echo "::error::EE_REPO_READ_TOKEN is required to regenerate Management API contracts with Enterprise routes."
+            exit 1
+          fi
+
+      - name: Checkout EE package
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
+        with:
+          token: ${{ secrets.EE_REPO_READ_TOKEN }}
+          branch: dev
+          base-ref: dev
+          sha: ${{ vars.EE_SHA }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install backend dependencies
+        working-directory: futureagi
+        run: uv sync --frozen --no-dev --no-install-project
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: yarn install --frozen-lockfile
+
+      - name: Regenerate backend and frontend API contracts
+        run: |
+          set -euo pipefail
+          if ! ./scripts/generate-openapi-schema.sh > /tmp/openapi-sync.log 2>&1; then
+            echo "::error::OpenAPI schema generation failed on dev. Logs are suppressed to avoid printing private EE source context."
+            exit 1
+          fi
+          if ! (cd futureagi && uv run python ../scripts/generate-mcp-tools.py) > /tmp/mcp-sync.log 2>&1; then
+            echo "::error::MCP tool manifest generation failed on dev."
+            exit 1
+          fi
+          if ! (cd frontend && yarn contracts:generate) > /tmp/frontend-contracts-sync.log 2>&1; then
+            echo "::error::Frontend contract generation failed on dev. Logs are suppressed to avoid printing private EE source context."
+            exit 1
+          fi
+
+      - name: Push contract sync branch and open or update PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git add -- \
+            api_contracts/openapi/swagger.json \
+            api_contracts/openapi/management-api-contract-debt.generated.json \
+            api_contracts/openapi/runtime-management-api-contract-debt.generated.json \
+            futureagi/mcp_server/catalog/tools.generated.json \
+            futureagi/tracer/contracts/filter_contract.json \
+            frontend/src/generated/ \
+            ':(glob)frontend/src/**/*.generated.*'
+          if git diff --cached --quiet; then
+            echo "API contracts are already up to date on dev."
+            exit 0
+          fi
+          git checkout -B "$SYNC_BRANCH"
+          commit_body="$(printf 'Regenerates swagger.json, MCP tool catalog, and frontend API contract artifacts from dev (%s).\n\nAI use: none\nTicket: A' "$DEV_SHA")"
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore(contracts): sync generated API contracts with dev" \
+              -m "$commit_body"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" \
+              fetch origin "refs/heads/${SYNC_BRANCH}:refs/remotes/origin/${SYNC_BRANCH}" || true
+          git -c http.https://github.com/.extraheader="$auth_header" \
+              push --force-with-lease origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          existing_pr="$(gh pr list --base dev --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          pr_body="$(printf 'Automated post-submit regeneration of API contract artifacts from `dev` (`%s`).\n\nDocs: none (generated API contract sync)\nE2E: exempt (backend-internal)\nChangelog: none\nAI use: none\nTicket: A' "$DEV_SHA")"
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" --body "$pr_body"
+          else
+            gh pr create \
+              --base dev \
+              --head "$SYNC_BRANCH" \
+              --title "chore(contracts): sync generated API contracts with dev" \
+              --body "$pr_body"
+          fi

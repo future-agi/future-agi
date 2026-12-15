@@ -120,7 +120,9 @@ def _to_single_node_engine(ddl: str) -> str:
 # All tables use ReplacingMergeTree(_peerdb_version) so that PeerDB can
 # replay and de-duplicate change events.  The three meta-columns are
 # appended to every table:
-#   _peerdb_synced_at  DateTime64(6)  — wall-clock time the row landed
+#   _peerdb_synced_at  DateTime64(6)  — wall-clock time the row landed (DEFAULT
+#                      now64(6): PeerDB normalize does not set it, so without
+#                      the default every row keeps 1970-01-01)
 #   _peerdb_is_deleted UInt8          — soft-delete flag (1 = deleted)
 #   _peerdb_version    Int64          — monotonic version for RBMT dedup
 # ============================================================================
@@ -203,7 +205,7 @@ CREATE TABLE IF NOT EXISTS tracer_observation_span (
     updated_at DateTime64(3),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -253,7 +255,7 @@ CREATE TABLE IF NOT EXISTS tracer_trace (
     updated_at DateTime64(3),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -289,7 +291,7 @@ CREATE TABLE IF NOT EXISTS trace_session (
     updated_at DateTime64(3),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 )
@@ -334,6 +336,8 @@ CREATE TABLE IF NOT EXISTS tracer_eval_logger (
     config_hash Nullable(String),
     skipped_reason Nullable(String),
     attempts Int32 DEFAULT 0,
+    next_attempt_at Nullable(DateTime64(6)),
+    upstream_wait Nullable(String),
 
     -- Explanation / metadata
     eval_explanation Nullable(String),
@@ -360,7 +364,7 @@ CREATE TABLE IF NOT EXISTS tracer_eval_logger (
     updated_at DateTime64(6),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -412,7 +416,7 @@ CREATE TABLE IF NOT EXISTS trace_annotation (
     updated_at DateTime64(3),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -472,7 +476,7 @@ CREATE TABLE IF NOT EXISTS model_hub_score (
     updated_at DateTime64(6),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -550,7 +554,7 @@ CREATE TABLE IF NOT EXISTS tracer_enduser (
     workspace_id Nullable(UUID),
     created_at DateTime64(3),
     updated_at DateTime64(3),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
     deleted UInt8 DEFAULT 0,
@@ -605,7 +609,7 @@ CREATE TABLE IF NOT EXISTS model_hub_promptversion (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_promptversion', '{replica}', _peerdb_version)
@@ -628,7 +632,7 @@ CREATE TABLE IF NOT EXISTS model_hub_prompttemplate (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_prompttemplate', '{replica}', _peerdb_version)
@@ -647,7 +651,7 @@ CREATE TABLE IF NOT EXISTS model_hub_promptlabel (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_promptlabel', '{replica}', _peerdb_version)
@@ -1125,7 +1129,7 @@ CREATE TABLE IF NOT EXISTS model_hub_dataset (
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted Int8 DEFAULT 0,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_dataset', '{replica}', _peerdb_version)
@@ -1146,7 +1150,7 @@ CREATE TABLE IF NOT EXISTS model_hub_column (
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted Int8 DEFAULT 0,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_column', '{replica}', _peerdb_version)
@@ -1163,7 +1167,7 @@ CREATE TABLE IF NOT EXISTS model_hub_row (
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted Int8 DEFAULT 0,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_row', '{replica}', _peerdb_version)
@@ -1188,7 +1192,7 @@ CREATE TABLE IF NOT EXISTS model_hub_cell (
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted Int8 DEFAULT 0,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/model_hub_cell', '{replica}', _peerdb_version)
@@ -1314,7 +1318,7 @@ CREATE TABLE IF NOT EXISTS simulate_test_execution (
     deleted UInt8 DEFAULT 0,
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -1411,6 +1415,7 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
     customer_call_id Nullable(String),
     provider_call_data String DEFAULT '{}',
     service_provider_call_id Nullable(String),
+    surface_measurement_status Nullable(String),
 
     -- Soft-delete
     deleted_at Nullable(DateTime64(3)),
@@ -1421,7 +1426,7 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
     deleted UInt8 DEFAULT 0,
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -1551,7 +1556,7 @@ CREATE TABLE IF NOT EXISTS simulate_scenarios (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/simulate_scenarios', '{replica}', _peerdb_version)
@@ -1588,7 +1593,7 @@ CREATE TABLE IF NOT EXISTS simulate_agent_definition (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/simulate_agent_definition', '{replica}', _peerdb_version)
@@ -1615,7 +1620,7 @@ CREATE TABLE IF NOT EXISTS simulate_agent_version (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/simulate_agent_version', '{replica}', _peerdb_version)
@@ -1641,7 +1646,7 @@ CREATE TABLE IF NOT EXISTS simulate_run_test (
     updated_at DateTime64(3),
     deleted UInt8 DEFAULT 0,
     deleted_at Nullable(DateTime64(3)),
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64
 ) ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/simulate_run_test', '{replica}', _peerdb_version)
@@ -1791,7 +1796,7 @@ CREATE TABLE IF NOT EXISTS usage_apicalllog (
     updated_at DateTime64(6),
 
     -- PeerDB CDC meta-columns
-    _peerdb_synced_at DateTime64(6),
+    _peerdb_synced_at DateTime64(6) DEFAULT now64(6),
     _peerdb_is_deleted UInt8,
     _peerdb_version Int64,
 
@@ -1973,8 +1978,7 @@ POST_DDL_ALTERS: list[str] = [
     # drains.
     "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
     "skipped_reason Nullable(String)",
-    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
-    "attempts Int32 DEFAULT 0",
+    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS attempts Int32 DEFAULT 0",
     # Strip the legacy 365d TTL from the v1 hourly rollup tables. The CREATE
     # strings above no longer declare TTL, but existing prod clusters carry
     # the original TTL on the live tables — these ALTERs remove it.

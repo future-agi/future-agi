@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -407,6 +409,21 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		}
 	}
 
+	// Propagate non-empty SDK tag.tags from any span (including child spans)
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
+	// without unindexed span-table scans.
+	for _, r := range rows {
+		tags, _ := r["tags"].(string)
+		if tags == "" || tags == "[]" {
+			continue
+		}
+		pid, _ := r["project_id"].(string)
+		tid, _ := r["trace_id"].(string)
+		if pid != "" && tid != "" {
+			ids.AddTraceTags(pid, tid, tags)
+		}
+	}
+
 	report.DedupApplied = dedupApplied
 	if len(allTrajItems) > 0 {
 		var newItems []trajectory.Item
@@ -497,6 +514,12 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if sid, ok := row["trace_session_id"].(string); ok {
 		t.SessionID = sid // nil (no session) stays "" → NULL
 	}
+	if vid, ok := row["project_version_id"].(string); ok {
+		t.ProjectVersionID = vid
+	}
+	if tags, ok := row["tags"].(string); ok && tags != "" && tags != "[]" {
+		t.Tags = tags
+	}
 	ids.AddTrace(t)
 }
 
@@ -525,13 +548,14 @@ func spanToRow(
 	attrsBool := make(map[string]uint8, 4)
 	overflow := make(map[string]any, 4)
 
+	adapter.DeriveSkillRead(span, attrsStr)
 	adapter.Split(span.Attributes(), attrsStr, attrsNum, attrsBool, overflow)
 	hot := adapter.DeriveHotKeys(attrsStr, attrsNum)
 
 	// Cost — Django _convert_single_span parity: a user-supplied
 	// gen_ai.cost.*/llm.cost.* value (already promoted onto hot.Cost, even an
-	// explicit 0) wins; otherwise price from tokens (litellm table → per-org
-	// CustomAIModel via the injected Pricer). A sender's billed
+	// explicit 0) wins; otherwise price from tokens (per-org CustomAIModel,
+	// then the litellm table via the injected Pricer). A sender's billed
 	// gen_ai.usage.*_cost (OpenRouter Broadcast) counts as user-supplied when
 	// no gen_ai.cost.*/llm.cost.* key is present. Each span is priced on its
 	// own attributes only, so a root that carries no cost or usage keys adds
@@ -541,7 +565,9 @@ func spanToRow(
 	// when that slug has no exact key.
 	cost := hot.Cost
 	nonAdditive := normalization.NonAdditive(span.Attributes())
-	trackCost := nonAdditive || attrsStr["fi.normalization.profile"] != ""
+	qualifiedProfile := attrsStr["fi.normalization.profile"] != ""
+	hasTokenUsage := hot.PromptTokens > 0 || hot.CompletionTokens > 0 || hot.TotalTokens > 0
+	trackCost := nonAdditive || qualifiedProfile || (resolveObservationType(attrsStr) == "llm" && hasTokenUsage)
 	if nonAdditive {
 		cost = 0
 	}
@@ -551,38 +577,63 @@ func spanToRow(
 	// Explicit reported USD (including zero) still takes precedence. Unqualified
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
-	if trackCost && !nonAdditive && !hot.CostUserSet {
+	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
 		for _, key := range []string{
 			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
 		} {
-			if _, exists := attrsNum[key]; exists {
+			// A sender may report the count as a string; Split keeps it in
+			// attrsStr, so check both maps or it would be priced as uncached.
+			_, inNum := attrsNum[key]
+			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
 				unknownDetailedCost = true
 				break
 			}
 		}
 	}
+	// estimated is earned by this conversion's own pricer result, never taken
+	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
+	// or could not price stays unknown whatever label the sender sent.
+	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
+		// A project with PII redaction on had its model and provider values
+		// scrubbed before conversion. Price its spans from the names saved
+		// before the scrub; the model and provider columns keep the scrubbed
+		// values.
+		model := hot.Model
+		viaOpenRouter := fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName)
+		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
+			model = saved.Model()
+			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
 		var c float64
 		var ok bool
-		if fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName) {
-			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+		if viaOpenRouter {
+			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		} else {
-			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+			c, ok = pricer.TokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
-		if ok {
+		// Only a finite, nonnegative amount is a price: a finite rate times
+		// many tokens can overflow, and such a row could not be encoded.
+		if ok && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
 			cost = c
-			if trackCost {
-				attrsStr["fi.cost.kind"] = "estimated"
-			}
+			priced = true
 		}
 	}
 	if trackCost {
-		if nonAdditive || (!hot.CostUserSet && attrsStr["fi.cost.kind"] != "estimated") {
-			attrsStr["fi.cost.kind"] = "unknown"
-		} else if hot.CostUserSet && attrsStr["fi.cost.kind"] == "" {
+		// The derived label is the only one: a sender's non-string
+		// fi.cost.kind would otherwise override it when the maps are merged.
+		delete(attrsNum, "fi.cost.kind")
+		delete(attrsBool, "fi.cost.kind")
+		delete(overflow, "fi.cost.kind")
+		switch {
+		case !nonAdditive && hot.CostUserSet:
 			attrsStr["fi.cost.kind"] = "provider_reported"
+		case priced:
+			attrsStr["fi.cost.kind"] = "estimated"
+		default:
+			attrsStr["fi.cost.kind"] = "unknown"
 		}
 	}
 
@@ -736,12 +787,16 @@ func spanToRow(
 		"metadata":          map[string]any{}, // reserved; collectors may inject
 		"input":             input,
 		"output":            output,
-		"tags":              "[]",
+		"tags":              spanTagsJSON(span.Attributes()),
 		"span_events":       spanEventsJSON(span.Events()),
 		"semconv_source":    semconv,
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
 	}
+	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
+	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
+	versionID, _ = canonicalUUID(versionID)
+	row["project_version_id"] = nullableUUID(versionID)
 	return row, identity, input, output, nil
 }
 
@@ -797,15 +852,18 @@ type spanIdentity struct {
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
 //
-// SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
+// SESSION gate (mirror of otel.py session_name_from_attributes, used by
+// create_otel_span.py and trace_ingestion.py):
 //
-//	session_name = attributes.get(SESSION_ID)
+//	session_name = session_name_from_attributes(attributes)
 //	if session_name is not None:
 //	    ts_id = deterministic_trace_session_id(project.id, session_name)
 //
-//	  - PRESENT session.id (even empty-string "") stamps; ABSENT does not — so
-//	    presence (comma-ok), NOT truthiness. No project_type gate (Django stamps
-//	    the session for any project type; only end_user is observe-gated).
+//	  - An ABSENT session.id does not stamp. A PRESENT session.id stamps unless
+//	    normalization.NoSession says it means "no session": an empty string,
+//	    an int or double 0, false, or a valueless attribute. The strings "0"
+//	    and "false" still stamp. No project_type gate (Django stamps the
+//	    session for any project type; only end_user is observe-gated).
 //
 // The user.id / session.id values are coerced with AsString() so a numeric id
 // matches Python's f-string str() (and never loses precision via the float64
@@ -843,7 +901,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 
 	// ── session half (independent gate; no project_type requirement) ────────
 	if pid, ok := canonicalUUID(projectID); ok {
-		if v, ok := attrs.Get(attrSessionID); ok {
+		if v, ok := attrs.Get(attrSessionID); ok && !normalization.NoSession(v) {
 			name := v.AsString()
 			id.hasSession = true
 			id.sessionID = detid.TraceSessionID(pid, name).String()
@@ -1094,6 +1152,14 @@ var (
 	}
 )
 
+// InputContentKeys returns a copy of the keys whose value can be written to
+// the input column, so the request size scan can stay in step with them.
+func InputContentKeys() []string { return append([]string(nil), inputContentKeys...) }
+
+// OutputContentKeys returns a copy of the keys whose value can be written to
+// the output column, so the request size scan can stay in step with them.
+func OutputContentKeys() []string { return append([]string(nil), outputContentKeys...) }
+
 // contentValueWithSource returns the first non-empty value among keys along
 // with the winning key name and whether a non-string overflow object/slice was
 // JSON-encoded to produce it.
@@ -1212,6 +1278,87 @@ func statusString(c ptrace.StatusCode) string {
 // spanEventsJSON serialises events as a JSON array. We hand back a JSON
 // string (not []any) because the CH `span_events String` column stores it
 // verbatim — saves a re-serialise on the writer side.
+// spanTagsJSON maps the OpenInference/OTLP `tag.tags` span attribute into the
+// ClickHouse `tags` column (JSON array text, default "[]"). SDKs emit `tag.tags`
+// either as a JSON-encoded string (`'["a","b"]'`, e.g. traceAI Python/TS) or as
+// a native OTLP array value (`[]string{"a", "b"}`).
+func spanTagsJSON(attrs pcommon.Map) string {
+	val, ok := attrs.Get("tag.tags")
+	if !ok {
+		return "[]"
+	}
+	var tags []string
+	switch val.Type() {
+	case pcommon.ValueTypeSlice:
+		slice := val.Slice()
+		if slice.Len() == 0 {
+			return "[]"
+		}
+		tags = make([]string, 0, slice.Len())
+		for i := 0; i < slice.Len(); i++ {
+			el := slice.At(i)
+			switch el.Type() {
+			case pcommon.ValueTypeEmpty:
+				continue
+			case pcommon.ValueTypeStr:
+				if s := el.Str(); s != "" {
+					tags = append(tags, s)
+				}
+			default:
+				if s := el.AsString(); s != "" {
+					tags = append(tags, s)
+				}
+			}
+		}
+	case pcommon.ValueTypeStr:
+		raw := strings.TrimSpace(val.Str())
+		if raw == "" {
+			return "[]"
+		}
+		var decoded []any
+		if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
+			if len(decoded) == 0 {
+				return "[]"
+			}
+			tags = make([]string, 0, len(decoded))
+			for _, item := range decoded {
+				if item == nil {
+					continue
+				}
+				switch v := item.(type) {
+				case string:
+					if v != "" {
+						tags = append(tags, v)
+					}
+				default:
+					if b, err := json.Marshal(v); err == nil {
+						tags = append(tags, string(b))
+					}
+				}
+			}
+		} else {
+			var scalar string
+			if err := json.Unmarshal([]byte(raw), &scalar); err == nil {
+				if scalar != "" {
+					tags = []string{scalar}
+				}
+			} else if !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") && raw != "null" {
+				tags = []string{raw}
+			}
+		}
+	default:
+		return "[]"
+	}
+	if len(tags) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(tags)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {

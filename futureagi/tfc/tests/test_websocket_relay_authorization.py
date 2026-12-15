@@ -6,11 +6,13 @@ The in-process publishers are the real helpers that Temporal and usage code use.
 """
 
 import json
+import os
 import socket
 import threading
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -50,7 +52,9 @@ def relay_server(transactional_db, settings):
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
             "CONFIG": {
-                "hosts": ["redis://127.0.0.1:16379/4"],
+                "hosts": [
+                    f"redis://127.0.0.1:{os.environ.get('FI_TEST_REDIS_PORT', '16379')}/4"
+                ],
                 "prefix": f"relay-test-{uuid4().hex}",
             },
         }
@@ -185,7 +189,8 @@ def subscribe(ws, target):
 def subscriber(server, org, owner, target):
     token = login(server, owner)["access"]
     with connect(
-        f"{server[2]}/ws/connect/?token={token}&organization_id={org.pk}",
+        f"{server[2]}/ws/connect/?organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
         proxy=None,
         open_timeout=30,
     ) as ws:
@@ -196,14 +201,14 @@ def subscriber(server, org, owner, target):
 
 
 @contextmanager
-def socket_or_refusal(url):
+def socket_or_refusal(url, *, subprotocols=None):
     """Yield ``(ws, None)`` for an open socket or ``(None, status)`` if refused.
 
     A consumer that closes before accepting is reported by the server as an
     HTTP status on the handshake, unlike a socket that opens and then drops.
     """
     try:
-        ws = connect(url, proxy=None, open_timeout=30)
+        ws = connect(url, subprotocols=subprotocols, proxy=None, open_timeout=30)
     except InvalidStatus as exc:
         yield None, exc.response.status_code
         return
@@ -410,10 +415,11 @@ def test_relay_accepts_only_internal_callers(relay_server, caller, targeted):
 def test_removed_member_socket_is_refused(relay_server, former_org_param):
     org, owner, member, _ = create_organization()
     token = remove_member_and_log_in_again(relay_server, org, owner, member)["access"]
-    query = f"token={token}"
+    url = f"{relay_server[2]}/ws/connect/"
     if former_org_param:
-        query += f"&organization_id={org.pk}"
-    with socket_or_refusal(f"{relay_server[2]}/ws/connect/?{query}") as (ws, status):
+        url += f"?organization_id={org.pk}"
+    subprotocols = ["fi.auth.v1", f"bearer.{quote(token, safe='')}"]
+    with socket_or_refusal(url, subprotocols=subprotocols) as (ws, status):
         group = subscribe(ws, str(uuid4())) if ws is not None else None
         assert (status, group) == (403, None)
 
@@ -427,8 +433,9 @@ def test_removed_member_socket_receives_no_former_org_traffic(
     target = str(uuid4()) if targeted else None
     with subscriber(relay_server, org, owner, target) as own:
         token = remove_member_and_log_in_again(relay_server, org, owner, member)
-        url = f"{relay_server[2]}/ws/connect/?token={token['access']}"
-        with socket_or_refusal(url) as (removed, status):
+        url = f"{relay_server[2]}/ws/connect/"
+        subprotocols = ["fi.auth.v1", f"bearer.{quote(token['access'], safe='')}"]
+        with socket_or_refusal(url, subprotocols=subprotocols) as (removed, status):
             if removed is not None and target:
                 subscribe(removed, target)
             if publisher == "system_key":
@@ -461,8 +468,9 @@ def test_client_frames_never_reach_stream_subscribers(relay_server):
             assert receive_optional(own) is None
 
         token = remove_member_and_log_in_again(relay_server, org, owner, member)
-        url = f"{relay_server[2]}/ws/connect/?token={token['access']}"
-        with socket_or_refusal(url) as (removed, status):
+        url = f"{relay_server[2]}/ws/connect/"
+        subprotocols = ["fi.auth.v1", f"bearer.{quote(token['access'], safe='')}"]
+        with socket_or_refusal(url, subprotocols=subprotocols) as (removed, status):
             if removed is not None:
                 subscribe(removed, target)
                 frame = {"type": "client_stream", "uuid": target, "data": {"text": "x"}}

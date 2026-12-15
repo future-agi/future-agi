@@ -21,12 +21,13 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
-);
-const ManageTeamPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ManageTeamPage"),
 );
 const Develop = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/Develop"),
@@ -66,6 +67,9 @@ const AIProviders = lazyWithRetry(
 );
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
+);
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
@@ -184,6 +188,9 @@ const GatewayKeys = lazyWithRetry(
 );
 const GatewayProviders = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayProviders"),
+);
+const GatewayConnectedAccounts = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayConnectedAccounts"),
 );
 const GatewayGuardrails = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayGuardrails"),
@@ -482,6 +489,13 @@ const ErrorFeedAlerts = lazyWithRetry(
 const ErrorFeedDetail = lazyWithRetry(
   () => import("src/pages/dashboard/error-feed/ErrorFeedDetail"),
 );
+// The Insights hub (behind the insightsHub flag).
+const InsightsHubPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/InsightsHubPage"),
+);
+const InsightsHubPickProject = lazyWithRetry(
+  () => import("src/sections/insights-hub/PickProject"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -567,12 +581,12 @@ const AgentOverviewTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentOverviewTab"),
 );
+const AgentSkillsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentSkillsTab"),
+);
 const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
-);
-const AgentValuesTab = lazyWithRetry(
-  () => import("src/sections/agent-playground/connected/detail/AgentValuesTab"),
 );
 const AgentVersionsTab = lazyWithRetry(
   () =>
@@ -582,6 +596,21 @@ const AgentEnvironmentsTab = lazyWithRetry(
   () =>
     import(
       "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
+    ),
+);
+const AgentEpochsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
+const AgentConstraintsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConstraintsTab"
+    ),
+);
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
     ),
 );
 const AgentPlayground = lazyWithRetry(
@@ -622,7 +651,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -642,11 +671,7 @@ export const dashboardRoutes = (
     },
     {
       path: "manage-team",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <ManageTeamPage />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/settings/user-management" replace />,
     },
 
     {
@@ -730,23 +755,6 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-
-    {
-      path: "payment-success",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Success />
-        </RoleProtection>
-      ),
-    },
-    {
-      path: "payment-cancel",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Cancel />
-        </RoleProtection>
-      ),
-    },
     // {
     //   path: "custom-model",
     //   element: (
@@ -800,6 +808,24 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "developer",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
         </RoleProtection>
       ),
     },
@@ -865,6 +891,22 @@ export const dashboardRoutes = (
           element: (
             <RoleProtection allowedRoles={billingAllowedRoles}>
               <PricingPage />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-success",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Success />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-cancel",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Cancel />
             </RoleProtection>
           ),
         },
@@ -1096,24 +1138,29 @@ export const dashboardRoutes = (
       path: "evaluations",
       children: [
         {
-          index: true,
           element: <Evals />,
+          children: [
+            {
+              index: true,
+              element: null,
+            },
+            {
+              path: "create",
+              element: <EvalCreate />,
+            },
+            {
+              path: "create/:draftId",
+              element: <EvalCreate />,
+            },
+            {
+              path: ":evalId",
+              element: <EvalDetail />,
+            },
+          ],
         },
         {
           path: "usage",
           element: <EvalsUsage />,
-        },
-        {
-          path: "create",
-          element: <EvalCreate />,
-        },
-        {
-          path: "create/:draftId",
-          element: <EvalCreate />,
-        },
-        {
-          path: ":evalId",
-          element: <EvalDetail />,
         },
         {
           path: "groups",
@@ -1450,10 +1497,37 @@ export const dashboardRoutes = (
           children: [
             { index: true, element: <AgentDetailIndexRedirect /> },
             { path: "overview", element: <AgentOverviewTab /> },
+            { path: "skills", element: <AgentSkillsTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
-            { path: "values", element: <AgentValuesTab /> },
+            {
+              path: "values",
+              element: <Navigate to="../definition" replace />,
+            },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "epochs",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <AgentEpochsTab />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: "constraints",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Constraints"
+                >
+                  <AgentConstraintsTab />
+                </CapabilityGate>
+              ),
+            },
+            { path: "connections", element: <AgentConnectionsTab /> },
           ],
         },
         {
@@ -1526,6 +1600,46 @@ export const dashboardRoutes = (
         },
       ],
     },
+    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    // project. With the insightsHub flag off every path here opens Observe.
+    // The tabs mount the same pages, in the same gates, as the Observe routes.
+    {
+      path: "insights",
+      element: <InsightsHubGate />,
+      children: [
+        { index: true, element: <InsightsHubLanding /> },
+        {
+          path: HUB_TABS.ASK,
+          element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
+        },
+        {
+          path: HUB_TABS.REPORTS,
+          element: <InsightsHubPickProject tab={HUB_TABS.REPORTS} />,
+        },
+        {
+          path: ":observeId",
+          element: <InsightsHubPage />,
+          children: [
+            {
+              path: HUB_TABS.ASK,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                  <AskPage />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: HUB_TABS.REPORTS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <InsightsView />
+                </CapabilityGate>
+              ),
+            },
+          ],
+        },
+      ],
+    },
     {
       path: "huggingface",
       element: <HuggingFacePage />,
@@ -1581,7 +1695,14 @@ export const dashboardRoutes = (
           children: [
             {
               path: "improvements/:fixId",
-              element: <WorkspaceImprovementDetail />,
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <WorkspaceImprovementDetail />
+                </CapabilityGate>
+              ),
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {
@@ -1763,8 +1884,9 @@ export const dashboardRoutes = (
     {
       path: "settings",
       element: <SettingsLayout />,
-      children: settingsRoute,
+      children: [...settingsRoute, ...omegaSettingsRoutes(omega)],
     },
+    ...omegaDashboardRoutes(omega),
     {
       path: "gateway",
       element: <GatewayProvider />,
@@ -1780,6 +1902,7 @@ export const dashboardRoutes = (
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
+            { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

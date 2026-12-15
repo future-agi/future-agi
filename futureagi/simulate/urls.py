@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from simulate.rl_root_urls import build_rl_urlpatterns
 from simulate.views.agent_fix import (
     AgentFixEngineViewSet,
     AgentFixModelView,
@@ -21,6 +22,11 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
+from simulate.views.harness_quality_review import (
+    HarnessScenarioQualityReviewBulkView,
+    HarnessScenarioQualityReviewView,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -31,6 +37,26 @@ from simulate.views.prompt_simulation import (
     PromptSimulationDetailView,
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
+)
+from simulate.views.rl_front_door import (
+    ReadyRlAccessView,
+    RlAccessView,
+)
+from simulate.views.rl_ui import (
+    RlUiAttemptDetailView,
+    RlUiAttemptLogView,
+    RlUiAttemptsView,
+    RlUiCompareView,
+    RlUiHeldOutDetailView,
+    RlUiHeldOutView,
+    RlUiLocksView,
+    RlUiPassRulesView,
+    RlUiRunDetailView,
+    RlUiRunLogsView,
+    RlUiRunsView,
+    RlUiScenariosView,
+    RlUiSupportView,
+    RlUiWorkspaceRunsView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -111,6 +137,7 @@ from .views.agent_connect import (
     AgentConnectView,
     AgentFoundCheckView,
     AgentScanDetailView,
+    AgentScanStopView,
     AgentScanView,
     ConnectedAgentView,
 )
@@ -136,8 +163,10 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
+from .views.harness_image_world import HarnessImageWorldViewSet
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
@@ -165,9 +194,11 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
+from .views.run_policy import SimulationRunPolicyView
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -178,9 +209,19 @@ from .views.run_results_v3 import (
     RunTracesV3View,
     RunTrialRoutesV3View,
 )
+from .views.sandbox_logs import (
+    AgentScanLogsView,
+    AgentVersionPreflightLogsView,
+    CallSandboxLogsV3View,
+    RunSandboxLogsV3View,
+)
 from .views.scenarios import EditScenarioPromptsView
 
 app_name = "simulate"
+
+# The Open Reward Standard routes. A stock client calls environment routes bare or under the
+# environment's name, with or without a trailing slash.
+_RL = r"^api/rl/v1/"
 
 # Set up router for API endpoints
 router = DefaultRouter()
@@ -206,9 +247,17 @@ router.register(
     basename="harness-scenario-tags",
 )
 router.register(
+    r"harness-environments/(?P<environment_id>[^/.]+)/named-suites",
+    HarnessNamedSuiteViewSet,
+    basename="harness-named-suites",
+)
+router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(
@@ -226,6 +275,11 @@ router.register(
     basename="harness-source-review",
 )
 router.register(
+    r"harness-image-worlds",
+    HarnessImageWorldViewSet,
+    basename="harness-image-world",
+)
+router.register(
     r"harness/attempts",
     HostedHarnessAttemptViewSet,
     basename="hosted-harness-attempt",
@@ -237,7 +291,22 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/quality-review/bulk/",
+        HarnessScenarioQualityReviewBulkView.as_view(),
+        name="harness-scenario-quality-review-bulk",
+    ),
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/<str:scenario_key>/quality-review/",
+        HarnessScenarioQualityReviewView.as_view(),
+        name="harness-scenario-quality-review",
+    ),
     path("api/", include(router.urls)),
+    path(
+        "api/run-policy/",
+        SimulationRunPolicyView.as_view(),
+        name="simulation-run-policy",
+    ),
     path(
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",
         AgentFixModelView.as_view(),
@@ -289,6 +358,16 @@ urlpatterns = [
         name="v3-test-execution-export",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/sandbox-logs/",
+        RunSandboxLogsV3View.as_view(),
+        name="v3-test-execution-sandbox-logs",
+    ),
+    path(
+        "v3/call-executions/<uuid:call_execution_id>/sandbox-logs/",
+        CallSandboxLogsV3View.as_view(),
+        name="v3-call-execution-sandbox-logs",
+    ),
+    path(
         "v3/test-executions/<uuid:test_execution_id>/asks/",
         RunAsksView.as_view(),
         name="v3-test-execution-asks",
@@ -297,6 +376,11 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/check/",
         RunAskCheckView.as_view(),
         name="v3-test-execution-ask-check",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
     ),
     path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
@@ -317,6 +401,147 @@ urlpatterns = [
         "api/harness/ingress/<str:token>/<path:target_path>",
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
+    ),
+    *build_rl_urlpatterns(_RL),
+    path(
+        "api/rl-access/<uuid:environment_id>/",
+        RlAccessView.as_view(),
+        name="rl-access",
+    ),
+    path(
+        "api/rl-access/ready/<uuid:suite_release_id>/",
+        ReadyRlAccessView.as_view(),
+        name="rl-access-ready",
+    ),
+    path(
+        "api/rl-ui/workspace/runs/",
+        RlUiWorkspaceRunsView.as_view(),
+        name="rl-ui-workspace-runs",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/locks/",
+        RlUiLocksView.as_view(),
+        name="rl-ui-locks",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/runs/",
+        RlUiRunsView.as_view(),
+        name="rl-ui-ready-runs",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/runs/<str:run_ref>/",
+        RlUiRunDetailView.as_view(),
+        name="rl-ui-ready-run-detail",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/held-out/",
+        RlUiHeldOutView.as_view(),
+        name="rl-ui-ready-held-out",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/held-out/<uuid:evaluation_id>/",
+        RlUiHeldOutDetailView.as_view(),
+        name="rl-ui-ready-held-out-detail",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/compare/",
+        RlUiCompareView.as_view(),
+        name="rl-ui-ready-compare",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/runs/",
+        RlUiRunsView.as_view(),
+        name="rl-ui-runs",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/runs/<str:run_ref>/",
+        RlUiRunDetailView.as_view(),
+        name="rl-ui-run-detail",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/held-out/",
+        RlUiHeldOutView.as_view(),
+        name="rl-ui-held-out",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/held-out/<uuid:evaluation_id>/",
+        RlUiHeldOutDetailView.as_view(),
+        name="rl-ui-held-out-detail",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/compare/",
+        RlUiCompareView.as_view(),
+        name="rl-ui-compare",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/support/",
+        RlUiSupportView.as_view(),
+        name="rl-ui-support",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/support/",
+        RlUiSupportView.as_view(),
+        name="rl-ui-ready-support",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/scenarios/",
+        RlUiScenariosView.as_view(),
+        name="rl-ui-scenarios",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/scenarios/",
+        RlUiScenariosView.as_view(),
+        name="rl-ui-ready-scenarios",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/pass-rules/",
+        RlUiPassRulesView.as_view(),
+        name="rl-ui-pass-rules",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/pass-rules/",
+        RlUiPassRulesView.as_view(),
+        name="rl-ui-ready-pass-rules",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/",
+        RlUiAttemptsView.as_view(),
+        name="rl-ui-attempts",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/",
+        RlUiAttemptsView.as_view(),
+        name="rl-ui-ready-attempts",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/<str:attempt_ref>/",
+        RlUiAttemptDetailView.as_view(),
+        name="rl-ui-attempt-detail",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/<str:attempt_ref>/",
+        RlUiAttemptDetailView.as_view(),
+        name="rl-ui-ready-attempt-detail",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/<str:attempt_ref>/log/",
+        RlUiAttemptLogView.as_view(),
+        name="rl-ui-attempt-log",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/<str:attempt_ref>/log/",
+        RlUiAttemptLogView.as_view(),
+        name="rl-ui-ready-attempt-log",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/runs/<str:run_ref>/logs/",
+        RlUiRunLogsView.as_view(),
+        name="rl-ui-run-logs",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/runs/<str:run_ref>/logs/",
+        RlUiRunLogsView.as_view(),
+        name="rl-ui-ready-run-logs",
     ),
     path(
         "api/harness/github/webhook/",
@@ -476,6 +701,16 @@ urlpatterns = [
         AgentScanDetailView.as_view(),
         name="agents-scan-detail",
     ),
+    path(
+        "agents/scan/<uuid:scan_id>/stop/",
+        AgentScanStopView.as_view(),
+        name="agents-scan-stop",
+    ),
+    path(
+        "agents/scan/<uuid:scan_id>/logs/",
+        AgentScanLogsView.as_view(),
+        name="agents-scan-logs",
+    ),
     path("agents/connect/", AgentConnectView.as_view(), name="agents-connect"),
     path("agents/connected/", ConnectedAgentView.as_view(), name="agents-connected"),
     path(
@@ -527,6 +762,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/agent/",
         StoredAgentView.as_view(),
         name="agent-versions-stored-agent",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
+        AgentVersionPreflightLogsView.as_view(),
+        name="agent-version-preflight-logs",
     ),
     # Simulator Agent API endpoints
     path(
@@ -635,7 +875,7 @@ urlpatterns = [
         name="run-test-execute",
     ),
     path(
-        "run-tests/get-id-by-name/<str:run_test_name>/",
+        "run-tests/get-id-by-name/<path:run_test_name>/",
         RunTestNameView.as_view(),
         name="run-test-get-id-by-name",
     ),

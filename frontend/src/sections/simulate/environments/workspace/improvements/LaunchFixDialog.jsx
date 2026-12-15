@@ -1,7 +1,18 @@
 import PropTypes from "prop-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  AlertTitle,
+  Box,
+  Button,
+  Collapse,
+  Link,
+  MenuItem,
+  Select,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
@@ -16,31 +27,32 @@ import {
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import {
-  ChipsInput,
-  LaunchBudget,
-  LaunchGuards,
-  Row,
-  SurfacesRow,
-} from "./LaunchLimits";
+import { ChipsInput, LaunchBudget, LaunchGuards, Row } from "./LaunchLimits";
+import MayChangeRow from "./MayChangeRow";
 import ScenarioPicker from "./ScenarioPicker";
 import {
   NO_MODELS_NOTE,
   UNMEASURED_NOTE,
   UNTRACED_NOTE,
+  approvedModelsOf,
   blockerOf,
   costLimitOf,
-  countsLine,
+  excludedWithoutSubGoalNote,
   heldBackNote,
+  initialAllowedModels,
   isTraced,
   callsUnmeasured,
   seesModels,
   seenModelsOf,
   tracesUnreadable,
   guardsError,
+  isBelowScenariosMin,
+  launchBlockNotice,
   launchError,
+  modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
+  scenariosSummaryLine,
   testSplitKeys,
   variationsNote,
 } from "./launchFormView";
@@ -117,19 +129,13 @@ SetupFrame.propTypes = {
 };
 
 // The footer's note, then any next step, Cancel, and the one primary action.
-export function SetupFooter({
-  note,
-  emphasis = false,
-  before,
-  onCancel,
-  children,
-}) {
+export function SetupFooter({ note, before, onCancel, children }) {
   return (
     <>
       <Typography
         sx={{
           typography: "s3",
-          color: emphasis ? "text.primary" : "text.tertiary",
+          color: "text.tertiary",
           flex: 1,
         }}
       >
@@ -146,7 +152,6 @@ export function SetupFooter({
 
 SetupFooter.propTypes = {
   note: PropTypes.node,
-  emphasis: PropTypes.bool,
   before: PropTypes.node,
   onCancel: PropTypes.func.isRequired,
   children: PropTypes.node,
@@ -172,6 +177,14 @@ export const RunEpochButton = (props) => (
 // agent field), in the same place, so it keeps its focus as the form appears;
 // ``idle`` ({ body, action }) stands in for the form while there is no run to
 // set up. ``navigateState`` goes with every move this setup makes.
+// Sized like the launch form's other selects (LaunchLimits).
+const PROPOSER_SELECT_SX = {
+  height: 34,
+  width: 280,
+  typography: "s2",
+  "& .MuiSelect-select": { typography: "s2", py: 0.75 },
+};
+
 export function LaunchFixSetup({
   open,
   onClose,
@@ -204,6 +217,7 @@ export function LaunchFixSetup({
   const [budget, setBudget] = useState(0);
   const [minutes, setMinutes] = useState(0);
   const [models, setModels] = useState([]);
+  const [proposerModel, setProposerModel] = useState("");
   const [latencyMargin, setLatencyMargin] = useState(0);
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
@@ -218,25 +232,57 @@ export function LaunchFixSetup({
       if (!open || seededRun.current !== sourceRunId) seededRun.current = null;
       return;
     }
-    if (seededRun.current === sourceRunId) return;
-    seededRun.current = sourceRunId;
-    setPicking(false);
-    setTargets(
-      initialTargets?.length
-        ? initialTargets
-        : options.suggested.target_scenario_keys,
+    if (seededRun.current !== sourceRunId) {
+      seededRun.current = sourceRunId;
+      setPicking(false);
+      setTargets(
+        initialTargets?.length
+          ? initialTargets
+          : options.suggested.target_scenario_keys,
+      );
+      setProtectedKeys(options.suggested.protected_scenario_keys);
+      setSurfaces(options.defaults.surfaces);
+      setLocked(options.defaults.locked_paths ?? []);
+      setBudget(options.defaults.budget_credits);
+      setMinutes(options.defaults.max_minutes);
+      setModels(initialAllowedModels(options));
+      setProposerModel("");
+      // `?? 0` (No increase) only covers a backend older than dev, which leaves the
+      // margin defaults out; remove once every environment runs current dev.
+      setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
+      setCostMargin(options.defaults.cost_margin_pct ?? 0);
+      setCostLimit("");
+      return;
+    }
+    // Reconcile against refreshed options (for example after Edit agent rules)
+    // so stale cached rules can never widen surfaces, locks, or models on submit.
+    const allowedIds = new Set(
+      options.surfaces.filter((s) => s.allowed).map((s) => s.id),
     );
-    setProtectedKeys(options.suggested.protected_scenario_keys);
-    setSurfaces(options.defaults.surfaces);
-    setLocked([]);
-    setBudget(options.defaults.budget_credits);
-    setMinutes(options.defaults.max_minutes);
-    setModels(seenModelsOf(options));
-    // `?? 0` (No increase) only covers a backend older than dev, which leaves the
-    // margin defaults out; remove once every environment runs current dev.
-    setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
-    setCostMargin(options.defaults.cost_margin_pct ?? 0);
-    setCostLimit("");
+    setSurfaces((prev) => {
+      const kept = prev.filter((id) => allowedIds.has(id));
+      if (kept.length) return kept;
+      return options.defaults.surfaces.filter((id) => allowedIds.has(id));
+    });
+    const requiredLocks = options.defaults.locked_paths ?? [];
+    if (requiredLocks.length) {
+      setLocked((prev) => [...new Set([...requiredLocks, ...prev])]);
+    }
+    const freshMode = options.agent_constraints?.model?.mode ?? null;
+    const freshApproved = approvedModelsOf(options);
+    const freshSeen = seenModelsOf(options);
+    if (freshMode === "locked") {
+      setModels(initialAllowedModels(options));
+    } else if (Array.isArray(freshApproved)) {
+      const permitted = new Set([
+        ...freshSeen.map(modelKeyOf),
+        ...freshApproved.map(modelKeyOf),
+      ]);
+      setModels((prev) => {
+        const kept = prev.filter((name) => permitted.has(modelKeyOf(name)));
+        return kept.length ? kept : initialAllowedModels(options);
+      });
+    }
   }, [options, open, initialTargets, sourceRunId]);
 
   if (!options) {
@@ -290,20 +336,28 @@ export function LaunchFixSetup({
     (targetSet.size === initialTargets.length &&
       initialTargets.every((key) => targetSet.has(key)));
   const lockable = seesModels(options);
+  const seenModels = seenModelsOf(options);
+  const agentLockedPaths = options.defaults.locked_paths ?? [];
+  const agentModelMode = options.agent_constraints?.model?.mode ?? null;
+  const approvedModels = approvedModelsOf(options);
+  const agentLocksModel = lockable && agentModelMode === "locked";
   const error = launchError({
     targets,
     protectedKeys,
     surfaces,
+    hasAllowedSurfaces: options.surfaces.some((s) => s.allowed),
     limits,
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
     testKeys: testSplitKeys(options),
   });
   // A wrong model lock or cost limit keeps More settings open, where it's fixed.
   const guardError = guardsError({
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
   });
   const moreOpen = more || !!guardError;
@@ -348,11 +402,37 @@ export function LaunchFixSetup({
     </Row>
   ) : null;
   const sourceRun = options.source_run;
+  const excludedNote = excludedWithoutSubGoalNote(
+    options.excluded_without_sub_goal_count,
+  );
   const lockNote = heldBackNote(options);
   const mustPassLine = mustPassSummaryLine(
     options.must_pass_summary,
     protectedKeys.length,
   );
+  const fixableScenarios = options.scenarios.filter(
+    (s) => s.failing_sub_goals.length > 0,
+  );
+  const tooFewTargets = isBelowScenariosMin(targets.length, limits);
+  const blockNotice = launchBlockNotice({
+    blockedReason,
+    error,
+    targets,
+    fixableScenarios,
+    limits,
+    testKeys: testSplitKeys(options),
+    excludedWithoutSubGoalCount: options.excluded_without_sub_goal_count ?? 0,
+  });
+  const scenariosSummary = scenariosSummaryLine(
+    targets.length,
+    protectedKeys.length,
+    limits,
+    heldBack,
+  );
+  let footerNote = LAUNCH_NOTE;
+  if (blockNotice) {
+    footerNote = next ? null : "Resolve the issue above to run Epoch.";
+  }
   const startDisabled = !!blockedReason || !!error || launch.isPending;
   // No agent when neither the run nor its environment has an agent version: the
   // refusal says what to do, and there is no version to name.
@@ -379,9 +459,12 @@ export function LaunchFixSetup({
         max_minutes: minutes,
         // A form that saw no model leaves the default to the platform.
         ...(lockable ? { allowed_models: models } : {}),
+        ...(proposerModel ? { proposer_model: proposerModel } : {}),
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
+        // On by default; the epoch's own header turns it off.
+        notify_me: true,
       });
       onClose();
       go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
@@ -410,8 +493,7 @@ export function LaunchFixSetup({
       }
       footer={
         <SetupFooter
-          note={blockedReason || error || LAUNCH_NOTE}
-          emphasis={!!(blockedReason || error)}
+          note={footerNote}
           onCancel={onClose}
           before={
             next ? (
@@ -434,20 +516,40 @@ export function LaunchFixSetup({
       }
     >
       {leadBox}
-      <Typography sx={{ typography: "s2", mb: 1.5 }}>
-        {reviewSentence({
-          targets: targets.length,
-          protectedCount: protectedKeys.length,
-          surfaces,
-          all: options.surfaces,
-          budget,
-          minutes,
-        })}
-      </Typography>
+      {blockNotice ? (
+        <Alert
+          severity="warning"
+          role="status"
+          data-testid="epoch-launch-blocked"
+          sx={{ mb: 1.5 }}
+        >
+          <AlertTitle>{blockNotice.title}</AlertTitle>
+          <Typography sx={{ typography: "s2", color: "inherit" }}>
+            {blockNotice.message}
+          </Typography>
+          {blockNotice.hint ? (
+            <Typography sx={{ typography: "s2", color: "inherit", mt: 0.5 }}>
+              {blockNotice.hint}
+            </Typography>
+          ) : null}
+        </Alert>
+      ) : (
+        <Typography sx={{ typography: "s2", mb: 1.5 }}>
+          {reviewSentence({
+            targets: targets.length,
+            protectedCount: protectedKeys.length,
+            surfaces,
+            all: options.surfaces,
+            budget,
+            minutes,
+          })}
+        </Typography>
+      )}
       {diagnosisUnavailable && (
         <Typography sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}>
-          No completed diagnosis is available for this run. You can still start
-          an epoch.
+          {blockNotice
+            ? "No completed diagnosis is available for this run."
+            : "No completed diagnosis is available for this run. You can still start an epoch."}
         </Typography>
       )}
       {/* The decisions; the rest waits under More settings. */}
@@ -467,12 +569,7 @@ export function LaunchFixSetup({
             columnGap={1}
           >
             <Typography sx={{ typography: "s2" }}>
-              {countsLine(
-                targets.length,
-                protectedKeys.length,
-                limits,
-                heldBack,
-              )}
+              {scenariosSummary}
             </Typography>
             <Link
               component="button"
@@ -494,7 +591,15 @@ export function LaunchFixSetup({
               {mustPassLine}
             </Typography>
           ) : null}
-          {heldBack.pending && targets.length ? (
+          {excludedNote ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-excluded-without-subgoal-note"
+            >
+              {excludedNote}
+            </Typography>
+          ) : null}
+          {!tooFewTargets && heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
               data-testid="epoch-held-back"
@@ -519,11 +624,18 @@ export function LaunchFixSetup({
             </Typography>
           ) : null}
           {variations && (
-            <Typography
-              sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
+            <Alert
+              severity="warning"
+              data-testid="epoch-variations-warning"
+              sx={{ mt: 1 }}
             >
-              {variations}
-            </Typography>
+              <AlertTitle>
+                {`Writes variations first (below ${limits.cases_min} failing scenarios)`}
+              </AlertTitle>
+              <Typography sx={{ typography: "s2", color: "inherit" }}>
+                {variations}
+              </Typography>
+            </Alert>
           )}
           {picking && (
             <Box id={casesId}>
@@ -546,10 +658,13 @@ export function LaunchFixSetup({
             </Box>
           )}
         </Row>
-        <SurfacesRow
+        <MayChangeRow
           surfaces={options.surfaces}
           value={surfaces}
           onChange={setSurfaces}
+          modelMode={agentModelMode ?? "locked"}
+          agentId={agent?.id ?? null}
+          onEditAgentRules={onClose}
         />
         {/* A winner that can't ship yet needs the person now, not under More. */}
         {ship?.blocked ? shipsAs : null}
@@ -589,9 +704,32 @@ export function LaunchFixSetup({
             </Row>
           ) : null}
           {ship && !ship.blocked ? shipsAs : null}
+          {Array.isArray(options.engine_models) &&
+          options.engine_models.length > 0 ? (
+            <Row k="Proposer model" center>
+              <Select
+                size="small"
+                value={proposerModel}
+                displayEmpty
+                onChange={(e) => setProposerModel(e.target.value)}
+                sx={PROPOSER_SELECT_SX}
+                inputProps={{ "aria-label": "Proposer model" }}
+              >
+                <MenuItem value="" sx={{ typography: "s2" }}>
+                  Automatic
+                </MenuItem>
+                {options.engine_models.map((name) => (
+                  <MenuItem key={name} value={name} sx={{ typography: "s2" }}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </Row>
+          ) : null}
           <Row k="Locked files" center>
             <ChipsInput
               values={locked}
+              lockedValues={agentLockedPaths}
               onChange={setLocked}
               label="Add a locked file"
               placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
@@ -600,15 +738,17 @@ export function LaunchFixSetup({
           </Row>
           <LaunchGuards
             modelsNote={
-              lockable
-                ? null
-                : tracesUnreadable(options)
-                  ? options.blocked.message
-                  : callsUnmeasured(options)
-                    ? UNMEASURED_NOTE
-                    : isTraced(options)
-                      ? NO_MODELS_NOTE
-                      : UNTRACED_NOTE
+              agentLocksModel
+                ? `Locked to ${seenModels.join(", ")} by this agent's Constraints.`
+                : lockable
+                  ? null
+                  : tracesUnreadable(options)
+                    ? options.blocked.message
+                    : callsUnmeasured(options)
+                      ? UNMEASURED_NOTE
+                      : isTraced(options)
+                        ? NO_MODELS_NOTE
+                        : UNTRACED_NOTE
             }
             models={models}
             onModels={setModels}

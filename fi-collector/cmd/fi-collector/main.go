@@ -13,7 +13,8 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
+//     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -88,15 +89,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	cfg.Writer.Logger = log
 	writer, err := chwriter.New(cfg.Writer)
 	if err != nil {
 		log.Error("chwriter init failed", "err", err)
 		os.Exit(1)
 	}
-	writer.SetLogger(log)
 	defer writer.Close()
 
-	if !cfg.Auth.IsEnabled() {
+	authEnabled := cfg.Auth.IsEnabled()
+	piiOption, err := server.StartupPIIScrubOption(log, authEnabled, os.Getenv)
+	if err != nil {
+		log.Error("invalid PII scrub configuration", "err", err)
+		os.Exit(1)
+	}
+	if !authEnabled {
 		log.Error("PostgreSQL auth configuration is required (auth.pg_write, FI_PG_WRITE, or FI_PG_WRITE_{HOST,PORT,DATABASE,USER}) — without it the collector cannot resolve API keys or project IDs")
 		os.Exit(1)
 	}
@@ -156,7 +163,7 @@ func main() {
 		}
 	}
 
-	opts := []server.Option{server.WithLogger(log)}
+	opts := []server.Option{server.WithLogger(log), piiOption}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
@@ -359,6 +366,7 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		{"FI_OTLP_MAX_BODY_MIB", &c.Server.MaxBodyMiB},
 		{"FI_OTLP_MAX_CONNECTIONS", &c.Server.MaxConnections},
 		{"FI_INSERT_CONCURRENCY", &c.Server.InsertConcurrency},
+		{"FI_INGEST_BATCH_SIZE", &c.Server.BatchMaxRows},
 	} {
 		if v := os.Getenv(o.env); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -375,6 +383,24 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			c.Server.IngestMaxWait = d
 		} else {
 			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
+		}
+	}
+	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("5s"), how long shutdown
+	// waits on calls and ClickHouse before the rest is dead-lettered.
+	if v := os.Getenv("FI_SHUTDOWN_DRAIN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.ShutdownDrainTimeout = d
+		} else {
+			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
+		}
+	}
+	// FI_BATCH_MAX_AGE: a Go duration ("200ms", "5s"), how long an unfilled
+	// batch waits before flushing to ClickHouse. Production default stays 5s.
+	if v := os.Getenv("FI_BATCH_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.BatchMaxAge = d
+		} else {
+			log.Warn("ignoring invalid FI_BATCH_MAX_AGE (want a duration such as 5s)", "value", v)
 		}
 	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
@@ -458,6 +484,13 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			return fmt.Errorf("USAGE_EVENTS_MAX_LEN must be a positive integer")
 		}
 		c.Auth.UsageEventsMaxLen = n
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_MAX_PROJECT_VERSION_KEYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("FI_MAX_PROJECT_VERSION_KEYS must be an integer")
+		}
+		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
@@ -605,6 +638,7 @@ func runtimeInfo() map[string]any {
 // admissionReporter is the part of the server /healthz reads: the admission
 // limits in force and the current backlog.
 type admissionReporter interface {
+	piiReporter
 	IngestStats() server.IngestStats
 	Limits() server.Limits
 	Admission() server.Admission
@@ -614,13 +648,23 @@ type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
 
+// authReporter is the part of the authenticator /metrics reads: the auth
+// refusal counters. *auth.Authenticator answers it even when nil (auth
+// disabled).
+type authReporter interface {
+	AuthSnapshot() auth.AuthSnapshot
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
 // (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters and the usage event
-// counters in Prometheus text format (metrics.go).
+// /metrics, the span writer's dead-letter loss counters, the auth refusal
+// counters and the usage event counters in Prometheus text format
+// (metrics.go). The auth counters come from router when it is also an
+// authReporter, as the authenticator is.
 func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
@@ -639,14 +683,14 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage))
+	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
 	return mux
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission, usage)
+	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

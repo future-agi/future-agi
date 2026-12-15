@@ -27,8 +27,13 @@ _REPOSITORY = HostedSourceAcquirer._REPOSITORY
 _REF = HostedSourceAcquirer._REF
 _TIMEOUT = (5, 15)
 _HOUR = 3600
+_SECONDARY_LIMIT_WAIT = 60
 _HEADROOM_SHARE = 0.2
 _HEADROOM_WARNED_FOR = 600
+# Background reads leave this share of the shared anonymous limit to interactive ones.
+_ANONYMOUS_RESERVE_SHARE = 0.2
+# GitHub's documented hourly limit for reads without a token, when none was reported.
+_ANONYMOUS_HOURLY_LIMIT = 60
 
 ReadStatus = Literal[
     "ok",
@@ -89,7 +94,15 @@ def short_ref(ref: str | None) -> str | None:
     return text if text and text != "HEAD" else None
 
 
-def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | None:
+def _workspace_installation(
+    organization_id: Any, workspace_id: Any = None
+) -> str | None:
+    """Return an active GitHub App installation id for ``organization_id``.
+
+    GitHub connections are scoped to the organization (shared across all
+    workspaces); ``workspace_id`` is accepted for caller compatibility.
+    """
+    del workspace_id
     if not organization_id:
         return None
     from integrations.models import (
@@ -101,10 +114,10 @@ def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | No
     installation_id = (
         IntegrationConnection.no_workspace_objects.filter(
             organization_id=organization_id,
-            workspace_id=workspace_id,
             platform=IntegrationPlatform.GITHUB,
             status=ConnectionStatus.ACTIVE,
         )
+        .order_by("-created_at", "id")
         .values_list("external_project_name", flat=True)
         .first()
     )
@@ -157,6 +170,10 @@ def _remaining_key(installation_id: str | None) -> str:
     return f"harness:gh-remaining:{installation_id}"
 
 
+def _limit_key(installation_id: str | None) -> str:
+    return f"harness:gh-limit:{installation_id}"
+
+
 def waiting_until(credential: ReadCredential) -> float | None:
     if not credential.token and not credential.anonymous_public:
         return None
@@ -168,6 +185,19 @@ def remaining(credential: ReadCredential) -> int | None:
     """GitHub's last reported calls left this hour for the credential's installation."""
     value = cache.get(_remaining_key(credential.installation_id))
     return int(value) if value is not None else None
+
+
+def background_read_allowed(credential: ReadCredential) -> bool:
+    """Whether a background read may spend a call now. Reads without a token share
+    one anonymous limit with interactive ones: below the reserve they wait for the
+    reset, when the recorded remaining expires."""
+    if credential.token or not credential.anonymous_public:
+        return True
+    left = remaining(credential)
+    if left is None:
+        return True
+    limit = cache.get(_limit_key(credential.installation_id))
+    return left >= (limit or _ANONYMOUS_HOURLY_LIMIT) * _ANONYMOUS_RESERVE_SHARE
 
 
 def _header_int(headers: Any, name: str) -> int | None:
@@ -193,6 +223,8 @@ def _note_remaining(
     ttl = max(int(reset - time.time()), 1) if reset else _HOUR
     cache.set(_remaining_key(credential.installation_id), left, ttl)
     limit = _header_int(response.headers, "X-RateLimit-Limit")
+    if limit and credential.anonymous_public:
+        cache.set(_limit_key(credential.installation_id), limit, ttl)
     if (
         limit
         and left < limit * _HEADROOM_SHARE
@@ -212,19 +244,35 @@ def _note_remaining(
         )
 
 
+def _says_rate_limited(response: requests.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    message = body.get("message") if isinstance(body, dict) else None
+    return isinstance(message, str) and "rate limit" in message.lower()
+
+
 def _note_rate_limit(
     response: requests.Response, credential: ReadCredential, purpose: str
 ) -> float | None:
     headers = response.headers
     retry_after = headers.get("Retry-After")
-    if headers.get("X-RateLimit-Remaining") != "0" and retry_after is None:
+    exhausted = headers.get("X-RateLimit-Remaining") == "0"
+    if (
+        retry_after is None
+        and not exhausted
+        and response.status_code != 429
+        and not _says_rate_limited(response)
+    ):
         return None
     try:
-        reset_at = (
-            time.time() + float(retry_after)
-            if retry_after is not None
-            else _reset_at(headers)
-        )
+        if retry_after is not None:
+            reset_at = time.time() + float(retry_after)
+        elif exhausted:
+            reset_at = _reset_at(headers)
+        else:
+            reset_at = time.time() + _SECONDARY_LIMIT_WAIT
     except ValueError:
         reset_at = 0
     if reset_at <= time.time():
@@ -281,7 +329,11 @@ def github_get(
             error=type(exc).__name__,
         )
         return GitHubResponse("error")
-    _note_remaining(response, credential, purpose)
+    # Quota telemetry is best effort; a cache write must not hide GitHub's answer.
+    try:
+        _note_remaining(response, credential, purpose)
+    except Exception as exc:  # noqa: BLE001 - quota telemetry is best effort
+        logger.warning("harness_github_quota_not_recorded", error=type(exc).__name__)
     code = response.status_code
     if code == 401:
         if credential.anonymous_public:

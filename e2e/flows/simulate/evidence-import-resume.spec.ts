@@ -2,6 +2,7 @@ import type { Request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Narrowed on purpose: this stack starts no sandbox, so no import can be drafted or added here.
@@ -58,7 +59,7 @@ test(
   async ({ page, actor, probe }, testInfo) => {
     // Seeding + six UI_READY browser steps (tab, strip, resume, close, confirm, after).
     test.setTimeout(420_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const names = { a: `e2e-sim6-${suffix}-a`, b: `e2e-sim6-${suffix}-b`, c: `e2e-sim6-${suffix}-c` };
 
     const environment = seedEnvironment({
@@ -80,7 +81,12 @@ test(
     const row = (id: string) => strip.getByTestId(`draft-import-${id}`);
 
     await test.step('read the Draft imports strip', async () => {
+      const importsLoaded = page.waitForResponse(
+        (r) => r.url().endsWith(imports(env)) && r.request().method() === 'GET' && r.ok(),
+        { timeout: UI_READY },
+      );
       await page.goto(`/dashboard/simulate/environments/${env}?tab=scenarios`);
+      await importsLoaded;
       await expect(rows).toHaveCount(2, { timeout: UI_READY });
       // Check 1.
       expect(await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-testid'))))

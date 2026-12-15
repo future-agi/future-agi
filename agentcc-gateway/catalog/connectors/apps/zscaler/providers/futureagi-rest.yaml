@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zscaler"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zscaler/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Zscaler Zero Trust Exchange API key"
+      help: "API credential from your Zscaler Zero Trust Exchange developer settings."
+      helpUrl: "https://help.zscaler.com/zia/getting-started-zia-api"
+  verify:
+    tool: "list_zscaler_url_cats"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.zscaler.com/zia/getting-started-zia-api"
+    format: "openapi-3"
+    sha256: "ff891ecd4eef678ca65b19b67bbdc40b1fcc3758cbf346952637595e73212be4"
+    licence: "Vendor API specification at zscaler.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.zscaler.com/zia/getting-started-zia-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

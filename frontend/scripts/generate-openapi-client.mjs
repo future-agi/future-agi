@@ -57,15 +57,19 @@ function collectDefinitionRefs(obj, refs = new Set()) {
   return refs;
 }
 
-function resolveTransitiveDefinitions(allDefinitions, refs) {
+export function resolveTransitiveDefinitions(allDefinitions, refs) {
   const allRefs = new Set(refs);
+  const missingRefs = new Set();
   let changed = true;
   while (changed) {
     changed = false;
     for (const ref of [...allRefs]) {
       const name = ref.replace("#/definitions/", "");
       const definition = allDefinitions[name];
-      if (!definition) continue;
+      if (!definition) {
+        missingRefs.add(ref);
+        continue;
+      }
       const nestedRefs = collectDefinitionRefs(definition);
       for (const nestedRef of nestedRefs) {
         if (!allRefs.has(nestedRef)) {
@@ -74,6 +78,12 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
         }
       }
     }
+  }
+  if (missingRefs.size > 0) {
+    const missingList = [...missingRefs].sort().join(", ");
+    throw new Error(
+      `Dangling OpenAPI $ref definition(s) in swagger.json: ${missingList}`,
+    );
   }
   return allRefs;
 }
@@ -185,6 +195,10 @@ const EPOCH_NULLABLE_REFS = [
   "diagnosis",
   "baseline_run",
   "checked_version",
+  "current_agent_version",
+  "closed_by",
+  "variations_progress",
+  "queue",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -206,21 +220,31 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
     "variations_blocked",
     "agent",
     "ship",
+    "quotas",
     "must_pass_summary",
   ],
+  // Unlimited monthly spend sends remaining_spend_credits as null.
+  AgentFixOrgQuotas: [],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
-  AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent or verify-change has these.
-  AgentFixRequest: ["outside_candidate", "verify_change"],
-  // An Epoch that ended with no winner names none.
-  AgentFixReport: [],
+  AgentFixRunDetail: [...EPOCH_NULLABLE_REFS, "recheck_preview"],
+  // Only an attempt from a person's own coding agent, verify-change, or re-check has these.
+  AgentFixRequest: ["outside_candidate", "verify_change", "recheck"],
+  // An Epoch that ended with no winner names none; only budget-capped runs carry stopped_at_budget.
+  AgentFixReport: ["stopped_at_budget"],
+  AgentFixRecheckSpec: [],
+  AgentFixRecheckPreview: [],
+  AgentFixNotify: [],
+  // An undecided design has no agent_type yet.
+  AgentFixListEnvironment: [],
+  AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
   AgentFixCheckRun: [],
+  AgentFixVariationsProgress: [],
   AgentFixBaselineRun: [],
   AgentFixCheckedVersion: [],
   AgentFixVerifyChangeSpec: [],
@@ -234,12 +258,16 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixContinue: [],
+  AgentFixEngineReport: ["plan", "diagnosis", "failure", "stopped_at_budget"],
+  AgentFixQueue: [],
 };
-// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null.
+// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
+// as is the ready release of a lock that takes no ready release's split.
 // A lock refusal has no nested ref; it is listed so its scalar fields keep their null.
 const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
-  HarnessLockedVersion: ["locked_by", "unlocked_by"],
-  HarnessLockPreview: ["refusal"],
+  HarnessLockedVersion: ["locked_by", "unlocked_by", "ready_release"],
+  HarnessLockPreview: ["refusal", "ready_release"],
   HarnessLockRefusal: [],
 };
 // An environment with no Fix run reads null; a readiness row or worker with nothing to
@@ -285,15 +313,91 @@ const EVIDENCE_IMPORT_NULLABLE_REFS = {
   EvidenceDatasetColumns: ["expected"],
   EvidenceImportRunEpoch: ["cost_limit_usd"],
 };
+// An ask's evaluation listing and check: an evaluation not applied to the run has no
+// config id, an input nothing suggests a kind for has none, and a listing with
+// nothing to say has no refusal. The check's own refusal is null when it would launch.
+const ASK_LISTING_NULLABLE_REFS = {
+  AskEvaluationInput: [],
+  AskEvaluation: [],
+  AskEvaluationsResponse: ["unavailable"],
+  AskCheckResponse: ["refusal"],
+};
+const RUN_BUDGET_NULLABLE_REFS = {
+  HarnessRunCostEstimate: [],
+  RunCostSummary: [],
+  RunCostDetail: [],
+  RunCostByAction: [],
+  SimulationRunPolicy: [],
+  SimulationRunPolicyWrite: [],
+  RunLimitRefusal: [],
+};
+// Existing definitions where only the listed fields should become nullable,
+// keeping the rest of each definition's schema unchanged.
+const NULLABLE_FIELDS_ONLY = {
+  RunExecution: ["cost"],
+  HarnessJobRead: ["cost"],
+  HarnessRunCreate: ["max_credits"],
+  HarnessRunCreateResponse: ["max_credits"],
+  ExecuteRunTest: ["max_credits"],
+  RunTestExecutionResponse: ["max_credits"],
+  CallExecutionRerun: ["max_credits"],
+  // A binding may have no name, and reports no average when nothing is graded.
+  EvalBindingSummary: ["name", "avg_score"],
+  // A template reports no total when none of its bindings has anything graded.
+  EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+};
 const NULLABLE_REFS = {
+  // A checking or paused adaptation has no final proof, failure, or composition yet.
+  HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  ...ASK_LISTING_NULLABLE_REFS,
+  ...RUN_BUDGET_NULLABLE_REFS,
+  // No nested refs; listed so a member's issue ids and a last page's next keep null.
+  HarnessSuiteMember: [],
+  HarnessSuiteMemberPage: [],
   // First and last pages use null links rather than omitting them.
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Tracing setup hints omit entry when absent.
+  AgentTracingSetup: [],
+  // Global sample folders have no organization, workspace, parent or creator.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PromptFolder: [],
+  // Client libraries: notice is null when no deprecated client is active;
+  // replacement is null for current, maintained and unidentified rows.
+  ClientLibraryItem: ["replacement"],
+  ClientNotice: ["replacement"],
+  ClientRegistryEntry: [],
+  ClientLibrariesResponse: ["notice"],
+  // Workspace settings as code: nullable fields on plan changes, apply results,
+  // pending/unpromoted plans, and managed setting items.
+  PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
+  ChangeResult: [
+    "error_code",
+    "message",
+    "object_id",
+    "after_hash",
+    "new_version_id",
+    "removed_at",
+  ],
+  ConfigPlanResponse: [
+    "source_workspace",
+    "source_plan_ref",
+    "created_by",
+    "applied_by",
+    "applied_at",
+  ],
+  CreatePlanRequest: ["source_workspace_id"],
+  ManagedSettingItem: ["last_plan"],
+  // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
+  DeploymentInfoResult: ["sdk_urls"],
+  // RL access attempts: a "train my model" episode has no trainer session, and an
+  // attempt still running has no reward, end or grading yet.
+  RlAccessSession: [],
 };
 
 function hasNullableFields(name) {
@@ -342,7 +446,7 @@ function nullUnion(property) {
 // only says how drf-yasg first met it, so it is dropped: the nested objects that are
 // sent as null are the ones NULLABLE_REFS names.
 export function withNullableFields(name, schema) {
-  const fields = NULLABLE_REFS[name] || [];
+  const fields = NULLABLE_REFS[name] || NULLABLE_FIELDS_ONLY[name] || [];
   if (!hasNullableFields(name) && !fields.length) return schema;
   const { "x-nullable": _definitionNullable, ...definition } = schema;
   const properties = hasNullableFields(name)
@@ -361,7 +465,8 @@ export function withNullableFields(name, schema) {
     }
     // A scalar's own x-nullable may already have made it a null union above.
     if (!properties[field].anyOf?.some((one) => one.type === "null")) {
-      properties[field] = nullUnion(properties[field]);
+      const { "x-nullable": _fieldNullable, ...rest } = properties[field];
+      properties[field] = nullUnion(rest);
     }
   }
   return { ...(hasNullableFields(name) ? definition : schema), properties };
@@ -412,6 +517,7 @@ function normalizeManagementSpec(spec) {
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
     EvalTaskUpdateRequest: ["filters"],
+    EvalTemplateDetailResponseResult: ["choices"],
   };
   function sharedSchema(name, schema) {
     const fields = sharedNullableFields[name];
@@ -448,6 +554,10 @@ function normalizeManagementSpec(spec) {
           // Only an agent whose model is set by a setting has one, so most send null;
           // a setting found with no line sends null path and line.
           name === "StoredModelSource" ||
+          // Only source agents carry tool-binding verdicts, and entries without a
+          // source location send null path and line.
+          name === "StoredToolBinding" ||
+          name === "StoredToolBindingEntry" ||
           // Every non-ready source state sends kind and the ids as explicit null.
           name === "EvalLogSourceNavigation" ||
           // A log row sends explicit null for ids its source does not have.
@@ -1223,6 +1333,9 @@ export type ${jsonAlias} = JsonValueApi;`,
         ["label", "string"],
         ["created_by", "HarnessVersionPersonApi"],
         ["origin", "string"],
+        ["source_kind?", `${typeName}SourceKind`],
+        ["bundle_digest?", "string"],
+        ["built_at?", "string"],
         ["hash", "string"],
         ["parent_id", "string"],
         ["derived_from_agent_version_id", "string"],
@@ -1476,6 +1589,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -1739,7 +1859,7 @@ export type ${jsonAlias} = JsonValueApi;`,
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const CallWebsocketCreateBody =",
-      /zod\.record\(zod\.string\(\), zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\)\)/,
+      /zod\.record\(zod\.string\(\), zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\)\)/,
       "zod.union([zod.string(), zod.record(zod.string(), jsonValueSchema)])",
       "CallWebsocketCreateBody legacy text or object message",
     );
@@ -1785,10 +1905,12 @@ export type ${jsonAlias} = JsonValueApi;`,
     for (const [anchor, label] of [
       ['"label": zod.string().min(1)', "label"],
       ['"origin": zod.string().min(1)', "origin"],
+      ['"bundle_digest": zod.string().min(1)', "bundle_digest"],
+      ['"built_at": zod.iso.datetime({"offset":true})', "built_at"],
       ['"hash": zod.string().min(1)', "hash"],
-      ['"parent_id": zod.string().uuid()', "parent_id"],
+      ['"parent_id": zod.uuid()', "parent_id"],
       [
-        '"derived_from_agent_version_id": zod.string().uuid()',
+        '"derived_from_agent_version_id": zod.uuid()',
         "derived_from_agent_version_id",
       ],
       ['"scenario_count": zod.number()', "scenario_count"],
@@ -1819,7 +1941,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${response} =`,
-        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.string\(\)\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
+        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
         "$1",
         `${response}.locked_versions.label required`,
       );
@@ -1828,15 +1950,15 @@ export type ${jsonAlias} = JsonValueApi;`,
     for (const response of VERSIONS_RESPONSES) {
       for (const [pattern, label] of [
         [
-          /("preflight_report": zod\.object\(\{\s*\}\)\.passthrough\(\)(?:\.describe\([^)]*\))?)/g,
+          /("preflight_report": zod\.looseObject\(\{\s*\}\)(?:\.describe\([^)]*\))?)/g,
           "preflight_report",
         ],
         [
-          /("preflighted_at": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+          /("preflighted_at": zod\.iso\.datetime\(\{[^}]*\}\))/g,
           "preflighted_at",
         ],
         [
-          /("check_started_at": zod\.string\(\)\.datetime\(\{[^}]*\}\)(?:\.describe\([^)]*\))?)/g,
+          /("check_started_at": zod\.iso\.datetime\(\{[^}]*\}\)(?:\.describe\([^)]*\))?)/g,
           "check_started_at",
         ],
         [
@@ -1857,7 +1979,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         ],
         [/("pickable": zod\.boolean\(\)(?:\.describe\([^)]*\))?)/g, "pickable"],
         [
-          /("source": zod\.object\(\{\s*\}\)\.passthrough\(\)(?:\.describe\([^)]*\))?)/g,
+          /("source": zod\.looseObject\(\{\s*\}\)(?:\.describe\([^)]*\))?)/g,
           "source",
         ],
         [/("prompt": zod\.string\(\)(?:\.describe\([^)]*\))?)/g, "prompt"],
@@ -1869,6 +1991,10 @@ export type ${jsonAlias} = JsonValueApi;`,
         [
           /("candidate_state": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
           "candidate_state",
+        ],
+        [
+          /("source_kind": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
+          "source_kind",
         ],
       ]) {
         zod = assertReplaceRegexInNamedBlock(
@@ -1920,32 +2046,32 @@ export type ${jsonAlias} = JsonValueApi;`,
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody =",
-      '"expected_parent_id": zod.string().uuid()',
-      '"expected_parent_id": zod.string().uuid().nullable()',
+      '"expected_parent_id": zod.uuid()',
+      '"expected_parent_id": zod.uuid().nullable()',
       "SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody.expected_parent_id nullable",
     );
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultBody =",
-      '"expected_default_id": zod.string().uuid()',
-      '"expected_default_id": zod.string().uuid().nullable()',
+      '"expected_default_id": zod.uuid()',
+      '"expected_default_id": zod.uuid().nullable()',
       "SimulateApiHarnessEnvironmentsVersionsMoveDefaultBody.expected_default_id nullable",
     );
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse =",
-      `"diff": zod.object({
+      `"diff": zod.looseObject({
 
-}).passthrough()`,
-      `"diff": zod.object({
+})`,
+      `"diff": zod.looseObject({
 
-}).passthrough().nullable()`,
+}).nullable()`,
       "SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse.diff nullable",
     );
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse =",
-      /("snapshot_diff": zod\.object\(\{\s*\}\)\.passthrough\(\))\.optional\(\)/g,
+      /("snapshot_diff": zod\.looseObject\(\{\s*\}\))\.optional\(\)/g,
       "$1.nullish()",
       "SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse.snapshot_diff nullable",
     );
@@ -1969,7 +2095,10 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only'])`, "blocked_code"],
+      [
+        `"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`,
+        "blocked_code",
+      ],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,
@@ -2009,6 +2138,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",
@@ -2022,11 +2158,11 @@ export type ${jsonAlias} = JsonValueApi;`,
         ],
         [/("(?:additions|deletions|files_total)": zod\.number\(\))/g, "counts"],
         [
-          /("(?:environment_diff|summary)": zod\.object\(\{\s*\}\)\.passthrough\(\))/g,
+          /("(?:environment_diff|summary)": zod\.looseObject\(\{\s*\}\))/g,
           "documents",
         ],
         [
-          /("(?:from_environment_version_id|card_message_id)": zod\.string\(\)\.uuid\(\))/g,
+          /("(?:from_environment_version_id|card_message_id)": zod\.uuid\(\))/g,
           "ids",
         ],
         [
@@ -2035,7 +2171,7 @@ export type ${jsonAlias} = JsonValueApi;`,
           "objects",
         ],
         [
-          /("(?:closed_at|answered_at)": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+          /("(?:closed_at|answered_at)": zod\.iso\.datetime\(\{[^}]*\}\))/g,
           "times",
         ],
       ]) {
@@ -2055,7 +2191,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${body} = zod.object({`,
-        /("(?:agent|environment|suite)_version_id": zod\.string\(\)\.uuid\(\))\.optional\(\)/g,
+        /("(?:agent|environment|suite)_version_id": zod\.uuid\(\))\.optional\(\)/g,
         "$1.nullish()",
         `${body} version picks nullable`,
       );
@@ -2097,26 +2233,26 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod.boolean(),
       zod.null(),
       zod.array(jsonValueSchema),
-      zod.record(jsonValueSchema),
+      zod.record(zod.string(), jsonValueSchema),
     ]),
   );`,
       "recursive JSON zod schema",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const ApiTracesSpanAttributeDetailListResponse = zod\.object\(\{[\s\S]*?"top_values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const ApiTracesSpanAttributeDetailListResponse = zod\.object\(\{[\s\S]*?"top_values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "SpanAttributeTopValue zod value → recursive JSON value",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const ApiTracesSpanAttributeValuesListResponse = zod\.object\(\{[\s\S]*?"result": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const ApiTracesSpanAttributeValuesListResponse = zod\.object\(\{[\s\S]*?"result": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "SpanAttributeValue zod value → recursive JSON value",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const TracerDashboardFilterValuesResponse = zod\.object\(\{[\s\S]*?"values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const TracerDashboardFilterValuesResponse = zod\.object\(\{[\s\S]*?"values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "DashboardFilterValueOption zod value → recursive JSON value",
     );
@@ -2131,7 +2267,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         declaration,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         `${responseName} JSON values → recursive JSON value`,
       );
@@ -2181,7 +2317,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       modelListResponse,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "ModelHubApiModelsListListResponse provider metadata → JSON value",
     );
@@ -2198,7 +2334,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${exportName} = zod.object({`,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         `${exportName} JSON cells → recursive JSON value`,
       );
@@ -2208,19 +2344,19 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       conversationEvidenceResponse,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "conversation evidence JSON values → recursive JSON value",
     );
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const TracerInternalErrorFeedV2AttemptsSimulationEvidenceCreateResponse = zod.object({",
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "simulation evidence JSON values → recursive JSON value",
     );
     for (const [anchor, label] of [
-      [/("end_time": zod\.string\(\)\.datetime\([^)]*\))/, "end_time"],
+      [/("end_time": zod\.iso\.datetime\([^)]*\))/, "end_time"],
       [/("agent_instructions": zod\.string\(\))/, "agent_instructions"],
       [/("duration_seconds": zod\.number\(\))/, "duration_seconds"],
       [/("start": zod\.number\(\))/, "turn start"],
@@ -2250,19 +2386,19 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         evidenceImportResponse,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         "evidence label values → recursive JSON value",
       );
       for (const [anchor, label] of [
-        [/("project_id": zod\.string\(\)\.uuid\(\))/, "project_id"],
-        [/("dataset_id": zod\.string\(\)\.uuid\(\))/, "dataset_id"],
-        [/("agent_version_id": zod\.string\(\)\.uuid\(\))/, "agent_version_id"],
+        [/("project_id": zod\.uuid\(\))/, "project_id"],
+        [/("dataset_id": zod\.uuid\(\))/, "dataset_id"],
+        [/("agent_version_id": zod\.uuid\(\))/, "agent_version_id"],
         [/("changed_since_import": zod\.boolean\(\))/, "changed_since_import"],
-        [/("started_at": zod\.string\(\)\.datetime\([^)]*\))/, "started_at"],
-        [/("ended_at": zod\.string\(\)\.datetime\([^)]*\))/, "ended_at"],
+        [/("started_at": zod\.iso\.datetime\([^)]*\))/, "started_at"],
+        [/("ended_at": zod\.iso\.datetime\([^)]*\))/, "ended_at"],
         [/("duplicate_of": zod\.object\(\{[^{}]*\}\))/, "duplicate_of"],
-        [/("at": zod\.string\(\)\.datetime\([^)]*\))/, "turn at"],
+        [/("at": zod\.iso\.datetime\([^)]*\))/, "turn at"],
       ]) {
         zod = assertReplaceRegexInNamedBlock(
           zod,
@@ -2277,7 +2413,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "evidence case draft JSON values → recursive JSON value",
     );
@@ -2285,7 +2421,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBody = zod.object({",
-      /("id": zod\.string\(\)\.uuid\(\))/g,
+      /("id": zod\.uuid\(\))/g,
       "$1.nullable()",
       "evidence Add draft ids nullable",
     );
@@ -2707,32 +2843,32 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceInNamedBlock(
       zod,
       "export const AgentccApiKeysBulkListResponse = zod.object({",
-      '"expires_at": zod.string().datetime({"offset":true})',
-      '"expires_at": zod.string().datetime({"offset":true}).nullable()',
+      '"expires_at": zod.iso.datetime({"offset":true})',
+      '"expires_at": zod.iso.datetime({"offset":true}).nullable()',
       "AgentccApiKeysBulkListResponse.expires_at nullable",
     );
 
-    // x-string-or-array: orval generates zod.object({}).passthrough() for these
+    // x-string-or-array: orval generates zod.looseObject({}) for these
     // fields. Use the unique description emitted by StringOrArrayField as anchor.
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().describe('Plain text string or array of content-part objects.')`,
+      `zod.looseObject({\n\n}).describe('Plain text string or array of content-part objects.')`,
       `zod.union([zod.string(), zod.array(zod.unknown())]).describe('Plain text string or array of content-part objects.')`,
       "x-string-or-array zod (required) → union(string, array)",
     );
 
-    // x-string-or-object: orval generates zod.object({}).passthrough() for these
+    // x-string-or-object: orval generates zod.looseObject({}) for these
     // fields too. Use the unique description emitted by StringOrObjectField as anchor.
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().optional().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).optional().describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).optional().describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).optional().describe('String or JSON object.')`,
       "x-string-or-object zod (optional) → union(string, object)",
     );
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().nullish().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).nullish().describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).nullish().describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).nullish().describe('String or JSON object.')`,
       "x-string-or-object zod (nullable) → nullable union(string, object)",
     );
     // Default variant: fields declared with a default (e.g.
@@ -2743,8 +2879,8 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // silently regress to object-only for exactly these sites again.
     zod = assertReplaceRegex(
       zod,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)\.default\((\w+)\)\.describe\('String or JSON object\.'\)/g,
-      "zod.union([zod.string(), zod.object({}).passthrough()]).default($1).describe('String or JSON object.')",
+      /zod\.looseObject\(\{\n\n\}\)\.default\((\w+)\)\.describe\('String or JSON object\.'\)/g,
+      "zod.union([zod.string(), zod.looseObject({})]).default($1).describe('String or JSON object.')",
       "x-string-or-object zod (default) → union(string, object)",
     );
     // Required variant: kept for forward-compat. No StringOrObjectField is
@@ -2752,8 +2888,8 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // soft — silent no-op is fine because the optional variant above is the
     // one that locks today's behavior.
     zod = zod.replaceAll(
-      `zod.object({\n\n}).passthrough().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).describe('String or JSON object.')`,
     );
 
     // additionalProperties:true on PromptModelParams / PromptConfiguration:
@@ -2800,7 +2936,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const ModelHubTestEvaluationCreateBody =",
-      /("variable_keys": )zod\.object\(\{\s*\}\)\.passthrough\(\)/,
+      /("variable_keys": )zod\.looseObject\(\{\s*\}\)/,
       "$1jsonValueSchema",
       "TestEvalTemplate.variable_keys JSON value",
     );
@@ -2844,7 +2980,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       taskDetailsDeclaration,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "task details mapping/config recursive JSON values",
     );
@@ -2865,7 +3001,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         zod,
         taskDetailsDeclaration,
         new RegExp(
-          `("${field}": zod\\.(?:string|number)\\(\\)(?:\\.(?:uuid|datetime)\\([^)]*\\))?)(?=,|\\n)`,
+          `("${field}": zod\\.(?:(?:string|number|uuid)\\(\\)|iso\\.datetime\\([^)]*\\)))(?=,|\\n)`,
           "g",
         ),
         "$1.nullable()",
@@ -2901,11 +3037,16 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${name} =`,
-        /("expires_at": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+        /("expires_at": zod\.iso\.datetime\(\{[^}]*\}\))/g,
         "$1.nullable()",
         `${name}.expires_at nullable`,
       );
     }
+    // PostgreSQL UUID columns accept any 32-hex UUID (including deterministic
+    // seed/fixture UUIDs whose version/variant nibbles are outside RFC 4122
+    // v1-v8). Zod v4's `zod.guid()` preserves Zod v3's `zod.string().uuid()`
+    // semantics while still rejecting malformed non-UUID strings.
+    zod = zod.replace(/\bzod\.uuid\(\)/g, "zod.guid()");
     fs.writeFileSync(zodOutputPath, zod);
   }
   await formatGeneratedFiles(outputDir);

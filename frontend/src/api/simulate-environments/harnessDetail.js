@@ -1,12 +1,19 @@
 import { visibleScenarioTest } from "./reviewedScenarioText";
+import { normalizeContainerImage } from "./containerImageWorlds";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
+  SOURCE_LED_STAGES,
   buildStatusFor,
   envStatusFor,
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
-  AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
+  ENV_STATUS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 
 /**
@@ -101,6 +108,15 @@ const withoutTables = (tables, names) =>
 // per-scenario sub_goals become `subTasks` (the row's real-first source that
 // ScenarioDetail already prefers over the fixture), and use_case is copied
 // verbatim so Flows grouping matches `real_use_cases` by exact string.
+const normalizeScenarioPersona = (persona) => {
+  if (!persona) return null;
+  if (typeof persona === "string") {
+    const trimmed = persona.trim();
+    return trimmed ? { name: trimmed } : null;
+  }
+  return typeof persona === "object" ? persona : null;
+};
+
 export const toScenarioRow = (row) => ({
   id: row?.scenario_key || row?.scenario_id || row?.name,
   name: row?.name,
@@ -109,7 +125,8 @@ export const toScenarioRow = (row) => ({
   situation: row?.situation || row?.instruction,
   useCase: row?.use_case || "Generated test case",
   expected: visibleScenarioTest(row?.outcome || row?.tests || ""),
-  persona: row?.persona || null,
+  persona: normalizeScenarioPersona(row?.persona),
+  surfaceTask: row?.surface_task || null,
   status: row?.status,
   callExecutionId: row?.call_execution_id || null,
   subTasks: (Array.isArray(row?.sub_goals) ? row.sub_goals : []).map((sg) => ({
@@ -122,6 +139,7 @@ export const toScenarioRow = (row) => ({
   callActors: Array.isArray(row?.actors) ? row.actors : [],
   // {code, message} when the scenario cannot work as set, else null.
   doorProblem: row?.door_problem,
+  evidenceOrigin: row?.evidence_origin ?? null,
 });
 
 // evaluations.selected[] → the applied-eval rows useAppliedEvals/EvalRow read.
@@ -172,6 +190,9 @@ export function harnessDetailToEnvironment(detail) {
     derivedWorld.seed = { tables: seedTables || [], services: services || [] };
   }
 
+  const resolvedStatus = overview.status
+    ? envStatusFor(overview.stage, overview.status)
+    : undefined;
   const env = {
     id: detail.id || overview.id,
     name: overview.name || environmentName({ job_id: detail.id }),
@@ -186,13 +207,16 @@ export function harnessDetailToEnvironment(detail) {
     // raw modality uses the authoring vocabulary ("text" for chat), which the
     // UI's channel list doesn't know.
     surface: overview.agent_type || undefined,
-    status: overview.status
-      ? envStatusFor(overview.stage, overview.status)
-      : undefined,
-    buildStatus: overview.status
-      ? buildStatusFor(overview.status)
-      : BUILD_STATUS.BUILDING,
-    awaitingApproval: overview.stage === AWAITING_APPROVAL_STAGE,
+    status: resolvedStatus,
+    buildStatus:
+      overview.stage === AWAITING_USER_INPUT_STAGE
+        ? BUILD_STATUS.NEEDS_INPUT
+        : SOURCE_LED_STAGES.has(overview.stage)
+          ? BUILD_STATUS.BUILDING
+          : overview.status
+            ? buildStatusFor(overview.status)
+            : BUILD_STATUS.BUILDING,
+    awaitingApproval: resolvedStatus === ENV_STATUS.AWAITING_APPROVAL,
     contractReady: Boolean(contract),
     tools: derivedWorld.tools,
     rules: derivedWorld.rules,
@@ -223,6 +247,9 @@ export function harnessDetailToEnvironment(detail) {
     source: settings.source ?? null,
     agentMode: settings.agent?.mode ?? null,
     connector: settings.agent?.connector ?? null,
+    allowProductionScenarios: settings.allow_production_scenarios ?? true,
+    workspaceId: settings.workspace_id ?? null,
+    containerImage: normalizeContainerImage(overview.container_image),
     // Real per-table field types, when ALK read them from source. Empty for
     // provider agents, which have none.
     dataSchema: withoutTables(contract?.data_schema, internalTables),
@@ -237,6 +264,7 @@ export function harnessDetailToEnvironment(detail) {
     contractFromDraft: Boolean(contract?.from_draft),
     faultTargets: contract?.fault_targets,
     worldTables: world?.tables,
+    worldSurface: world?.surface || null,
     worldTotalRows: world?.total_rows,
     // `edit`, `list` or null (tab hidden).
     actorsTab: detail.actors_tab,
@@ -270,8 +298,17 @@ export function harnessDetailToEnvironment(detail) {
       seedServices: services?.length ? "real" : "mock",
       scenarios: detail.scenarios?.length ? "real" : "mock",
     },
-    // A composition is assembled from sealed releases and has no contract of its own.
-    detailReady: contract != null || detail.composition != null,
+    benchmarkRelease: benchmarkReleaseFromApi(
+      overview?.benchmark_release ?? detail.benchmark_release,
+    ),
+    upstreamUpdate: upstreamUpdateFromApi(
+      overview?.upstream_update ?? detail.upstream_update,
+    ),
+    // A composition or locked public benchmark is assembled from a sealed release and has no contract of its own.
+    detailReady:
+      contract != null ||
+      detail.composition != null ||
+      (overview?.benchmark_release ?? detail.benchmark_release) != null,
   };
 
   const scenarios = Array.isArray(detail.scenarios)

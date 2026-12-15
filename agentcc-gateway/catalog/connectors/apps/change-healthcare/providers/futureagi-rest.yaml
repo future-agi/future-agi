@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "change-healthcare"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/change-healthcare/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Change Healthcare API key"
+      help: "API credential from your Change Healthcare developer settings."
+      helpUrl: "https://developers.changehealthcare.com/"
+  verify:
+    tool: "list_prior_auths"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.changehealthcare.com/"
+    format: "openapi-3"
+    sha256: "fc9783a852bbd9f1e395e65053abc04cd8a29a7c94f733ac811353bfa267b29e"
+    licence: "Vendor API specification at changehealthcare.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.changehealthcare.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

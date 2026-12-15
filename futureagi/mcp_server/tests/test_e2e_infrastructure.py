@@ -9,6 +9,7 @@ actual HTTP endpoints.
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from mcp_server.api_executor import APIExecutionError
@@ -239,21 +240,31 @@ class TestToolGroupsE2E:
         config = mcp_connection.tool_config
         assert set(config.enabled_groups) == set(DEFAULT_TOOL_GROUPS)
 
-    def test_disable_group_blocks_tool(self, auth_client, user, workspace):
-        """Disabling the 'datasets' group should prevent list_datasets calls."""
-        # Ensure a connection exists by making an initial call
-        _call_tool(auth_client, "whoami")
-
-        conn = MCPConnection.objects.get(user=user, workspace=workspace, deleted=False)
-        config = conn.tool_config
-
-        # Remove 'datasets' from enabled groups
+    def test_disabled_tool_preserves_shared_quota(
+        self, auth_client, mcp_connection, other_workspace_member, seed_call_counts
+    ):
+        config = mcp_connection.tool_config
         config.enabled_groups = [g for g in config.enabled_groups if g != "datasets"]
         config.save()
+        minute, day = seed_call_counts(4999)
 
         response = _call_tool(auth_client, "list_datasets")
         assert response.status_code == 403
-        assert "disabled" in response.json().get("error", "").lower()
+        assert "disabled" in response.json()["error"].lower()
+        assert cache.get(minute) is None
+        assert cache.get(day) == 4999
+
+        member, other = other_workspace_member
+        auth_client.force_authenticate(user=member)
+        auth_client.set_workspace(other)
+        admitted = _call_tool(auth_client, "whoami")
+        assert admitted.status_code == 200
+        assert admitted.json()["result"]["data"]["id"] == str(member.id)
+        assert cache.get(day) == 5000
+        limited = _call_tool(auth_client, "whoami")
+        assert limited.status_code == 429
+        assert "5000 calls/day" in limited.json()["error"]
+        assert cache.get(day) == 5000
 
     def test_enable_group_allows_tool(self, auth_client, user, workspace):
         """With only 'context' enabled, whoami should still work."""
@@ -310,6 +321,22 @@ class TestToolGroupsE2E:
 @pytest.mark.django_db
 class TestRateLimitingE2E:
     """Verify rate limiting enforcement on tool calls."""
+
+    @pytest.mark.requires_ee
+    def test_daily_limit_uses_enterprise_plan(
+        self, auth_client, subscription_plan, seed_call_counts, user
+    ):
+        _, day = seed_call_counts(5000)
+        response = _call_tool(auth_client, "whoami")
+
+        if subscription_plan == "enterprise":
+            assert response.status_code == 200
+            assert response.json()["result"]["data"]["id"] == str(user.id)
+            assert cache.get(day) == 5001
+        else:
+            assert response.status_code == 429
+            assert "5000 calls/day" in response.json()["error"]
+            assert cache.get(day) == 5000
 
     def test_rate_limit_allows_normal_usage(self, auth_client):
         """A few calls should all succeed without rate limiting."""

@@ -20,7 +20,7 @@ func TestInspectionR3AllRegisteredUnknownRoutesHTTP(t *testing.T) {
 	upstream := &dialectUpstream{reply: "uninspected-provider-content"}
 	up := httptest.NewServer(upstream)
 	defer up.Close()
-	cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
+	cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}
 	base, _ := runtimePolicyServer(t, up.URL, cfg, nil)
 	base.asyncWorker.Stop()
 	// Enable route expansion without configuring remote tools/agents. Every
@@ -95,7 +95,7 @@ func TestInspectionR3ExactModelCatalogHTTP(t *testing.T) {
 	defer up.Close()
 	cfg := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{
 		runtimePolicy("runtime-post", "enforce", "block", true, nil),
-		{ID: "pre", Mode: "enforce", KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"custom-pre": {Enabled: true, Action: "block", Config: map[string]interface{}{"expression": "false"}}}},
+		{ID: "pre", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"custom-pre": {Enabled: true, Action: "block", Config: map[string]interface{}{"expression": "false"}}}},
 	}}
 	srv, _ := runtimePolicyServer(t, up.URL, cfg, nil)
 	defer srv.asyncWorker.Stop()

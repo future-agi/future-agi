@@ -256,7 +256,20 @@ describe("AgentEnvironmentsTab", () => {
     ).toBeEnabled();
   });
 
-  it("disables Build environment when the agent has no tracing project (Flow C)", () => {
+  it("enables Build environment even when the agent has no tracing project", () => {
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: null,
+    };
+    renderTab();
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeEnabled();
+  });
+
+  it("still disables Build environment for a viewer when the agent has no tracing project", () => {
+    auth.role = "workspace_viewer";
     agentState.current = {
       ...agentState.current,
       agentKind: "source",

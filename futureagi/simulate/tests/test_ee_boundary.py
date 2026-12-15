@@ -60,10 +60,34 @@ def test_without_billing_nothing_is_metered():
 def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
     with _absent(
         "ee.evals.llm.agent_evaluator.evaluator",
-        "ee.evals.llm.agent_evaluator.context.budget",
+        "ee.evals.llm.agent_evaluator.context.first_message",
     ):
         assert ee_boundary.agent_message_too_large("x", {"a": "b"}, "mustache") is False
         assert ee_boundary.agent_criteria_read_context("x", None) is True
+
+
+def test_the_agent_evaluators_presence_is_the_name_grading_reads():
+    """Grading takes AgentEvaluator from the evaluators' package, which falls back
+    to a stub on any import error of that module or of the one beside it. The
+    check reads the same name, so a partial build gets the coded refusal, never
+    rows failing on the stub or a 500."""
+    from unittest.mock import patch
+
+    from agentic_eval.core_evals import fi_evals
+    from simulate.services.ask_selection import (
+        AGENT_EVALUATOR_UNAVAILABLE,
+        LaunchRefused,
+        refuse_without_agent_evaluator,
+    )
+    from tfc.ee_stub import _ee_stub
+
+    present = isinstance(fi_evals.AgentEvaluator, type)
+    assert ee_boundary.agent_evaluator_present() is present
+    with patch.object(fi_evals, "AgentEvaluator", _ee_stub("AgentEvaluator")):
+        assert ee_boundary.agent_evaluator_present() is False
+        with pytest.raises(LaunchRefused) as refused:
+            refuse_without_agent_evaluator()
+        assert refused.value.code == AGENT_EVALUATOR_UNAVAILABLE
 
 
 def test_without_the_decision_models_code_nothing_is_too_large():
@@ -120,16 +144,35 @@ def test_with_billing_a_usage_limit_is_recognised():
     assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
 
 
-def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
-    from datetime import timedelta
+def _rendered_length(criteria: str) -> int:
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
-    from simulate.services import ask_engine, ask_selection
+    renderer = AgentEvaluator(rule_prompt=criteria, template_format="mustache")
+    return len(renderer._render_prompt([], {}, []))
 
-    longest = max(
-        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
-        ee_boundary.agent_run_deadline_seconds() or 0,
-    )
 
-    assert ask_engine.GRADING_GIVE_UP > (
-        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
-    )
+@pytest.mark.requires_ee
+def test_the_pre_check_and_the_grading_agree_at_the_cap():
+    from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+
+    padding = _rendered_length("x") - 1
+    at_cap = "x" * (PER_MESSAGE_CHARS_CAP - padding)
+    assert _rendered_length(at_cap) == PER_MESSAGE_CHARS_CAP
+
+    assert ee_boundary.agent_message_too_large(at_cap, {}, "mustache") is False
+    assert ee_boundary.agent_message_too_large(at_cap + "x", {}, "mustache") is True
+
+
+@pytest.mark.requires_ee
+def test_the_pre_check_asks_the_function_that_fits_the_graded_message():
+    from ee.evals.llm.agent_evaluator.context import first_message
+
+    asked = []
+
+    def refuse(**kwargs):
+        asked.append(kwargs["prompt"])
+        return SimpleNamespace(refused=True)
+
+    with patch.object(first_message, "fit_first_message", refuse):
+        assert ee_boundary.agent_message_too_large("short", {}, "mustache") is True
+    assert len(asked) == 1 and "short" in asked[0]

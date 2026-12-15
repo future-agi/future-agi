@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "canny"
+version: "1.0.0"
+name: "Canny"
+description: "Customer feature request boards, upvote tracking, and product changelogs."
+vendor:
+  name: "Canny"
+  domains:
+    - "canny.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "product-feedback"
+  - "roadmaps"
+  - "changelogs"
+tags:
+  - "canny"
+  - "feedback"
+  - "boards"
+  - "changelog"
+docsUrl: "https://developers.canny.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.canny.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

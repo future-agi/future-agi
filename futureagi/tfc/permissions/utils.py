@@ -92,10 +92,12 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     if org_level >= Level.ADMIN:
         return max(org_level, Level.WORKSPACE_ADMIN)
 
-    from accounts.models.workspace import WorkspaceMembership
+    from accounts.models.workspace import WorkspaceMembership, admitted_seat_level
 
     try:
-        ws_membership = WorkspaceMembership.objects.get(
+        # Use no_workspace_objects so cross-workspace checks (e.g. promote)
+        # do not get filtered down to the request's thread-local workspace.
+        ws_membership = WorkspaceMembership.no_workspace_objects.get(
             workspace_id=workspace_id,
             user=user,
             is_active=True,
@@ -103,9 +105,17 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     except WorkspaceMembership.DoesNotExist:
         return None
 
-    ws_level = ws_membership.level_or_legacy
+    ws_level = admitted_seat_level(ws_membership)
 
     return max(org_level, ws_level)
+
+
+def is_workspace_admin(user, workspace) -> bool:
+    """Workspace Admin in ``workspace``, or Org Admin+ of its organization."""
+    level = get_effective_workspace_level(
+        user, workspace.id, organization=workspace.organization
+    )
+    return level is not None and level >= Level.WORKSPACE_ADMIN
 
 
 def can_invite_at_level(actor_level, target_level):

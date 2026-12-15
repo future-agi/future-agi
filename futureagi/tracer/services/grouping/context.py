@@ -1,7 +1,10 @@
 """Bounded, version-bound F6 candidate window for one claimed cohort."""
 
 import json
+import uuid
 from collections import defaultdict
+from collections.abc import Sequence
+from typing import Any
 
 from django.db import transaction
 from django.db.models import F, Q
@@ -21,6 +24,11 @@ from tracer.queries.grouping import (
 )
 from tracer.services.grouping.control import GroupingConflict
 from tracer.services.grouping.feature_store import GroupingFeatureStore
+from tracer.services.grouping.lsh_narrowing import (
+    LSH_EXACT_FALLBACK_THRESHOLD,
+    lsh_narrowing_enabled,
+    narrow_candidates_with_lsh,
+)
 from tracer.services.grouping.sampling import (
     MAX_ISSUE_EVIDENCE_MEMBERS,
     membership_binding,
@@ -46,7 +54,7 @@ def _live_findings(query):
     )
 
 
-def _receipt(row: TraceGroupingFeature) -> dict:
+def _receipt(row: TraceGroupingFeature) -> dict[str, Any]:
     return {
         "occurrence_id": str(row.finding_id),
         "view": row.view,
@@ -96,6 +104,34 @@ def rank_f6_occurrences(
         for rank, candidate_id in enumerate(ranked[:NEIGHBOURS_PER_VIEW], start=1):
             scores[candidate_id] += 1 / (RRF_K + rank)
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+
+
+def _select_candidates_for_retrieval(
+    *,
+    store: GroupingFeatureStore,
+    organization_id: uuid.UUID,
+    project_id: uuid.UUID,
+    pending: Sequence[dict[str, Any]],
+    candidates: Sequence[dict[str, Any]],
+    limit: int,
+) -> Sequence[dict[str, Any]]:
+    # Exact cosine stays the default; LSH candidate narrowing is gated behind
+    # settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED (off by default).
+    store_client = getattr(store, "client", None)
+    if (
+        lsh_narrowing_enabled()
+        and store_client is not None
+        and len(candidates) > LSH_EXACT_FALLBACK_THRESHOLD
+    ):
+        return narrow_candidates_with_lsh(
+            client=store_client,
+            organization_id=organization_id,
+            project_id=project_id,
+            pending=pending,
+            candidates=candidates,
+            limit=limit,
+        )
+    return candidates
 
 
 def build_claim_context(
@@ -175,12 +211,12 @@ def build_claim_context(
     seen = set()
     retry = [_receipt(row) for row in receipts]
     while retry:
-        groups = defaultdict(list)
-        for row in retry:
-            key = (row["occurrence_id"], row["view"])
+        groups: defaultdict[frozenset[str], list[dict[str, Any]]] = defaultdict(list)
+        for pending_row in retry:
+            key = (pending_row["occurrence_id"], pending_row["view"])
             # A view whose candidates run out returns no list; drop the old one.
             nearest[key] = []
-            groups[frozenset(excluded[key])].append(row)
+            groups[frozenset(excluded[key])].append(pending_row)
         for skip, rows in groups.items():
             candidates = eligible_receipts
             if skip:
@@ -189,12 +225,20 @@ def build_claim_context(
                     for item in eligible_receipts
                     if str(item["finding__cluster_id"]) not in skip
                 ]
+            scoped_candidates = _select_candidates_for_retrieval(
+                store=store,
+                organization_id=scope.organization_id,
+                project_id=scope.project_id,
+                pending=rows,
+                candidates=candidates,  # type: ignore[arg-type]  # .values() rows are plain dicts
+                limit=limit,
+            )
             nearest.update(
                 store.candidate_occurrences(
                     organization_id=scope.organization_id,
                     project_id=scope.project_id,
                     pending=rows,
-                    candidates=candidates,  # type: ignore[arg-type]  # .values() rows are plain dicts
+                    candidates=scoped_candidates,
                     limit=limit,
                 )
             )

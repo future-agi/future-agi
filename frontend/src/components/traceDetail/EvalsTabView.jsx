@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Chip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { enqueueSnackbar } from "notistack";

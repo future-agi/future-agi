@@ -10,6 +10,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Tooltip,
   Typography,
   Table, TableHead, TableBody, TableRow, TableCell, TableContainer,
 } from "@mui/material";
@@ -31,7 +32,8 @@ import VersionLabel from "../components/VersionLabel";
 import ReleaseRuleNote from "../components/ReleaseRuleNote";
 import RowActions from "../components/RowActions";
 import { rowLinkProps } from "../components/responsiveTable";
-import { PROTECTED_LABEL, labelDisplayName } from "../utils/terms";
+import { PROTECTED_LABEL, VIEWER_LABEL_REASON, VIEWER_RESTORE_REASON, labelDisplayName } from "../utils/terms";
+import { useSkillsAccess } from "../utils/access";
 import LabelProtectionDialog from '../governance/LabelProtectionDialog';
 import LabelHistoryDrawer from "./LabelHistoryDrawer";
 import MoveLabelDialog from "./MoveLabelDialog";
@@ -69,6 +71,9 @@ const versionsTableSx = (theme) => ({
 export default function VersionsTab({ skill }) {
   const router = useRouter();
   const preview = usePreviewState();
+  // Same rule as the library and detail Edit actions: write actions wait for
+  // canWrite; only a known viewer gets the reason.
+  const { isViewer, canWrite } = useSkillsAccess();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [, setParams] = useSearchParams();
@@ -124,8 +129,8 @@ export default function VersionsTab({ skill }) {
       reason: labels.isError || labels.isLoading ? undefined : !production ? "No version is in production" : version.number === production ? "This version is in production" : undefined,
       onClick: () => compare(production, version.number),
     },
-    { label: "Restore as new version", onClick: () => setRestore(version.number) },
-    { label: "Set label…", onClick: () => setMove({ version: version.number }) },
+    { label: "Restore as new version", disabled: !canWrite, reason: isViewer ? VIEWER_RESTORE_REASON : undefined, onClick: () => setRestore(version.number) },
+    { label: "Set label…", disabled: !canWrite, reason: isViewer ? VIEWER_LABEL_REASON : undefined, onClick: () => setMove({ version: version.number }) },
   ];
   // UXF-09: the protection rule, from the skill's current protected labels.
   const protectedLabels = Array.isArray(skill.protectedLabelNames) ? skill.protectedLabelNames : null;
@@ -223,16 +228,20 @@ export default function VersionsTab({ skill }) {
         description="Agents fetching a label receive the version it points to."
         actions={
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={
-                !skill.latestVersion || labels.isError || labels.isLoading
-              }
-              onClick={() => setMove({})}
-            >
-              Set label
-            </Button>
+            <Tooltip title={isViewer ? VIEWER_LABEL_REASON : ""}>
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={
+                    !canWrite || !skill.latestVersion || labels.isError || labels.isLoading
+                  }
+                  onClick={() => setMove({})}
+                >
+                  Set label
+                </Button>
+              </span>
+            </Tooltip>
             <Button size="small" onClick={(event) => setLabelMenu({ anchor: event.currentTarget })}>Label settings</Button>
           </Stack>
         }
@@ -278,8 +287,9 @@ export default function VersionsTab({ skill }) {
                 actions={[
                   {
                     label: "Move",
-                    disabled: label.canMove !== true,
-                    reason: label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace admins can move it" : "Your access can't move this label",
+                    // The server's canMove flag can still allow a viewer of this workspace; the shared rule decides too.
+                    disabled: !canWrite || label.canMove !== true,
+                    reason: isViewer ? VIEWER_LABEL_REASON : label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace or organization admins can move it" : "Your access can't move this label",
                     onClick: () => setMove({ label: label.name }),
                   },
                   { label: "History", onClick: () => setHistory(label.name) },

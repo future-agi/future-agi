@@ -60,7 +60,22 @@ export default function useScenarioPage({
   // Whole-suite total per section name, so a header reads "240 scenarios" even
   // when the page holds only a slice of that group.
   const groupCounts = useMemo(
-    () => Object.fromEntries(groups.map((g) => [g.name, g.total])),
+    () => Object.fromEntries(groups.map((group) => [group.name, group.total])),
+    [groups],
+  );
+
+  const groupCountsByKey = useMemo(
+    () =>
+      Object.fromEntries(
+        groups
+          .filter(
+            (group) =>
+              typeof group.key === "string" &&
+              group.key.length > 0 &&
+              typeof group.total === "number",
+          )
+          .map((group) => [group.key, group.total]),
+      ),
     [groups],
   );
 
@@ -102,6 +117,7 @@ export default function useScenarioPage({
     refetch: query.refetch,
     error: query.error,
     groupCounts,
+    groupCountsByKey,
     pageGroups,
     pageIds,
     fields,
@@ -111,6 +127,8 @@ export default function useScenarioPage({
     levelLabels,
     // Lifecycle counts over the whole suite; null on an environment that is not versioned.
     proofCounts: data?.proofCounts ?? null,
+    mustPassSummary: data?.mustPassSummary ?? null,
+    qualityReviewCounts: data?.qualityReviewCounts ?? null,
     privateFields: data?.privateFields ?? EMPTY_FIELDS,
   };
 }

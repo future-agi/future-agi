@@ -1,0 +1,32 @@
+# Vendor evidence, fetched 2026-11-16: https://docs.mem0.ai/platform/mem0-mcp.md
+# "The Mem0 MCP server hands your agent a set of memory tools, so it can decide for itself when to save something, look something up, or update what it already knows."
+# "Memories you store this way live in your Mem0 account, not on your computer."
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: mem0
+version: 1.0.0
+name: Mem0
+description: "Store, search, update, and delete memories for users and agents."
+vendor:
+  name: Mem0
+  domains: [mem0.ai]
+eeCategory: data
+group: other
+categories: [data, developer]
+tags: [memory, agents]
+docsUrl: https://docs.mem0.ai/platform/mem0-mcp.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
