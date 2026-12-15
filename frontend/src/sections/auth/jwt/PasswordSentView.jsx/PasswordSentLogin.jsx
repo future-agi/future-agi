@@ -16,6 +16,7 @@ import logger from "src/utils/logger";
 
 const PasswordSentLogin = ({
   email,
+  emailLabel = "Email address",
   setRegisterSuccess,
   errorMsg,
   isSubmitting,
@@ -51,7 +52,7 @@ const PasswordSentLogin = ({
     <>
       <Tile>{Ic.mail(20)}</Tile>
       <Head title="We sent you a password" sub="Check your email." />
-      <Field label="Email address" value={email} readOnly />
+      <Field label={emailLabel} value={email} readOnly />
       <RHFField
         name="password"
         label="Password"
@@ -87,6 +88,7 @@ export default PasswordSentLogin;
 
 PasswordSentLogin.propTypes = {
   email: PropTypes.string.isRequired,
+  emailLabel: PropTypes.string,
   setRegisterSuccess: PropTypes.func,
   errorMsg: PropTypes.string,
   isSubmitting: PropTypes.bool,

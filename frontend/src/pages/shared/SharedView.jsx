@@ -24,6 +24,8 @@ import {
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { copyToClipboard } from "src/utils/utils";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
