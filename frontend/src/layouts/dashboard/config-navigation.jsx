@@ -679,6 +679,11 @@ export function useNavSettingsData() {
         path: "/dashboard/settings/org-settings",
         icon: SettingsIcons.Security,
       });
+      orgItems.push({
+        title: "Audit Log",
+        path: "/dashboard/settings/audit-log",
+        icon: <Iconify icon="solar:history-linear" />,
+      });
     }
     if (!isCloud && isOrgAdminPlus) {
       orgItems.push({
@@ -780,6 +785,11 @@ export function useWorkspaceSettingsNav(workspaceId) {
       title: "Members",
       path: `/dashboard/settings/workspace/${workspaceId}/members`,
       icon: SettingsIcons.Management,
+    });
+    items.push({
+      title: "Audit Log",
+      path: `/dashboard/settings/workspace/${workspaceId}/audit-log`,
+      icon: <Iconify icon="solar:history-linear" />,
     });
   }
 
