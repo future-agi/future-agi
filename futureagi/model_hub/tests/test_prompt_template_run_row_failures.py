@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 from agentic_eval.core_evals.run_prompt.litellm_models import MissingProviderKeyError
 from model_hub.models.api_key import ApiKey
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.utils.run_prompt_errors import safe_prompt_run_error
 from model_hub.views.prompt_template import (
     PromptTemplateViewSet,
     _is_expected_row_failure,
@@ -132,7 +133,10 @@ def test_provider_rate_limit_row_is_not_logged_as_error(organization, workspace,
 
     version.refresh_from_db()
     assert len(version.output) == 1
-    assert "Rate limit reached for gpt-4o" in version.output[0]
+    # The row keeps the backend-authored copy for a provider rate limit, not the
+    # provider's own text.
+    assert version.output[0] == safe_prompt_run_error(rate_limited)
+    assert "rate limit" in version.output[0].lower()
     assert _row_errors(logs) == []
 
 
