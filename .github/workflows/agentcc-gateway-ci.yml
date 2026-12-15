@@ -4,8 +4,7 @@ on:
   pull_request:
     # No paths filter: Gateway Tests Pass always reports so it can be a required
     # status check without stalling non-gateway PRs. The changes job applies the
-    # gateway path list to the PR diff.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # gateway path list to the PR diff. Default activity types (not draft-gated).
   merge_group:
     types: [checks_requested]
   push:
