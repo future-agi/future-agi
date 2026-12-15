@@ -244,7 +244,7 @@ describe("Sandboxes 10x Leap UI integration", () => {
     renderSandboxes(
       <CreateSandboxDrawer
         open
-        caps={{ ...CAPS, volumes: true }}
+        caps={CAPS}
         onClose={vi.fn()}
         onCreated={vi.fn()}
       />,

@@ -1082,6 +1082,14 @@ function attachAuthProxyMeta(body) {
       omegaJson(sandboxRoutes.snapshotOne(id, snapshotId), {
         method: "DELETE",
       }),
+    volumes: ({ signal } = {}) =>
+      omegaJson(sandboxRoutes.volumes(), signal ? { signal } : {}).then(
+        (b) => b?.volumes ?? [],
+        (error) => {
+          if (error?.status === 404 || error?.status === 503) return [];
+          throw error;
+        },
+      ),
     /** -> { path, entries: [{ name, size, mode, directory? }] } */
     listFiles: (id, path = "") =>
       omegaJson(sandboxRoutes.files(id), { query: path ? { path } : {} }).then(

@@ -26,10 +26,7 @@ import {
   ttlOptions,
 } from "../lib/createForm";
 import { networkOffText } from "../lib/offerCopy";
-import {
-  isSandboxRouteEnabled,
-  UNSUPPORTED_CAPABILITY_COPY,
-} from "../lib/routeCapabilities";
+import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
@@ -487,13 +484,6 @@ export default function CreateSandboxForm({
         )}
       </Group>
 
-      {!isSandboxRouteEnabled(caps, "volumes") && (
-        <Group label="Persistent volume" testId="create-volume-unavailable">
-          <Typography typography="s2" color="text.secondary">
-            {UNSUPPORTED_CAPABILITY_COPY.volumes}
-          </Typography>
-        </Group>
-      )}
       {isSandboxRouteEnabled(caps, "volumes") && (
         <Group label="Persistent volume" testId="create-volume">
           <Box

@@ -15,7 +15,6 @@
  * fall back to the image list and free-form limits, as before.
  */
 import { TEMPLATE_CANT_RUN, templateReason } from "./offerCopy";
-import { isSandboxRouteEnabled } from "./routeCapabilities";
 
 const TTL_PRESETS = [300, 900, 1800, 3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600];
 const SIZE_ORDER = ["small", "medium", "large", "xl"];
@@ -361,12 +360,8 @@ export function validateForm(form, caps) {
   return errors;
 }
 
-/**
- * The POST /workspace/sandboxes body. Only fields the API accepts. A volume is
- * asked for only when `caps` reports persistent volumes supported (opt-in,
- * OME-1823): the embedded gateway refuses volume routes it does not admit.
- */
-export function buildCreatePayload(form, caps) {
+/** The POST /workspace/sandboxes body. Only fields the API accepts. */
+export function buildCreatePayload(form) {
   const name = form.name.trim();
   const source =
     form.source === "catalog"
@@ -390,7 +385,7 @@ export function buildCreatePayload(form, caps) {
     ...shape,
     network: form.network,
     idleTtlSeconds: form.idleTtlSeconds,
-    ...(form.persistentVolume && isSandboxRouteEnabled(caps, "volumes")
+    ...(form.persistentVolume
       ? {
           volumes: [
             {

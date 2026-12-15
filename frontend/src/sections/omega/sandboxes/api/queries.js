@@ -62,6 +62,7 @@ export const sandboxKeys = {
     ...rest,
   ],
   environments: (scope) => ["omega-sandboxes", scope, "environments"],
+  volumes: (scope) => ["omega-sandboxes", scope, "volumes"],
   settings: (scope) => ["omega-sandboxes", scope, "settings"],
 };
 
@@ -268,6 +269,17 @@ export function useSandboxServices(id, enabled = true) {
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
     refetchInterval: (query) =>
       enabled && !query.state.error ? DETAIL_POLL_MS : false,
+    retry: false,
+  });
+}
+
+export function useSandboxVolumes(enabled = true) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: sandboxKeys.volumes(scope),
+    queryFn: ({ signal }) => api.volumes({ signal }),
+    enabled: Boolean(enabled) && typeof api.volumes === "function",
     retry: false,
   });
 }
