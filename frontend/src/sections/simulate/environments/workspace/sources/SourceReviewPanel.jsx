@@ -967,6 +967,7 @@ function SourceReviewEditor({
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
+                // eslint-disable-next-line no-restricted-syntax -- ds: primary vs secondary CTA priority
                 variant={changingTable ? "outlined" : "contained"}
                 size="small"
                 disabled={!editable || !canAccept}

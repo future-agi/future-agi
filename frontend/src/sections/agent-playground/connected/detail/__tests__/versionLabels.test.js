@@ -67,6 +67,7 @@ describe("failureText", () => {
     const text = failureText({
       code,
       message: "RuntimeError: provider said 401 for key sk-live-123",
+      retryable: false,
     });
     expect(text).toBe(FAILURE_TEXT[code]);
     expect(text).not.toMatch(/sk-live|RuntimeError/);

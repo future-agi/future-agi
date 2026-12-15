@@ -530,6 +530,7 @@ export default function EvidenceReviewDrawer({
                 <span>
                   <LoadingButton
                     size="small"
+                    // eslint-disable-next-line no-restricted-syntax -- ds: primary vs secondary CTA priority
                     variant={showEpochButton ? "outlined" : "contained"}
                     color="primary"
                     disabled={Boolean(addReason)}

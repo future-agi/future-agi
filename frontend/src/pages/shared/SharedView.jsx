@@ -28,8 +28,6 @@ import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { copyToClipboard } from "src/utils/utils";
-import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
-import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import SharedVoiceView from "./SharedVoiceView";
 import SharedSimulationCallView from "./SharedSimulationCallView";
 import SharedErrorIssueView from "./SharedErrorIssueView";
