@@ -36,6 +36,7 @@ from model_hub.utils.custom_model_credentials import (
     custom_model_credential_error,
     disallowed_credential_fields,
     literal_azure_ad_token,
+    service_account_info,
 )
 
 EDIT_URL = "/model-hub/custom_models/edit/"
@@ -228,7 +229,9 @@ def test_evaluator_dict_credential_normalizes_and_pins_provider(
         assert kwargs["api_base"] == AZURE_BASE
         assert kwargs["api_key"] == USER_KEY
     elif expected_provider == "vertex_ai":
-        assert json.loads(kwargs["vertex_credentials"]) == SERVICE_ACCOUNT
+        assert json.loads(kwargs["vertex_credentials"]) == service_account_info(
+            SERVICE_ACCOUNT
+        )
 
 
 @pytest.mark.django_db

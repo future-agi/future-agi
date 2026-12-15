@@ -29,7 +29,7 @@ from agentcc.services.config_push import (
 )
 from integrations.services.credentials import CredentialManager
 
-ADMIN_TOKEN = "agentcc-admin-secret"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 BULK_URL = "/agentcc/org-configs/bulk/"
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
 CREDENTIALS_URL = "/agentcc/provider-credentials/"
@@ -91,6 +91,7 @@ def _credential(org, provider_name="custom", models=None):
 
 
 @pytest.mark.unit
+@pytest.mark.django_db
 @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})
