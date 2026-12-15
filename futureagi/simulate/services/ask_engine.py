@@ -1000,14 +1000,14 @@ def configured_eval(
     digest = template_digest(template)
 
     if eval_config is not None:
+        from simulate.models.eval_config import resolve_eval_config_kb_id
+
         runtime_config, applied_carried = _extract_eval_config_settings(
             template, eval_config
         )
         config_model = eval_config.model
-        kb_id_uuid = (
-            str(eval_config.kb_id_id) if eval_config.kb_id_id is not None else None
-        )
-        kb_arg = str(eval_config.kb_id) if eval_config.kb_id_id is not None else None
+        kb_id_uuid = resolve_eval_config_kb_id(eval_config)
+        kb_arg = kb_id_uuid
         if _resolve_model:
             resolved_workspace = (
                 workspace
