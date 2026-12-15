@@ -173,6 +173,7 @@ from tfc.utils.api_serializers import (
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
+    reads_every_workspace_of,
     reads_no_workspace_rows,
     withholds_workspace_rows,
     workspace_q,
@@ -3621,7 +3622,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         """
         request = getattr(self, "request", None)
         org = getattr(request, "organization", None)
-        if request is None or org is None:
+        if request is None or org is None or not hasattr(request, "workspace"):
             return queryset.none()
         workspace = getattr(request, "workspace", None)
         if workspace:
@@ -3641,11 +3642,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
-        elif not (
-            self._no_workspace_read_allowed(request)
-            and request.user.can_access_organization(org)
-        ):
-            # A legacy role on User is not an active organization membership.
+        elif not reads_every_workspace_of(request, org):
             return queryset.none()
 
         return queryset.filter(organization=org)
