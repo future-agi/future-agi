@@ -241,6 +241,43 @@ class User(AbstractBaseUser, PermissionsMixin):
             else:
                 kwargs["update_fields"] = update_fields
 
+        # Invalidate the account-level inviter fallback when an existing
+        # account's home organization changes without explicitly setting a new
+        # inviter, so the prior organization's inviter is not attributed to the
+        # new home organization.
+        if (
+            not self._state.adding
+            and not force_insert
+            and self.pk is not None
+            and "organization" not in deferred
+            and (
+                update_fields is None
+                or "organization" in update_fields
+                or "organization_id" in update_fields
+            )
+        ):
+            previous = (
+                type(self)
+                .objects.using(self._state.db)
+                .filter(pk=self.pk)
+                .values_list("organization_id", "invited_by_id")
+                .first()
+            )
+            if (
+                previous is not None
+                and previous[0] is not None
+                and previous[0] != self.organization_id
+                and self.invited_by_id == previous[1]
+                and self.invited_by_id is not None
+            ):
+                self.invited_by_id = None
+                if update_fields is not None:
+                    update_fields = frozenset((*update_fields, "invited_by"))
+                    if len(args) > 3:
+                        args = (*args[:3], update_fields, *args[4:])
+                    else:
+                        kwargs["update_fields"] = update_fields
+
         if self.is_active:
             # Stamp the first activation, and forget who turned the account off
             # once it is active again. A partial save does this only when it
