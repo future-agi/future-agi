@@ -412,6 +412,8 @@ def _socket_on(admin, organization, side):
     consumer.workspace = side
     consumer.close = AsyncMock()
     consumer.send_json = AsyncMock()
+    # Built outside a connection, so no channel layer has been attached.
+    consumer.channel_layer = None
     return consumer
 
 
