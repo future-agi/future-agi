@@ -197,6 +197,87 @@ describe("VoiceDetailDrawerV2 share resource", () => {
   });
 });
 
+describe("VoiceDetailDrawerV2 load error", () => {
+  const callData = {
+    module: "project",
+    id: "trace-1",
+    trace_id: "trace-1",
+    project_id: "project-1",
+  };
+
+  const renderDrawer = (props) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const ui = (nextProps) => (
+      <QueryClientProvider client={queryClient}>
+        <VoiceDetailDrawerV2
+          data={callData}
+          onClose={vi.fn()}
+          {...nextProps}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(ui(props));
+    return {
+      ...view,
+      rerenderWith: (nextProps) => view.rerender(ui(nextProps)),
+    };
+  };
+
+  it("shows an error with a Retry in place of the call panels", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const onClose = vi.fn();
+    const onNext = vi.fn();
+
+    renderDrawer({ loadError: true, onRetry, onClose, onNext, hasNext: true });
+
+    expect(screen.getByTestId("voice-detail-load-error")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load call details")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Something went wrong while loading this call. Please try again.",
+      ),
+    ).toBeInTheDocument();
+    // The panels are stubbed in this file, so their absence is what shows the
+    // list row's recording fields are not rendered.
+    expect(screen.queryByTestId("voice-left-panel")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Open queue action" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    // The header stays usable while the error shows.
+    await user.click(screen.getByRole("button", { name: "Next call (↓)" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the skeleton while a retry loads, then the call once it loads", () => {
+    const { rerenderWith } = renderDrawer({
+      loadError: true,
+      onRetry: vi.fn(),
+    });
+    expect(screen.getByTestId("voice-detail-load-error")).toBeInTheDocument();
+
+    rerenderWith({ loadError: true, isLoading: true, onRetry: vi.fn() });
+    expect(screen.getByLabelText("Loading call")).toBeInTheDocument();
+    expect(screen.queryByTestId("voice-detail-load-error")).toBeNull();
+
+    rerenderWith({ loadError: false, isLoading: false, onRetry: vi.fn() });
+    expect(screen.queryByTestId("voice-detail-load-error")).toBeNull();
+    expect(screen.queryByLabelText("Loading call")).toBeNull();
+    expect(screen.getByTestId("voice-left-panel")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open queue action" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("VoiceDetailDrawerV2 Imagine views", () => {
   it("opens the view an Imagine tab just saved", () => {
     mocks.savedViews = [];
