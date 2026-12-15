@@ -30,7 +30,7 @@ from model_hub.utils.custom_model_credentials import (
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     api_key_kwargs,
-    audio_api_key,
+    audio_credential_kwargs,
     aws_credential_kwargs,
     check_litellm_payload_credentials,
     log_dropped_credential_fields,
@@ -413,14 +413,15 @@ class RunPrompt:
         }
         return formatted_output, value_info
 
-    def _speech_response(self, start_time, api_key):
+    def _speech_response(self, start_time, api_key, provider=None):
         input_text = self._get_input_text_from_messages()
 
         speech_params = {
             "model": self.model,
             "input": input_text,
-            "api_key": api_key,
         }
+        cred_kwargs = audio_credential_kwargs(api_key, provider, self.model)
+        speech_params.update(cred_kwargs)
 
         # Provider-specific handling
         # Frontend sends: { "voice": "My Custom Voice", "voice_id": "resolved-provider-id" }
@@ -779,8 +780,9 @@ class RunPrompt:
         )
         raise ValueError("No audio input found in messages for STT.")
 
-    def _transcription_response(self, start_time, api_key):
+    def _transcription_response(self, start_time, api_key, provider=None):
         """Handles Speech-to-Text using litellm.transcription."""
+        cred_kwargs = audio_credential_kwargs(api_key, provider, self.model)
         audio_input = self._get_input_audio_from_messages()
         try:
             if isinstance(audio_input, dict):
@@ -841,7 +843,7 @@ class RunPrompt:
         buf.seek(0)
 
         response = litellm.transcription(
-            model=self.model, file=buf, api_key=api_key, drop_params=True
+            model=self.model, file=buf, **cred_kwargs, drop_params=True
         )
 
         end_time = time.time()
@@ -1610,7 +1612,7 @@ class RunPrompt:
 
         return response, value_info
 
-    def _create_payload(self, provider, api_key):
+    def _create_payload(self, provider, api_key, *, custom_goes_to_http=True):
         """
         Creates the payload for litellm.completion, handling various parameters
         and provider-specific adjustments.
@@ -1960,7 +1962,7 @@ class RunPrompt:
         check_litellm_payload_credentials(
             payload,
             provider,
-            custom_goes_to_http=True,
+            custom_goes_to_http=custom_goes_to_http,
             org_credential=api_key not in (None, ""),
         )
         return payload
@@ -2018,7 +2020,7 @@ class RunPrompt:
                         transcription_handler, self, start_time, self.api_key
                     )
                 return self._retry_on_timeout(
-                    self._transcription_response, start_time, self.api_key
+                    self._transcription_response, start_time, self.api_key, provider
                 )
 
             # Handle image generation models based on model mode
@@ -2028,7 +2030,11 @@ class RunPrompt:
                     self._image_generation_response, start_time, api_key, provider
                 )
 
-            payload = self._create_payload(provider, api_key)
+            payload = self._create_payload(
+                provider,
+                api_key,
+                custom_goes_to_http=self.output_format != "audio",
+            )
             start_time = time.time()
 
             if self.output_format == "audio":
@@ -2144,9 +2150,7 @@ class RunPrompt:
                     logger.info(
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
-                    return self._speech_response(
-                        start_time, audio_api_key(api_key, provider, self.model)
-                    )
+                    return self._speech_response(start_time, api_key, provider)
                 except Exception as e:
                     error_str = str(e).lower()
                     # Fallback only for OpenAI audio-preview models
@@ -2339,7 +2343,7 @@ class RunPrompt:
                     else:
                         response, value_info = await sync_to_async(
                             self._transcription_response
-                        )(start_time, self.api_key)
+                        )(start_time, self.api_key, provider)
 
                     # Stream the transcript in chunks (like LLM streaming)
                     if ws_manager and response:
@@ -2436,7 +2440,11 @@ class RunPrompt:
                         )
                     raise
 
-            payload = self._create_payload(provider, api_key)
+            payload = self._create_payload(
+                provider,
+                api_key,
+                custom_goes_to_http=self.output_format != "audio",
+            )
 
             if self.output_format == "audio":
                 ws_manager = self.ws_manager
@@ -2619,7 +2627,7 @@ class RunPrompt:
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
                     response, value_info = await sync_to_async(self._speech_response)(
-                        start_time, api_key
+                        start_time, api_key, provider
                     )
                     if ws_manager:
                         # Send the actual output (audio URL) as a running message before completed
