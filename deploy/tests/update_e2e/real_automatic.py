@@ -23,6 +23,8 @@ from typing import Any, Mapping, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from scripts.update_rehearsal_shipping import artifact_log_summary, redacted_tail
+
 CONTEXT = "colima-fagi-update"
 PREFIX = "fagi-upd-e2e-real-"
 HOME = Path.home().resolve()
@@ -433,17 +435,6 @@ def policy_cli_arguments(policy):
     return tuple(value for name in names for value in ('--'+name.replace('_','-'), str(getattr(policy,name))))
 
 
-def redacted_tail(value, secret_values=(), *, limit=8192):
-    """Bounded CI diagnostics only; never raw env/config/credential inventories."""
-    text = value.decode('utf-8', 'replace') if isinstance(value, bytes) else str(value)
-    for secret in sorted({str(v) for v in secret_values if len(str(v)) >= 6}, key=len, reverse=True):
-        text = text.replace(secret, '[REDACTED]')
-    text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+', r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
-    return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
-
-
 # Fixed subcommand words the harness runs. Failed-command diagnostics name only
 # these (for example `docker inspect`), never the argv, which can carry secrets.
 COMMAND_OPERATIONS = frozenset((
@@ -457,6 +448,7 @@ COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
 TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
 # Operations whose stderr is the product's own output rather than docker's.
 APP_OUTPUT_OPERATIONS = frozenset(('exec', 'run'))
+INSTALLED_REPORT = 'installed-releases.json'
 FAILED_COMMAND_TAIL_BYTES = 4096
 FAILED_COMMAND_TAIL_LINES = 20
 FAILED_COMMANDS_KEPT = 64
@@ -480,7 +472,7 @@ def command_operation(args):
 
 
 def tail_operation(args):
-    """The operation of a failed command whose stderr tail may be published, or None.
+    """The operation of a failed command whose stderr may be classified, or None.
 
     Only docker tools with a fixed operation qualify, and never exec or run,
     whose stderr is the product's own output.
@@ -530,6 +522,28 @@ def failed_command_tail(path, secret_values=()):
     lines = drop_credential_lines(lines)[-FAILED_COMMAND_TAIL_LINES:]
     kept = ''.join(line + '\n' for line in lines).encode('utf-8')
     return kept[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
+
+
+def failed_command_class(path, secret_values=()):
+    """Classify private command output for reports and registry decisions."""
+    from deploy.update.processes import stderr_class
+
+    # The bounded private window is read before any line is dropped or masked,
+    # so a message sharing a line with a credential-looking assignment is still
+    # seen. Only the fixed class leaves this function.
+    try:
+        with open(path, 'rb') as source:
+            start = max(0, os.fstat(source.fileno()).st_size - 32768)
+            source.seek(start)
+            private = source.read(32768).decode('utf-8', 'replace')
+    except OSError:
+        return 'unavailable'
+    if re.search(r'manifest unknown|no such manifest', private, re.I):
+        return 'manifest_unknown'
+    tail = failed_command_tail(path, secret_values)
+    if tail is None:
+        return 'unavailable'
+    return stderr_class(tail)
 
 
 def _leaf_identities(paths):
@@ -1246,12 +1260,25 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         status, _ = self.request(self.ports['BACKEND_PORT'], '/health/')
         if status != 200:
             raise AssertionError('installed target API is not ready')
-        self.record('installed-'+manifest['version']+'.json', dict(
+        self.record_installed_release(dict(
             version=manifest['version'], run_id=receipt['run_id'], images={s: c['Image'] for s,c in services.items()},
             manifest_sha256=manifest_hash(manifest), target_digest=target['digest'],
             migration_inventory_sha256=migrations['inventory_sha256'],
             applied_set_sha256=migrations['applied_sha256'], applied_count=len(migrations['applied']), pending_count=0))
         return migrations
+
+    def record_installed_release(self, row):
+        """Stage each verified installation under the one fixed report name.
+
+        The upload lists this exact name, never a pattern a similarly named
+        file could match. A release verified twice keeps its latest row.
+        """
+        path = self.evidence / INSTALLED_REPORT
+        rows = []
+        if path.exists():
+            rows = [old for old in json.loads(path.read_bytes())['releases']
+                    if old['version'] != row['version']]
+        self.record(INSTALLED_REPORT, dict(schema_version=1, releases=rows + [row]))
 
     def seed_and_check(self, generation='acceptance-a'):
         from scripts.update_rehearsal_shipping import ProductWitnesses
@@ -1479,32 +1506,21 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             entry = self.record_failed_command(name, args, "failed", result.returncode,
                                                started, stderr)
             if check:
-                # Same redacted, bounded tail as the artifact, so the test
-                # failure text says why without the private logs. A command
-                # whose operation is not on the closed list shows no tail.
-                described = entry["executable"]
-                if "stderr_tail" not in entry:
-                    if "operation" in entry:
-                        described += " " + entry["operation"]
-                    raise RuntimeError("{} failed ({}, exit {}); stderr tail withheld"
-                                       " (not a tool-only operation)".format(
-                                           name, described, result.returncode))
+                described = ' '.join(filter(None, (
+                    entry['executable'], entry.get('operation'),
+                )))
+                detail = entry.get('stderr_class', 'stderr tail withheld')
                 raise RuntimeError(
-                    "{} failed ({} {}, exit {}); stderr tail:\n{}".format(
-                        name, described, entry["operation"], result.returncode,
-                        entry["stderr_tail"] or "(unavailable)"))
+                    f'{name} failed ({described}, exit {result.returncode}); {detail}'
+                )
         return result
 
     def record_failed_command(self, name, args, outcome, returncode, started, stderr):
         """Add a failed or timed-out command to the uploaded command-diagnostics.json.
 
         The command-NNNN.* files stay private. This summary names only the
-        executable and fixed operation, never the argv. It keeps a redacted
-        stderr tail only when the operation is on the closed list and is not
-        exec or run (the product's own output); otherwise the stderr_tail key
-        is left out. A null stderr_tail means the stderr
-        file could not be read. Only the most recent failures are kept, so
-        polling loops cannot grow it without bound.
+        executable and fixed operation, never the argv. Tool-only failures also
+        include a closed stderr class. Only the most recent failures are kept.
         """
         entry = dict(name=name, executable=Path(str(args[0])).name, outcome=outcome,
                      seconds=round(time.monotonic() - started, 3))
@@ -1513,7 +1529,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             entry["operation"] = operation
             # exec and run print the product's own output, not docker's: no tail.
             if tail_operation(args) is not None:
-                entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
+                entry['stderr_class'] = failed_command_class(stderr, self._secret_values)
         if returncode is not None:
             entry["exit_code"] = returncode
         path = self.evidence / "command-diagnostics.json"
@@ -1523,6 +1539,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 commands = []
         except (OSError, ValueError, KeyError, TypeError):
             commands = []
+        commands = [row for row in commands if isinstance(row, dict)]
+        for row in commands:
+            row.pop('stderr_tail', None)
         commands = [*commands, entry][-FAILED_COMMANDS_KEPT:]
         try:
             self.record("command-diagnostics.json", dict(
@@ -1942,8 +1961,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         """Read-only, bounded CI artifact; never a qualification/restore oracle.
 
         Inspect only this exact project's services, not private Docker configs,
-        database/witness data or host env. Raw logs stay private; tails are
-        scrubbed against every generated credential and common token formats.
+        database/witness data or host env. Raw logs stay private; the report
+        counts known event labels and omitted lines.
         Diagnostic failure cannot replace a failed test or authorize cleanup.
         """
         from deploy.update.contracts import AutomationPolicy, ReasonCode
@@ -1983,7 +2002,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 result['services'][service] = summary
                 logs = runner(['docker', '--context', CONTEXT, 'logs', '--timestamps', '--tail', '60', cid],
                               capture_output=True, timeout=5)
-                summary['logs'] = redacted_tail(logs.stdout+logs.stderr, self._secret_values)
+                summary["logs"] = artifact_log_summary(logs.stdout, logs.stderr)
+                if logs.returncode:
+                    result["collection_errors"].append("log_read_failed")
         except Exception as error:
             result['collection_errors'].append(type(error).__name__[:80])
         try:

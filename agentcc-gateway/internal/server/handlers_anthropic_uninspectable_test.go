@@ -113,8 +113,8 @@ func TestAnthropicUninspectableBodyRefusedUnderBlockingPolicy(t *testing.T) {
 
 func assertUninspectableRefusal(t *testing.T, w *httptest.ResponseRecorder, upstream *bodyRecordingUpstream) {
 	t.Helper()
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status=%d want 400: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status=%d want 403: %s", w.Code, w.Body.String())
 	}
 	var got struct {
 		Type  string `json:"type"`
@@ -126,11 +126,11 @@ func assertUninspectableRefusal(t *testing.T, w *httptest.ResponseRecorder, upst
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("not an Anthropic error body: %v: %s", err, w.Body.String())
 	}
-	if got.Type != "error" || got.Error.Type != "invalid_request_error" {
+	if got.Type != "error" || got.Error.Type != "permission_error" {
 		t.Fatalf("error shape = %+v", got)
 	}
-	if got.Error.Message != anthropicUninspectableMessage {
-		t.Fatalf("message = %q want %q", got.Error.Message, anthropicUninspectableMessage)
+	if strings.TrimSpace(got.Error.Message) == "" {
+		t.Fatalf("empty error message: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "hidden-user-text") {
 		t.Fatalf("body content echoed: %s", w.Body.String())

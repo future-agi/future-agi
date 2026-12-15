@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/",
+    "sha256": "8a8f7c08db10436c69687a39941a92b97a47943e653868f0f2a17ce364afee90"
+  },
+  "tools": [
+    {
+      "name": "list_ec_serverless_caches",
+      "title": "List Amazon ElastiCache ec serverless caches",
+      "description": "Retrieve a paginated list of ec serverless caches from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/serverless-caches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec serverless caches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_serverless_cache",
+      "title": "Get Amazon ElastiCache ec serverless cache",
+      "description": "Fetch full details for one Amazon ElastiCache ec serverless cache by cache_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/serverless-caches/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cache_name": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec serverless cache identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_serverless_cache",
+      "title": "Create Amazon ElastiCache ec serverless cache",
+      "description": "Create a new ec serverless cache record in Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/serverless-caches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ServerlessCacheName": {
+            "type": "string",
+            "description": "Serverless cache name"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "valkey, redis, or memcached"
+          },
+          "CacheUsageLimits": {
+            "type": "object",
+            "description": "Storage GB and ECPU limits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "ServerlessCacheName",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ec_serverless_cache",
+      "title": "Update Amazon ElastiCache ec serverless cache",
+      "description": "Update fields on an existing Amazon ElastiCache ec serverless cache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/serverless-caches/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cache_name": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec serverless cache identifier"
+          },
+          "ServerlessCacheName": {
+            "type": "string",
+            "description": "Serverless cache name"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "valkey, redis, or memcached"
+          },
+          "CacheUsageLimits": {
+            "type": "object",
+            "description": "Storage GB and ECPU limits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_serverless_cache",
+      "title": "Delete Amazon ElastiCache ec serverless cache",
+      "description": "Permanently delete a ec serverless cache from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/serverless-caches/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cache_name": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec serverless cache identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_repl_groups",
+      "title": "List Amazon ElastiCache ec repl groups",
+      "description": "Retrieve a paginated list of ec repl groups from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/replication-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec repl groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_repl_group",
+      "title": "Get Amazon ElastiCache ec repl group",
+      "description": "Fetch full details for one Amazon ElastiCache ec repl group by repl_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/replication-groups/{repl_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repl_group_id": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec repl group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "repl_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_repl_group",
+      "title": "Create Amazon ElastiCache ec repl group",
+      "description": "Create a new ec repl group record in Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/replication-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ReplicationGroupId": {
+            "type": "string",
+            "description": "Replication group ID"
+          },
+          "ReplicationGroupDescription": {
+            "type": "string",
+            "description": "Description"
+          },
+          "CacheNodeType": {
+            "type": "string",
+            "description": "Node SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "ReplicationGroupId",
+          "ReplicationGroupDescription"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ec_repl_group",
+      "title": "Update Amazon ElastiCache ec repl group",
+      "description": "Update fields on an existing Amazon ElastiCache ec repl group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/replication-groups/{repl_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repl_group_id": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec repl group identifier"
+          },
+          "ReplicationGroupId": {
+            "type": "string",
+            "description": "Replication group ID"
+          },
+          "ReplicationGroupDescription": {
+            "type": "string",
+            "description": "Description"
+          },
+          "CacheNodeType": {
+            "type": "string",
+            "description": "Node SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "repl_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_repl_group",
+      "title": "Delete Amazon ElastiCache ec repl group",
+      "description": "Permanently delete a ec repl group from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/replication-groups/{repl_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repl_group_id": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec repl group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "repl_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_snapshots",
+      "title": "List Amazon ElastiCache ec snapshots",
+      "description": "Retrieve a paginated list of ec snapshots from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_snapshot",
+      "title": "Get Amazon ElastiCache ec snapshot",
+      "description": "Fetch full details for one Amazon ElastiCache ec snapshot by snapshot_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snapshots/{snapshot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_name": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_snapshot",
+      "title": "Create Amazon ElastiCache ec snapshot",
+      "description": "Create a new ec snapshot record in Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "SnapshotName": {
+            "type": "string",
+            "description": "Snapshot name"
+          },
+          "ReplicationGroupId": {
+            "type": "string",
+            "description": "Source replication group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "SnapshotName",
+          "ReplicationGroupId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_snapshot",
+      "title": "Delete Amazon ElastiCache ec snapshot",
+      "description": "Permanently delete a ec snapshot from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/snapshots/{snapshot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_name": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_user_groups",
+      "title": "List Amazon ElastiCache ec user groups",
+      "description": "Retrieve a paginated list of ec user groups from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec user groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_user_group",
+      "title": "Get Amazon ElastiCache ec user group",
+      "description": "Fetch full details for one Amazon ElastiCache ec user group by user_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user-groups/{user_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_group_id": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec user group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "user_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_user_group",
+      "title": "Create Amazon ElastiCache ec user group",
+      "description": "Create a new ec user group record in Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/user-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "UserGroupId": {
+            "type": "string",
+            "description": "RBAC user group ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "valkey or redis"
+          },
+          "UserIds": {
+            "type": "array",
+            "description": "Member user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "UserGroupId",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_user_group",
+      "title": "Delete Amazon ElastiCache ec user group",
+      "description": "Permanently delete a ec user group from Amazon ElastiCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/user-groups/{user_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_group_id": {
+            "type": "string",
+            "description": "Amazon ElastiCache ec user group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "user_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_ec_failover",
+      "title": "Test ElastiCache shard failover",
+      "description": "Simulate primary node failure on an ElastiCache node group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/replication-groups/{repl_group_id}/test-failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repl_group_id": {
+            "type": "string",
+            "description": "Replication group ID"
+          },
+          "NodeGroupId": {
+            "type": "string",
+            "description": "Shard ID (e.g. 0001)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "repl_group_id",
+          "NodeGroupId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rebalance_ec_slots",
+      "title": "Rebalance ElastiCache hash slots",
+      "description": "Redistribute cluster-mode hash slots across ElastiCache shards.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/replication-groups/{repl_group_id}/rebalance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repl_group_id": {
+            "type": "string",
+            "description": "Replication group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elasticache.us-east-1.amazonaws.com",
+        "required": [
+          "repl_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

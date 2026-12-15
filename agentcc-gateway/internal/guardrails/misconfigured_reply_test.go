@@ -27,7 +27,7 @@ func TestMissingEvalIDRepliesMisconfigured(t *testing.T) {
 		code  string
 	}{
 		{"missing-eval-id", func() g.Guardrail {
-			return fi.New("check", map[string]interface{}{"base_url": "http://127.0.0.1:9", "api_key": "synthetic", "secret_key": "synthetic"})
+			return fi.New("check", map[string]interface{}{"base_url": "http://127.0.0.1:9", "api_key": "synthetic", "secret_key": "synthetic"}, nil)
 		}, "guardrail_misconfigured"},
 		{"other-failure", func() g.Guardrail {
 			return acceptanceCheck{name: "check", fn: func(context.Context, *g.CheckInput) *g.CheckResult {

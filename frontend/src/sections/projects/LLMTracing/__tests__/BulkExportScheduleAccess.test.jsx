@@ -1,0 +1,248 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
+import BulkExportButton from "../BulkExportButton";
+import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
+
+// Scheduled exports are changed only by the roles the API allows
+// (futureagi/tracer/views/export_schedule.py): an organization Owner or Admin,
+// or an Admin of this workspace. Every other role reads them.
+const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  patch: vi.fn(),
+  del: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+}));
+const access = vi.hoisted(() => ({ canManage: true }));
+vi.mock("src/sections/settings/integrations/access", async (original) => ({
+  ...(await original()),
+  useCanManageIntegrations: () => access.canManage,
+}));
+vi.mock("src/utils/axios", async (original) => ({
+  ...(await original()),
+  default: { post, get, patch, delete: del },
+}));
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  enqueueSnackbar,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  get.mockReset();
+  post.mockReset();
+  patch.mockReset();
+  del.mockReset();
+  access.canManage = true;
+});
+
+const NOTICE =
+  /Only an organization Owner or Admin, or an Admin of this workspace/;
+const REFUSAL =
+  "Only an organization Owner or Admin, or an Admin of this workspace, can add, change or remove an integration.";
+// The axios interceptor rejects with the response body spread onto the error.
+const refused = () => ({ statusCode: 403, detail: REFUSAL });
+
+const columns = [
+  { id: "trace_id", name: "Trace Id" },
+  { id: "trace_name", name: "Trace Name" },
+];
+const daily = {
+  id: "sched-1",
+  project_id: "project",
+  row_type: "traces",
+  filters: { filters: [] },
+  format: "csv",
+  fields: [],
+  compression: "none",
+  destination: { bucket: "daily-bucket", prefix: "walk/", region: "us-east-1" },
+  interval: "daily",
+  last_run_at: null,
+  enabled: true,
+  created_at: "2026-11-01T00:00:00Z",
+  updated_at: "2026-11-01T00:00:00Z",
+};
+
+function renderButton() {
+  render(
+    <BulkExportButton projectId="project" rowType="traces" filters={[]} />,
+  );
+}
+
+async function openSchedules() {
+  get.mockResolvedValueOnce({ data: { results: [daily] } });
+  renderButton();
+  fireEvent.click(screen.getByRole("button", { name: "Manage schedules" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Export schedules",
+  });
+  await within(dialog).findByText(/daily-bucket\/walk\//);
+  return dialog;
+}
+
+function renderScheduleDialog() {
+  get.mockResolvedValue({ data: { fields: columns } });
+  render(
+    <BulkExportScheduleDialog
+      schedule
+      projectId="project"
+      rowType="traces"
+      filters={{ filters: [] }}
+      format="csv"
+      initialFields={[]}
+      initialCompression="none"
+      onApply={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+}
+
+async function chooseDestination(label) {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Destination" }));
+  fireEvent.click(await screen.findByRole("option", { name: label }));
+}
+
+function fill(values) {
+  for (const [label, value] of values) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+}
+
+const bigQuery = [
+  ["GCP project ID", "acme-analytics"],
+  ["Dataset", "warehouse_ds"],
+  ["Table", "observe_rows"],
+  ["Service account JSON", '{"type": "service_account"}'],
+];
+
+describe("scheduled exports for a role that cannot change them", () => {
+  it("disables Schedule export and keeps one-off exports and the list open", () => {
+    access.canManage = false;
+    renderButton();
+    expect(
+      screen.getByRole("button", { name: "Schedule export" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Export all rows" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Export options" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Manage schedules" }),
+    ).toBeEnabled();
+  });
+
+  it("keeps Export options usable", async () => {
+    access.canManage = false;
+    get.mockResolvedValue({ data: { fields: columns } });
+    renderButton();
+    fireEvent.click(screen.getByRole("button", { name: "Export options" }));
+    await screen.findByLabelText("Trace Name");
+    expect(screen.getByRole("button", { name: "Apply options" })).toBeEnabled();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("shows the schedules read-only with one notice", async () => {
+    access.canManage = false;
+    const dialog = await openSchedules();
+    expect(within(dialog).getAllByText(NOTICE)).toHaveLength(1);
+    const toggle = within(dialog).getByRole("switch", { name: /enabled/i });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    const edit = within(dialog).getByRole("button", { name: /^Edit / });
+    const remove = within(dialog).getByRole("button", { name: /^Delete / });
+    expect(edit).toBeDisabled();
+    expect(remove).toBeDisabled();
+    fireEvent.click(toggle);
+    fireEvent.click(remove);
+    expect(patch).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: /delete export schedule/i }),
+    ).toBeNull();
+  });
+
+  it("shows the schedule form with Create schedule and Test connection disabled", async () => {
+    access.canManage = false;
+    renderScheduleDialog();
+    await screen.findByLabelText("Trace Name");
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+    await chooseDestination("BigQuery");
+    fill(bigQuery);
+    expect(
+      screen.getByRole("button", { name: "Create schedule" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Test connection" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refused schedule request shows the server's reason", () => {
+  it("on create", async () => {
+    renderScheduleDialog();
+    await screen.findByLabelText("Trace Name");
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    fill([
+      ["Bucket", "export-bucket"],
+      ["Region", "us-east-1"],
+      ["Access key ID", "key-id"],
+      ["Secret access key", "key-value"],
+    ]);
+    post.mockRejectedValueOnce(refused());
+    fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(REFUSAL);
+  });
+
+  it("on a connection test", async () => {
+    renderScheduleDialog();
+    await screen.findByLabelText("Trace Name");
+    await chooseDestination("BigQuery");
+    fill(bigQuery);
+    post.mockRejectedValueOnce(refused());
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+  });
+
+  it("on the enable toggle", async () => {
+    const dialog = await openSchedules();
+    expect(within(dialog).queryByText(NOTICE)).toBeNull();
+    patch.mockRejectedValueOnce(refused());
+    fireEvent.click(within(dialog).getByRole("switch", { name: /enabled/i }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(REFUSAL);
+  });
+
+  it("on delete", async () => {
+    const dialog = await openSchedules();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Delete / }));
+    const confirm = await screen.findByRole("dialog", {
+      name: /delete export schedule/i,
+    });
+    del.mockRejectedValueOnce(refused());
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(REFUSAL);
+  });
+
+  it("on an edit, also when the error keeps the raw response", async () => {
+    const dialog = await openSchedules();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Edit / }));
+    const prefix = await screen.findByLabelText("Prefix");
+    fireEvent.change(prefix, { target: { value: "walk/next/" } });
+    patch.mockRejectedValueOnce({
+      response: { status: 403, data: { detail: REFUSAL } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(REFUSAL);
+  });
+});

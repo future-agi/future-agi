@@ -117,25 +117,51 @@ class SyntheticDataAgent:
         request_uuid=None,
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
+        organization_id=None,
+        workspace_id=None,
+        api_key=None,
         org_id: str | None = None,
     ):
-        resolved = _resolve_default_sda_model_config()
-        model_name = resolved.model_name if model_name is None else model_name
-        temperature = resolved.temperature if temperature is None else temperature
-        max_tokens = resolved.max_tokens if max_tokens is None else max_tokens
-        provider = resolved.provider if provider is None else provider
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            resolve_synthetic_llm_config,
+        )
+
+        default_cfg = _resolve_default_sda_model_config()
+        model_name = default_cfg.model_name if model_name is None else model_name
+        temperature = default_cfg.temperature if temperature is None else temperature
+        max_tokens = default_cfg.max_tokens if max_tokens is None else max_tokens
+        provider = default_cfg.provider if provider is None else provider
+
         embedding_manager = EmbeddingManager()
 
         self.embedding_model = embedding_manager.get_syn_embedding()
-        logger.info(
-            f"Initializing SyntheticDataAgent with model: {model_name}, temperature: {temperature}, max_tokens: {max_tokens}, provider: {provider}"
-        )
-        self.llm = LLM(
+        resolved = resolve_synthetic_llm_config(
             model_name=model_name,
+            provider=provider,
             temperature=temperature,
             max_tokens=max_tokens,
-            provider=provider,
-            org_id=org_id,
+            api_key=api_key,
+            organization_id=str(organization_id or org_id)
+            if (organization_id or org_id)
+            else None,
+            workspace_id=str(workspace_id) if workspace_id else None,
+        )
+        self._resolved_llm_config = resolved
+        logger.info(
+            "synthetic_data_agent_initialized",
+            model=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            source=resolved.source,
+        )
+        self.llm = LLM(
+            model_name=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            api_key=resolved.api_key,
+            org_id=org_id or (str(organization_id) if organization_id else None),
         )
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()
@@ -498,13 +524,14 @@ class SyntheticDataAgent:
                 "generation_type" in payload and payload["generation_type"] == "prompt"
             )
             if prompt_type:
-                _cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
-                self.llm = LLM(
-                    model_name=_cfg.model_name,
-                    temperature=_cfg.temperature,
-                    max_tokens=_cfg.max_tokens,
-                    provider=_cfg.provider,
-                )
+                if self._resolved_llm_config.provider == "vertex_ai":
+                    _cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
+                    self.llm = LLM(
+                        model_name=_cfg.model_name,
+                        temperature=_cfg.temperature,
+                        max_tokens=_cfg.max_tokens,
+                        provider=_cfg.provider,
+                    )
                 payload, space_map = await self.prepare_payload_async(payload)
                 payload["generation_type"] = "prompt"
             elif (
@@ -1052,7 +1079,7 @@ class SyntheticDataAgent:
 
         if "reference_data" in payload:
             df = pd.DataFrame(payload["reference_data"])
-            seed_agent = SeedInstructionAgent()
+            seed_agent = SeedInstructionAgent(llm=self.llm)
             payload = asyncio.run(seed_agent.infer_payload(payload, df))
             df, category_plans = asyncio.run(
                 seed_agent.generate_plans_from_examples(payload, df, num_plans)
@@ -1086,7 +1113,7 @@ class SyntheticDataAgent:
                 kb_config.get("doc_ids", []) if isinstance(kb_config, dict) else []
             )
             kb_seed_agent = KBSeedInstructionAgent(
-                table_name=table_name, doc_ids=doc_ids
+                table_name=table_name, doc_ids=doc_ids, llm=self.llm
             )
             result_dict = kb_seed_agent.generate_plans_from_kb(payload, num_plans)
             seed_data_points = result_dict.get("seed_data_points", [])
@@ -2479,14 +2506,16 @@ INSTRUCTION: """ + str(ins_subset[i])
             return True
 
         model = self.embedding_model
-        if get_embedding_model(input_type="check_serving"):
+        if not model:
+            return False
+        if get_embedding_model(input_type="check_serving") and callable(model):
             # For serving client function
             try:
                 vecs = model(new_texts)
             except Exception as e:
                 logger.exception(f"Embedding error: {e}")
                 return False
-        else:
+        elif hasattr(model, "encode"):
             # For local model
             vecs = model.encode(
                 new_texts,
@@ -2494,6 +2523,11 @@ INSTRUCTION: """ + str(ins_subset[i])
                 normalize_embeddings=True,
                 show_progress_bar=False,
             )
+        else:
+            logger.warning(
+                "Synthetic data embedding model unavailable; skipping embedding similarity check"
+            )
+            return False
         self._str2emb.update(zip(new_texts, vecs))
         return True
 
@@ -2841,7 +2875,9 @@ INSTRUCTION: """ + str(ins_subset[i])
         doc_ids = payload["knowledge_base"]["doc_ids"]
 
         # Instantiate KBSeedInstructionAgent to use its database client
-        seed_agent = KBSeedInstructionAgent(table_name=table_name, doc_ids=doc_ids)
+        seed_agent = KBSeedInstructionAgent(
+            table_name=table_name, doc_ids=doc_ids, llm=self.llm
+        )
 
         # Get all KB chunks using get_random_examples with 100% fraction
         all_chunks = seed_agent.fetch_random_seeds(percentage=100)

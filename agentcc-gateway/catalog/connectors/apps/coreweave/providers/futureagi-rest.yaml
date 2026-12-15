@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "coreweave"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/coreweave/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "CoreWeave API key"
+      help: "API credential from your CoreWeave developer settings."
+      helpUrl: "https://docs.coreweave.com/"
+  verify:
+    tool: "list_cw_gpu_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.coreweave.com/"
+    format: "openapi-3"
+    sha256: "a0d049bc6be3a61ea08286527e2407ed6b9a4b73dc4ae5136748ba4124bea450"
+    licence: "Vendor API specification at coreweave.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.coreweave.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
