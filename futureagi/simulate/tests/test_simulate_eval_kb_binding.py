@@ -485,7 +485,10 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
         )
 
     monkeypatch.setattr(DeterministicAgent, "_call_llm", _fake_call_llm)
-    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM._init_client", lambda self: None)
+    monkeypatch.setattr(
+        "agentic_eval.core.llm.llm.LLM._init_client",
+        lambda self, *_args, **_kwargs: None,
+    )
 
     template = EvalTemplate.objects.create(
         name=f"kb-files-deterministic-{runner_name}",

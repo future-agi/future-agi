@@ -76,6 +76,12 @@ def _make_mailbox_sandbox(requests: dict[str, dict[str, Any]]):
             cut = data[:limit]
             encoded = base64.b64encode(cut).decode("ascii")
             return SimpleNamespace(exit_code=0, result=f"{len(cut)}\n{encoded}\n")
+        probe_match = re.match(r"test -f (.+?) \|\|", command)
+        if probe_match is not None:
+            path = shlex.split(probe_match.group(1))[0]
+            if path in uploads or path in files:
+                return SimpleNamespace(exit_code=0, result="")
+            return SimpleNamespace(exit_code=1, result=PROBE_ABSENT)
         return SimpleNamespace(exit_code=0, result=listing_result)
 
     sandbox = SimpleNamespace(
