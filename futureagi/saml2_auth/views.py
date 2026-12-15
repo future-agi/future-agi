@@ -39,6 +39,7 @@ from accounts.models.auth_token import (
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.token_service import record_last_login
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -1322,6 +1323,7 @@ class Auth0CallbackView(APIView):
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
+                record_last_login(user_model)
 
                 access_token_encrypted = generate_encrypted_message(
                     {"user_id": str(user_model.id), "id": str(access_token.id)}
@@ -1494,6 +1496,7 @@ class GithubCallbackView(APIView):
                 last_used_at=timezone.now(),
                 is_active=True,
             )
+            record_last_login(user_model)
 
             access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user_model.id), "id": str(access_token.id)}
@@ -1889,6 +1892,7 @@ class MicrosoftCallbackView(APIView):
                 last_used_at=timezone.now(),
                 is_active=True,
             )
+            record_last_login(user_model)
 
             access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user_model.id), "id": str(access_token.id)}
