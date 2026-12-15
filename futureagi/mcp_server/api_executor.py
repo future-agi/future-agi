@@ -326,6 +326,22 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
+        if context.organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, context.organization)
+            if denied is not None:
+                raise APIExecutionError(
+                    denied.reason or "Rate limit exceeded",
+                    status_code=429,
+                    data={
+                        "code": "RATE_LIMITED",
+                        "retry_after": denied.retry_after,
+                    },
+                )
         resolved_path = request.path_info
         # Resolve the decoded path the request gate inspects, while rejecting
         # any parameter value that decodes into extra path segments.

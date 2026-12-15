@@ -30,6 +30,7 @@ from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
     PermissionDenied,
+    Throttled,
 )
 from rest_framework.response import Response
 
@@ -588,6 +589,19 @@ class APIKeyAuthentication(BaseAuthentication):
         http_request = getattr(request, "_request", request)
         http_request._authenticated_request_scope = (organization, workspace)
         setattr(http_request, NO_WORKSPACE_ACCESS, no_workspace_access)
+        if organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, organization)
+            if denied is not None:
+                raise Throttled(
+                    wait=denied.retry_after,
+                    detail=denied.reason or "Rate limit exceeded",
+                    code="RATE_LIMITED",
+                )
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
