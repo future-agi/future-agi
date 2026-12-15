@@ -692,6 +692,8 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
         "all_proxy",
     ):
         monkeypatch.delenv(proxy_var, raising=False)
+    # S3_ENDPOINT, when the environment sets it, wins over S3_ENDPOINT_URL.
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
     monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.partner.example:9000")
     monkeypatch.setenv("S3_SECURE", "true")
     monkeypatch.setenv("S3_REGION", "us-east-1")
@@ -718,8 +720,9 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     )
     consumer = FalconAIConsumer()
     consumer.user = user
-    consumer.organization = organization
-    consumer.workspace = workspace
+    # The consumer only serves files of its own organization and workspace.
+    consumer.organization_id = organization.id
+    consumer.workspace_id = workspace.id
 
     storage_client.reset_storage_client()
     try:

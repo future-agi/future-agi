@@ -221,10 +221,8 @@ def test_workspace_invite_multi_user_batch_locks_tables_once_in_canonical_order(
     assert response.status_code == 200
     locked = _extract_locked_tables(ctx.captured_queries)
     tables = [table for table, _ in locked]
-    deduped_tables = [
-        table for i, table in enumerate(tables) if i == 0 or table != tables[i - 1]
-    ]
-    assert deduped_tables[:3] == [
+    collapsed = [t for i, t in enumerate(tables) if i == 0 or tables[i - 1] != t]
+    assert collapsed == [
         User._meta.db_table,
         OrganizationMembership._meta.db_table,
         WorkspaceMembership._meta.db_table,

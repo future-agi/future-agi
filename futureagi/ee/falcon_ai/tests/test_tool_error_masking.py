@@ -120,9 +120,9 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
     mock_logger = MagicMock()
     # Call the underlying sync function wrapped by @database_sync_to_async
     sync_fn = (
-        agent._execute_tool.__wrapped__
-        if hasattr(agent._execute_tool, "__wrapped__")
-        else agent._execute_tool.func
+        agent._execute_db_tool.__wrapped__
+        if hasattr(agent._execute_db_tool, "__wrapped__")
+        else agent._execute_db_tool.func
     )
 
     with (

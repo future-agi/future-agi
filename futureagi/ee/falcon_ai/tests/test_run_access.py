@@ -177,6 +177,8 @@ def _run_turn(
             delivered,
         ),
     ):
+        # A bare mock would report a stop request to the run's stop watcher.
+        stream_buffer.return_value.is_stop_requested.return_value = False
         if agent_loop is not None:
             agent = agent_loop.return_value
             agent.run = agent_run
