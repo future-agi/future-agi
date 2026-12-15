@@ -1011,10 +1011,13 @@ def _server_measured_call_usage(
     if receipt is None:
         return None
     call_execution = None
-    if receipt.execution_id and getattr(receipt, "execution", None) is not None:
-        call_execution = receipt.execution.call_execution
-    if call_execution is None and getattr(receipt, "scenario", None) is not None:
-        call_execution = receipt.scenario.call_execution
+    execution = receipt.execution if receipt.execution_id else None
+    if execution is not None:
+        call_execution = execution.call_execution
+    if call_execution is None:
+        scenario = getattr(receipt, "scenario", None)
+        if scenario is not None:
+            call_execution = scenario.call_execution
     if call_execution is None:
         return None
 

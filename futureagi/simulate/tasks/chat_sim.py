@@ -1085,7 +1085,7 @@ def _charge_unbilled_prompt_chat(
     call_execution_id: str,
     emitted: set[str],
     *,
-    started_at: Any,
+    started_at: Any = None,
     outcome: str | None = None,
     until: Any = None,
 ) -> None:

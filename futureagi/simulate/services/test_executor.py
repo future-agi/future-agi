@@ -188,11 +188,19 @@ def advance_text_call_billed_watermark(
             and not CallExecution.objects.filter(id=call_execution.id).exists()
         ):
             return None
-        has_key = isinstance(metadata, dict) and TEXT_CALL_BILLED_TOKENS_KEY in metadata
-        raw = metadata.get(TEXT_CALL_BILLED_TOKENS_KEY) if has_key else None
-        valid_int = isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0
-        current_w = raw if valid_int else 0
-        delta = new_total - current_w
+        if isinstance(metadata, dict) and TEXT_CALL_BILLED_TOKENS_KEY in metadata:
+            has_key = True
+            raw = metadata.get(TEXT_CALL_BILLED_TOKENS_KEY)
+        else:
+            has_key = False
+            raw = None
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            valid_int = True
+            current_w: int = raw
+        else:
+            valid_int = False
+            current_w = 0
+        delta: int = new_total - current_w
         if delta <= 0:
             return None
 
