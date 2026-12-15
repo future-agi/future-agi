@@ -42848,6 +42848,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -42874,6 +42877,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
@@ -81335,6 +81341,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           readOnly: true,
         },
+        cache_status: {
+          title: "Cache status",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        cache_similarity: {
+          title: "Cache similarity",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
         fallback_used: {
           title: "Fallback used",
           type: "boolean",
@@ -81486,6 +81504,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Cache hit",
           type: "boolean",
           readOnly: true,
+        },
+        cache_status: {
+          title: "Cache status",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        cache_similarity: {
+          title: "Cache similarity",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
         },
         fallback_used: {
           title: "Fallback used",
@@ -82398,6 +82428,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Is default",
           type: "boolean",
           readOnly: true,
+          default: false,
         },
         labels: {
           type: "array",

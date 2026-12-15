@@ -4564,6 +4564,8 @@ export const AgentccAnalyticsAttributionResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4614,6 +4616,8 @@ export const AgentccAnalyticsCostBreakdownResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4664,6 +4668,8 @@ export const AgentccAnalyticsErrorBreakdownResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4714,6 +4720,8 @@ export const AgentccAnalyticsGuardrailOverviewResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4764,6 +4772,8 @@ export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4814,6 +4824,8 @@ export const AgentccAnalyticsGuardrailTrendsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4864,6 +4876,8 @@ export const AgentccAnalyticsLatencyStatsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4914,6 +4928,8 @@ export const AgentccAnalyticsModelComparisonResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -4962,6 +4978,8 @@ export const AgentccAnalyticsOverviewResponseItem = zod.object({
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
   cache_hit: zod.boolean().optional(),
+  cache_status: zod.string().optional(),
+  cache_similarity: zod.number().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
   api_key_id: zod.string().min(1).optional(),
@@ -5013,6 +5031,8 @@ export const AgentccAnalyticsUsageTimeseriesResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8616,6 +8636,8 @@ export const AgentccRequestLogsListResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8666,6 +8688,8 @@ export const AgentccRequestLogsExportResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8733,6 +8757,8 @@ export const AgentccRequestLogsSearchResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8783,6 +8809,8 @@ export const AgentccRequestLogsSessionsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8837,6 +8865,8 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       cache_hit: zod.boolean().optional(),
+      cache_status: zod.string().optional(),
+      cache_similarity: zod.number().optional(),
       fallback_used: zod.boolean().optional(),
       guardrail_triggered: zod.boolean().optional(),
       api_key_id: zod.string().min(1).optional(),
@@ -8874,6 +8904,8 @@ export const AgentccRequestLogsReadResponse = zod.object({
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
   cache_hit: zod.boolean().optional(),
+  cache_status: zod.string().optional(),
+  cache_similarity: zod.number().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
   api_key_id: zod.string().min(1).optional(),
@@ -15326,6 +15358,9 @@ export const modelHubAnnotationQueuesListResponseResultsItemReservationTimeoutMi
   -2147483648;
 export const modelHubAnnotationQueuesListResponseResultsItemReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesListResponseResultsItemIsDefaultDefault =
+  false;
+
 export const modelHubAnnotationQueuesListResponseResultsItemLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesListResponseResultsItemLabelsItemOrderMax = 2147483647;
@@ -15383,7 +15418,11 @@ export const ModelHubAnnotationQueuesListResponse = zod.object({
       project: zod.guid().optional(),
       dataset: zod.guid().optional(),
       agent_definition: zod.guid().optional(),
-      is_default: zod.boolean().optional(),
+      is_default: zod
+        .boolean()
+        .default(
+          modelHubAnnotationQueuesListResponseResultsItemIsDefaultDefault,
+        ),
       labels: zod
         .array(
           zod.object({
@@ -15635,6 +15674,8 @@ export const modelHubAnnotationQueuesReadResponseReservationTimeoutMinutesMin =
   -2147483648;
 export const modelHubAnnotationQueuesReadResponseReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesReadResponseIsDefaultDefault = false;
+
 export const modelHubAnnotationQueuesReadResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesReadResponseLabelsItemOrderMax = 2147483647;
@@ -15674,7 +15715,9 @@ export const ModelHubAnnotationQueuesReadResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod.boolean().optional(),
+  is_default: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesReadResponseIsDefaultDefault),
   labels: zod
     .array(
       zod.object({
@@ -15790,6 +15833,8 @@ export const modelHubAnnotationQueuesUpdateResponseReservationTimeoutMinutesMin 
   -2147483648;
 export const modelHubAnnotationQueuesUpdateResponseReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesUpdateResponseIsDefaultDefault = false;
+
 export const modelHubAnnotationQueuesUpdateResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesUpdateResponseLabelsItemOrderMax = 2147483647;
@@ -15829,7 +15874,9 @@ export const ModelHubAnnotationQueuesUpdateResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod.boolean().optional(),
+  is_default: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesUpdateResponseIsDefaultDefault),
   labels: zod
     .array(
       zod.object({
@@ -15946,6 +15993,9 @@ export const modelHubAnnotationQueuesPartialUpdateResponseReservationTimeoutMinu
   -2147483648;
 export const modelHubAnnotationQueuesPartialUpdateResponseReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesPartialUpdateResponseIsDefaultDefault =
+  false;
+
 export const modelHubAnnotationQueuesPartialUpdateResponseLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesPartialUpdateResponseLabelsItemOrderMax = 2147483647;
@@ -15994,7 +16044,9 @@ export const ModelHubAnnotationQueuesPartialUpdateResponse = zod.object({
   project: zod.guid().optional(),
   dataset: zod.guid().optional(),
   agent_definition: zod.guid().optional(),
-  is_default: zod.boolean().optional(),
+  is_default: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesPartialUpdateResponseIsDefaultDefault),
   labels: zod
     .array(
       zod.object({
@@ -16462,6 +16514,9 @@ export const modelHubAnnotationQueuesRestoreResponseResultReservationTimeoutMinu
   -2147483648;
 export const modelHubAnnotationQueuesRestoreResponseResultReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesRestoreResponseResultIsDefaultDefault =
+  false;
+
 export const modelHubAnnotationQueuesRestoreResponseResultLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesRestoreResponseResultLabelsItemOrderMax = 2147483647;
@@ -16514,7 +16569,9 @@ export const ModelHubAnnotationQueuesRestoreResponse = zod.object({
     project: zod.guid().optional(),
     dataset: zod.guid().optional(),
     agent_definition: zod.guid().optional(),
-    is_default: zod.boolean().optional(),
+    is_default: zod
+      .boolean()
+      .default(modelHubAnnotationQueuesRestoreResponseResultIsDefaultDefault),
     labels: zod
       .array(
         zod.object({
@@ -16595,6 +16652,9 @@ export const modelHubAnnotationQueuesUpdateStatusResponseResultReservationTimeou
   -2147483648;
 export const modelHubAnnotationQueuesUpdateStatusResponseResultReservationTimeoutMinutesMax = 2147483647;
 
+export const modelHubAnnotationQueuesUpdateStatusResponseResultIsDefaultDefault =
+  false;
+
 export const modelHubAnnotationQueuesUpdateStatusResponseResultLabelsItemOrderMin =
   -2147483648;
 export const modelHubAnnotationQueuesUpdateStatusResponseResultLabelsItemOrderMax = 2147483647;
@@ -16651,7 +16711,11 @@ export const ModelHubAnnotationQueuesUpdateStatusResponse = zod.object({
     project: zod.guid().optional(),
     dataset: zod.guid().optional(),
     agent_definition: zod.guid().optional(),
-    is_default: zod.boolean().optional(),
+    is_default: zod
+      .boolean()
+      .default(
+        modelHubAnnotationQueuesUpdateStatusResponseResultIsDefaultDefault,
+      ),
     labels: zod
       .array(
         zod.object({
