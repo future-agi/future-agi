@@ -18,8 +18,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
-from collections.abc import Coroutine
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, cast
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -59,7 +59,7 @@ _WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
 
 def _resolve_cluster(
-    organization: Any, workspace: Any, label: str, project_id: Optional[str]
+    organization: Any, workspace: Any, label: str, project_id: str | None
 ):
     """Resolve a cluster CharField label (e.g. "C01") to (uuid, project_uuid,
     error_count) within the caller's org/workspace scope. Returns None if the
@@ -114,6 +114,16 @@ def _access_has_ended(
     return refused
 
 
+def _allows_linked_issue_comment(tool_context: Any) -> bool:
+    """Whether this run may post its RCA to a linked Linear issue.
+
+    Support sessions may investigate a cluster, but must not trigger external
+    Linear writes. A ``ToolContext`` whose ``support_session`` flag is left
+    ``None`` (unknown) also fails closed, matching ``refuse_support_session``.
+    """
+    return getattr(tool_context, "support_session", False) is False
+
+
 def _persist_synthesis(
     cluster_uuid: str,
     synthesis: Any,
@@ -122,14 +132,17 @@ def _persist_synthesis(
     *,
     access_ended: threading.Event | None = None,
     access_refused: AccessRefused | None = None,
+    post_linked_issue: bool = True,
 ) -> bool:
     """Cache the synthesis + investigation trail onto the cluster row (the
     headline card reads the synthesis; the Analyze tab replays the trail).
 
     The run's access is checked right before each write (see
     ``_access_has_ended``), so a run whose access ends while it is being
-    stored writes nothing further; a write already made stays. Returns True
-    when the cluster row was written.
+    stored writes nothing further; a write already made stays. When
+    ``post_linked_issue`` is False (for example, a support session), the
+    synthesis is still stored locally without posting to a linked Linear
+    issue. Returns True when the cluster row was written.
     """
     from django.utils import timezone
 
@@ -155,13 +168,20 @@ def _persist_synthesis(
             access_ended.set()
         raise
 
+    if _access_has_ended(access_ended, access_refused):
+        logger.info("cluster_rca_bridge_access_ended_post", cluster_id=cluster_uuid)
+        return True
+    if not post_linked_issue:
+        logger.info(
+            "cluster_rca_bridge_skipped_linked_issue_post",
+            cluster_id=cluster_uuid,
+        )
+        return True
+
     # A Linear ticket filed before this run would stay bare forever — post
     # the fresh RCA as a comment on it (no-op when nothing is linked).
     from tracer.utils.feed import post_rca_comment_to_linked_issue
 
-    if _access_has_ended(access_ended, access_refused):
-        logger.info("cluster_rca_bridge_access_ended_post", cluster_id=cluster_uuid)
-        return True
     post_rca_comment_to_linked_issue(cluster_uuid)
     return True
 
@@ -174,6 +194,7 @@ def persist_run_result(
     *,
     access_ended: threading.Event | None = None,
     access_refused: AccessRefused | None = None,
+    post_linked_issue: bool = True,
 ) -> bool:
     """The post-run persist step, lifted out of ``run_agent`` so a test can
     drive the same call the worker thread makes rather than reaching for the
@@ -196,6 +217,7 @@ def persist_run_result(
         trace,
         access_ended=access_ended,
         access_refused=access_refused,
+        post_linked_issue=post_linked_issue,
     )
 
 
@@ -207,6 +229,7 @@ def persist_result_if_diagnosis(
     *,
     access_ended: threading.Event | None = None,
     access_refused: AccessRefused | None = None,
+    post_linked_issue: bool = True,
 ) -> bool:
     """Store a run's synthesis unless the run never reasoned one out.
 
@@ -244,6 +267,7 @@ def persist_result_if_diagnosis(
         trace,
         access_ended=access_ended,
         access_refused=access_refused,
+        post_linked_issue=post_linked_issue,
     )
 
 
@@ -314,11 +338,11 @@ def _format_synthesis_message(synthesis: Any) -> str:
 async def run_cluster_rca(
     *,
     tool_context,
-    context_info: Optional[dict],
+    context_info: dict | None,
     user_message: str,
     send_callback: SendCallback,
     workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
-) -> Optional[dict]:
+) -> dict | None:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
     Returns an assistant-message result dict (same shape as ``AgentLoop.run``)
@@ -367,6 +391,27 @@ async def run_cluster_rca(
         if is_cluster_request:
             logger.warning("cluster_rca_bridge_no_entity_id", context=ctx)
             return await _fail("No cluster was supplied to analyse.")
+        return None
+
+    def _empty_landing_allowed() -> bool:
+        from ee.falcon_ai._compat import acts_in_organization
+
+        actor = getattr(tool_context, "user", None)
+        if actor is None:
+            return False
+        if not acts_in_organization(actor, tool_context.organization):
+            return False
+        has_global = getattr(actor, "has_global_workspace_access", None)
+        return bool(callable(has_global) and has_global(tool_context.organization))
+
+    if (
+        tool_context.workspace is None
+        and not await sync_to_async(_empty_landing_allowed, thread_sensitive=False)()
+    ):
+        if is_cluster_request:
+            return await _fail(
+                "That cluster isn't available in this workspace, so it can't be analysed."
+            )
         return None
 
     resolved = await sync_to_async(_resolve_cluster, thread_sensitive=False)(
@@ -478,7 +523,7 @@ async def run_cluster_rca(
     trace: list[dict] = []
     pending_events: list[tuple[str, dict]] = []
     call_counter = 0
-    open_call_id: Optional[str] = None
+    open_call_id: str | None = None
 
     def on_event(event_type: str, payload: dict) -> bool | None:
         # Called from the worker thread. Record the trail here, assign call
@@ -582,6 +627,7 @@ async def run_cluster_rca(
                 stop_event=stop_event,
                 workspace_check=workspace_allows,
             )
+            cast(Any, agent)._falcon_tool_context = tool_context
             result = agent.run()
             # The workspace can go away during the run. A run the agent ended
             # on the workspace check, or one whose workspace is gone by now,
@@ -623,6 +669,7 @@ async def run_cluster_rca(
                         trace,
                         access_ended=access_ended,
                         access_refused=access_refused,
+                        post_linked_issue=_allows_linked_issue_comment(tool_context),
                     )
                     # Frames kept back for the workspace check go out only
                     # after the persist: when its locked access read stored

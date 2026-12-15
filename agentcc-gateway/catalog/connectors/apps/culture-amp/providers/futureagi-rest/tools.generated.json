@@ -1,0 +1,616 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cultureamp.com",
+    "sha256": "f000f1ffac31c02a9a48f80a2e4a3969895e17720fae503a536935a4fe1b44b2"
+  },
+  "tools": [
+    {
+      "name": "list_ca_employees",
+      "title": "List Culture Amp ca employees",
+      "description": "Retrieve a paginated list of ca employees from Culture Amp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_employee",
+      "title": "Get Culture Amp ca employee",
+      "description": "Fetch full details for one Culture Amp ca employee by ca_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{ca_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_employee_id": {
+            "type": "string",
+            "description": "Culture Amp ca employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "ca_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_employee",
+      "title": "Create Culture Amp ca employee",
+      "description": "Create a new ca employee record in Culture Amp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "demographics": {
+            "type": "object",
+            "description": "Department and location attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_employee",
+      "title": "Update Culture Amp ca employee",
+      "description": "Update fields on an existing Culture Amp ca employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{ca_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_employee_id": {
+            "type": "string",
+            "description": "Culture Amp ca employee identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "demographics": {
+            "type": "object",
+            "description": "Department and location attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "ca_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ca_employee",
+      "title": "Delete Culture Amp ca employee",
+      "description": "Permanently delete a ca employee from Culture Amp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/employees/{ca_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_employee_id": {
+            "type": "string",
+            "description": "Culture Amp ca employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "ca_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_engagement_surveys",
+      "title": "List Culture Amp engagement surveys",
+      "description": "Retrieve a paginated list of engagement surveys from Culture Amp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum engagement surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_engagement_survey",
+      "title": "Get Culture Amp engagement survey",
+      "description": "Fetch full details for one Culture Amp engagement survey by engagement_survey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surveys/{engagement_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_survey_id": {
+            "type": "string",
+            "description": "Culture Amp engagement survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "engagement_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_engagement_surveys",
+      "title": "Search Culture Amp engagement surveys",
+      "description": "Search and filter Culture Amp engagement surveys by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surveys/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for engagement surveys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_goals",
+      "title": "List Culture Amp ca goals",
+      "description": "Retrieve a paginated list of ca goals from Culture Amp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/performance/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_goal",
+      "title": "Get Culture Amp ca goal",
+      "description": "Fetch full details for one Culture Amp ca goal by ca_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/performance/goals/{ca_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_goal_id": {
+            "type": "string",
+            "description": "Culture Amp ca goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "ca_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_goal",
+      "title": "Create Culture Amp ca goal",
+      "description": "Create a new ca goal record in Culture Amp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/performance/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Development goal title"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "on_track or completed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "title",
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_goal",
+      "title": "Update Culture Amp ca goal",
+      "description": "Update fields on an existing Culture Amp ca goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/performance/goals/{ca_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_goal_id": {
+            "type": "string",
+            "description": "Culture Amp ca goal identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Development goal title"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "on_track or completed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "ca_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shoutouts",
+      "title": "List Culture Amp shoutouts",
+      "description": "Retrieve a paginated list of shoutouts from Culture Amp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shoutouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shoutouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shoutout",
+      "title": "Get Culture Amp shoutout",
+      "description": "Fetch full details for one Culture Amp shoutout by shoutout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shoutouts/{shoutout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shoutout_id": {
+            "type": "string",
+            "description": "Culture Amp shoutout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "shoutout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shoutout",
+      "title": "Create Culture Amp shoutout",
+      "description": "Create a new shoutout record in Culture Amp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shoutouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_email": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Recognition message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "recipient_email",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_ca_employee_batch",
+      "title": "Bulk sync Culture Amp directory",
+      "description": "Upload an employee demographic snapshot for engagement segmentation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employees": {
+            "type": "array",
+            "description": "Employee demographic rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "employees"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_survey_participation",
+      "title": "Fetch Culture Amp participation",
+      "description": "Retrieve live response rates by department for an active survey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/surveys/{survey_id}/participation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cultureamp.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

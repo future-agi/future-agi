@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "height-app"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/height-app/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "api-key "
+      secret: true
+      label: "Height API key"
+      help: "API credential from your Height developer settings."
+      helpUrl: "https://height-api.xyz"
+  verify:
+    tool: "list_height_tasks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://height-api.xyz"
+    format: "openapi-3"
+    sha256: "8b1a464e8db37d54f1490aa937b0635141a20fa010d95f1e73f37449ae605173"
+    licence: "Vendor API specification at height.app"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://height-api.xyz"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

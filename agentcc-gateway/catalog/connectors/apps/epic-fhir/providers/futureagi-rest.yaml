@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "epic-fhir"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/epic-fhir/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Epic FHIR API key"
+      help: "API credential from your Epic FHIR developer settings."
+      helpUrl: "https://fhir.epic.com/Documentation"
+  verify:
+    tool: "list_fhir_patients"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://fhir.epic.com/Documentation"
+    format: "openapi-3"
+    sha256: "74b103ad5554f795ca11896a2f0b91c157c673b822d49b8dc21a2d99a05304bf"
+    licence: "Vendor API specification at epic.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://fhir.epic.com/Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

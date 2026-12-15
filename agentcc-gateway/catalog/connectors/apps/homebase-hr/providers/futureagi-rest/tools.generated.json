@@ -1,0 +1,762 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.joinhomebase.com",
+    "sha256": "602f5c9b708d3379395ab43a56dee4e1c3ef4b0b7a9ba8a0dbacdf64a8eb3f8c"
+  },
+  "tools": [
+    {
+      "name": "list_hb_shifts",
+      "title": "List Homebase hb shifts",
+      "description": "Retrieve a paginated list of hb shifts from Homebase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hb shifts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hb_shift",
+      "title": "Get Homebase hb shift",
+      "description": "Fetch full details for one Homebase hb shift by hb_shift_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/shifts/{hb_shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_shift_id": {
+            "type": "string",
+            "description": "Homebase hb shift identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hb_shift",
+      "title": "Create Homebase hb shift",
+      "description": "Create a new hb shift record in Homebase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations/{location_uuid}/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Team member ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Shift start ISO time"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "Shift end ISO time"
+          },
+          "role": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "user_id",
+          "start_at",
+          "end_at",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hb_shift",
+      "title": "Update Homebase hb shift",
+      "description": "Update fields on an existing Homebase hb shift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/locations/{location_uuid}/shifts/{hb_shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_shift_id": {
+            "type": "string",
+            "description": "Homebase hb shift identifier"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Team member ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Shift start ISO time"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "Shift end ISO time"
+          },
+          "role": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hb_shift",
+      "title": "Delete Homebase hb shift",
+      "description": "Permanently delete a hb shift from Homebase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/locations/{location_uuid}/shifts/{hb_shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_shift_id": {
+            "type": "string",
+            "description": "Homebase hb shift identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hb_timecards",
+      "title": "List Homebase hb timecards",
+      "description": "Retrieve a paginated list of hb timecards from Homebase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/timecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hb timecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hb_timecard",
+      "title": "Get Homebase hb timecard",
+      "description": "Fetch full details for one Homebase hb timecard by hb_timecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/timecards/{hb_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_timecard_id": {
+            "type": "string",
+            "description": "Homebase hb timecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hb_timecard",
+      "title": "Create Homebase hb timecard",
+      "description": "Create a new hb timecard record in Homebase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations/{location_uuid}/timecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Team member ID"
+          },
+          "clock_in": {
+            "type": "string",
+            "description": "Clock-in ISO timestamp"
+          },
+          "clock_out": {
+            "type": "string",
+            "description": "Clock-out ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "user_id",
+          "clock_in"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hb_timecard",
+      "title": "Update Homebase hb timecard",
+      "description": "Update fields on an existing Homebase hb timecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/locations/{location_uuid}/timecards/{hb_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_timecard_id": {
+            "type": "string",
+            "description": "Homebase hb timecard identifier"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Team member ID"
+          },
+          "clock_in": {
+            "type": "string",
+            "description": "Clock-in ISO timestamp"
+          },
+          "clock_out": {
+            "type": "string",
+            "description": "Clock-out ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hb_employees",
+      "title": "List Homebase hb employees",
+      "description": "Retrieve a paginated list of hb employees from Homebase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hb employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hb_employee",
+      "title": "Get Homebase hb employee",
+      "description": "Fetch full details for one Homebase hb employee by hb_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_uuid}/employees/{hb_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_employee_id": {
+            "type": "string",
+            "description": "Homebase hb employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hb_employee",
+      "title": "Create Homebase hb employee",
+      "description": "Create a new hb employee record in Homebase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations/{location_uuid}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hb_employee",
+      "title": "Update Homebase hb employee",
+      "description": "Update fields on an existing Homebase hb employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/locations/{location_uuid}/employees/{hb_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "hb_employee_id": {
+            "type": "string",
+            "description": "Homebase hb employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "hb_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hb_locations",
+      "title": "List Homebase hb locations",
+      "description": "Retrieve a paginated list of hb locations from Homebase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hb locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hb_location",
+      "title": "Get Homebase hb location",
+      "description": "Fetch full details for one Homebase hb location by hb_location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{hb_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hb_location_id": {
+            "type": "string",
+            "description": "Homebase hb location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "hb_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hb_locations",
+      "title": "Search Homebase hb locations",
+      "description": "Search and filter Homebase hb locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hb locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_hb_schedule",
+      "title": "Publish Homebase weekly schedule",
+      "description": "Publish draft shifts for a store location and alert hourly workers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations/{location_uuid}/shifts/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Week start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Week end YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_hb_timecards",
+      "title": "Approve Homebase timecards",
+      "description": "Mark verified hourly timecards approved for payroll run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations/{location_uuid}/timecards/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "timecard_ids": {
+            "type": "array",
+            "description": "Timecard IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinhomebase.com",
+        "required": [
+          "location_uuid",
+          "timecard_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

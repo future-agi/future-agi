@@ -5,19 +5,26 @@ These run alongside the old endpoints during transition.
 Old endpoints remain untouched until Phase 4 cutover.
 """
 
+from collections.abc import Mapping
+
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
+    MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
     RefusesSupportSession,
     RefusesWorkspaceBoundKey,
@@ -72,6 +79,7 @@ from tfc.permissions.rbac import (
     CanManageTargetUser,
     IsOrganizationAdmin,
     IsOrganizationAdminOrWorkspaceAdmin,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import (
@@ -678,6 +686,11 @@ class InviteCreateAPIView(APIView):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])
+        elif invite.status == InviteStatus.PENDING and account.is_active:
+            # Ensure invite.created_at is at or after _dual_write_legacy's
+            # OrganizationMembership.updated_at for active accounts being
+            # re-invited (without adding extra writes for new-account batches).
+            invite.refresh_expiration()
 
         message = _prepare_for_account(account, organization, inviter, offer=invite)
         transaction.on_commit(message.deliver)
@@ -903,6 +916,37 @@ class InviteResendAPIView(APIView):
             ):
                 raise InviteAddressRefused
             with transaction.atomic():
+                if recipient is not None:
+                    recipient = (
+                        User.objects.select_for_update(no_key=True)
+                        .filter(pk=recipient.pk)
+                        .first()
+                    )
+                    if recipient is None:
+                        raise InviteAddressRefused
+                locked_invite = (
+                    OrganizationInvite.objects.select_for_update()
+                    .filter(pk=invite.pk, status=InviteStatus.PENDING)
+                    .first()
+                )
+                if locked_invite is None:
+                    return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+                invite = locked_invite
+                if recipient is not None:
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=recipient, organization=organization)
+                        .order_by("deleted", "-updated_at")
+                        .first()
+                    )
+                    if (
+                        not recipient.is_deactivated
+                        and invite.is_for_removed_membership(recipient, org_membership)
+                    ):
+                        OrganizationInvite.cancel_pending_for(recipient, organization)
+                        return gm.forbidden_response(
+                            get_error_message("INVITE_MEMBERSHIP_REMOVED")
+                        )
                 if new_org_level is not None:
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
@@ -1057,14 +1101,28 @@ class MemberListAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        # Org-level member list always returns full workspace memberships;
+        # Org-level member list returns full workspace memberships;
         # workspace_id is NOT used here (it's only for workspace-scoped endpoints).
+        # A workspace-bound key sees only its own workspace's members and their
+        # memberships in that workspace.
+        own_workspace_id = (
+            str(request.org_api_key.workspace_id)
+            if _is_workspace_bound_key(request)
+            else None
+        )
 
         viewer_membership = get_org_membership(request.user)
         viewer_org_level = viewer_membership.level_or_legacy if viewer_membership else 0
 
         # Build pending/expired invites
         invites = self._get_invites(organization, viewer_org_level)
+        if own_workspace_id:
+            invites = [
+                inv
+                for inv in invites
+                if inv["org_level"] >= Level.ADMIN
+                or any(w["workspace_id"] == own_workspace_id for w in inv["workspaces"])
+            ]
 
         # Collect emails with pending invites so we can deduplicate
         invited_emails = {inv["email"] for inv in invites}
@@ -1076,6 +1134,7 @@ class MemberListAPIView(APIView):
             organization,
             workspace_id=None,
             exclude_emails=invited_emails,
+            limit_workspace_id=own_workspace_id,
         )
 
         # Combine into a single list
@@ -1157,16 +1216,32 @@ class MemberListAPIView(APIView):
             }
         )
 
-    def _get_members(self, organization, workspace_id=None, exclude_emails=None):
+    def _get_members(
+        self,
+        organization,
+        workspace_id=None,
+        exclude_emails=None,
+        limit_workspace_id=None,
+    ):
         """Return org members (active and deactivated) as dicts.
 
         Args:
             exclude_emails: set of emails to skip (e.g. those with pending invites
                             created by dual-write, to avoid duplicate rows).
+            limit_workspace_id: when set, only members of that workspace (and the
+                            organization Admins with access to it) are returned,
+                            with their memberships in that workspace only.
         """
         memberships = OrganizationMembership.objects.filter(
             organization=organization,
         ).select_related("user")
+        if limit_workspace_id:
+            in_workspace = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id=limit_workspace_id, is_active=True
+            ).values("user_id")
+            memberships = memberships.filter(
+                Q(user_id__in=in_workspace) | (org_admin_q() & Q(is_active=True))
+            )
 
         if exclude_emails:
             memberships = memberships.exclude(user__email__in=exclude_emails)
@@ -1180,6 +1255,8 @@ class MemberListAPIView(APIView):
         ).select_related("workspace")
         if workspace_id:
             ws_qs = ws_qs.filter(workspace_id=workspace_id)
+        if limit_workspace_id:
+            ws_qs = ws_qs.filter(workspace_id=limit_workspace_id)
         # Build lookup: user_id -> list of workspace memberships
         ws_by_user = {}
         for ws_mem in ws_qs:
@@ -1246,6 +1323,10 @@ class MemberListAPIView(APIView):
                     all_org_workspaces = Workspace.objects.filter(
                         organization=organization, is_active=True
                     )
+                    if limit_workspace_id:
+                        all_org_workspaces = all_org_workspaces.filter(
+                            pk=limit_workspace_id
+                        )
                     for ws in all_org_workspaces:
                         if str(ws.id) not in explicit_ws_ids:
                             workspaces_list.append(
@@ -1353,6 +1434,78 @@ class MemberListAPIView(APIView):
         return results
 
 
+_BUILTIN_ORG_LEVELS = frozenset(level for level, _ in Level.CHOICES)
+_BUILTIN_WS_LEVELS = frozenset(level for level, _ in Level.WORKSPACE_CHOICES)
+_BUILTIN_ROLE_NAMES = frozenset(
+    {
+        "owner",
+        "admin",
+        "member",
+        "viewer",
+        "workspace_admin",
+        "workspace_member",
+        "workspace_viewer",
+        "workspace admin",
+        "workspace member",
+        "workspace viewer",
+    }
+)
+
+
+def _is_custom_role_assignment(validated_data, raw_data=None) -> bool:
+    """Return True only when a role update assigns a custom (non-built-in) role.
+
+    Built-in organization roles (Owner=15, Admin=8, Member=3, Viewer=1) and
+    built-in workspace roles (Workspace Admin=8, Workspace Member=3, Workspace
+    Viewer=1) are available on every plan without the Security Pack.
+    """
+    payload = dict(validated_data) if isinstance(validated_data, Mapping) else {}
+    if isinstance(raw_data, Mapping):
+        for key in (
+            "custom_role_id",
+            "custom_role",
+            "role_id",
+            "org_level_role",
+            "org_role",
+            "ws_role",
+            "role",
+        ):
+            if key in raw_data and key not in payload:
+                payload[key] = raw_data[key]
+
+    if (
+        payload.get("custom_role_id")
+        or payload.get("custom_role")
+        or payload.get("role_id")
+    ):
+        return True
+    org_level = payload.get("org_level")
+    if org_level is not None and org_level not in _BUILTIN_ORG_LEVELS:
+        return True
+    ws_level = payload.get("ws_level")
+    if ws_level is not None and ws_level not in _BUILTIN_WS_LEVELS:
+        return True
+    workspace_access = payload.get("workspace_access")
+    if isinstance(workspace_access, (list, tuple)):
+        for entry in workspace_access:
+            if not isinstance(entry, Mapping):
+                continue
+            if entry.get("custom_role_id") or entry.get("custom_role"):
+                return True
+            entry_level = entry.get("level", entry.get("ws_level"))
+            if entry_level is not None and entry_level not in _BUILTIN_WS_LEVELS:
+                return True
+    for key in ("org_level_role", "org_role", "ws_role", "role"):
+        role_name = payload.get(key)
+        if (
+            isinstance(role_name, str)
+            and role_name.strip()
+            and role_name.strip().lower() not in _BUILTIN_ROLE_NAMES
+        ):
+            return True
+    return False
+
+
 class MemberRoleUpdateAPIView(APIView):
     """
     POST /accounts/organization/members/role/
@@ -1378,7 +1531,9 @@ class MemberRoleUpdateAPIView(APIView):
         data = request.validated_data
         organization = resolve_org(request)
 
-        if organization:
+        if organization and _is_custom_role_assignment(
+            data, getattr(request, "data", None)
+        ):
             from tfc.ee_gating import EEFeature, check_ee_feature
 
             check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
@@ -1456,90 +1611,163 @@ class MemberRemoveAPIView(APIView):
                 organization=organization,
             )
         except OrganizationMembership.DoesNotExist:
-            return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+            target_membership = None
+            has_tombstone = OrganizationMembership._base_manager.filter(
+                user_id=user_id, organization=organization
+            ).exists()
+            if (
+                has_tombstone
+                or not User.objects.filter(
+                    id=user_id, organization=organization
+                ).exists()
+            ):
+                return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
             return self._remove_from_managed_workspaces(
-                gm, organization, user_id, managed_ws_ids
+                gm,
+                organization,
+                user_id,
+                managed_ws_ids,
+                allow_legacy_only=target_membership is None,
             )
 
-        with transaction.atomic():
-            # Last owner guard: the target's account and the legacy Owner
-            # accounts, then the Owner membership rows, locked; whether the
-            # target is an Owner is read under those locks.
-            from accounts.views.workspace_management import is_last_active_owner
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+            is_last_active_owner,
+            revoke_user_sessions_in_atomic,
+        )
 
-            target_account = User.objects.filter(id=user_id).first()
-            if target_account is not None and is_last_active_owner(
-                target_account, organization
-            ):
-                return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
+        try:
+            with transaction.atomic():
+                # Last owner guard: the target's account and the legacy Owner
+                # accounts, then the Owner membership rows, locked; whether the
+                # target is an Owner is read under those locks.
+                target_account = User.objects.filter(id=user_id).first()
+                if target_account is not None and is_last_active_owner(
+                    target_account, organization
+                ):
+                    return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
-            # The membership row, after the account rows, FOR UPDATE and read
-            # under that lock. A write that re-checks this member's access
-            # under the row FOR SHARE either commits first or reads the
-            # removal (tracer ``write_access_under_lock``).
-            locked_membership = (
-                OrganizationMembership.no_workspace_objects.select_for_update()
-                .filter(pk=target_membership.pk)
-                .first()
+                if target_membership is None:
+                    # Legacy FK-only member with no OrganizationMembership row.
+                    if target_account is None:
+                        return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+                    target_account.lock_row()
+                    if (
+                        target_account.organization_id != organization.id
+                        or OrganizationMembership._base_manager.filter(
+                            user_id=target_account.id, organization=organization
+                        ).exists()
+                    ):
+                        return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+                    actor_membership = get_org_membership(request.user)
+                    actor_level = (
+                        actor_membership.level_or_legacy
+                        if actor_membership is not None
+                        else (request.user.get_membership_level(organization) or 0)
+                    )
+                    legacy_target_level = Level.ORG_STRING_TO_LEVEL.get(
+                        target_account.organization_role or "", Level.VIEWER
+                    )
+                    if actor_level < Level.OWNER and actor_level <= legacy_target_level:
+                        return gm.forbidden_response(
+                            "You cannot manage a user at or above your own level."
+                        )
+                    revoke_user_sessions_in_atomic(target_account.id)
+                    transaction.on_commit(
+                        lambda: clear_user_redis_cache(target_account.id)
+                    )
+                    target_account.organization = None
+                    target_account.save(update_fields=["organization"])
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id=target_account.id,
+                        workspace__organization=organization,
+                        is_active=True,
+                    ).update(is_active=False)
+                    _offers_for_account(target_account, organization).update(
+                        status=InviteStatus.CANCELLED
+                    )
+                    audit_role = target_account.organization_role or "Member"
+                    audit_level: int | None = legacy_target_level
+                else:
+                    # The membership row, after the account rows, FOR UPDATE and read
+                    # under that lock. A write that re-checks this member's access
+                    # under the row FOR SHARE either commits first or reads the
+                    # removal (tracer ``write_access_under_lock``).
+                    locked_membership = (
+                        OrganizationMembership.no_workspace_objects.select_for_update()
+                        .filter(pk=target_membership.pk)
+                        .first()
+                    )
+                    if locked_membership is None:
+                        return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+                    target_membership = locked_membership
+
+                    was_active = target_membership.is_active
+                    target_user = User.objects.filter(id=user_id).first()
+                    pending_invites = (
+                        _offers_for_account(target_user, organization)
+                        if target_user
+                        else OrganizationInvite.objects.none()
+                    )
+
+                    if target_user and was_active:
+                        # Fail closed inside the transaction if session cache is
+                        # unavailable, and re-clear on commit so any concurrent
+                        # refill sees the committed membership changes.
+                        revoke_user_sessions_in_atomic(target_user.id)
+                        transaction.on_commit(
+                            lambda: clear_user_redis_cache(target_user.id)
+                        )
+
+                    if not was_active and pending_invites.exists():
+                        # This person has not joined yet, so removing them cancels
+                        # the invite, as InviteCancelAPIView does: the invite is
+                        # cancelled and the waiting org and workspace memberships are
+                        # soft-deleted. A later invite waits for the user to accept.
+                        pending_invites.update(status=InviteStatus.CANCELLED)
+                        now = timezone.now()
+                        OrganizationMembership._base_manager.filter(
+                            pk=target_membership.pk
+                        ).update(is_active=False, deleted=True, deleted_at=now)
+                        WorkspaceMembership._base_manager.filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                        ).update(is_active=False, deleted=True, deleted_at=now)
+                    else:
+                        # Soft-deactivate org membership (row preserved for audit trail
+                        # and future re-invite via update_or_create).
+                        target_membership.is_active = False
+                        target_membership.save(update_fields=["is_active"])
+
+                        # Removal covers the member's seats in this organization,
+                        # including legacy seats without an organization_membership FK.
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user_id=target_membership.user_id,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).update(is_active=False)
+
+                        # Removal ends any invite still open for this person here, so
+                        # a later invite starts fresh and brings a removed member back.
+                        pending_invites.update(status=InviteStatus.CANCELLED)
+
+                    audit_role = target_membership.role
+                    audit_level = target_membership.level
+        except SessionCacheUnavailableError:
+            return Response(
+                {
+                    "status": False,
+                    "result": {
+                        "error": "Session cache unavailable; please try again.",
+                        "error_code": "SERVICE_UNAVAILABLE",
+                    },
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-            if locked_membership is None:
-                return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
-            target_membership = locked_membership
-
-            was_active = target_membership.is_active
-            target_user = User.objects.filter(id=user_id).first()
-            pending_invites = (
-                _offers_for_account(target_user, organization)
-                if target_user
-                else OrganizationInvite.objects.none()
-            )
-
-            if target_user and was_active:
-                from accounts.views.workspace_management import clear_user_redis_cache
-
-                # Only an active membership ends the user's sessions: removing
-                # an invite that was never accepted, or a membership already
-                # off, leaves the user's sign-ins in other organizations alone.
-                # A cache refill must see the committed membership changes.
-                # Registered before the membership save below, whose signal
-                # notifies the user's sockets on commit: commit hooks run in
-                # order, so the tokens are retired before any socket rechecks.
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
-
-            if not was_active and pending_invites.exists():
-                # This person has not joined yet, so removing them cancels
-                # the invite, as InviteCancelAPIView does: the invite is
-                # cancelled and the waiting org and workspace memberships are
-                # soft-deleted. A later invite waits for the user to accept.
-                pending_invites.update(status=InviteStatus.CANCELLED)
-                now = timezone.now()
-                OrganizationMembership._base_manager.filter(
-                    pk=target_membership.pk
-                ).update(is_active=False, deleted=True, deleted_at=now)
-                WorkspaceMembership._base_manager.filter(
-                    user=target_user,
-                    workspace__organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-            else:
-                # Soft-deactivate org membership (row preserved for audit trail
-                # and future re-invite via update_or_create).
-                target_membership.is_active = False
-                target_membership.save(update_fields=["is_active"])
-
-                # Removal covers the member's seats in this organization,
-                # including legacy seats without an organization_membership FK.
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user_id=target_membership.user_id,
-                    workspace__organization=organization,
-                    is_active=True,
-                ).update(is_active=False)
-
-                # Removal ends any invite still open for this person here, so
-                # a later invite starts fresh and brings a removed member back.
-                pending_invites.update(status=InviteStatus.CANCELLED)
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
@@ -1548,8 +1776,8 @@ class MemberRemoveAPIView(APIView):
             scope="organization",
             target_id=user_id,
             changes={
-                "role": target_membership.role,
-                "level": target_membership.level,
+                "role": audit_role,
+                "level": audit_level,
             },
         )
 
@@ -1561,7 +1789,7 @@ class MemberRemoveAPIView(APIView):
         )
 
     def _remove_from_managed_workspaces(
-        self, gm, organization, user_id, managed_ws_ids
+        self, gm, organization, user_id, managed_ws_ids, *, allow_legacy_only=False
     ):
         """Removal by an actor below org Admin, who administers only some
         workspaces. Only the target's memberships in those workspaces are
@@ -1573,54 +1801,83 @@ class MemberRemoveAPIView(APIView):
         if target_user is None:
             return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
-        with transaction.atomic():
-            # The account row, then the membership rows, in the order every
-            # member-changing path takes them, and the org membership is read
-            # under that lock, so an org Admin's removal running alongside is
-            # seen.
-            target_membership = lock_account_and_membership(organization, target_user)
-            if target_membership is None:
-                return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
-            if not target_membership.is_active:
-                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+        from accounts.models.user import OrgApiKey
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+        )
 
-            active_rows = list(
+        try:
+            with transaction.atomic():
+                # The account row, then the membership rows, in the order every
+                # member-changing path takes them, and the org membership is read
+                # under that lock, so an org Admin's removal running alongside is
+                # seen.
+                target_membership = lock_account_and_membership(
+                    organization, target_user
+                )
+                if target_membership is None:
+                    if not (
+                        allow_legacy_only
+                        and target_user.organization_id == organization.id
+                    ):
+                        return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+                elif not target_membership.is_active:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+
+                active_rows = list(
+                    WorkspaceMembership._base_manager.filter(
+                        user_id=user_id,
+                        workspace__organization=organization,
+                        is_active=True,
+                        deleted=False,
+                    ).only("workspace_id", "level", "role")
+                )
+                active_ws_ids = {row.workspace_id for row in active_rows}
+                managed = set(managed_ws_ids)
+                removed_rows = [
+                    row for row in active_rows if row.workspace_id in managed
+                ]
+                removed_ws_ids = {row.workspace_id for row in removed_rows}
+                if not removed_ws_ids:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+                # Another Workspace Admin is changed only by an org Admin or Owner.
+                if any(
+                    row.level_or_legacy >= Level.WORKSPACE_ADMIN for row in removed_rows
+                ):
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                    )
+                # Every org member keeps at least one workspace, as in
+                # WorkspaceMemberRemoveAPIView.
+                if removed_ws_ids == active_ws_ids:
+                    return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+
+                # Turned off, not deleted, so Reactivate can turn them back on.
                 WorkspaceMembership._base_manager.filter(
                     user_id=user_id,
-                    workspace__organization=organization,
+                    workspace_id__in=removed_ws_ids,
                     is_active=True,
                     deleted=False,
-                ).only("workspace_id", "level", "role")
+                ).update(is_active=False)
+                OrgApiKey.no_workspace_objects.filter(
+                    user_id=user_id,
+                    workspace_id__in=removed_ws_ids,
+                    enabled=True,
+                ).update(enabled=False)
+
+                clear_user_redis_cache(target_user.id, fail_closed=True)
+        except SessionCacheUnavailableError:
+            return Response(
+                {
+                    "status": False,
+                    "result": {
+                        "error": "Session cache unavailable; please try again.",
+                        "error_code": "SERVICE_UNAVAILABLE",
+                    },
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-            active_ws_ids = {row.workspace_id for row in active_rows}
-            managed = set(managed_ws_ids)
-            removed_rows = [row for row in active_rows if row.workspace_id in managed]
-            removed_ws_ids = {row.workspace_id for row in removed_rows}
-            if not removed_ws_ids:
-                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
-            # Another Workspace Admin is changed only by an org Admin or Owner.
-            if any(
-                row.level_or_legacy >= Level.WORKSPACE_ADMIN for row in removed_rows
-            ):
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
-                )
-            # Every org member keeps at least one workspace, as in
-            # WorkspaceMemberRemoveAPIView.
-            if removed_ws_ids == active_ws_ids:
-                return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
-
-            # Turned off, not deleted, so Reactivate can turn them back on.
-            WorkspaceMembership._base_manager.filter(
-                user_id=user_id,
-                workspace_id__in=removed_ws_ids,
-                is_active=True,
-                deleted=False,
-            ).update(is_active=False)
-
-            from accounts.views.workspace_management import clear_user_redis_cache
-
-            clear_user_redis_cache(target_user.id)
 
         log_audit(
             organization=organization,
@@ -1686,7 +1943,7 @@ class MemberReactivateAPIView(APIView):
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
             return self._restore_in_managed_workspaces(
-                gm, organization, user_id, managed_ws_ids
+                gm, organization, user_id, managed_ws_ids, actor=request.user
             )
 
         try:
@@ -1762,7 +2019,11 @@ class MemberReactivateAPIView(APIView):
                 user_id=user_id,
                 workspace__organization=organization,
                 is_active=False,
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=request.user,
+                updated_at=timezone.now(),
+            )
 
             if ws_restored == 0:
                 default_ws = Workspace.objects.filter(
@@ -1815,7 +2076,9 @@ class MemberReactivateAPIView(APIView):
             }
         )
 
-    def _restore_in_managed_workspaces(self, gm, organization, user_id, managed_ws_ids):
+    def _restore_in_managed_workspaces(
+        self, gm, organization, user_id, managed_ws_ids, *, actor=None
+    ):
         """Reactivate by an actor below org Admin, who administers only some
         workspaces. Turning an org membership or an account back on takes an
         org Admin or Owner, so this only turns back on the memberships, in
@@ -1862,7 +2125,11 @@ class MemberReactivateAPIView(APIView):
                 return gm.bad_request(get_error_message("NO_DEACTIVATED_MEMBERSHIP"))
             restored = WorkspaceMembership._base_manager.filter(
                 id__in=restorable_ids
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=actor,
+                updated_at=timezone.now(),
+            )
 
             from accounts.views.workspace_management import clear_user_redis_cache
 
@@ -1897,7 +2164,8 @@ class WorkspaceMemberListAPIView(APIView):
     Org Admin+ users who auto-access are included with derived WS Admin role.
     """
 
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope]
 
     @validated_request(
         query_serializer=WorkspaceMemberListRequestSerializer,
@@ -1949,7 +2217,8 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1965,9 +2234,11 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        from tfc.ee_gating import EEFeature, check_ee_feature
+        data = request.validated_data
+        if _is_custom_role_assignment(data, getattr(request, "data", None)):
+            from tfc.ee_gating import EEFeature, check_ee_feature
 
-        check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
+            check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
 
         # Verify workspace
         try:
@@ -1989,41 +2260,62 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         user_id = data["user_id"]
         new_ws_level = data["ws_level"]
 
-        # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # B2 fix: Verify actor's workspace level is strictly above target's
-        target_ws_level = ws_membership.level_or_legacy
-        if org_level < Level.ADMIN:
-            actor_ws_level = get_effective_workspace_level(request.user, workspace_id)
-            if actor_ws_level is None or actor_ws_level <= target_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+        with transaction.atomic():
+            # The target's account row, then its membership rows, in the order
+            # the other member-changing paths take them. Every decision below
+            # reads the target after these locks, so a concurrent promotion or
+            # removal is seen before the role is written.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
                 )
-            # Issue 9 fix: prevent non-Org-Admin from setting level >= their own
-            if new_ws_level >= actor_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
-                )
+                .order_by("pk")
+            )
 
-        old_level = ws_membership.level_or_legacy
-        ws_membership.level = new_ws_level
-        ws_membership.role = Level.to_ws_role(new_ws_level)
-        ws_membership.save(update_fields=["level", "role"])
+            # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
+
+            try:
+                ws_membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=user_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # The actor's workspace level must be strictly above the target's.
+            target_ws_level = ws_membership.level_or_legacy
+            if org_level < Level.ADMIN:
+                actor_ws_level = get_effective_workspace_level(
+                    request.user, workspace_id
+                )
+                if actor_ws_level is None or actor_ws_level <= target_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                    )
+                # Below org Admin, no role at or above the actor's own.
+                if new_ws_level >= actor_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                    )
+
+            old_level = ws_membership.level_or_legacy
+            ws_membership.level = new_ws_level
+            ws_membership.role = Level.to_ws_role(new_ws_level)
+            ws_membership.save(update_fields=["level", "role"])
 
         log_audit(
             organization=organization,
@@ -2053,7 +2345,8 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,
@@ -2091,42 +2384,65 @@ class WorkspaceMemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF_FROM_WS"))
 
-        # Cannot remove Org Admin+ (they auto-access all workspaces)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # Below org Admin, another Workspace Admin of this workspace stays.
-        if (
-            org_level < Level.ADMIN
-            and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-        ):
-            return gm.forbidden_response(get_error_message("WS_ROLE_MODIFY_FORBIDDEN"))
+        with transaction.atomic():
+            # The target's account row, then all of its workspace membership
+            # rows in this organization, so two removals of the same member in
+            # different workspaces wait on each other and the second counts
+            # what the first left.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            active_rows = list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
+                )
+                .order_by("pk")
+            )
 
-        # Block removal if this is the user's last workspace in the org.
-        # Every org member must have at least one workspace.
-        # Use no_workspace_objects to count across ALL workspaces (not just current).
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=user_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+            # Cannot remove Org Admin+ (they auto-access all workspaces)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(
+                    get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+                )
 
-        ws_membership.delete()
+            ws_membership = next(
+                (row for row in active_rows if row.workspace_id == workspace.pk), None
+            )
+            if ws_membership is None:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # Below org Admin, another Workspace Admin of this workspace stays.
+            if (
+                org_level < Level.ADMIN
+                and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+            ):
+                return gm.forbidden_response(
+                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                )
+
+            # Every org member keeps at least one workspace, counted across all
+            # of them under the locks above.
+            if len(active_rows) <= 1:
+                return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+
+            from accounts.models.user import OrgApiKey
+
+            ws_membership.delete()
+            OrgApiKey.no_workspace_objects.filter(
+                user_id=user_id,
+                workspace=workspace,
+                enabled=True,
+            ).update(enabled=False)
 
         log_audit(
             organization=organization,

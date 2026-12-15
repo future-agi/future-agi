@@ -2645,6 +2645,36 @@ class TestResendInviteAPIView:
         assert not inactive_user.check_password("inactivepassword123")
         assert len(sent) == 1
 
+    def test_resend_invite_mail_failure_returns_fixed_message(
+        self, auth_client, organization, inactive_user, monkeypatch
+    ):
+        """A mail failure answers with a fixed message, not the error text."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        detail = "smtp said no for synthetic-detail-7f3a"
+
+        def failing_email_helper(*args, **kwargs):
+            raise RuntimeError(detail)
+
+        monkeypatch.setattr(wm, "email_helper", failing_email_helper)
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.content.decode()
+        assert "Failed to send email" in body
+        assert "synthetic-detail-7f3a" not in body
+
 
 # =============================================================================
 # DeleteUserAPIView Tests - POST /accounts/user/delete/
@@ -3399,12 +3429,20 @@ class TestManageTeamViewDelete:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_delete_from_specific_workspace(self, auth_client, member_user, workspace):
-        """Can remove member from specific workspace only."""
-        response = auth_client.delete(
-            f"/accounts/team/users/{member_user.id}/",
-            {"workspace_id": str(workspace.id)},
+        """Can remove member from specific workspace only via query param."""
+        from accounts.models.workspace import WorkspaceMembership
+
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=member_user,
+            workspace=workspace,
+            defaults={"is_active": True},
         )
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,  # If not in workspace
-        ]
+        response = auth_client.delete(
+            f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["removed_from"] == "workspace_only"
+        ws_membership = WorkspaceMembership.no_workspace_objects.get(
+            user=member_user, workspace=workspace
+        )
+        assert ws_membership.is_active is False

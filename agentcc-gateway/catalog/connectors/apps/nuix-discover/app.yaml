@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nuix-discover"
+version: "1.0.0"
+name: "Nuix Discover"
+description: "Enterprise eDiscovery and forensic review platform for case processing, holds, and productions."
+vendor:
+  name: "Nuix"
+  domains:
+    - "nuix.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ediscovery"
+  - "litigation"
+  - "forensics"
+tags:
+  - "nuix"
+  - "legal-hold"
+  - "productions"
+  - "analytics"
+docsUrl: "https://docs.nuix.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nuix.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

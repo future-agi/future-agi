@@ -67,11 +67,23 @@ export default function Header() {
     <Stack
       direction={"row"}
       justifyContent={"space-between"}
+      alignItems={"center"}
+      flexWrap={"wrap"}
+      gap={1.5}
       sx={{
         padding: 1.75,
+        width: "100%",
+        maxWidth: "100%",
+        boxSizing: "border-box",
       }}
     >
-      <Stack direction={"row"} gap={2} alignItems={"center"}>
+      <Stack
+        direction={"row"}
+        gap={1.5}
+        alignItems={"center"}
+        flexWrap={"wrap"}
+        sx={{ minWidth: 0, flex: "1 1 auto" }}
+      >
         <BackButton
           onBack={() => {
             if (isRunning) {
@@ -123,7 +135,12 @@ export default function Header() {
           <DraftBadge>Draft</DraftBadge>
         </ShowComponent>
       </Stack>
-      <Stack direction={"row"} gap={2} alignItems={"center"}>
+      <Stack
+        direction={"row"}
+        gap={1.5}
+        alignItems={"center"}
+        sx={{ flexShrink: 0, ml: "auto" }}
+      >
         {/* TODO: Uncomment when agent playground docs URL is available
         <Button
           variant="text"

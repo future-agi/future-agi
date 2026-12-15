@@ -27,3 +27,19 @@ def test_a_typed_failure_line_is_read_as_alk_writes_it():
     )
     assert match is not None
     assert match.groups() == ("seed_failed", "world-db", "could not apply")
+
+
+def test_platform_failure_message_routes_through_c4_copy():
+    from simulate.services.harness_failure_attribution import (
+        ATTRIBUTION_TITLES,
+        COPY,
+        Attribution,
+    )
+
+    assert (
+        validation.platform_failure_message("voice_transport_unsupported")
+        == COPY["voice_transport_unsupported"]
+    )
+    fallback = validation.platform_failure_message("store_statement_failed")
+    assert ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] in fallback
+    assert "store_statement_failed" not in fallback
