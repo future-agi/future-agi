@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trellis-law"
+version: "1.0.0"
+name: "Trellis Legal Analytics"
+description: "US state trial court docket research, judge ruling analytics, and verdict intelligence."
+vendor:
+  name: "Trellis Research"
+  domains:
+    - "trellis.law"
+eeCategory: "research"
+group: "other"
+categories:
+  - "court-data"
+  - "litigation"
+  - "legal-research"
+tags:
+  - "trellis"
+  - "state-courts"
+  - "judge-analytics"
+  - "dockets"
+docsUrl: "https://trellis.law/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://trellis.law/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

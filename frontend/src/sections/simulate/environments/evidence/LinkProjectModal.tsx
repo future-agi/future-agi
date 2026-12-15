@@ -17,7 +17,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
   useAgentDetail,
-  useLinkObserveProject,
+  useEnvironmentObservability,
 } from "src/api/agents/agentDetail";
 import {
   linkedEnvironmentsKey,
@@ -92,7 +92,7 @@ export default function LinkProjectModal({
   );
   const queryClient = useQueryClient();
   const [picked, setPicked] = useState<AgentChoice | null>(null);
-  const link = useLinkObserveProject(picked?.id);
+  const link = useEnvironmentObservability(picked?.environmentId, picked?.id);
   // An agent takes one project's traffic: linking this one moves the link off
   // the agent's current project, so the modal names it first.
   const detail = useAgentDetail(picked?.id);

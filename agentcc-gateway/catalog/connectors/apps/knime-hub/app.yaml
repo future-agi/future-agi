@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "knime-hub"
+version: "1.0.0"
+name: "KNIME Business Hub"
+description: "Visual data science and analytical workflow deployment hub via hosted MCP."
+vendor:
+  name: "KNIME"
+  domains:
+    - "knime.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-science"
+  - "visual-etl"
+  - "analytics"
+tags:
+  - "knime"
+  - "data-science"
+  - "workflows"
+  - "nodes"
+docsUrl: "https://docs.knime.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.knime.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

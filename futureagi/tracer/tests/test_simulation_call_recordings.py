@@ -294,7 +294,11 @@ def span_detail(auth_client, observe_project, monkeypatch):
             monkeypatch.setattr(
                 trace_detail_reads,
                 "read_span_detail",
-                lambda **_: SimpleNamespace(spans=trace_rows, evals=[]),
+                # A complete read, as TraceDetailRead reports one: every
+                # stored row of the trace is among the spans served.
+                lambda **_: SimpleNamespace(
+                    spans=trace_rows, evals=[], has_unserved_span_rows=False
+                ),
             )
             query = {}
         else:
@@ -1931,6 +1935,19 @@ def test_the_session_mapping_gate_asks_once_per_trace_however_many_calls(
         eval_utils._prime_span_attributes_gate(spans)
 
 
+@pytest.fixture
+def stored_rows_are_served(monkeypatch):
+    """Every stored row of a trace is one of the rows served: the session
+    mapping gate's evidence read of every stored row finds nothing more."""
+    from model_hub.utils import eval_playground_span_context as span_context
+
+    monkeypatch.setattr(
+        span_context,
+        "read_trace_context_evidence",
+        lambda *args, **kwargs: span_context.TraceSpanEvidence(),
+    )
+
+
 def ch_span(trace_id, project_id, attributes, metadata, *, start=SPAN_START, extra=""):
     """A span row as the ClickHouse trace read returns it, the metadata column
     as JSON text (``toJSONString``); lean unless ``extra``, its
@@ -1977,7 +1994,7 @@ def ch_span(trace_id, project_id, attributes, metadata, *, start=SPAN_START, ext
 @pytest.mark.parametrize("level", ["traces", "full"])
 @pytest.mark.parametrize("shape", ["flat", "nested"])
 def test_the_session_mapping_gate_reads_the_metadata_of_a_clickhouse_span(
-    organization, workspace, monkeypatch, shape, level
+    organization, workspace, monkeypatch, stored_rows_are_served, shape, level
 ):
     """On the ClickHouse read source a trace's spans are built from their rows
     (``_construct_from_chspan``): a span linked to its call in its metadata
@@ -2104,7 +2121,7 @@ def _trace_reader(lean_rows, heavy_rows, calls):
 @pytest.mark.parametrize("level", ["traces", "full"])
 @pytest.mark.parametrize("place", EXTRA_LINK_PLACES)
 def test_the_session_mapping_gate_reads_the_attributes_extra_of_a_clickhouse_span(
-    organization, workspace, monkeypatch, place, level
+    organization, workspace, monkeypatch, stored_rows_are_served, place, level
 ):
     """On the ClickHouse read source the gated mapping reads every span of the
     trace with its attributes_extra: a span linked to its call there only is
@@ -2182,7 +2199,7 @@ def _session_of_one_trace(organization, workspace, monkeypatch, level):
 
 @pytest.mark.parametrize("level", ["traces", "full"])
 def test_the_session_mapping_gate_serves_a_child_span_as_its_trace_is_served(
-    organization, workspace, monkeypatch, level
+    organization, workspace, monkeypatch, stored_rows_are_served, level
 ):
     """A child span that links no call itself is read without recordings
     where its trace's root links a withheld call, as the trace detail serves
@@ -2209,7 +2226,7 @@ def test_the_session_mapping_gate_serves_a_child_span_as_its_trace_is_served(
 
 
 def test_the_session_mapping_reads_a_trace_once_however_many_paths_walk_it(
-    organization, workspace, monkeypatch
+    organization, workspace, monkeypatch, stored_rows_are_served
 ):
     from model_hub.utils.eval_playground_span_context import span_recordings_withheld
     from tracer.services.clickhouse.v2.eval_loader import eval_read_source
