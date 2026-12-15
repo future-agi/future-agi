@@ -51,7 +51,7 @@ tools:
     access: write
   - name: run_dataset_evals
     group: datasets
-    description: Start the configured evaluations for a dataset.
+    description: Start the configured evaluations for a dataset. To retry only failed cells, set failed_only to true and supply the required experiment_id.
     operation: {method: POST, path: "/model-hub/develops/{dataset_id}/start_evals_process/"}
     access: write
     open_world: true
@@ -365,6 +365,7 @@ tools:
     access: read
     pagination:
       limit: {maximum: 100}
+      page_size: {maximum: 100}
   - name: get_annotation_item_detail
     group: annotations
     description: Return everything needed to annotate one queue item; reserve=true acquires an editing reservation for the caller. Includes its source content, the queue instructions, every label with its settings (the allowed values a submitted value must match), any annotations already recorded, and the next/previous item ids. Call this before submit_annotation; the label settings are not available anywhere else.
@@ -443,12 +444,13 @@ tools:
   # simulation: agents and their versions, through the version engine
   - name: create_agent
     group: simulation
-    description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent''s versions are built from with create_environment_build''s agent version body.'
+    description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build''s agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead. Changing the production project of an agent an environment manages, or taking the project of such an agent, is refused with managed_by_environment.'
     operation: {method: POST, path: "/simulate/agent-definitions/create/"}
     access: write
+    open_world: true
   - name: update_agent
     group: simulation
-    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.
+    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version. An agent an environment manages is refused with managed_by_environment.
     operation: {method: PUT, path: "/simulate/agent-definitions/{agent_id}/edit/"}
     access: write
   - name: archive_agent
@@ -489,7 +491,7 @@ tools:
     access: read
   - name: connect_agent
     group: simulation
-    description: 'Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder''s archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.'
+    description: 'Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder''s archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building. Taking the production project of an agent an environment manages is refused with managed_by_environment.'
     operation: {method: POST, path: "/simulate/agents/connect/"}
     access: write
     idempotent: true
@@ -540,9 +542,10 @@ tools:
     access: destructive
   - name: set_production_version
     group: simulation
-    description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
+    description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. A follower whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges. Returns the version and the environments moved to it; followers still validating move once their check passes.
     operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/"}
     access: write
+    open_world: true
     idempotent: true
   - name: list_agent_runs
     group: simulation
@@ -614,7 +617,7 @@ tools:
     idempotent: true
   - name: create_environment_build
     group: simulation
-    description: 'Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider''s name for the agent from the preflight probe''s target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment''s first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent''s version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version''s source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version''s own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment''s ID; poll get_environment_build until it is built, then read get_harness_environment.'
+    description: 'Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider''s name for the agent from the preflight probe''s target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment''s first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a version of an agent connected with connect_agent (a code agent) or with create_agent (a Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent), its later versions from change_agent_version included, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version''s source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version''s own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment''s ID; poll get_environment_build until it is built, then read get_harness_environment.'
     operation: {method: POST, path: "/simulate/api/harness-jobs/"}
     access: write
     open_world: true
@@ -705,7 +708,7 @@ tools:
     access: read
   - name: run_environment
     group: simulation
-    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.
+    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id, or pass persona_id to run with a saved persona matching the environment's channel. Check get_environment_run_plan first; read each trial with get_call_execution.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/run/"}
     access: write
     open_world: true
@@ -823,9 +826,10 @@ tools:
     access: destructive
   - name: set_environment_default_version
     group: simulation
-    description: Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.
+    description: Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes; that check runs in a build sandbox and makes model calls, which may incur usage charges. Returns every version.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/"}
     access: write
+    open_world: true
     idempotent: true
   - name: get_environment_version_diff
     group: simulation
@@ -839,9 +843,10 @@ tools:
     access: read
   - name: set_environment_agent_policy
     group: simulation
-    description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+    description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). Moving to another agent version whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the environment moves once the check passes.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/agent-policy/"}
     access: write
+    open_world: true
     idempotent: true
   - name: preview_environment_lock
     group: simulation
@@ -1139,7 +1144,7 @@ tools:
     entitlement: fix_my_agent
   - name: launch_epoch
     group: epoch
-    description: Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
+    description: Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.
     operation: {method: POST, path: "/simulate/api/agent-fix-runs/"}
     access: write
     idempotent: false
@@ -1187,9 +1192,10 @@ tools:
     entitlement: fix_my_agent
   - name: make_epoch_candidate_default
     group: epoch
-    description: Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+    description: Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
     operation: {method: POST, path: "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/"}
     access: write
+    open_world: true
     entitlement: fix_my_agent
   - name: open_epoch_candidate_pull_request
     group: epoch

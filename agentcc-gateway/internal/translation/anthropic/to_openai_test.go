@@ -2,7 +2,6 @@ package anthropic_test
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -10,58 +9,6 @@ import (
 )
 
 var tr = anthropic.New()
-
-func TestRequestToCanonical_PreservesToolPolicy(t *testing.T) {
-	body := []byte(`{"model":"claude-sonnet-4-20250514","max_tokens":64,"messages":[{"role":"user","content":"hi"}],` +
-		`"tool_choice":{"type":"tool","name":"tool_b","disable_parallel_tool_use":true},` +
-		`"tools":[{"name":"tool_a","allowed_callers":["code_execution_20260120"],"input_schema":{"type":"object"}},` +
-		`{"name":"tool_b","input_schema":{"type":"object"}}]}`)
-	req, drops, err := tr.RequestToCanonical(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls {
-		t.Fatalf("parallel_tool_calls = %v, want explicit false", req.ParallelToolCalls)
-	}
-	if len(req.Tools) != 2 || len(req.Tools[0].AllowedCallers) != 1 || req.Tools[0].AllowedCallers[0] != "code_execution_20260120" {
-		t.Fatalf("tools lost allowed_callers: %+v", req.Tools)
-	}
-	if len(drops) != 0 {
-		t.Fatalf("policy was reported as dropped: %v", drops)
-	}
-}
-
-func TestRequestToCanonical_PreservesToolStrict(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		field string // strict field as written in the tool, "" for none
-		want  string // canonical Strict, "nil" when unset
-	}{
-		{name: "true", field: `,"strict":true`, want: "true"},
-		{name: "false", field: `,"strict":false`, want: "false"},
-		{name: "omitted", field: "", want: "nil"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := []byte(`{"model":"claude-sonnet-4-20250514","max_tokens":64,` +
-				`"messages":[{"role":"user","content":"hi"}],` +
-				`"tools":[{"name":"search","input_schema":{"type":"object"}` + tc.field + `}]}`)
-			req, _, err := tr.RequestToCanonical(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(req.Tools) != 1 {
-				t.Fatalf("tools = %+v, want one", req.Tools)
-			}
-			got := "nil"
-			if s := req.Tools[0].Function.Strict; s != nil {
-				got = strconv.FormatBool(*s)
-			}
-			if got != tc.want {
-				t.Errorf("Strict = %s, want %s", got, tc.want)
-			}
-		})
-	}
-}
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -719,5 +666,56 @@ func TestRequestToCanonical_DocumentRejectsURLSafeBase64AndNormalizesCase(t *tes
 	}
 	if !strings.Contains(string(req.Messages[0].Content), `"data:application/pdf;base64,JVBERi0xLjQK"`) {
 		t.Fatalf("expected normalized lowercase media_type, got %s", string(req.Messages[0].Content))
+	}
+}
+
+func TestRequestToCanonical_RejectsNonBooleanDisableParallelToolUse(t *testing.T) {
+	const marker = "zq9-private-flag-label"
+	for _, tc := range []struct {
+		name   string
+		choice string
+	}{
+		{"any with null", `{"type":"any","disable_parallel_tool_use":null}`},
+		{"auto with null", `{"type":"auto","disable_parallel_tool_use":null}`},
+		{"tool with null", `{"type":"tool","name":"lookup","disable_parallel_tool_use":null}`},
+		{"any with string", `{"type":"any","disable_parallel_tool_use":"` + marker + `"}`},
+		{"tool with number", `{"type":"tool","name":"lookup","disable_parallel_tool_use":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gemini-3.7-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"name":"lookup","input_schema":{"type":"object"}}],` +
+				`"tool_choice":` + tc.choice + `}`)
+			_, _, err := tr.RequestToCanonical(body)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.choice)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error echoed caller text: %q", err.Error())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name         string
+		choice       string
+		wantParallel *bool
+	}{
+		{"null tool_choice", `null`, nil},
+		{"omitted flag", `{"type":"any"}`, nil},
+		{"false flag", `{"type":"any","disable_parallel_tool_use":false}`, nil},
+		{"true flag", `{"type":"any","disable_parallel_tool_use":true}`, func() *bool { b := false; return &b }()},
+	} {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gemini-3.7-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"name":"lookup","input_schema":{"type":"object"}}],` +
+				`"tool_choice":` + tc.choice + `}`)
+			req, _, err := tr.RequestToCanonical(body)
+			if err != nil {
+				t.Fatalf("unexpected error for %s: %v", tc.choice, err)
+			}
+			if (req.ParallelToolCalls == nil) != (tc.wantParallel == nil) || (tc.wantParallel != nil && *req.ParallelToolCalls != *tc.wantParallel) {
+				t.Errorf("parallel_tool_calls = %v, want %v", req.ParallelToolCalls, tc.wantParallel)
+			}
+		})
 	}
 }

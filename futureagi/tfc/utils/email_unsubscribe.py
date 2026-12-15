@@ -357,6 +357,8 @@ def _remove_monitor_recipient(link: Link) -> str:
     """Drop the address from one monitor's recipient list, under its row lock.
     Only someone who can edit the monitor adds an address back, so a link
     never does: the owner may have removed it on purpose since."""
+    from django.utils import timezone
+
     with transaction.atomic():
         monitor = _monitor(link.scope, lock=True)
         if monitor is None:
@@ -366,7 +368,17 @@ def _remove_monitor_recipient(link: Link) -> str:
         if len(kept) == len(recipients):
             return UNCHANGED
         monitor.notification_emails = kept
-        monitor.save(update_fields=["notification_emails", "updated_at"])
+        logs = list(monitor.logs or [])
+        logs.append(
+            {
+                "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "type": "UNSUBSCRIBE",
+                "email": link.email,
+                "message": f"Recipient {link.email} unsubscribed from monitor alerts",
+            }
+        )
+        monitor.logs = logs
+        monitor.save(update_fields=["notification_emails", "logs", "updated_at"])
     return CHANGED
 
 

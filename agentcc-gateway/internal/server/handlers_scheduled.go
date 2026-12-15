@@ -4,30 +4,62 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
 
+func writeScheduledStoreUnavailable(w http.ResponseWriter, err error) {
+	slog.Warn("scheduled store unavailable", "error", err)
+	models.WriteError(w, &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    models.ErrTypeServer,
+		Code:    "store_unavailable",
+		Message: "Scheduled store unavailable, try again",
+	})
+}
+
 // scheduledSubmitRequest is the API request body for submitting a scheduled job.
 type scheduledSubmitRequest struct {
-	ScheduledAt string                          `json:"scheduled_at"` // RFC3339
-	Delay       string                          `json:"delay"`        // Go duration string
-	Request     json.RawMessage                 `json:"request"`
-	WebhookURL  string                          `json:"webhook_url"`
-	Metadata    map[string]string               `json:"metadata"`
+	ScheduledAt string            `json:"scheduled_at"` // RFC3339
+	Delay       string            `json:"delay"`        // Go duration string
+	Request     json.RawMessage   `json:"request"`
+	WebhookURL  string            `json:"webhook_url"`
+	Metadata    map[string]string `json:"metadata"`
 }
 
 // admitScheduledCaller checks the same credentials and IP rules as the async
 // result routes before returning the owner used by the scheduled store.
 func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
-	caller, ok := h.asyncCaller(r)
+	if _, inCtx := middleware.KeyIdentity(r.Context()); !inCtx && !middleware.IsLicenseAuthorized(r.Context()) && h.keyStore != nil {
+		if raw := middleware.RequestAPIKey(r); raw != "" {
+			if key := h.keyStore.Authenticate(raw); key != nil {
+				id := h.keyStore.Identity(key)
+				var caller asyncCallerInfo
+				caller.orgID = id.OrgID
+				if id.OrgID != "" {
+					caller.principal = "org:" + id.OrgID
+				} else {
+					caller.principal = "key:" + id.KeyID
+				}
+				caller.rawKey = raw
+				caller.identity = key.ScheduledIdentity()
+				if err := h.resultNetworkAdmission(r, &caller); err != nil {
+					models.WriteError(w, err)
+					return asyncCallerInfo{}, false
+				}
+				return caller, true
+			}
+		}
+	}
+	caller, ok := h.asyncCaller(w, r)
 	if !ok {
-		models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 		return asyncCallerInfo{}, false
 	}
 	if err := h.resultNetworkAdmission(r, &caller); err != nil {
@@ -42,15 +74,14 @@ func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) 
 	return caller, true
 }
 
+func errScheduledNotConfigured() *models.APIError {
+	return errEndpointNotConfigured("Scheduled completions are not available in this build: scheduled jobs are not org-scoped, billed or attributed")
+}
+
 // SubmitScheduled handles POST /v1/scheduled.
 func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusNotImplemented,
-			Type:    models.ErrTypeServer,
-			Code:    "not_enabled",
-			Message: "Scheduled completions are not enabled",
-		})
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -119,32 +150,38 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	// OrgID stays empty, so max_pending_jobs keeps counting every pending job
 	// together as before; ownership is the Principal.
 	job := &scheduled.ScheduledJob{
-		ID:          scheduled.NewJobID(),
-		Principal:   caller.principal,
-		Submitter:   caller.identity,
-		ClientIP:    trustedClientIP(r, h.resultIPACL.TrustedProxies),
-		Headers:     scheduledReplayHeaders(r),
-		Status:      scheduled.StatusPending,
-		ScheduledAt: scheduledAt,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-		Request:     req.Request,
-		Model:       partial.Model,
-		MaxAttempts: h.scheduledRetryAttempts,
-		WebhookURL:  req.WebhookURL,
-		Metadata:    req.Metadata,
+		ID:            scheduled.NewJobID(),
+		Principal:     caller.principal,
+		Submitter:     caller.identity,
+		SubmitterHash: caller.keyHash,
+		ClientIP:      trustedClientIP(r, h.resultIPACL.TrustedProxies),
+		Headers:       scheduledReplayHeaders(r),
+		Status:        scheduled.StatusPending,
+		ScheduledAt:   scheduledAt,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
+		Request:       req.Request,
+		Model:         partial.Model,
+		MaxAttempts:   h.scheduledRetryAttempts,
+		WebhookURL:    req.WebhookURL,
+		Metadata:      req.Metadata,
 	}
 
 	// A job can become due before the submit response has finished encoding.
 	queued := *job
 	if err := h.scheduledStore.Create(&queued); err != nil {
-		if err == scheduled.ErrOrgLimitExceeded {
+		if errors.Is(err, scheduled.ErrOrgLimitExceeded) {
 			models.WriteError(w, &models.APIError{
 				Status:  http.StatusTooManyRequests,
 				Type:    "rate_limit_error",
 				Code:    "too_many_jobs",
 				Message: "Maximum pending scheduled jobs exceeded",
 			})
+			return
+		}
+		var storeErr *scheduled.StoreError
+		if errors.As(err, &storeErr) {
+			writeScheduledStoreUnavailable(w, err)
 			return
 		}
 		models.WriteError(w, models.ErrInternal("Failed to create scheduled job: "+err.Error()))
@@ -159,7 +196,7 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 // GetScheduledJob handles GET /v1/scheduled/{job_id}.
 func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -177,7 +214,11 @@ func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 	// Another owner's job gets the same 404 as an unknown id.
 	job, err := h.scheduledStore.GetForPrincipal(jobID, caller.principal)
 	if err != nil {
-		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+		if errors.Is(err, scheduled.ErrJobNotFound) {
+			models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+			return
+		}
+		writeScheduledStoreUnavailable(w, err)
 		return
 	}
 
@@ -188,7 +229,7 @@ func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 // ListScheduledJobs handles GET /v1/scheduled.
 func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -209,6 +250,11 @@ func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, err := h.scheduledStore.ListByPrincipal(caller.principal, status, limit)
 	if err != nil {
+		var storeErr *scheduled.StoreError
+		if errors.As(err, &storeErr) {
+			writeScheduledStoreUnavailable(w, err)
+			return
+		}
 		models.WriteError(w, models.ErrInternal("Failed to list jobs: "+err.Error()))
 		return
 	}
@@ -223,7 +269,7 @@ func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 // CancelScheduledJob handles DELETE /v1/scheduled/{job_id}.
 func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 	if h.scheduledStore == nil {
-		models.WriteError(w, models.ErrNotFound("not_enabled", "Scheduled completions are not enabled"))
+		models.WriteError(w, errScheduledNotConfigured())
 		return
 	}
 
@@ -251,7 +297,11 @@ func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+		if errors.Is(err, scheduled.ErrJobNotFound) {
+			models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+			return
+		}
+		writeScheduledStoreUnavailable(w, err)
 		return
 	}
 

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ifs-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ifs-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "IFS Cloud ERP API key"
+      help: "API credential from your IFS Cloud ERP developer settings."
+      helpUrl: "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/"
+  verify:
+    tool: "list_ifs_vouchers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/"
+    format: "openapi-3"
+    sha256: "2ae9714241e00da17e2fd1be953d5d6c4a4312b40a938f14960e661042f2f46f"
+    licence: "Vendor API specification at ifs.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
