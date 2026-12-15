@@ -94,7 +94,7 @@ from accounts.utils import (
     generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
-    lock_account_membership_and_seats,
+    lock_accounts_memberships_and_seats,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -691,15 +691,17 @@ class WorkspaceInviteAPIView(APIView):
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
             with transaction.atomic():
+                # Batch-lock ALL existing target users -> org memberships ->
+                # workspace seats in canonical PK order before iterating so
+                # concurrent multi-user invites cannot deadlock AB-BA.
+                locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
+                    organization,
+                    [target for _, target in resolved_batch if target is not None],
+                    workspace_ids=target_workspace_ids,
+                )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
-                        # Lock account -> org membership -> workspace seats in canonical
-                        # pk order before mutating org membership or workspace seats.
-                        org_mem, _locked_seats = lock_account_membership_and_seats(
-                            organization,
-                            target_user,
-                            workspace_ids=target_workspace_ids,
-                        )
+                        org_mem = locked_org_mems.get(target_user.pk)
                         if org_mem and not org_mem.is_active:
                             org_mem.is_active = True
                             org_mem.deleted = False

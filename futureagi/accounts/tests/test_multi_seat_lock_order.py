@@ -174,6 +174,61 @@ def test_workspace_invite_locks_in_canonical_order_for_reversed_workspaces():
     _assert_canonical_lock_order(locked)
 
 
+def test_workspace_invite_multi_user_batch_locks_tables_once_in_canonical_order():
+    org, ws_a, ws_b, owner, member_a = _make_org_with_two_workspaces()
+    tag = uuid.uuid4().hex[:8]
+    member_b = User.objects.create_user(
+        email=f"member-b-{tag}@example.com",
+        password="test-password-123",
+        name="Member B",
+        organization=org,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=True,
+    )
+    member_b_mem = OrganizationMembership.no_workspace_objects.create(
+        user=member_b,
+        organization=org,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    for ws in (ws_a, ws_b):
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_b,
+            workspace=ws,
+            role=OrganizationRoles.WORKSPACE_VIEWER,
+            level=Level.WORKSPACE_VIEWER,
+            is_active=True,
+            organization_membership=member_b_mem,
+        )
+
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/accounts/workspace/invite/",
+        {
+            "emails": [member_b.email, member_a.email],
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "workspace_ids": [str(ws_b.id), str(ws_a.id)],
+        },
+        format="json",
+    )
+    force_authenticate(request, user=owner)
+    request.organization = org
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = WorkspaceInviteAPIView.as_view()(request)
+
+    assert response.status_code == 200
+    locked = _extract_locked_tables(ctx.captured_queries)
+    tables = [table for table, _ in locked]
+    assert tables[:3] == [
+        User._meta.db_table,
+        OrganizationMembership._meta.db_table,
+        WorkspaceMembership._meta.db_table,
+    ]
+    _assert_canonical_lock_order(locked)
+
+
 def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
     """Verify every pair of multi-seat writers acquires locks with zero inversions."""
     org, ws_a, ws_b, owner, member = _make_org_with_two_workspaces()
