@@ -898,6 +898,8 @@ class LivekitService(VoiceServiceBlueprint):
         )
         if (
             expected_provider_call_id is not None
+            and isinstance(provider_data, dict)
+            and provider_data.get("room_name")
             and not provider_payload_matches_call_id(
                 PROVIDER_KEY, provider_data, expected_provider_call_id
             )
@@ -1117,8 +1119,11 @@ class LivekitService(VoiceServiceBlueprint):
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         provider_data = (call.provider_call_data or {}).get(PROVIDER_KEY)
-        if not provider_payload_matches_call_id(
-            PROVIDER_KEY, provider_data, expected_provider_call_id
+        if not isinstance(provider_data, dict) or (
+            provider_data.get("room_name")
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
         ):
             logger.warning(
                 "livekit_costs_skipped_for_other_call", call_id=str(call_execution_id)

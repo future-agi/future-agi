@@ -872,15 +872,16 @@ async def fetch_and_persist_call_result(
             heartbeater.details = (f"extracting recordings for {input.call_id}",)
 
             # Recordings come only from the initiated call's stored payload;
-            # without a verified call id there is nothing to copy.
+            # without that call id there is nothing to copy.
+            expected_id = input.provider_call_id or ""
             if known_engine is None:
                 recording_urls = await voice_manager.extract_and_persist_recordings(
                     input.call_id
                 )
-            elif verified_provider_call_id:
+            elif expected_id:
                 recording_urls = await known_engine.extract_and_persist_recordings(
                     input.call_id,
-                    expected_provider_call_id=verified_provider_call_id,
+                    expected_provider_call_id=expected_id,
                 )
             else:
                 recording_urls = RecordingUrls()
@@ -933,9 +934,9 @@ async def fetch_and_persist_call_result(
             costs: CostBreakdown | None
             if known_engine is None:
                 costs = await voice_manager.extract_costs(input.call_id)
-            elif verified_provider_call_id:
+            elif expected_id:
                 costs = await known_engine.extract_verified_costs(
-                    input.call_id, verified_provider_call_id
+                    input.call_id, expected_id
                 )
             else:
                 costs = None
