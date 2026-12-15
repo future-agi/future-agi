@@ -154,6 +154,8 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     has_stored_tool_calls_data,
     sub_goal_result,
+    unverified_checks_for_run,
+    unverified_checks_for_versions,
     unverified_checks_pair_for_versions,
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
@@ -349,34 +351,12 @@ def _fix_run_excused_sub_goals(
     ):
         return {}
     lookup_keys = list(dict.fromkeys([*keys, *req.variation_parents.values()]))
-    unverified_readiness, unverified_captured = unverified_checks_pair_for_versions(
+    live = unverified_checks_for_versions(
         source_run.suite_version_id,
         source_run.environment_version_id,
         lookup_keys,
         agent_version_id=fix_run.base_agent_version_id,
     )
-    if unverified_readiness != unverified_captured:
-        any_with_calls = _keys_with_any_stored_tool_calls(
-            HostedHarnessExecution.no_workspace_objects.filter(
-                job=source_run,
-                source_scenario__scenario_key__in=lookup_keys,
-            ).values_list(
-                "source_scenario__scenario_key", "call_execution__provider_call_data"
-            )
-        )
-        live = {
-            lookup_key: names
-            for lookup_key in lookup_keys
-            if (
-                names := (
-                    unverified_captured
-                    if lookup_key in any_with_calls
-                    else unverified_readiness
-                ).get(lookup_key)
-            )
-        }
-    else:
-        live = unverified_readiness
     out = {}
     for key in keys:
         excused = _excused_for_key(live, key, req.variation_parents)
@@ -670,12 +650,11 @@ def source_failures(
         .order_by("trial_index", "execution_key")
     )
     frozen_excused = request.excused_sub_goals
-    unverified_readiness, unverified_captured = (
-        ({}, {})
+    live_source_excused: dict[str, list[str]] = (
+        {}
         if frozen_excused is not None
-        else unverified_checks_pair_for_versions(
-            source_run.suite_version_id,
-            source_run.environment_version_id,
+        else unverified_checks_for_run(
+            source_run,
             (
                 request.variation_parents.get(
                     execution.source_scenario.scenario_key,
@@ -683,23 +662,6 @@ def source_failures(
                 )
                 for execution in executions
             ),
-            agent_version_id=getattr(source_run, "agent_version_id", None),
-        )
-    )
-    any_with_calls = (
-        set()
-        if frozen_excused is not None
-        else _keys_with_any_stored_tool_calls(
-            (
-                request.variation_parents.get(
-                    execution.source_scenario.scenario_key,
-                    execution.source_scenario.scenario_key,
-                ),
-                execution.call_execution.provider_call_data
-                if execution.call_execution is not None
-                else None,
-            )
-            for execution in executions
         )
     )
     found: dict[str, tuple[Any, CheckRecord]] = {}
@@ -710,12 +672,6 @@ def source_failures(
             extra: Sequence[str] = allowed or ()
         else:
             allowed = None
-            lookup_key = request.variation_parents.get(key, key)
-            live_source_excused = (
-                unverified_captured
-                if lookup_key in any_with_calls
-                else unverified_readiness
-            )
             extra = (
                 _excused_for_key(live_source_excused, key, request.variation_parents)
                 or ()

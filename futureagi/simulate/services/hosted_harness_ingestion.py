@@ -1514,7 +1514,6 @@ def _apply_receipt_to_call(
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
     metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
-    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
     chat_stored = False
@@ -1709,10 +1708,14 @@ def _apply_receipt_to_call(
             del provider_data["livekit"]
         call.provider_call_data = provider_data
         update_fields.append("provider_call_data")
-    unverified = (
-        unverified_checks(job, metadata[SCENARIO_KEY], captured_tool_calls=True)
-        if has_stored_tool_calls_data(call.provider_call_data)
-        else unverified_checks(job, metadata[SCENARIO_KEY])
+    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
+    # Read after the tool calls are stored: a call that captured some grades the checks that read only them.
+    unverified = unverified_checks(
+        job,
+        metadata[SCENARIO_KEY],
+        calls_captured=has_stored_tool_calls_data(
+            getattr(call, "provider_call_data", None)
+        ),
     )
     if unverified:
         metadata[UNVERIFIED_KEY] = unverified
@@ -2129,15 +2132,9 @@ def calls_seen(
     suite_version_id: Any,
     environment_version_id: Any,
     entries: Mapping[str, Mapping[str, Any]],
-    *,
-    agent_version_id: Any = None,
-    captured_tool_calls: bool | None = None,
 ) -> bool:
-    """Whether a run of the pair sees the agent's tool calls: uses the call's captured tool calls when known,
-    otherwise falls back to whether `tool_routing` readiness reads Blocked or Unavailable (`uncaptured`). Read only
-    when a proof excuses a check and names what it reads."""
-    if captured_tool_calls is not None:
-        return bool(captured_tool_calls)
+    """Whether a run of the pair sees the agent's tool calls: False when its `tool_routing` readiness reads Blocked or
+    Unavailable (`uncaptured`). Read only when a proof excuses a check and names what it reads."""
     if not any(one.get("excused") and one.get("evidence") for one in entries.values()):
         return True
     from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
@@ -2154,16 +2151,12 @@ def calls_seen(
     if environment_version is None or suite_version is None:
         return True
     return "tool_calls" not in uncaptured(
-        environment_version.job,
-        suite_version,
-        environment_version,
-        entries,
-        agent_version_id=agent_version_id,
+        environment_version.job, suite_version, environment_version, entries
     )
 
 
 def has_stored_tool_calls_data(provider_data: Any) -> bool:
-    """Whether ``provider_call_data`` holds a non-empty list of captured tool calls."""
+    """Whether a call's ``provider_call_data`` holds tool calls its run captured."""
     if not isinstance(provider_data, Mapping):
         return False
     livekit_data = provider_data.get("livekit")
@@ -2180,23 +2173,16 @@ def unverified_checks_pair_for_versions(
     *,
     agent_version_id: Any = None,
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Return ``(readiness_unverified, captured_unverified)`` in one proof query.
-
-    ``captured_unverified`` treats tool calls as seen (for calls whose stored
-    ``tool_calls`` is non-empty); ``readiness_unverified`` lets readiness decide.
-    """
+    """Unverified checks per scenario key, two ways from one proof read: for a call that captured no tool calls, where
+    readiness says whether the run sees them (`calls_seen`), and for a call that captured some, which grades the checks
+    that read only them. One pair for a run's grading and for Epoch, so both read a trial the same way."""
     entries = case_proofs_for_versions(
         suite_version_id,
         environment_version_id,
         scenario_keys,
         agent_version_id=agent_version_id,
     )
-    seen = calls_seen(
-        suite_version_id,
-        environment_version_id,
-        entries,
-        agent_version_id=agent_version_id,
-    )
+    seen = calls_seen(suite_version_id, environment_version_id, entries)
     by_readiness = {
         key: names
         for key, entry in entries.items()
@@ -2220,7 +2206,6 @@ def unverified_checks_for_versions(
     scenario_keys: Iterable[str],
     *,
     agent_version_id: Any = None,
-    captured_tool_calls: bool | None = None,
 ) -> dict[str, list[str]]:
     """Current unverified checks (`never_verified`) per scenario key, from `case_proofs_for_versions`: one list for a
     run's grading and for Epoch, so both read a trial the same way."""
@@ -2230,13 +2215,7 @@ def unverified_checks_for_versions(
         scenario_keys,
         agent_version_id=agent_version_id,
     )
-    seen = calls_seen(
-        suite_version_id,
-        environment_version_id,
-        entries,
-        agent_version_id=agent_version_id,
-        captured_tool_calls=captured_tool_calls,
-    )
+    seen = calls_seen(suite_version_id, environment_version_id, entries)
     return {
         key: names
         for key, entry in entries.items()
@@ -2247,8 +2226,6 @@ def unverified_checks_for_versions(
 def unverified_checks_for_run(
     job: HostedHarnessJob,
     scenario_keys: Iterable[str],
-    *,
-    captured_tool_calls: bool | None = None,
 ) -> dict[str, list[str]]:
     """Current proof-excused checks per scenario key for ``job``'s suite and environment
     versions in one query."""
@@ -2257,24 +2234,25 @@ def unverified_checks_for_run(
         job.environment_version_id,
         scenario_keys,
         agent_version_id=getattr(job, "agent_version_id", None),
-        captured_tool_calls=captured_tool_calls,
     )
 
 
 def unverified_checks(
-    job: HostedHarnessJob,
-    scenario_key: str,
-    *,
-    captured_tool_calls: bool | None = None,
+    job: HostedHarnessJob, scenario_key: str, *, calls_captured: bool = False
 ) -> list[str]:
     """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
     run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
-    reference, not the agent, so another version's still says which checks it could verify."""
-    return unverified_checks_for_run(
-        job,
+    reference, not the agent, so another version's still says which checks it could verify. ``calls_captured`` says the
+    call captured tool calls, so its checks that read only them are graded whatever readiness reads."""
+    if not calls_captured:
+        return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
+    entry = case_proofs_for_versions(
+        job.suite_version_id,
+        job.environment_version_id,
         [scenario_key],
-        captured_tool_calls=captured_tool_calls,
-    ).get(scenario_key, [])
+        agent_version_id=getattr(job, "agent_version_id", None),
+    ).get(scenario_key)
+    return never_verified(entry) if entry else []
 
 
 def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:

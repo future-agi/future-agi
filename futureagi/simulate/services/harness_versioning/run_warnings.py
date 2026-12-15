@@ -170,20 +170,18 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    seen = calls_seen(
-        suite_version.id,
-        environment_version.id,
-        entries,
-        agent_version_id=agent_version_id,
-    )
+    seen = calls_seen(suite_version.id, environment_version.id, entries)
     affected: list[str] = []
     checks: set[str] = set()
+    # Read Not measured only on a call that captures no tool calls (the run's grading reads each call's own).
+    calls_only: set[str] = set()
     tools: set[str] = set()
     for key, entry in entries.items():
         unverified = never_verified(entry, calls_seen=seen)
         if unverified:
             affected.append(key)
             checks.update(unverified)
+            calls_only.update(set(unverified) - set(never_verified(entry)))
             tools.update(str(one) for one in entry.get("assumed") or [])
     if not affected:
         return []
@@ -197,8 +195,13 @@ def _not_measured_warnings(
     return [
         _warning(
             "checks_not_measured",
-            f"{_names(sorted(checks))} may read Not measured in {count}"
-            f" scenario{'s' if count != 1 else ''} if the run does not capture the agent's tool calls: {why}",
+            f"{_names(sorted(checks))} will read Not measured in {count}"
+            f" scenario{'s' if count != 1 else ''}: {why}"
+            + (
+                f". A call that captures the agent's tool calls scores {_names(sorted(calls_only))}"
+                if calls_only
+                else ""
+            ),
             "suite",
             scenario_keys=affected,
         )
