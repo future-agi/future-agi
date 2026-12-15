@@ -838,8 +838,19 @@ class MCPConnectorProxy:
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
         try:
+            post_before_send = before_send
             if before_send is not None:
                 await before_send()
+                first_post_checked = True
+
+                async def _post_before_send():
+                    nonlocal first_post_checked
+                    if first_post_checked:
+                        first_post_checked = False
+                        return
+                    await before_send()
+
+                post_before_send = _post_before_send
             if getattr(self, "background_analysis", None) is not None:
                 from channels.db import database_sync_to_async
 
@@ -870,7 +881,7 @@ class MCPConnectorProxy:
                         payload,
                         headers,
                         needs="content",
-                        before_send=before_send,
+                        before_send=post_before_send,
                         allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
@@ -948,8 +959,19 @@ class MCPConnectorProxy:
     def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
         try:
+            post_before_send = before_send
             if before_send is not None:
                 before_send()
+                first_post_checked = True
+
+                def _post_before_send():
+                    nonlocal first_post_checked
+                    if first_post_checked:
+                        first_post_checked = False
+                        return
+                    before_send()
+
+                post_before_send = _post_before_send
 
             def _before_save():
                 self._check_background()
@@ -975,7 +997,7 @@ class MCPConnectorProxy:
                         payload,
                         headers,
                         needs="content",
-                        before_send=before_send,
+                        before_send=post_before_send,
                         allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
