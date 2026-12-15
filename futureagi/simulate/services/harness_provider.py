@@ -2192,7 +2192,9 @@ def _analyze_source_archive(
     )
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
+def _preflight_source_connectors(
+    organization, payload, workspace_id=None, *, refuse_blocked: bool = False
+):
     """Scan the submitted source the same way authoring will, so preflight asks for the
     credential family the agent actually uses instead of every family."""
     # Remote/provider/website targets have no source tree to acquire. Provider metadata
@@ -2201,6 +2203,19 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    if refuse_blocked and _source_inspection_enabled():
+        from simulate.services.harness_source_inspection import (
+            blocker_error,
+            inspect_source,
+        )
+
+        blocker = inspect_source(
+            archive,
+            subfolder=payload["source"].get("subfolder"),
+            entry=_picked_entry_text(payload),
+        ).first_blocker
+        if blocker is not None:
+            raise blocker_error(blocker)
     return _analyze_source_archive(archive, payload)
 
 
@@ -2303,12 +2318,15 @@ def _validate_required_credential_files(
     *,
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    refuse_blocked: bool = False,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
-    analysis = _preflight_source_connectors(organization, payload, workspace_id)
+    analysis = _preflight_source_connectors(
+        organization, payload, workspace_id, refuse_blocked=refuse_blocked
+    )
     (
         _,
         file_aliases,
@@ -4996,6 +5014,7 @@ class HostedHarnessProvider:
                 stored_secrets=_stored_secrets_for(
                     connected_runtime if connected_build else None
                 ),
+                refuse_blocked=replayed is None,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

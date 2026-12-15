@@ -22,7 +22,7 @@ import tarfile
 import time
 import tomllib
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -33,6 +33,9 @@ from simulate.services.hosted_harness_gateway import (
     _relative_source_path,
     _source_texts,
 )
+
+if TYPE_CHECKING:
+    from simulate.services.hosted_harness import HostedHarnessError
 
 # Copied byte-for-byte from ALK src/fi/alk/harness/public_material.py:23-31 (D7).
 # A complete ellipsis-only example contains no key; malformed key bodies still fail closed.
@@ -1113,6 +1116,25 @@ def blocker_error_message(finding: SourceFinding) -> str:
     return "Your repository couldn't be prepared for building."
 
 
+def blocker_error(finding: SourceFinding) -> HostedHarnessError:
+    """Turn a blocking ``SourceFinding`` into the 422 ``HostedHarnessError`` raised by
+    scan and submit gates."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    return HostedHarnessError(
+        finding.reason_code or "source_folder_unusable",
+        blocker_error_message(finding),
+        status_code=422,
+        details={
+            "attribution": finding.attribution,
+            "reason_code": finding.reason_code,
+            "evidence": [
+                {"path": path, "line": line} for path, line in finding.evidence
+            ],
+        },
+    )
+
+
 def _entry_detail(finding: SourceFinding) -> str:
     """What a picked entry file's check found, in the person's words."""
     code = finding.reason_code or ""
@@ -1242,6 +1264,7 @@ __all__ = [
     "SECRET_CONTENT_STR_PATTERNS",
     "SourceFinding",
     "SourceInspection",
+    "blocker_error",
     "blocker_error_message",
     "entry_finding",
     "manifest_finding",
