@@ -1,0 +1,652 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bigeye.com",
+    "sha256": "9a0ec0360226e3ef5b353c16e4fbe50ac5fd65eb3e3f3ab1d15fbd6325395567"
+  },
+  "tools": [
+    {
+      "name": "list_bigeye_metrics",
+      "title": "List Bigeye bigeye metrics",
+      "description": "Retrieve a paginated list of bigeye metrics from Bigeye.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigeye metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigeye_metric",
+      "title": "Get Bigeye bigeye metric",
+      "description": "Fetch full details for one Bigeye bigeye metric by bigeye_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/{bigeye_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bigeye_metric_id": {
+            "type": "string",
+            "description": "Bigeye bigeye metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "bigeye_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigeye_metric",
+      "title": "Create Bigeye bigeye metric",
+      "description": "Create a new bigeye metric record in Bigeye.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Quality metric name"
+          },
+          "table_id": {
+            "type": "integer",
+            "description": "Warehouse table ID"
+          },
+          "metric_type": {
+            "type": "string",
+            "description": "FRESHNESS, VOLUME, or NULL_RATE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "name",
+          "table_id",
+          "metric_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bigeye_metric",
+      "title": "Update Bigeye bigeye metric",
+      "description": "Update fields on an existing Bigeye bigeye metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/metrics/{bigeye_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bigeye_metric_id": {
+            "type": "string",
+            "description": "Bigeye bigeye metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Quality metric name"
+          },
+          "table_id": {
+            "type": "integer",
+            "description": "Warehouse table ID"
+          },
+          "metric_type": {
+            "type": "string",
+            "description": "FRESHNESS, VOLUME, or NULL_RATE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "bigeye_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bigeye_metric",
+      "title": "Delete Bigeye bigeye metric",
+      "description": "Permanently delete a bigeye metric from Bigeye.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/metrics/{bigeye_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bigeye_metric_id": {
+            "type": "string",
+            "description": "Bigeye bigeye metric identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "bigeye_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quality_slas",
+      "title": "List Bigeye quality slas",
+      "description": "Retrieve a paginated list of quality slas from Bigeye.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quality slas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quality_sla",
+      "title": "Get Bigeye quality sla",
+      "description": "Fetch full details for one Bigeye quality sla by quality_sla_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections/{quality_sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_sla_id": {
+            "type": "string",
+            "description": "Bigeye quality sla identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "quality_sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quality_sla",
+      "title": "Create Bigeye quality sla",
+      "description": "Create a new quality sla record in Bigeye.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLA collection name"
+          },
+          "target_score": {
+            "type": "number",
+            "description": "Target reliability percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "name",
+          "target_score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quality_sla",
+      "title": "Update Bigeye quality sla",
+      "description": "Update fields on an existing Bigeye quality sla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/collections/{quality_sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_sla_id": {
+            "type": "string",
+            "description": "Bigeye quality sla identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SLA collection name"
+          },
+          "target_score": {
+            "type": "number",
+            "description": "Target reliability percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "quality_sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigeye_issues",
+      "title": "List Bigeye bigeye issues",
+      "description": "Retrieve a paginated list of bigeye issues from Bigeye.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigeye issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigeye_issue",
+      "title": "Get Bigeye bigeye issue",
+      "description": "Fetch full details for one Bigeye bigeye issue by bigeye_issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues/{bigeye_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bigeye_issue_id": {
+            "type": "string",
+            "description": "Bigeye bigeye issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "bigeye_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigeye_issue",
+      "title": "Create Bigeye bigeye issue",
+      "description": "Create a new bigeye issue record in Bigeye.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Issue title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "P1, P2, or P3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "title",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bigeye_issue",
+      "title": "Update Bigeye bigeye issue",
+      "description": "Update fields on an existing Bigeye bigeye issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/issues/{bigeye_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bigeye_issue_id": {
+            "type": "string",
+            "description": "Bigeye bigeye issue identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Issue title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "P1, P2, or P3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "bigeye_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_warehouse_catalogs",
+      "title": "List Bigeye warehouse catalogs",
+      "description": "Retrieve a paginated list of warehouse catalogs from Bigeye.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum warehouse catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_warehouse_catalog",
+      "title": "Get Bigeye warehouse catalog",
+      "description": "Fetch full details for one Bigeye warehouse catalog by warehouse_catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/warehouses/{warehouse_catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_catalog_id": {
+            "type": "string",
+            "description": "Bigeye warehouse catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "warehouse_catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_warehouse_catalog",
+      "title": "Create Bigeye warehouse catalog",
+      "description": "Create a new warehouse catalog record in Bigeye.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/warehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Warehouse display name"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "Warehouse platform"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "name",
+          "warehouse_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_bigeye_metric_batch",
+      "title": "Run Bigeye metric batch",
+      "description": "Trigger immediate evaluation of all metrics in an SLA collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/collections/{collection_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_bigeye_issue",
+      "title": "Acknowledge Bigeye issue",
+      "description": "Mark an active data quality issue as acknowledged by on-call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/issues/{issue_id}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "integer",
+            "description": "Issue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.bigeye.com",
+        "required": [
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

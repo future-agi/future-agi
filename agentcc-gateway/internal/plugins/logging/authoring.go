@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
@@ -23,6 +25,12 @@ type AuthoringOutbox struct {
 	sender  *LogFlusher
 	mu      sync.Mutex
 	pending map[string]TraceRecord
+
+	// What the last complete flush saw: records still queued after it, and how
+	// many of those the control plane refused (4xx). Both are read by Metrics,
+	// so a record that is retried forever is visible, not silent.
+	queued   atomic.Int64
+	rejected atomic.Int64
 }
 
 func NewAuthoringOutbox(rdb redis.UniversalClient, prefix, url, secret string) *AuthoringOutbox {
@@ -89,6 +97,7 @@ func (o *AuthoringOutbox) Flush(ctx context.Context) {
 		}
 	}
 	var cursor uint64
+	var queued, rejected int64
 	for {
 		entries, next, err := o.redis.HScan(ctx, o.queue, cursor, "*", 100).Result()
 		if err != nil {
@@ -98,13 +107,16 @@ func (o *AuthoringOutbox) Flush(ctx context.Context) {
 			var rec TraceRecord
 			if json.Unmarshal([]byte(entries[i+1]), &rec) != nil {
 				slog.Error("authoring usage queue contains invalid evidence", "request_id", entries[i])
+				queued++
+				rejected++
 				continue
 			}
 			body, err := encodeLogs([]TraceRecord{rec})
 			if err != nil {
+				queued++
 				continue
 			}
-			status, err := o.sender.post(ctx, body)
+			status, _, err := o.sender.post(ctx, body)
 			if err != nil || status >= 500 || status == http.StatusTooManyRequests {
 				return
 			}
@@ -112,6 +124,8 @@ func (o *AuthoringOutbox) Flush(ctx context.Context) {
 				// Keep a rejected record for reconciliation without holding back
 				// unrelated requests in this batch.
 				slog.Error("authoring usage delivery rejected", "request_id", rec.RequestID, "status", status)
+				queued++
+				rejected++
 				continue
 			}
 			// Multiple replicas may deliver the same record; the platform deduplicates
@@ -121,8 +135,42 @@ func (o *AuthoringOutbox) Flush(ctx context.Context) {
 			}
 		}
 		if next == 0 {
+			o.queued.Store(queued)
+			o.rejected.Store(rejected)
 			return
 		}
 		cursor = next
+	}
+}
+
+// Metrics is the metrics registry's collector for the outbox:
+// agentcc_authoring_outbox_queued, the records the last complete flush left
+// queued; agentcc_authoring_outbox_rejected, how many of those the control
+// plane refused (they are kept and re-sent, so a non-zero value needs an
+// operator); and agentcc_authoring_outbox_unpersisted, records Redis has not
+// taken yet (authoring calls are refused while it is above zero).
+func (o *AuthoringOutbox) Metrics() []metrics.Family {
+	o.mu.Lock()
+	unpersisted := len(o.pending)
+	o.mu.Unlock()
+	return []metrics.Family{
+		{
+			Name:    "agentcc_authoring_outbox_queued",
+			Help:    "Authoring usage records still queued for the control plane after the last complete flush",
+			Type:    "gauge",
+			Samples: []metrics.Sample{{Value: float64(o.queued.Load())}},
+		},
+		{
+			Name:    "agentcc_authoring_outbox_rejected",
+			Help:    "Queued authoring usage records the control plane refused (4xx) on the last complete flush; kept and re-sent",
+			Type:    "gauge",
+			Samples: []metrics.Sample{{Value: float64(o.rejected.Load())}},
+		},
+		{
+			Name:    "agentcc_authoring_outbox_unpersisted",
+			Help:    "Authoring usage records not yet persisted to Redis; authoring calls are refused while above zero",
+			Type:    "gauge",
+			Samples: []metrics.Sample{{Value: float64(unpersisted)}},
+		},
 	}
 }

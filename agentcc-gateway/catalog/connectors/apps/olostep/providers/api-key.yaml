@@ -1,0 +1,43 @@
+# Olostep's hosted MCP server with an Olostep API key as a bearer token. The
+# vendor's local package takes its key from an environment variable instead;
+# this record is the hosted server. A request without a key gets 401.
+# Pages cited (saved bytes):
+#   https://docs.olostep.com/integrations/mcp-server.md  sha256 2c0a40df14103089f59d355ca660d066160b686fe6e5684cc8c9bbed03a2fc24  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: olostep
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.olostep.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Olostep API key
+      help: "An Olostep API key from the API keys page of your Olostep dashboard. Calls spend credits from your plan."
+      helpUrl: https://docs.olostep.com/integrations/mcp-server.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.olostep.com/integrations/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.olostep.com/integrations/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.olostep.com/integrations/mcp-server.md
+    fetchedAt: 2026-11-21

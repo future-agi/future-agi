@@ -18,6 +18,10 @@ export default function ImportPromptBtn({ promptImportred, onClick }) {
       sx={{
         border: "1px solid",
         borderColor: "primary.main",
+        // Keeps the width of its label in the heading row on a phone; the
+        // heading beside it wraps instead.
+        flexShrink: 0,
+        whiteSpace: "nowrap",
       }}
       startIcon={
         promptImportred ? (

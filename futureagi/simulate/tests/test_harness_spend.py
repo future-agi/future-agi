@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from simulate.models import HostedHarnessJob
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.services.hosted_harness_gateway import _record_harness_spend
-from simulate.services.hosted_sandbox import SandboxFileNotFoundError
+from simulate.services.hosted_sandbox import SandboxNotFoundError
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_hosted_harness_channels import _payload
+
+_CLI_LEDGER = b'{"total_usd": 0.42, "unpriced_turns": 0, "stages": []}'
 
 
 def _job(organization, metadata=None):
@@ -113,16 +118,10 @@ def test_a_dying_sandbox_is_read_before_it_is_deleted(organization, monkeypatch)
 
     job = _job(organization)
     read = []
-
-    class _Files:
-        def download_file(self, path):
-            read.append(path)
-            if path != "/work/authoring/cost.json":
-                raise SandboxFileNotFoundError(path)
-            return b'{"total_usd": 0.42, "unpriced_turns": 0, "stages": []}'
+    files = {"/work/authoring/cost.json": _CLI_LEDGER}
 
     class _Sandbox:
-        fs = _Files()
+        process = SimpleNamespace(exec=reading_exec(files, reads=read))
 
     class _Attempt:
         id = "attempt-1"
@@ -135,7 +134,10 @@ def test_a_dying_sandbox_is_read_before_it_is_deleted(organization, monkeypatch)
     gateway._read_harness_spend(_Attempt(), _Sandbox())
 
     # Both ledgers are read: the build CLI's and the builder chat's.
-    assert read == ["/work/authoring/cost.json", "/work/builder-cost.json"]
+    assert [one.path for one in read] == [
+        "/work/authoring/cost.json",
+        "/work/builder-cost.json",
+    ]
     assert _spend(job)["total_usd"] == 0.42
 
 
@@ -143,12 +145,11 @@ def test_a_sandbox_that_cannot_be_read_never_blocks_its_own_deletion(monkeypatch
     """A leaked sandbox costs more than the figure it was holding."""
     from simulate.services import hosted_harness_gateway as gateway
 
-    class _Files:
-        def download_file(self, path):
-            raise RuntimeError("sandbox gone")
+    def _gone(command, **kwargs):
+        raise RuntimeError("sandbox gone")
 
     class _Sandbox:
-        fs = _Files()
+        process = SimpleNamespace(exec=_gone)
 
     class _Attempt:
         id = "attempt-2"
@@ -188,22 +189,26 @@ def test_one_attempt_growing_does_not_disturb_another(organization):
     assert spend["total_usd"] == 1.9
 
 
+@pytest.mark.django_db
 def test_the_ledger_is_read_before_the_only_delete_that_exists(monkeypatch):
     """Pins the ordering, so a reordered or second deletion path fails here."""
     from simulate.services import hosted_harness_gateway as gateway
 
-    order = []
+    reads = []
+    process = SimpleNamespace(exec=reading_exec({}, reads=reads))
+    sandbox = SimpleNamespace(process=process)
+    deleted = []
 
     class _Client:
         name = "test-provider"
 
-        # **kwargs so a new option on the real call (request_timeout, say) does not read as a
-        # broken ordering invariant.
         def get(self, ref, **kwargs):
-            return "sandbox"
+            return sandbox
 
-        def delete(self, sandbox, **kwargs):
-            order.append("delete")
+        def delete(self, actual, **kwargs):
+            assert actual is sandbox
+            deleted.append(len(reads))
+            return True
 
     class _Attempt:
         id = "attempt-3"
@@ -219,9 +224,6 @@ def test_the_ledger_is_read_before_the_only_delete_that_exists(monkeypatch):
     class _Job:
         current_attempt_number = 1
 
-    monkeypatch.setattr(
-        gateway, "_read_harness_spend", lambda *_: order.append("read_spend")
-    )
     monkeypatch.setattr(gateway, "record_cleanup", lambda *a, **k: _Job())
     monkeypatch.setattr(
         "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort",
@@ -237,7 +239,12 @@ def test_the_ledger_is_read_before_the_only_delete_that_exists(monkeypatch):
     monkeypatch.setattr(driver, "_cleanup_conversation_runtime", lambda job: None)
     driver._delete_and_record(_Attempt())
 
-    assert order == ["read_spend", "delete"]
+    assert [(read.kind, read.path, read.count) for read in reads] == [
+        ("head", "/work/authoring/cost.json", gateway._GUEST_RECORD_MAX_BYTES + 1),
+        ("head", "/work/builder-cost.json", gateway._GUEST_RECORD_MAX_BYTES + 1),
+        ("head", "/work/usage.json", gateway._USAGE_JOURNAL_MAX_BYTES + 1),
+    ]
+    assert deleted == [len(reads)]
 
 
 _CLI_STAGE = {"stage": "build", "usd": 0.10, "tokens_out": 100, "models": ["m"]}
@@ -279,7 +286,8 @@ def test_a_failed_read_keeps_that_ledgers_last_snapshot(
 
 @pytest.mark.django_db
 def test_a_reset_ledger_never_lowers_its_own_snapshot(organization):
-    """A chat process restarting in the same sandbox starts its ledger at zero."""
+    """A chat process restarting in the same sandbox starts its ledger at zero;
+    the earlier ledger is archived so total spend never drops and new spend accumulates."""
     job = _job(organization)
     _record_harness_spend(
         job, 1, cli=_ledger(0.10, _CLI_STAGE), builder=_ledger(0.05, _CHAT_STAGE)
@@ -287,8 +295,9 @@ def test_a_reset_ledger_never_lowers_its_own_snapshot(organization):
     _record_harness_spend(job, 1, builder=_ledger(0.01, {**_CHAT_STAGE, "usd": 0.01}))
 
     attempt = _spend(job)["attempts"]["1"]
-    assert attempt["sources"]["builder"]["total_usd"] == 0.05
-    assert attempt["total_usd"] == 0.15
+    assert attempt["completed_sources"]["builder"][0]["total_usd"] == 0.05
+    assert attempt["sources"]["builder"]["total_usd"] == 0.01
+    assert attempt["total_usd"] == 0.16
 
 
 @pytest.mark.parametrize(
@@ -330,18 +339,17 @@ def test_a_well_formed_later_read_still_replaces_the_snapshot(organization):
     assert attempt["sources"]["builder"]["total_usd"] == 3.0
 
 
-def _read_at_cleanup(job, monkeypatch, builder_read):
-    """Run the cleanup read with a good CLI ledger and the builder read given."""
+def _read_at_cleanup(job, monkeypatch, builder, reads=None):
+    """Run the cleanup read with a good CLI ledger and the builder ledger given; with
+    ``None`` the sandbox holds no builder ledger."""
     from simulate.services import hosted_harness_gateway as gateway
 
-    class _Files:
-        def download_file(self, path):
-            if path == "/work/authoring/cost.json":
-                return b'{"total_usd": 0.42, "unpriced_turns": 0, "stages": []}'
-            return builder_read(path)
+    files = {"/work/authoring/cost.json": _CLI_LEDGER}
+    if builder is not None:
+        files["/work/builder-cost.json"] = builder
 
     class _Sandbox:
-        fs = _Files()
+        process = SimpleNamespace(exec=reading_exec(files, reads=reads))
 
     class _Attempt:
         id = "attempt-7"
@@ -354,47 +362,40 @@ def _read_at_cleanup(job, monkeypatch, builder_read):
     gateway._read_harness_spend(_Attempt(), _Sandbox())
 
 
-def _missing(path):
-    raise SandboxFileNotFoundError(path)
-
-
-def _sandbox_gone(path):
-    from simulate.services.hosted_sandbox import SandboxNotFoundError
-
-    raise SandboxNotFoundError("gone")
-
-
-@pytest.mark.parametrize("builder_read", [_missing, _sandbox_gone])
+@pytest.mark.parametrize(
+    "builder",
+    [None, SandboxNotFoundError("gone")],
+    ids=["missing", "sandbox gone"],
+)
 @pytest.mark.django_db
-def test_a_missing_builder_ledger_is_quiet(
-    organization, monkeypatch, caplog, builder_read
-):
+def test_a_missing_builder_ledger_is_quiet(organization, monkeypatch, caplog, builder):
     """An attempt with no builder chat has no builder ledger: that is not an error."""
     job = _job(organization)
     with caplog.at_level("DEBUG", logger="simulate.hosted_harness_gateway"):
-        _read_at_cleanup(job, monkeypatch, builder_read)
+        _read_at_cleanup(job, monkeypatch, builder)
 
     assert [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")] == []
     assert _spend(job)["total_usd"] == 0.42
 
 
-def _timed_out(path):
-    raise TimeoutError("read timed out")
-
-
 @pytest.mark.parametrize(
-    "builder_read",
-    [_timed_out, lambda path: b"{not json", lambda path: b"[1, 2]"],
-    ids=["read fails", "not JSON", "not an object"],
+    "builder",
+    [
+        TimeoutError("read timed out"),
+        b"{not json",
+        b"[1, 2]",
+        Oversized(200 * 1024 * 1024),
+    ],
+    ids=["read fails", "not JSON", "not an object", "too large"],
 )
 @pytest.mark.django_db
 def test_an_unreadable_builder_ledger_is_logged_with_its_path(
-    organization, monkeypatch, caplog, builder_read
+    organization, monkeypatch, caplog, builder
 ):
     """The sandbox is deleted next, so a ledger it fails to give up must leave a trace."""
     job = _job(organization)
     with caplog.at_level("ERROR", logger="simulate.hosted_harness_gateway"):
-        _read_at_cleanup(job, monkeypatch, builder_read)
+        _read_at_cleanup(job, monkeypatch, builder)
 
     errors = [r for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1
@@ -424,7 +425,11 @@ def test_guest_total_cannot_erase_billable_authoring(
     }
     _record_harness_spend(job, **{source: _ledger(1, stage)})
     _record_harness_spend(job, **{source: _ledger(1000000, *bad_stages)})
-    assert _spend(job)["attempts"]["1"]["stages"] == [stage]
+    # The forged total has fewer stage tokens, so it reads as a restarted process: the
+    # billable snapshot is archived and still billed, never replaced.
+    kept = _spend(job)["attempts"]["1"]
+    assert stage in kept["stages"]
+    assert kept["completed_sources"][source][0]["stages"] == [stage]
 
 
 @pytest.mark.django_db
@@ -505,25 +510,19 @@ def test_overwritten_spend_file_keeps_charge_through_cleanup(
     attempt = register_attempt(
         job.id, endpoint_base_url="https://platform.example"
     ).attempt
-    path = tmp_path / ledger_path
-    path.parent.mkdir(parents=True, exist_ok=True)
+    remote = f"/work/{ledger_path}"
+    files = {}
     stage = {
         "stage": "build",
         "models": ["gemini-3.7-flash"],
         "tokens_in": 1000,
         "tokens_out": 1000,
     }
-    path.write_text(json.dumps(_ledger(1, stage)))
-
-    def download_file(remote_path):
-        local = tmp_path / remote_path.removeprefix("/work/")
-        if not local.exists():
-            raise SandboxFileNotFoundError(remote_path)
-        return local.read_bytes()
-
-    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+    files[remote] = json.dumps(_ledger(1, stage)).encode()
+    # Ledgers are read with bounded reads through the provider's exec.
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
     _read_harness_spend(attempt, sandbox)
-    path.write_text(json.dumps(_ledger(1e12)))
+    files[remote] = json.dumps(_ledger(1e12)).encode()
     _read_harness_spend(attempt, sandbox)
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(attempt.id, provider_ref="", verified_absent=True)
@@ -569,7 +568,8 @@ def test_combined_stage_collisions_and_duplicates_keep_each_sources_bill(
         job, cli=_ledger(1e12), builder=_ledger(0.1, {**stage, "tokens_in": 3000})
     )
     now = _spend(job)["attempts"]["1"]
-    assert now["sources"]["cli"] == kept["sources"]["cli"]
+    # The CLI's forged total with no stages is a restart: its billable ledger is archived.
+    assert now["completed_sources"]["cli"] == [kept["sources"]["cli"]]
     assert now["sources"]["builder"]["stages"][0]["tokens_in"] == 3000
 
 
@@ -582,3 +582,21 @@ def test_nonfinite_or_negative_totals_do_not_poison_persisted_spend(
     _record_harness_spend(job, cli=_ledger(1, _CLI_STAGE))
     _record_harness_spend(job, cli=_ledger(total))
     assert _spend(job)["total_usd"] == 1
+
+
+@pytest.mark.django_db
+def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypatch):
+    """The guest can grow its ledger without bound; cleanup reads at most the limit."""
+    from simulate.services.hosted_harness_gateway import _GUEST_RECORD_MAX_BYTES
+
+    job = _job(organization)
+    reads = []
+
+    _read_at_cleanup(job, monkeypatch, Oversized(200 * 1024 * 1024), reads)
+
+    assert [(one.kind, one.path) for one in reads] == [
+        ("head", "/work/authoring/cost.json"),
+        ("head", "/work/builder-cost.json"),
+    ]
+    assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
+    assert _spend(job)["total_usd"] == 0.42

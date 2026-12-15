@@ -13,9 +13,14 @@ from simulate.services import harness_authoring_meter as meter
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import _record_harness_spend
-from simulate.tests.test_harness_usage import hosted_attempt  # noqa: F401
+from simulate.tests.test_harness_usage import (  # noqa: F401
+    hosted_attempt,
+    requires_cloud_billing,
+)
 
-pytestmark = pytest.mark.django_db
+# The meter prices through ee.usage and billing.yaml (ee/cloud): with ee/ stripped
+# these skip instead of erroring in the fixtures.
+pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee, requires_cloud_billing]
 
 
 @pytest.fixture
@@ -35,6 +40,7 @@ def bound(hosted_attempt, settings, monkeypatch):  # noqa: F811
     values = {
         "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
         "AGENTCC_API_KEY": "simulator-key",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "simulator-key",
     }
     meter.bind_authoring_key(attempt.job, values, attempt=attempt)
     key = HarnessAuthoringKey.no_workspace_objects.get(attempt=attempt)
@@ -66,9 +72,12 @@ def post(log, secret="test-meter-hook"):
 
 def test_key_is_persisted_encrypted_and_bound_only_to_execution(bound):
     attempt, key, values, _, client = bound
+    # Only the authoring identity is set: the run phase's customer and judge keep
+    # the simulator key on both routes.
     assert values["AGENTCC_API_KEY"] == "simulator-key"
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "simulator-key"
     raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
-    assert raw == values["ALK_CLAUDE_GATEWAY_API_KEY"]
+    assert raw != "simulator-key"
     assert raw not in key.encrypted_key
     assert raw not in str(client.import_keys.call_args)
     meter.bind_authoring_key(attempt.job, values, attempt=attempt)
@@ -183,7 +192,7 @@ def test_standalone_chat_restart_gets_new_identity(bound):
     )
     meter.bind_authoring_key(attempt.job, values, lease=first.lease)
     raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
-    assert values["AGENTCC_API_KEY"] == raw
+    assert values["AGENTCC_API_KEY"] == "simulator-key"
     second = issue_conversation_capability(
         conversation,
         endpoint_base_url="https://platform.example",
@@ -248,10 +257,11 @@ def test_old_runtime_is_checked_before_authoring():
         "ALK_AUTHORING_GATEWAY_API_KEY": "never-in-command",
     }
     command = meter.authoring_preflight(values)
-    assert "authoring_gateway" in command
+    # The marker only a runtime that keeps the key inside authoring processes has.
+    assert "authoring_api_key" in command
     assert "never-in-command" not in command
     assert meter.authoring_preflight({"ALK_HARNESS": "gemini"}) == ""
-    assert "authoring_gateway" in meter.authoring_preflight(
+    assert "authoring_api_key" in meter.authoring_preflight(
         {**values, "ALK_HARNESS": "claude"}
     )
 
@@ -351,11 +361,13 @@ def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkey
     gateway.snapshot_digest = "sha256:" + "b" * 64
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._platform_simulator_material",
-        lambda: {
+        lambda **_: {
             "ALK_HARNESS": "claude",
             "ALK_HARNESS_MODEL": "gemini-3.7-flash",
             "AGENTCC_API_KEY": "simulator-key",
             "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "ALK_CLAUDE_GATEWAY_URL": "https://gateway.example.test/anthropic",
+            "ALK_CLAUDE_GATEWAY_API_KEY": "simulator-key",
         },
     )
     monkeypatch.setattr(
@@ -364,13 +376,67 @@ def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkey
     )
     launched = gateway.launch(job, endpoint_base_url="https://platform.example.com")
     assert launched.state == "running"
+    # The run phase reads simulator-secrets.json for the customer's and the judge's
+    # credentials: the scoped key is not in it, and both routes keep the simulator key.
     values = json.loads(sandbox_client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
-    raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
-    assert raw != values["AGENTCC_API_KEY"]
-    assert raw == values["ALK_CLAUDE_GATEWAY_API_KEY"]
-    assert raw in cached_attempt_redaction_values(launched.id)
+    assert "ALK_AUTHORING_GATEWAY_API_KEY" not in values
+    assert values["AGENTCC_API_KEY"] == "simulator-key"
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "simulator-key"
     request = sandbox_client.sandbox.process.session_request
-    assert request.env["ALK_AUTHORING_GATEWAY_API_KEY"] == raw
-    assert "authoring_gateway" in request.steps[0].command
+    raw = request.env["ALK_AUTHORING_GATEWAY_API_KEY"]
+    assert raw != "simulator-key"
+    assert request.env["AGENTCC_API_KEY"] == "simulator-key"
+    assert request.env["ALK_CLAUDE_GATEWAY_API_KEY"] == "simulator-key"
+    assert raw in cached_attempt_redaction_values(launched.id)
+    # Authoring steps are refused on a runtime that cannot keep the key to them.
+    assert "authoring_api_key" in request.steps[0].command
     assert raw not in request.command
     assert_only_the_entrypoints_are_harness_steps(request.steps)
+
+
+def test_malformed_authoring_identity_is_refused_not_dropped(bound):
+    """A 200 would make the gateway delete the evidence; refuse so it keeps it."""
+    _, key, _, events, _ = bound
+    response = post(entry(key, auth_key_id=meter.KEY_PREFIX + "not-a-uuid"))
+    assert response.status_code == 400
+    assert not HarnessAuthoringRequest.no_workspace_objects.exists()
+    assert events == []
+
+
+def test_chat_lease_in_an_unmetered_attempt_keeps_its_ledger_bill(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+):
+    """An attempt launched before metering whose chat starts after it.
+
+    The chat's lease key is bound with attempt=attempt. It must not make the attempt
+    count as metered (its ledger is still billed at the seal), and it bills nothing
+    itself, since the chat journals to that same attempt's builder ledger.
+    """
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        issue_conversation_capability,
+    )
+
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    client = Mock()
+    client.get_key.return_value = {"key_type": "internal", "status": "active"}
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    attempt = hosted_attempt.attempt
+    conversation = ensure_conversation(attempt.job)
+    lease = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="attempt-chat",
+        attempt=attempt,
+        ttl_seconds=60,
+    ).lease
+    values = {"ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash"}
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt, lease=lease)
+    key = HarnessAuthoringKey.no_workspace_objects.get()
+    assert key.attempt_id == attempt.id and key.scope.startswith("lease:")
+    assert not key.billable
+    assert not meter.scope_is_metered(f"attempt:{attempt.id}")
+    metered_ids, _ = meter.consumption_for(attempt.job_id)
+    assert str(attempt.id) not in metered_ids

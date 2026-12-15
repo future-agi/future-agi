@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.conf import settings
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -58,8 +57,11 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
     settings.CURRENT_WORKSPACE = workspace
     settings.ORGANIZATION = user.organization
     return client
@@ -1337,6 +1339,46 @@ class TestStartEvalsProcessExperimentScoped:
     per-EDT eval columns whose source_id is
     "{edt_id}-{col_id}-sourceid-{metric_id}".
     """
+
+    @patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow")
+    def test_failed_only_retries_error_cells(
+        self,
+        mock_workflow,
+        auth_client,
+        experiment_with_evals,
+        user_eval_metric,
+        eval_cell_per_edt,
+        snapshot_dataset,
+    ):
+        mock_workflow.return_value = "wf-failed-only"
+        failed = Cell.objects.create(
+            dataset=snapshot_dataset,
+            column=eval_cell_per_edt.column,
+            row=Row.objects.create(dataset=snapshot_dataset, order=1),
+            value="Failed",
+            status=CellStatus.ERROR.value,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{snapshot_dataset.id}/start_evals_process/",
+            {
+                "experiment_id": str(experiment_with_evals.id),
+                "user_eval_ids": [str(user_eval_metric.id)],
+                "failed_only": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        eval_cell_per_edt.refresh_from_db()
+        assert eval_cell_per_edt.status == CellStatus.PASS.value
+        assert eval_cell_per_edt.value == "Passed"
+        failed.refresh_from_db()
+        assert failed.status == CellStatus.RUNNING.value
+        assert failed.value == ""
+        mock_workflow.assert_called_once()
+        assert mock_workflow.call_args.kwargs["failed_only"] is True
+        assert mock_workflow.call_args.kwargs["row_ids"] == [str(failed.row_id)]
 
     @patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow")
     def test_rerun_matches_per_edt_eval_column(

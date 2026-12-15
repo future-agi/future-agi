@@ -127,4 +127,21 @@ func TestRejectedAuthoringRecordDoesNotBlockOtherUsage(t *testing.T) {
 	if !rdb.HExists(ctx, o.queue, "rejected").Val() || rdb.HExists(ctx, o.queue, "accepted").Val() {
 		t.Fatal("rejected evidence was dropped or valid evidence was held back")
 	}
+	// The kept record is visible to operators, not retried silently.
+	gauges := map[string]float64{}
+	for _, family := range o.Metrics() {
+		gauges[family.Name] = family.Samples[0].Value
+	}
+	if gauges["agentcc_authoring_outbox_queued"] != 1 || gauges["agentcc_authoring_outbox_rejected"] != 1 || gauges["agentcc_authoring_outbox_unpersisted"] != 0 {
+		t.Fatalf("outbox metrics = %v", gauges)
+	}
+}
+
+func TestAuthoringOutboxMetricsStartAtZero(t *testing.T) {
+	o := NewAuthoringOutbox(nil, "test:", "http://control-plane.invalid", "secret")
+	for _, family := range o.Metrics() {
+		if family.Type != "gauge" || len(family.Samples) != 1 || family.Samples[0].Value != 0 {
+			t.Fatalf("%s = %+v", family.Name, family)
+		}
+	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -408,6 +409,21 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		}
 	}
 
+	// Propagate non-empty SDK tag.tags from any span (including child spans)
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
+	// without unindexed span-table scans.
+	for _, r := range rows {
+		tags, _ := r["tags"].(string)
+		if tags == "" || tags == "[]" {
+			continue
+		}
+		pid, _ := r["project_id"].(string)
+		tid, _ := r["trace_id"].(string)
+		if pid != "" && tid != "" {
+			ids.AddTraceTags(pid, tid, tags)
+		}
+	}
+
 	report.DedupApplied = dedupApplied
 	if len(allTrajItems) > 0 {
 		var newItems []trajectory.Item
@@ -501,6 +517,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if vid, ok := row["project_version_id"].(string); ok {
 		t.ProjectVersionID = vid
 	}
+	if tags, ok := row["tags"].(string); ok && tags != "" && tags != "[]" {
+		t.Tags = tags
+	}
 	ids.AddTrace(t)
 }
 
@@ -576,12 +595,22 @@ func spanToRow(
 	// or could not price stays unknown whatever label the sender sent.
 	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
+		// A project with PII redaction on had its model and provider values
+		// scrubbed before conversion. Price its spans from the names saved
+		// before the scrub; the model and provider columns keep the scrubbed
+		// values.
+		model := hot.Model
+		viaOpenRouter := fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName)
+		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
+			model = saved.Model()
+			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
 		var c float64
 		var ok bool
-		if fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName) {
-			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+		if viaOpenRouter {
+			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		} else {
-			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+			c, ok = pricer.TokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
 		// Only a finite, nonnegative amount is a price: a finite rate times
 		// many tokens can overflow, and such a row could not be encoded.
@@ -756,7 +785,7 @@ func spanToRow(
 		"metadata":          map[string]any{}, // reserved; collectors may inject
 		"input":             input,
 		"output":            output,
-		"tags":              "[]",
+		"tags":              spanTagsJSON(span.Attributes()),
 		"span_events":       spanEventsJSON(span.Events()),
 		"semconv_source":    semconv,
 		"_version":          versionNanos,
@@ -1247,6 +1276,87 @@ func statusString(c ptrace.StatusCode) string {
 // spanEventsJSON serialises events as a JSON array. We hand back a JSON
 // string (not []any) because the CH `span_events String` column stores it
 // verbatim — saves a re-serialise on the writer side.
+// spanTagsJSON maps the OpenInference/OTLP `tag.tags` span attribute into the
+// ClickHouse `tags` column (JSON array text, default "[]"). SDKs emit `tag.tags`
+// either as a JSON-encoded string (`'["a","b"]'`, e.g. traceAI Python/TS) or as
+// a native OTLP array value (`[]string{"a", "b"}`).
+func spanTagsJSON(attrs pcommon.Map) string {
+	val, ok := attrs.Get("tag.tags")
+	if !ok {
+		return "[]"
+	}
+	var tags []string
+	switch val.Type() {
+	case pcommon.ValueTypeSlice:
+		slice := val.Slice()
+		if slice.Len() == 0 {
+			return "[]"
+		}
+		tags = make([]string, 0, slice.Len())
+		for i := 0; i < slice.Len(); i++ {
+			el := slice.At(i)
+			switch el.Type() {
+			case pcommon.ValueTypeEmpty:
+				continue
+			case pcommon.ValueTypeStr:
+				if s := el.Str(); s != "" {
+					tags = append(tags, s)
+				}
+			default:
+				if s := el.AsString(); s != "" {
+					tags = append(tags, s)
+				}
+			}
+		}
+	case pcommon.ValueTypeStr:
+		raw := strings.TrimSpace(val.Str())
+		if raw == "" {
+			return "[]"
+		}
+		var decoded []any
+		if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
+			if len(decoded) == 0 {
+				return "[]"
+			}
+			tags = make([]string, 0, len(decoded))
+			for _, item := range decoded {
+				if item == nil {
+					continue
+				}
+				switch v := item.(type) {
+				case string:
+					if v != "" {
+						tags = append(tags, v)
+					}
+				default:
+					if b, err := json.Marshal(v); err == nil {
+						tags = append(tags, string(b))
+					}
+				}
+			}
+		} else {
+			var scalar string
+			if err := json.Unmarshal([]byte(raw), &scalar); err == nil {
+				if scalar != "" {
+					tags = []string{scalar}
+				}
+			} else if !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") && raw != "null" {
+				tags = []string{raw}
+			}
+		}
+	default:
+		return "[]"
+	}
+	if len(tags) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(tags)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {

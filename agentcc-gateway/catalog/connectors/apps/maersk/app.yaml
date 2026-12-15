@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "maersk"
+version: "1.0.0"
+name: "Maersk"
+description: "Query DCSA ocean container milestones, vessel schedules, spot rates, and shipping docs on Maersk."
+vendor:
+  name: "A.P. Moller - Maersk"
+  domains:
+    - "maersk.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ocean-shipping"
+  - "freight"
+  - "dcsa"
+tags:
+  - "maersk"
+  - "vessels"
+  - "containers"
+  - "bill-of-lading"
+docsUrl: "https://developer.maersk.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.maersk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

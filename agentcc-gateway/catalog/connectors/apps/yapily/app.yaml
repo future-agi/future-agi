@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "yapily"
+version: "1.0.0"
+name: "Yapily"
+description: "European open banking API connecting 2,000+ banks for AIS account data and PIS payments."
+vendor:
+  name: "Yapily"
+  domains:
+    - "yapily.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "open-banking"
+  - "payments"
+  - "europe"
+tags:
+  - "yapily"
+  - "ais"
+  - "pis"
+  - "psd2"
+  - "iban"
+docsUrl: "https://docs.yapily.com/api/reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.yapily.com/api/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -7,7 +7,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
       - "frontend/src/api/contracts/**"
@@ -108,7 +108,7 @@ concurrency:
 jobs:
   changes:
     name: API contract changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -116,6 +116,7 @@ jobs:
     outputs:
       contracts: ${{ steps.filter.outputs.contracts }}
       queue_target: ${{ steps.queue.outputs.target }}
+      strict_contract_check: ${{ steps.strict.outputs.strict || 'true' }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -261,6 +262,43 @@ jobs:
           fi
           echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
 
+      - name: Determine contract drift enforcement mode
+        id: strict
+        if: steps.filter.outputs.contracts == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Enforce strict committed-contract diff checks on push, merge_group,
+          # non-dev PR targets (main / release/*), or any PR that explicitly
+          # touches contract or generated frontend files. Pure backend PRs
+          # targeting dev still run full OpenAPI schema generation and contract
+          # tests, while post-submit api-contracts-sync.yml reconciles dev's
+          # committed swagger.json and generated frontend contracts.
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" || "$BASE_REF" != "dev" ]]; then
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          strict_paths=(
+            'api_contracts/**'
+            'frontend/src/api/contracts/**'
+            'frontend/src/generated/api-contracts/**'
+            'frontend/scripts/generate-*.mjs'
+            'frontend/scripts/check-*contract*.mjs'
+            'futureagi/mcp_server/catalog/**'
+            'futureagi/tracer/contracts/**'
+            '.github/workflows/api-contracts.yml'
+          )
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${strict_paths[@]}"; then
+            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verify merge group provenance
         if: github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'
         uses: actions/github-script@v7
@@ -343,7 +381,7 @@ jobs:
   frontend-contracts:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -376,12 +414,13 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
@@ -423,7 +462,7 @@ jobs:
   backend-contracts:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     outputs:
       # "true" when the committed Swagger schema is stale; frontend-contracts-regen
       # then regenerates the frontend contracts from the regenerated schema.
@@ -501,12 +540,13 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Start ClickHouse test service
         run: |
@@ -550,9 +590,12 @@ jobs:
         # failure on every event. In the merge queue only, a timeout (exit 124)
         # gets one more bounded try: uv sync is idempotent and repairs a
         # partial environment. Any other exit code still fails at once.
-        # -k 30 kills a process that ignores the stop signal (exit 137, never
-        # retried). The step limit is a backstop above two tries plus grace.
-        timeout-minutes: 18
+        # A retry that succeeds is then proved: the environment must import
+        # Django without another sync, within 60 s, or the step fails.
+        # -k kills a process that ignores the stop signal (exit 137, never
+        # retried). The step limit is a backstop above two tries plus the
+        # check, each with its grace (2 x 510 s + 70 s = 1090 s).
+        timeout-minutes: 19
         env:
           EVENT: ${{ github.event_name }}
         run: |
@@ -562,6 +605,12 @@ jobs:
             echo "::warning::uv sync did not finish within 8 min (exit 124); one more bounded try (merge queue only)"
             status=0
             timeout -k 30 480 uv sync --frozen --all-extras || status=$?
+            if [[ $status == 0 ]]; then
+              timeout -k 10 60 uv run --no-sync python -I -c 'import django' || {
+                status=$?
+                echo "::error::the retried uv sync exited 0 but Django does not import (exit $status)"
+              }
+            fi
           fi
           exit "$status"
 
@@ -591,10 +640,28 @@ jobs:
 
       - name: Check generated Swagger schema
         working-directory: .
-        run: git diff --exit-code api_contracts/openapi/swagger.json
+        env:
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+        run: |
+          if ! git diff --exit-code api_contracts/openapi/swagger.json; then
+            if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
+              echo "::notice::OpenAPI schema generated cleanly; committed api_contracts/openapi/swagger.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
+            else
+              exit 1
+            fi
+          fi
 
       - name: Check generated MCP tool manifest
-        run: uv run python ../scripts/generate-mcp-tools.py --check
+        env:
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+        run: |
+          if ! uv run python ../scripts/generate-mcp-tools.py --check; then
+            if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
+              echo "::notice::Committed futureagi/mcp_server/catalog/tools.generated.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
+            else
+              exit 1
+            fi
+          fi
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
@@ -741,12 +808,13 @@ jobs:
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
@@ -783,7 +851,7 @@ jobs:
     name: API Contracts Pass
     if: ${{ always() }}
     needs: [changes, frontend-contracts, backend-contracts]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - name: Require both contract checks unless the gate skipped them

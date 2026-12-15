@@ -311,3 +311,31 @@ class AgentFixIssueJob(BaseModel):
                 fields=["environment", "-created_at"], name="idx_issue_job_env_created"
             ),
         ]
+
+
+class AgentFixEvalTopUp(BaseModel):
+    """What a fix's winner billed grading a check run it neither started nor adopted: a
+    baseline an earlier fix's winner claimed, topped up with the verdicts it lacks. The run's
+    ``fix_eval_cost_usd`` still holds every eval it billed; these rows are the part its owner
+    does not pay, each charged to the fix whose winner queued it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fix_run = models.ForeignKey(
+        AgentFixRun, on_delete=models.CASCADE, related_name="eval_top_ups"
+    )
+    run = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.CASCADE,
+        related_name="eval_top_ups",
+    )
+    eval_cost_usd = models.DecimalField(
+        max_digits=10, decimal_places=4, default=0, db_default=0
+    )
+
+    class Meta:
+        db_table = "simulate_agent_fix_eval_top_up"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fix_run", "run"], name="uniq_agent_fix_eval_top_up"
+            ),
+        ]

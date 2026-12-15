@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sardine-ai"
+version: "1.0.0"
+name: "Sardine"
+description: "Fraud and AML platform combining device biometrics, KYC, and transaction monitoring."
+vendor:
+  name: "Sardine"
+  domains:
+    - "sardine.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aml"
+  - "fraud-prevention"
+  - "compliance"
+tags:
+  - "sardine"
+  - "device-intelligence"
+  - "sanctions"
+  - "kyt"
+docsUrl: "https://docs.sardine.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sardine.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -23,6 +23,7 @@ from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from simulate.models import HarnessAuthoringKey, HarnessAuthoringRequest
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.ee_gating import is_oss
 
 logger = logging.getLogger(__name__)
 KEY_PREFIX = "harness_authoring_"
@@ -43,6 +44,7 @@ def key_payload(key):
         "providers": [],
         "models": key.allowed_models,
         "metadata": {"access_groups": "internal"},
+        "metadata_enforcement": "off",
         "expires_at": key.expires_at.isoformat(),
     }
 
@@ -56,11 +58,25 @@ def loadable_keys():
     ]
 
 
+def scope_is_metered(scope):
+    """Whether the gateway meters the execution with this exact scope."""
+    return HarnessAuthoringKey.no_workspace_objects.filter(scope=scope).exists()
+
+
+# The ALK function that keeps the scoped key inside authoring processes; a runtime
+# without it would hand the key to the run phase's customer and judge.
+_ALK_AUTHORING_SCOPE = "authoring_api_key"
+
+
 def authoring_preflight(values):
-    """Older runtimes must not silently use an unscoped key in automatic adaptation."""
+    """Refuse a runtime that cannot keep the scoped key to authoring processes."""
     if not values.get("ALK_AUTHORING_GATEWAY_API_KEY"):
         return ""
-    code = "from fi import agentcc; import sys; callable(getattr(agentcc, 'authoring_gateway', None)) or sys.exit('Update the ALK runtime to support scoped authoring usage.')"
+    code = (
+        "from fi import agentcc; import sys; "
+        f"callable(getattr(agentcc, {_ALK_AUTHORING_SCOPE!r}, None)) or "
+        "sys.exit('Update the ALK runtime to support scoped authoring usage.')"
+    )
     return "python -c " + shlex.quote(code) + " && "
 
 
@@ -80,19 +96,18 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
         # Rebuild nudges have always been unbilled. Their lease is expired both
         # before and after the turn, so the exemption cannot reach later chat.
         billable = nudge_composition(job, lease.conversation) is None
+        if attempt is not None and not scope_is_metered(f"attempt:{attempt.id}"):
+            # A chat in the sandbox of an attempt launched before metering journals to
+            # that attempt's builder ledger, which still bills it at the seal. Metering
+            # it here as well would charge those turns twice.
+            billable = False
     elif attempt is not None:
         scope = f"attempt:{attempt.id}"
     else:
         raise HostedHarnessError(
             "authoring_meter_scope_missing", "Authoring needs an execution identity."
         )
-    models = {
-        str(values.get(name) or "").strip()
-        for name in (
-            "ALK_HARNESS_MODEL",
-            "AGENTCC_CLAUDE_MODEL_ALIAS",
-        )
-    } - {""}
+    models = {str(values.get("ALK_HARNESS_MODEL") or "").strip()} - {""}
     models |= {f"vertex_ai/{model}" for model in models if model.startswith("gemini-")}
     if not models:
         raise HostedHarnessError(
@@ -141,12 +156,11 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
         raise HostedHarnessError(
             "authoring_meter_expired", "Start a new authoring execution."
         )
-    raw = decrypt_token(key.encrypted_key)
-    values["ALK_AUTHORING_GATEWAY_API_KEY"] = raw
-    values["ALK_CLAUDE_GATEWAY_API_KEY"] = raw
-    if lease is not None:
-        # A chat process only authors. This also covers older Gemini backends.
-        values["AGENTCC_API_KEY"] = raw
+    # Only the authoring identity changes. AGENTCC_API_KEY and
+    # ALK_CLAUDE_GATEWAY_API_KEY stay the simulator key: the run phase's customer and
+    # judge use them, and their tokens are billed as text usage, not authoring. ALK
+    # uses this key only in a process that keeps an authoring spend ledger.
+    values["ALK_AUTHORING_GATEWAY_API_KEY"] = decrypt_token(key.encrypted_key)
 
 
 def ingest_authoring_logs(logs):
@@ -160,7 +174,9 @@ def ingest_authoring_logs(logs):
         try:
             identifier = UUID(identity.removeprefix(KEY_PREFIX))
         except ValueError:
-            continue
+            # Refuse, so the gateway keeps the evidence instead of deleting it on a 200.
+            logger.error("authoring_meter_malformed_key")
+            raise ValueError("authoring execution identity is malformed") from None
         key = (
             HarnessAuthoringKey.no_workspace_objects.select_related("job")
             .filter(id=identifier)
@@ -213,7 +229,7 @@ def _record_request(key, entry):
 
 
 def _price_request(request):
-    if request.report is not None:
+    if request.report is not None or is_oss():
         return
     from simulate.services.harness_usage import _authoring_stage_record
 
@@ -243,7 +259,7 @@ def _price_request(request):
 
 
 def emit_request(request):
-    if request.report is None:
+    if request.report is None or is_oss():
         return
     from ee.usage.models.usage import UsageEventLog
     from simulate.services.harness_usage import _emit_authoring_records
@@ -377,10 +393,15 @@ def sweep_meter():
 
 
 def consumption_for(job_id):
+    """The attempts whose authoring the gateway meters, and the metered credits.
+
+    An attempt counts only through its own ``attempt:`` key; a chat lease bound inside
+    the attempt's sandbox is chat, so it cannot hide that attempt's ledger bill.
+    """
     keys = HarnessAuthoringKey.no_workspace_objects.filter(job_id=job_id)
     identities = {
-        str(attempt_id) if attempt_id else "chat"
-        for attempt_id in keys.values_list("attempt_id", flat=True)
+        scope.removeprefix("attempt:") if scope.startswith("attempt:") else "chat"
+        for scope in keys.values_list("scope", flat=True)
     }
     if not identities:
         return set(), None

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scalr"
+version: "1.0.0"
+name: "Scalr"
+description: "Automate Scalr remote Terraform and OpenTofu workspaces, environments, provider configs, and runs."
+vendor:
+  name: "Scalr"
+  domains:
+    - "scalr.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "terraform"
+  - "devops"
+tags:
+  - "scalr"
+  - "workspaces"
+  - "opentofu"
+  - "opa"
+docsUrl: "https://docs.scalr.io/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.scalr.io/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -138,6 +138,38 @@ def _change(client, agent, **body):
     return client.post(f"{AGENTS}{agent.id}/versions/change/", body, format="json")
 
 
+def test_skill_child_does_not_inherit_parents_reading_attempt(
+    auth_client, organization, workspace, user
+):
+    from simulate.services.ready_agent_reading import NOTE
+
+    agent, parent = _make_archive_agent(organization, workspace)
+    report = {
+        "checks": [{"status": "ok"}],
+        NOTE: {"state": "pending", "attempt": "parent-only"},
+    }
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=parent).update(
+        preflight_report=report
+    )
+    skill, _ = _make_skill(organization=organization, workspace=workspace, user=user)
+    response = _change(
+        auth_client,
+        agent,
+        kind="skills",
+        attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
+    )
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    child = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version_id=response.json()["version"]["id"]
+    )
+    assert child.preflight_report == {"checks": report["checks"]}
+    assert child.preflight_status == "passed"
+    parent_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version=parent
+    )
+    assert parent_runtime.preflight_report == report
+
+
 def test_attach_label_and_pin_create_commitless_versions_and_resolve(
     auth_client, organization, workspace, user
 ):

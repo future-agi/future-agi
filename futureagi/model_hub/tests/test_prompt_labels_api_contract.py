@@ -407,16 +407,23 @@ def test_assign_multiple_labels_rejects_version_from_other_workspace(
     assert _version_label_ids(other_v1) == {production_label.id}
 
 
-def test_workspace_filter_matches_request_workspace_filter():
+def test_workspace_filter_matches_request_workspace_filter(monkeypatch):
     from types import SimpleNamespace
 
+    from accounts.models import Organization
     from model_hub.utils.workspace_scope import (
         request_workspace_filter,
         workspace_filter,
     )
 
+    monkeypatch.setattr(
+        "model_hub.utils.workspace_scope.workspace_read_allowed",
+        lambda *_args, **_kwargs: True,
+    )
+
     # Unsaved model instances: hashable, so Q equality can compare them.
     organization_id = uuid.uuid4()
+    organization = Organization(id=organization_id)
     default_workspace = Workspace(
         id=uuid.uuid4(), organization_id=organization_id, is_default=True
     )
@@ -429,7 +436,8 @@ def test_workspace_filter_matches_request_workspace_filter():
             assert workspace_filter(
                 candidate, field_name=field_name
             ) == request_workspace_filter(
-                SimpleNamespace(workspace=candidate), field_name=field_name
+                SimpleNamespace(organization=organization, workspace=candidate),
+                field_name=field_name,
             )
 
     assert workspace_filter(other_workspace) == Q(workspace=other_workspace)
