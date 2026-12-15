@@ -3549,10 +3549,10 @@ class AddExperimentEvalView(APIView):
             save_as_template = validated_data.get("save_as_template", False)
             run = validated_data.get("run", False)
             try:
-                experiment = ExperimentsTable.objects.select_related("dataset").get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    deleted=False,
+                experiment = (
+                    _scoped_experiment_queryset(request, organization)
+                    .select_related("dataset")
+                    .get(id=experiment_id)
                 )
             except ExperimentsTable.DoesNotExist:
                 return self._gm.not_found("Experiment not found")

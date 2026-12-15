@@ -563,23 +563,46 @@ class WorkspaceInviteAPIView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+            from accounts.services.workspace_membership import workspace_role_and_level
+
+            stored_ws_role, stored_ws_level = workspace_role_and_level(workspace_role)
+
+            # Preflight every address once (case-insensitively, covering both
+            # primary-org and secondary-org memberships) before writing
+            # anything or dispatching any invitation email.
             results = []
             errors = []
+            resolved_batch: list[tuple[str, User | None]] = []
+            first_workspace = workspaces.first()
 
-            for email in emails:
-                email = email.lower()
+            for raw_email in emails:
+                email = raw_email.strip().lower()
+                org_members_by_id: dict = {}
+                for mem in OrganizationMembership.all_objects.select_related(
+                    "user"
+                ).filter(
+                    organization=organization,
+                    deleted=False,
+                    user__email__iexact=email,
+                ):
+                    if mem.user_id is not None:
+                        org_members_by_id[mem.user_id] = mem.user
+                for legacy_user in User.objects.filter(
+                    email__iexact=email, organization=organization
+                ):
+                    org_members_by_id.setdefault(legacy_user.id, legacy_user)
 
-                # Check if user exists in organization
-                try:
-                    target_user = User.objects.get(
-                        email=email, organization=organization
+                if len(org_members_by_id) > 1:
+                    errors.append(
+                        {
+                            "email": email,
+                            "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                        }
                     )
+                    continue
 
-                    # A membership that was removed or deactivated in this
-                    # organization comes back only through Reactivate or an
-                    # organization Admin's invite, which check who may restore
-                    # it and at what level. Only a membership still waiting
-                    # on a pending invite is handled here.
+                target_user = next(iter(org_members_by_id.values()), None)
+                if target_user is not None:
                     refusal_code = removed_membership_refusal(
                         target_user, organization, email
                     )
@@ -596,132 +619,137 @@ class WorkspaceInviteAPIView(APIView):
                             }
                         )
                         continue
-
-                    # Activate the org membership of a pending invitee.
-                    # Without this, login returns requires_org_setup=True.
-                    org_mem = OrganizationMembership.all_objects.filter(
-                        user=target_user, organization=organization, deleted=False
-                    ).first()
-                    if org_mem and not org_mem.is_active:
-                        org_mem.is_active = True
-                        org_mem.deleted = False
-                        org_mem.deleted_at = None
-                        org_mem.invited_by = user
-                        if role in organization_level_roles:
-                            org_mem.role = role
-                            org_mem.level = Level.from_string(role)
-                        org_mem.save()
-
-                    # Add user to workspaces
-                    for workspace in workspaces:
-                        if _restore_invited_workspace_membership(
-                            workspace, target_user, workspace_role, user
-                        ):
-                            created = False
-                        else:
-                            # No soft-deleted membership exists, create or get existing active one
-                            membership, created = (
-                                WorkspaceMembership.no_workspace_objects.get_or_create(
-                                    workspace=workspace,
-                                    user=target_user,
-                                    defaults={
-                                        "role": workspace_role,
-                                        "invited_by": user,
-                                        "is_active": True,
-                                        "organization_membership": (
-                                            resolve_org_membership(
-                                                target_user, workspace.organization
-                                            )
-                                        ),
-                                    },
-                                )
-                            )
-
-                            if not created:
-                                # Update existing membership
-                                membership.role = workspace_role
-                                membership.save()
-
-                    results.append(
+                elif not first_workspace:
+                    errors.append(
                         {
                             "email": email,
-                            "status": "added" if created else "updated",
-                            "workspaces": [str(w.id) for w in workspaces],
-                            "select_all": select_all,
-                            "total_workspaces": workspaces.count(),
+                            "error": "No valid workspace found for invitation",
                         }
                     )
+                    continue
 
-                except User.DoesNotExist:
-                    # User doesn't exist in organization.
-                    first_workspace = workspaces.first()
-                    if not first_workspace:
-                        errors.append(
-                            {
-                                "email": email,
-                                "error": "No valid workspace found for invitation",
-                            }
-                        )
-                        continue
+                resolved_batch.append((email, target_user))
 
-                    # Answer identically whether the address belongs to another
-                    # organization or is unknown, without modifying the other
-                    # organization's account.
-                    user_in_other_org = (
-                        User.objects.filter(email__iexact=email)
-                        .exclude(organization=organization)
-                        .exists()
-                    )
+            if errors:
+                return self._gm.bad_request(
+                    {
+                        "results": [],
+                        "total_invited": 0,
+                        "select_all": select_all,
+                        "total_workspaces": workspaces.count(),
+                        "errors": errors,
+                    }
+                )
 
-                    if user_in_other_org:
+            pending_emails: list[tuple[str, str, dict, list[str]]] = []
+
+            with transaction.atomic():
+                for email, target_user in resolved_batch:
+                    if target_user is not None:
+                        # Activate the org membership of a pending invitee.
+                        # Without this, login returns requires_org_setup=True.
+                        org_mem = OrganizationMembership.all_objects.filter(
+                            user=target_user,
+                            organization=organization,
+                            deleted=False,
+                        ).first()
+                        if org_mem and not org_mem.is_active:
+                            org_mem.is_active = True
+                            org_mem.deleted = False
+                            org_mem.deleted_at = None
+                            org_mem.invited_by = user
+                            if role in organization_level_roles:
+                                org_mem.role = role
+                                org_mem.level = Level.from_string(role)
+                            org_mem.save()
+
+                        # Add user to workspaces
+                        created = False
+                        for workspace in workspaces:
+                            if _restore_invited_workspace_membership(
+                                workspace, target_user, workspace_role, user
+                            ):
+                                created = False
+                            else:
+                                membership, created = (
+                                    WorkspaceMembership.no_workspace_objects.get_or_create(
+                                        workspace=workspace,
+                                        user=target_user,
+                                        defaults={
+                                            "role": stored_ws_role,
+                                            "level": stored_ws_level,
+                                            "invited_by": user,
+                                            "is_active": True,
+                                            "organization_membership": (
+                                                resolve_org_membership(
+                                                    target_user,
+                                                    workspace.organization,
+                                                )
+                                            ),
+                                        },
+                                    )
+                                )
+
+                                if not created:
+                                    membership.role = stored_ws_role
+                                    membership.level = stored_ws_level
+                                    membership.save()
+
                         results.append(
                             {
                                 "email": email,
-                                "status": "invited",
+                                "status": "added" if created else "updated",
                                 "workspaces": [str(w.id) for w in workspaces],
                                 "select_all": select_all,
                                 "total_workspaces": workspaces.count(),
                             }
                         )
-                        continue
                     else:
+                        # Answer identically whether the address belongs to another
+                        # organization or is unknown, without modifying the other
+                        # organization's account.
+                        user_in_other_org = User.objects.filter(
+                            email__iexact=email
+                        ).exists()
+
+                        if user_in_other_org:
+                            results.append(
+                                {
+                                    "email": email,
+                                    "status": "invited",
+                                    "workspaces": [str(w.id) for w in workspaces],
+                                    "select_all": select_all,
+                                    "total_workspaces": workspaces.count(),
+                                }
+                            )
+                            continue
+
                         # Create new user for this organization
                         try:
-                            # Extract name from email (username part)
                             username = email.split("@")[0]
-                            # Remove numbers and special characters, capitalize first letter of each word
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            # Temporary password for the new user, mailed in
-                            # the invite email below
                             password = generate_password()
 
-                            # Determine organization role
                             if role in organization_level_roles:
-                                # Role is organization-level, use it for org role
                                 org_role = role
                             else:
-                                # Role is workspace-level, don't set organization role
-                                # User will only have workspace-level access
                                 org_role = None
 
-                            # Create new user
                             new_member = User.objects.create(
                                 email=email,
                                 name=name,
                                 organization=organization,
                                 organization_role=org_role,
-                                is_active=False,  # User needs to activate account
+                                is_active=False,
                                 invited_by=user,
                                 config={"defaultWorkspaceId": str(first_workspace.id)},
                             )
 
-                            # Set password
                             new_member.set_password(password)
                             new_member.save()
 
-                            # Add user to ALL selected workspaces
                             for workspace in workspaces:
                                 if not _restore_invited_workspace_membership(
                                     workspace, new_member, workspace_role, user
@@ -742,27 +770,26 @@ class WorkspaceInviteAPIView(APIView):
                                 invited_by=user,
                             )
 
-                            # Send invitation email: member_invite.html shows the
-                            # temporary password and the accept-invite link
-                            # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             token = invite_token_generator.make_token(new_member)
-                            email_helper(
-                                f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                "member_invite.html",
-                                {
-                                    "org_name": organization.display_name
-                                    or organization.name,
-                                    "workspace_name": first_workspace.name,
-                                    "invited_by": user.name,
-                                    "email": email,
-                                    "password": password,
-                                    "app_url": settings.APP_URL,
-                                    "ssl": ssl,
-                                    "uid": str(uidb64),
-                                    "token": token,
-                                },
-                                [email],
+                            pending_emails.append(
+                                (
+                                    f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                                    "member_invite.html",
+                                    {
+                                        "org_name": organization.display_name
+                                        or organization.name,
+                                        "workspace_name": first_workspace.name,
+                                        "invited_by": user.name,
+                                        "email": email,
+                                        "password": password,
+                                        "app_url": settings.APP_URL,
+                                        "ssl": ssl,
+                                        "uid": str(uidb64),
+                                        "token": token,
+                                    },
+                                    [email],
+                                )
                             )
 
                             results.append(
@@ -776,9 +803,6 @@ class WorkspaceInviteAPIView(APIView):
                             )
 
                         except Exception as e:
-                            # Log error but continue with other users. Mail
-                            # errors can repeat the address, password or link,
-                            # so log the failure class only.
                             logger.error(
                                 "workspace_invite_new_member_failed",
                                 organization_id=str(organization.id),
@@ -786,16 +810,28 @@ class WorkspaceInviteAPIView(APIView):
                             )
                             continue
 
+                if pending_emails:
+                    emails_to_send = list(pending_emails)
+
+                    def _send_batch_emails() -> None:
+                        for subject, template, ctx, recipients in emails_to_send:
+                            try:
+                                email_helper(subject, template, ctx, recipients)
+                            except Exception as exc:
+                                logger.error(
+                                    "workspace_invite_email_failed",
+                                    organization_id=str(organization.id),
+                                    error_type=type(exc).__name__,
+                                )
+
+                    transaction.on_commit(_send_batch_emails)
+
             response_data = {
                 "results": results,
                 "total_invited": len(results),
                 "select_all": select_all,
                 "total_workspaces": workspaces.count(),
             }
-
-            if errors:
-                response_data["errors"] = errors
-                return self._gm.bad_request(response_data)
 
             return self._gm.success_response(response_data)
 
@@ -2864,15 +2900,23 @@ class ManageTeamView(APIView):
     def _add_user_to_workspace(self, user, workspace, role, invited_by):
         """Helper method to add user to workspace"""
         try:
+            from accounts.services.workspace_membership import workspace_role_and_level
+
+            ws_role, ws_level = workspace_role_and_level(role)
+
             # Check if user is already a member of this workspace
             existing_membership = WorkspaceMembership.no_workspace_objects.filter(
                 workspace=workspace, user=user, is_active=True
             ).first()
 
             if existing_membership:
-                # Update existing membership role if different
-                if existing_membership.role != role:
-                    existing_membership.role = role
+                # Update existing membership role and level together
+                if (
+                    existing_membership.role != ws_role
+                    or existing_membership.level != ws_level
+                ):
+                    existing_membership.role = ws_role
+                    existing_membership.level = ws_level
                     existing_membership.save()
             else:
                 # Check if there's a soft-deleted membership that we should reactivate
@@ -2883,10 +2927,11 @@ class ManageTeamView(APIView):
                 ).first()
 
                 if existing_deleted_membership:
-                    # Reactivate the soft-deleted membership
+                    # Reactivate the soft-deleted membership with matching role and level
                     existing_deleted_membership.deleted = False
                     existing_deleted_membership.is_active = True
-                    existing_deleted_membership.role = role
+                    existing_deleted_membership.role = ws_role
+                    existing_deleted_membership.level = ws_level
                     existing_deleted_membership.invited_by = invited_by
                     existing_deleted_membership.save()
                     from accounts.models.audit_log import AuditAction, AuditScope
