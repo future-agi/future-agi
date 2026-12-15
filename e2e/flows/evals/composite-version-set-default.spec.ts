@@ -2,11 +2,12 @@ import type { Page, Request } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { E2E } from '../../lib/env';
 
 // The children's judge runs inside the backend/worker container, so it must reach the gateway over
 // the compose network. Address, key and model as in flows/evals/working-copy-no-edit-test.spec.ts.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 
 // Routes pinned from frontend/src/utils/axios.js and futureagi/model_hub/urls.py. Wire bodies:
@@ -216,7 +217,7 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(description).toHaveValue(v2Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     await expect(card1.getByLabel('Weight')).toHaveCount(1, { timeout: UI_READY });
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
     await expect(page.getByText(child2Name, { exact: true })).toHaveCount(0, { timeout: UI_READY });
     await expect(runComposite).toBeEnabled({ timeout: UI_READY });
@@ -260,7 +261,7 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(description).toHaveValue(v1Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v1', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v1', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('1', { timeout: UI_READY });
     await expect(viewingBanner).toHaveCount(0, { timeout: UI_READY });

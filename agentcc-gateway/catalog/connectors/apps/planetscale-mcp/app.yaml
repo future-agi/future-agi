@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "planetscale-mcp"
+version: "1.0.0"
+name: "PlanetScale Vitess MCP"
+description: "Remote MCP server for PlanetScale database branches, schema deploy requests, and query insights."
+vendor:
+  name: "PlanetScale"
+  domains:
+    - "planetscale.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "mysql"
+  - "postgresql"
+  - "mcp"
+tags:
+  - "planetscale"
+  - "vitess"
+  - "deploy-requests"
+  - "mcp"
+docsUrl: "https://planetscale.com/docs/concepts/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://planetscale.com/docs/concepts/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

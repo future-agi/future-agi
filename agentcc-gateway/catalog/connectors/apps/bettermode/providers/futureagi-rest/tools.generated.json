@@ -1,0 +1,736 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.bettermode.com/",
+    "sha256": "c02385b41532c016427ed8dadf7966bd3f871136998b99f417fdc01c8fde3316"
+  },
+  "tools": [
+    {
+      "name": "list_bm_spaces",
+      "title": "List Bettermode bm spaces",
+      "description": "Retrieve a paginated list of bm spaces from Bettermode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_space",
+      "title": "Get Bettermode bm space",
+      "description": "Fetch full details for one Bettermode bm space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Bettermode bm space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_space",
+      "title": "Create Bettermode bm space",
+      "description": "Create a new bm space record in Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "URL slug"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private access flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bm_space",
+      "title": "Update Bettermode bm space",
+      "description": "Update fields on an existing Bettermode bm space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Bettermode bm space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "URL slug"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private access flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bm_space",
+      "title": "Delete Bettermode bm space",
+      "description": "Permanently delete a bm space from Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Bettermode bm space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bm_posts",
+      "title": "List Bettermode bm posts",
+      "description": "Retrieve a paginated list of bm posts from Bettermode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_post",
+      "title": "Get Bettermode bm post",
+      "description": "Fetch full details for one Bettermode bm post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Bettermode bm post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_post",
+      "title": "Create Bettermode bm post",
+      "description": "Create a new bm post record in Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "post_type_id": {
+            "type": "string",
+            "description": "Discussion or Question type ID"
+          },
+          "mapping_fields": {
+            "type": "array",
+            "description": "Title and content fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "space_id",
+          "post_type_id",
+          "mapping_fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bm_post",
+      "title": "Update Bettermode bm post",
+      "description": "Update fields on an existing Bettermode bm post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Bettermode bm post identifier"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "post_type_id": {
+            "type": "string",
+            "description": "Discussion or Question type ID"
+          },
+          "mapping_fields": {
+            "type": "array",
+            "description": "Title and content fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bm_post",
+      "title": "Delete Bettermode bm post",
+      "description": "Permanently delete a bm post from Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Bettermode bm post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bm_members",
+      "title": "List Bettermode bm members",
+      "description": "Retrieve a paginated list of bm members from Bettermode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bm members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bm_member",
+      "title": "Get Bettermode bm member",
+      "description": "Fetch full details for one Bettermode bm member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Bettermode bm member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bm_member",
+      "title": "Create Bettermode bm member",
+      "description": "Create a new bm member record in Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Member full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bm_member",
+      "title": "Update Bettermode bm member",
+      "description": "Update fields on an existing Bettermode bm member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Bettermode bm member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Member full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_member_badges",
+      "title": "List Bettermode member badges",
+      "description": "Retrieve a paginated list of member badges from Bettermode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/badges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum member badges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_member_badge",
+      "title": "Get Bettermode member badge",
+      "description": "Fetch full details for one Bettermode member badge by badge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Bettermode member badge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_member_badge",
+      "title": "Create Bettermode member badge",
+      "description": "Create a new member badge record in Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/badges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community recognition badge"
+          },
+          "description": {
+            "type": "string",
+            "description": "Badge award criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_member_badge",
+      "title": "Delete Bettermode member badge",
+      "description": "Permanently delete a member badge from Bettermode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Bettermode member badge identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "award_bettermode_badge",
+      "title": "Award Bettermode community badge",
+      "description": "Grant a recognition or MVP badge to a community member profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/badges/{badge_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Badge ID"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Member ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "badge_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bettermode_posts",
+      "title": "Search Bettermode community content",
+      "description": "Search discussions, solved Q&A posts, and members across spaces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bettermode.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -19,15 +19,6 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-let appCoreRequestCounter = 0;
-
-function nextAppCoreClientIp() {
-  appCoreRequestCounter += 1;
-  const third = 80 + (appCoreRequestCounter % 40);
-  const fourth = 20 + (appCoreRequestCounter % 200);
-  return `198.${third}.13.${fourth}`;
-}
-
 function isPositiveIntegerId(value) {
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value > 0;
@@ -3691,9 +3682,7 @@ export const appCoreJourneys = [
       );
 
       const loginClient = createApiClient({ apiBase });
-      const loginRequestOptions = {
-        headers: { "X-Forwarded-For": nextAppCoreClientIp() },
-      };
+      const loginRequestOptions = {};
       let tokenAudit = await loadLegacyTeamMemberAudit({
         email,
         organizationId,
@@ -20003,7 +19992,6 @@ async function unauthenticatedApiRequest(
   const response = await fetch(new URL(pathName, apiBase), {
     method,
     headers: {
-      "X-Forwarded-For": nextAppCoreClientIp(),
       ...(body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     },

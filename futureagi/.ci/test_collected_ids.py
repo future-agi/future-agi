@@ -403,7 +403,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # change-discovery tests added later, plus four ready-copy source cases
         # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 290)
+        self.assertEqual(self.MEASURED["total"], 749)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
