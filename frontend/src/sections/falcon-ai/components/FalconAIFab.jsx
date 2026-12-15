@@ -10,19 +10,6 @@ import { useHasOpenDrawer } from "src/hooks/use-drawer-stack";
 
 export { FalconIcon };
 
-// Where the button floats: this far above the bottom of the screen and in
-// from its right edge, this many px square. It shows from sm up.
-const FAB_BOTTOM = 84;
-const FAB_RIGHT = 16;
-const FAB_SIZE = 40;
-
-/**
- * The room, in px, a page leaves below its content so this button never
- * covers the last of it: the button's offset and height, and an 8px gap.
- */
-// eslint-disable-next-line react-refresh/only-export-components -- the clearance is measured from this button
-export const FALCON_FAB_CLEARANCE = FAB_BOTTOM + FAB_SIZE + 8;
-
 /**
  * Opens Falcon AI the way the floating button and Cmd+K do: the sidebar when
  * the deployment allows it, otherwise the full page with its upsell. Skills
@@ -100,14 +87,14 @@ export default function FalconAIFab() {
         sx={{
           display: { xs: "none", sm: "inline-flex" },
           position: "fixed",
-          bottom: FAB_BOTTOM,
-          right: FAB_RIGHT,
+          bottom: 84,
+          right: 16,
           zIndex: 1200,
           bgcolor: "primary.main",
           color: "primary.contrastText",
-          width: FAB_SIZE,
-          height: FAB_SIZE,
-          minHeight: FAB_SIZE,
+          width: 40,
+          height: 40,
+          minHeight: 40,
           // eslint-disable-next-line no-restricted-syntax -- ds: brand (Falcon button glow)
           boxShadow: "0 3px 12px 0 rgba(120, 87, 252, 0.4)",
           "&:hover": {
