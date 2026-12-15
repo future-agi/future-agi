@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable
 from typing import TypedDict
 
-from django.db.models import Case, CharField, Count, F, Q, Value, When
+from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
@@ -302,9 +302,13 @@ def receipt_outcome_counts(
     tallies: dict[uuid.UUID, ReceiptTally] = {}
     if not job_ids:
         return tallies
-    from simulate.services.hosted_harness import current_receipt_filter
+    from simulate.services.hosted_harness import (
+        RERUN_EXECUTION_KEYS,
+        current_receipt_filter,
+    )
 
     current = Q(pk__in=[])
+    selected_reruns = Q(pk__in=[])
     job_rows = (
         job_list
         if job_list is not None
@@ -314,14 +318,22 @@ def receipt_outcome_counts(
     )
     for job in job_rows:
         current |= Q(job_id=job.pk) & current_receipt_filter(job)
+        rerun_keys = (job.payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
+        if rerun_keys:
+            selected_reruns |= Q(
+                test_execution__hosted_harness_job__id=job.pk,
+                hosted_harness_execution__job_id=job.pk,
+                hosted_harness_execution__execution_key__in=rerun_keys,
+            )
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(current).exclude(
+        receipt_of_deleted_call
+    )
     call_outcome, outcome = receipt_outcome_expressions()
     for row in (
-        HostedHarnessReceipt.no_workspace_objects.filter(current)
-        .exclude(receipt_of_deleted_call)
-        .annotate(call_outcome=call_outcome, outcome=outcome)
+        receipts.annotate(call_outcome=call_outcome, outcome=outcome)
         .values("job_id", "outcome", "call_outcome")
         .annotate(count=Count("id"))
         .order_by()
@@ -335,24 +347,38 @@ def receipt_outcome_counts(
             tally["no_score_by_status"][status] = (
                 tally["no_score_by_status"].get(status, 0) + row["count"]
             )
-    # A call stopped before its receipt arrived (its seal timed out, or its sandbox never started) is cancelled too.
+    # A rerun can stop or fail before replacing its old receipt. Only a current
+    # receipt for this job and call takes precedence over the terminal call status.
+    call_receipts = receipts.filter(
+        Q(execution__call_execution_id=OuterRef("pk"))
+        | Q(execution__isnull=True, scenario__call_execution_id=OuterRef("pk")),
+        job_id=OuterRef("test_execution__hosted_harness_job__id"),
+    )
     for row in (
         CallExecution.no_workspace_objects.filter(
+            Q(status__in=CANCELLED_CALL_STATUSES)
+            | (selected_reruns & Q(status=CallExecution.CallStatus.FAILED)),
+            ~Exists(call_receipts),
             test_execution__hosted_harness_job__id__in=job_ids,
-            status__in=CANCELLED_CALL_STATUSES,
             deleted=False,
-            hosted_harness_execution__receipt__isnull=True,
-            hosted_registration__receipts__isnull=True,
         )
         .annotate(
             harness_status=Coalesce(
                 KeyTextTransform("harness_outcome_status", "call_metadata"),
                 Value(""),
                 output_field=CharField(),
-            )
+            ),
+            outcome=Case(
+                When(status__in=CANCELLED_CALL_STATUSES, then=Value("cancelled")),
+                When(
+                    test_execution__hosted_harness_job__failure__domain="agent",
+                    then=Value("failed"),
+                ),
+                default=Value("errored"),
+            ),
         )
         .exclude(harness_status__in=SKIPPED_HARNESS_STATUSES)
-        .values("test_execution__hosted_harness_job__id")
+        .values("test_execution__hosted_harness_job__id", "outcome")
         .annotate(count=Count("id"))
         .order_by()
     ):
@@ -360,9 +386,8 @@ def receipt_outcome_counts(
             row["test_execution__hosted_harness_job__id"],
             {"by_status": {}, "no_score_by_status": {}},
         )
-        tally["by_status"]["cancelled"] = (
-            tally["by_status"].get("cancelled", 0) + row["count"]
-        )
+        status = row["outcome"]
+        tally["by_status"][status] = tally["by_status"].get(status, 0) + row["count"]
     return tallies
 
 

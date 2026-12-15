@@ -2,7 +2,7 @@ name: Frontend Develop Branch Pipeline
 
 on:
   push:
-    branches: [develop, dev]
+    branches: [develop, dev, "release/*"]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
@@ -41,7 +41,7 @@ concurrency:
 jobs:
   changes:
     name: Frontend changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 8
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -207,7 +207,7 @@ jobs:
   quality-and-tests:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -289,6 +289,9 @@ jobs:
       - name: Design system opt-outs
         run: yarn ds:optouts
 
+      - name: Check design-system per-area baseline ratchet
+        run: yarn lint:ds:baseline
+
       - name: Test the Vitest shard check
         run: node scripts/ci-vitest-shards.mjs self-test
 
@@ -318,7 +321,7 @@ jobs:
     name: vitest-shard-${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -344,7 +347,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           COVERAGE: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
           CI_VITEST_INVENTORY: ci-vitest/inventory.json
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           mkdir -p ci-vitest
@@ -384,7 +387,7 @@ jobs:
     name: Vitest shard count
     needs: [changes, vitest]
     if: ${{ !cancelled() && needs.vitest.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -426,7 +429,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       attempt: ${{ steps.identity.outputs.attempt }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -541,7 +544,7 @@ jobs:
 
   # Summary for develop branch
   develop-summary:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     needs:
       [quality-and-tests, vitest, vitest-count, build-check, performance-tests]
     if: always() && github.event_name != 'merge_group'
@@ -564,7 +567,7 @@ jobs:
     # checks skipped, so the last step fails the gate.
     if: ${{ always() }}
     needs: [changes, quality-and-tests, vitest, vitest-count, build-check]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - name: Require quality, test and build checks unless the gate skipped them

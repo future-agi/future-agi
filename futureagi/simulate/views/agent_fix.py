@@ -59,6 +59,8 @@ from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
     AgentFixCandidateCreatedSerializer,
     AgentFixCandidateUploadSerializer,
+    AgentFixCheckRunCancelRequestSerializer,
+    AgentFixCheckRunCancelResponseSerializer,
     AgentFixCheckRunCreatedSerializer,
     AgentFixCheckRunRequestSerializer,
     AgentFixCodingAgentAttemptSerializer,
@@ -590,6 +592,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         source_run = self._source_run(request, data["source_run_id"])
         if source_run is None:
             return _not_found()
+        # A coding-agent reader can launch only against scenarios it may read.
+        readable = cases_readable(request, source_run.environment)
         fix_run = launch_fix_run(
             source_run,
             target_scenario_keys=data["target_scenario_keys"],
@@ -600,10 +604,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
+            proposer_model=data.get("proposer_model"),
             reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
             notify_user_ids=[str(request.user.id)] if data.get("notify_me") else (),
+            readable=readable,
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),
@@ -824,6 +830,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
     @validated_request(
@@ -939,6 +946,27 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         if run is None:
             return _not_found()
         return Response(check_run_status(run, self._fix_run).model_dump(mode="json"))
+
+    @validated_request(
+        request_serializer=AgentFixCheckRunCancelRequestSerializer,
+        responses={200: AgentFixCheckRunCancelResponseSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})/cancel",
+    )
+    def cancel_check_run(self, request, pk=None, run_id=None):
+        run = agent_fix_engine.cancel_check_run(
+            self._fix_run,
+            run_id,
+            reason=request.validated_data.get("reason") or "",
+        )
+        return Response(
+            AgentFixCheckRunCancelResponseSerializer(
+                {"run_id": run.id, "state": run.state}
+            ).data
+        )
 
     @validated_request(
         request_serializer=AgentFixEngineReportSerializer,

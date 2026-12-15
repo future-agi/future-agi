@@ -271,7 +271,7 @@ class TestMemoriesWithoutWorkspace:
 
         assert listed.status_code == status.HTTP_200_OK
         assert listed.data["results"] == []
-        assert deleted.status_code == status.HTTP_404_NOT_FOUND
+        assert deleted.status_code == status.HTTP_403_FORBIDDEN
         assert _memory_exists(memory_a)
 
     def test_admin_without_workspace_reads_memories_of_every_workspace(
@@ -476,7 +476,7 @@ class TestWritesWithoutWorkspace:
 
         responses = _writes(scope.member, scope.org, None, memory_a, skills.org_level)
 
-        assert responses["memory delete"].status_code == status.HTTP_404_NOT_FOUND
+        assert responses["memory delete"].status_code == status.HTTP_403_FORBIDDEN
         for write in ("memory create", "skill create", "skill change", "skill delete"):
             assert responses[write].status_code == status.HTTP_403_FORBIDDEN, write
         _assert_nothing_written(memory_a, skills.org_level)

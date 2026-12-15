@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: heygen
+version: 1.0.0
+name: HeyGen
+description: "Create and manage AI avatar videos with HeyGen."
+vendor:
+  name: HeyGen
+  domains: [heygen.com]
+eeCategory: productivity
+group: other
+categories: [productivity, video]
+tags: [video, avatars, generation]
+docsUrl: https://developers.heygen.com/mcp/overview.md
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.heygen.com/mcp/overview.md
+    fetchedAt: 2026-11-21

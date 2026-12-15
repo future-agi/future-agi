@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "katana-mrp"
+version: "1.0.0"
+name: "Katana MRP"
+description: "Schedule make-to-order manufacturing runs, BOM recipes, raw materials, and batches in Katana MRP."
+vendor:
+  name: "Katana Technologies"
+  domains:
+    - "katanamrp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "manufacturing"
+  - "mrp"
+  - "inventory"
+tags:
+  - "katana"
+  - "shop-floor"
+  - "bom"
+  - "materials"
+docsUrl: "https://developer.katanamrp.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.katanamrp.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

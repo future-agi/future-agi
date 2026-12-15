@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "no-crm"
+version: "1.0.0"
+name: "noCRM.io"
+description: "Lead management software built around prospecting lists and closing workflows."
+vendor:
+  name: "You Don't Need a CRM"
+  domains:
+    - "nocrm.io"
+    - "youdontneedacrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "lead-management"
+  - "prospecting"
+tags:
+  - "crm"
+  - "prospecting"
+  - "cold-leads"
+  - "sales"
+docsUrl: "https://youdontneedacrm.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://youdontneedacrm.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

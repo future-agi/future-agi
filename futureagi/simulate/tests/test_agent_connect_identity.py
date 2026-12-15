@@ -244,6 +244,67 @@ class TestBranchIdentity:
         assert again.json()["agent_id"] == main.json()["agent_id"]
 
 
+class TestScannedRequiredNames:
+    @pytest.mark.usefixtures("sources_found")
+    def test_a_connect_seeds_the_first_version_with_the_scanned_names(
+        self, auth_client
+    ):
+        response = auth_client.post(
+            CONNECT,
+            {
+                **PUBLIC,
+                "name": "Harbor",
+                "required_env_names": ["B_KEY", "SIMULATOR_TOKEN", "A_KEY", "B_KEY"],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.content
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=response.json()["version_id"]
+        )
+        assert runtime.required_variable_names == ["A_KEY", "B_KEY"]
+        assert runtime.agent_payload["required_names_from_parent"] is False
+
+    @pytest.mark.usefixtures("sources_found")
+    def test_a_connect_keeps_the_scanned_choices_beside_the_names(self, auth_client):
+        response = auth_client.post(
+            CONNECT,
+            {
+                **PUBLIC,
+                "name": "Harbor",
+                "required_env_names": ["A_KEY"],
+                "required_env_choices": [
+                    ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
+                    ["A_KEY", "B_KEY"],
+                    ["SIMULATOR_TOKEN", "C_KEY"],
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.content
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=response.json()["version_id"]
+        )
+        assert runtime.required_variable_names == ["A_KEY"]
+        assert runtime.required_variable_choices == [
+            ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
+        ]
+
+    @pytest.mark.usefixtures("sources_found")
+    def test_a_connect_without_scanned_names_leaves_them_unknown(self, auth_client):
+        response = auth_client.post(
+            CONNECT, {**PUBLIC, "name": "Harbor"}, format="json"
+        )
+
+        assert response.status_code == 201, response.content
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=response.json()["version_id"]
+        )
+        assert runtime.required_variable_names is None
+
+
 class TestScanMarksConnectedAgents:
     @pytest.mark.usefixtures("sources_found")
     def test_a_found_agent_names_the_agent_connected_from_it(

@@ -12,12 +12,9 @@ from __future__ import annotations
 
 import copy
 import json
-import sys
 from typing import Any
 
-import pytest
 from pydantic import BaseModel, Field
-
 
 # ---------------------------------------------------------------------------
 # Import the helper through a path that does not require the Falcon Django app
@@ -25,7 +22,6 @@ from pydantic import BaseModel, Field
 # module imports httpx + structlog only, which are dev deps.
 # ---------------------------------------------------------------------------
 from ee.falcon_ai.llm_client import _inline_refs
-
 
 # ---------------------------------------------------------------------------
 # Helpers shared by the assertion suite
