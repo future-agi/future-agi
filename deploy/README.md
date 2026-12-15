@@ -942,10 +942,6 @@ infrastructure** sidebar group on or off.
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
 - [ ] Telemetry decided: off by default (`FUTURE_AGI_TELEMETRY_DISABLED=true`), or explicitly opt in with `FUTURE_AGI_ANALYTICS=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))
 
-### Passkeys / WebAuthn
-
-Passkey registration derives `WEBAUTHN_ORIGIN` from `WEBAUTHN_ORIGIN`, `FRONTEND_BASE_URL`, `FRONTEND_URL`, `APP_URL`, or defaults to `http://localhost:3000` (with RP ID derived from the hostname). If the UI is accessed through an additional reverse-proxy origin (such as `http://localhost:3080`), add it to `WEBAUTHN_ALLOWED_ORIGINS`.
-
 ### External object-storage bucket privacy
 
 When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, and `environment-contracts/`.

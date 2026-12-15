@@ -284,11 +284,3 @@ func (p *Plugin) Close() {
 	}
 	wg.Wait()
 }
-
-// Dropped returns the cumulative count of request log records dropped by the flusher.
-func (p *Plugin) Dropped() int64 {
-	if p == nil || p.flusher == nil {
-		return 0
-	}
-	return p.flusher.Dropped()
-}

@@ -77,7 +77,6 @@ type Server struct {
 	keyHandlers          *KeyHandlers
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
-	logFlusherDroppedFn  func() int64
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -872,7 +871,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
-	router.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// A cluster node, named by its id to the other replicas.
 	if cfg.Cluster.Enabled {
@@ -2384,25 +2382,4 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
-}
-
-// SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
-// so drop counts remain inspectable even when Prometheus scraping is off.
-func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
-	s.logFlusherDroppedFn = logFlusherDropped
-}
-
-func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAdminAuth(w, r) {
-		return
-	}
-	var logDropped int64
-	if s.logFlusherDroppedFn != nil {
-		logDropped = s.logFlusherDroppedFn()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]int64{
-		"log_flusher_dropped_records": logDropped,
-	})
 }

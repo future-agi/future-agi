@@ -147,38 +147,6 @@ export const CHECK_ACTIONS = ["block", "warn", "log"];
 export const MASK_ACTION_WARNING =
   "The gateway treats the Mask action as Log. This action does not mask content.";
 
-export const PII_REMEDIATION_OPTIONS = [
-  { value: "none", label: "None (detect only)" },
-  { value: "mask", label: "Mask (replace with ***)" },
-  { value: "redact", label: "Redact (replace with [REDACTED:<type>])" },
-  { value: "hash", label: "Hash (replace with [SHA:...])" },
-];
-
-export const PII_REMEDIATION_HELPER =
-  "Rewrites detected PII on chat routes when action is Warn or Log. Content is not redacted on pass-through routes.";
-
-// The PII check's remediation setting, as the Settings and Rules editors
-// offer it.
-export const PII_REMEDIATION_FIELD = {
-  key: "remediation",
-  label: "PII Remediation",
-  type: "select",
-  defaultValue: "none",
-  options: PII_REMEDIATION_OPTIONS,
-  helperText: PII_REMEDIATION_HELPER,
-};
-
-export function isCloudFutureAgiBaseUrl(rawUrl) {
-  const value = String(rawUrl || "").trim();
-  if (!value) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.hostname.toLowerCase() === "api.futureagi.com";
-  } catch {
-    return /^https?:\/\/api\.futureagi\.com(?:[:/]|$)/i.test(value);
-  }
-}
-
 export const hasBuiltinConfigEditor = (name) =>
   Object.hasOwn(BUILTIN_CONFIG_HELP, canonicalCheckName(name));
 export const builtinConfigHelp = (name) => {
@@ -426,7 +394,6 @@ export const GUARDRAIL_CHECKS = [
     name: "pii-detection",
     label: "PII Detection",
     icon: "solar:shield-user-linear",
-    fields: [PII_REMEDIATION_FIELD],
   },
   {
     name: "content-moderation",

@@ -656,12 +656,6 @@ if [ "$RUN_AS_ROOT" = "true" ]; then
   chown sandbox:sandbox /run/futureagi/code-executor-token
 fi
 
-# Self-hosted gateway Future AGI Eval guardrails: route empty/default base_url
-# to this container's local API instead of https://api.futureagi.com.
-if [ -z "${FI_BASE_URL:-}" ]; then
-  export FI_BASE_URL="http://127.0.0.1:8000"
-fi
-
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the
 # public host names would answer them 400, and the app would never be ready.
