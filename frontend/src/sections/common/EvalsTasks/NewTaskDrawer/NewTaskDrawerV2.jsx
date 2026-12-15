@@ -26,6 +26,7 @@ import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import TaskFilterBar from "src/sections/tasks/components/TaskFilterBar";
 import ScheduledRuns from "./ScheduledRuns";
+import TaskWebhookFields from "../TaskWebhookFields";
 import _ from "lodash";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -214,6 +215,7 @@ const NewTaskDrawerV2 = ({
       rowType,
       spansLimit,
       samplingRate,
+      samplingPolicy,
       evalsDetails,
       startDate,
       endDate,
@@ -227,6 +229,7 @@ const NewTaskDrawerV2 = ({
         ? { spans_limit: spansLimit }
         : {}),
       sampling_rate: samplingRate,
+      ...(samplingPolicy ? { sampling_policy: samplingPolicy } : {}),
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
@@ -368,7 +371,7 @@ const NewTaskDrawerV2 = ({
                 color="primary"
                 target="_blank"
                 rel="noopener noreferrer"
-                sx={{ fontSize: "13px" }}
+                sx={{ fontSize: "12px" }}
               >
                 Learn more
               </Link>
@@ -469,6 +472,7 @@ const NewTaskDrawerV2 = ({
                   <AccordionSummary>Scheduled Run</AccordionSummary>
                   <AccordionDetails>
                     <ScheduledRuns control={control} dayLimit="Custom" />
+                    <TaskWebhookFields control={control} />
                   </AccordionDetails>
                 </Accordion>
 
@@ -540,7 +544,7 @@ const NewTaskDrawerV2 = ({
                             <Typography
                               variant="body2"
                               color="text.disabled"
-                              sx={{ fontSize: "13px" }}
+                              sx={{ fontSize: "12px" }}
                             >
                               No evaluations added yet
                             </Typography>

@@ -13,9 +13,17 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useUpdateGuardrail } from "../providers/hooks/useGatewayConfig";
+import {
+  CHECK_ACTIONS,
+  MASK_ACTION_WARNING,
+} from "../settings/guardrailChecks";
 
-const ACTIONS = ["block", "warn", "log"];
 const STAGES = ["pre", "post", "both"];
+
+const storedThreshold = (guardrail) =>
+  guardrail?.threshold ?? guardrail?.confidence_threshold;
+const isThreshold = (value) =>
+  typeof value === "number" && value >= 0 && value <= 1;
 
 function resolveExecutionMode(guardrail) {
   return guardrail?.mode === "async" ? "async" : "sync";
@@ -32,18 +40,34 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
     if (guardrail && open) {
       setAction(guardrail.action || "block");
       setStage(guardrail.stage || guardrail.phase || "pre");
-      setThreshold(guardrail.threshold ?? "");
+      // Checks saved from the Rules tab or the API keep the threshold as
+      // confidence_threshold.
+      setThreshold(storedThreshold(guardrail) ?? "");
     }
   }, [guardrail, open]);
 
+  // A confidence threshold is a score from 0 to 1; the API refuses others.
+  const thresholdInvalid =
+    threshold !== "" && !(Number(threshold) >= 0 && Number(threshold) <= 1);
+
   const handleSave = () => {
+    if (thresholdInvalid) return;
     const config = {
       ...guardrail,
       action,
       stage,
       mode: resolveExecutionMode(guardrail),
     };
-    if (threshold !== "") config.threshold = Number(threshold);
+    // Send one spelling. An empty (optional) field keeps a valid stored
+    // value: rules-array configs are replaced, not merged, on update. A
+    // stored value outside 0 to 1 is not resent, since the API refuses it.
+    delete config.confidence_threshold;
+    delete config.threshold;
+    if (threshold !== "") {
+      config.threshold = Number(threshold);
+    } else if (isThreshold(storedThreshold(guardrail))) {
+      config.threshold = storedThreshold(guardrail);
+    }
 
     updateGuardrail.mutate(
       { gatewayId, name: guardrail.name, config },
@@ -78,9 +102,14 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
             fullWidth
             value={action}
             onChange={(e) => setAction(e.target.value)}
+            helperText={action === "mask" ? MASK_ACTION_WARNING : undefined}
           >
-            {ACTIONS.map((item) => (
-              <MenuItem key={item} value={item}>
+            {/* A saved Mask is shown and kept, never offered. */}
+            {(action === "mask"
+              ? [...CHECK_ACTIONS, "mask"]
+              : CHECK_ACTIONS
+            ).map((item) => (
+              <MenuItem key={item} value={item} disabled={item === "mask"}>
                 {item}
               </MenuItem>
             ))}
@@ -104,7 +133,13 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
             fullWidth
             value={threshold}
             onChange={(e) => setThreshold(e.target.value)}
-            helperText="Numeric threshold for the guardrail (optional)"
+            inputProps={{ min: 0, max: 1, step: 0.05 }}
+            error={thresholdInvalid}
+            helperText={
+              thresholdInvalid
+                ? "Enter a number from 0 to 1, for example 0.8"
+                : "Confidence threshold from 0 to 1 (optional)"
+            }
           />
           {updateGuardrail.isError && (
             <Alert severity="error">
@@ -118,7 +153,7 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
         <Button
           variant="contained"
           onClick={handleSave}
-          disabled={updateGuardrail.isPending}
+          disabled={updateGuardrail.isPending || thresholdInvalid}
         >
           {updateGuardrail.isPending ? "Saving..." : "Save"}
         </Button>

@@ -1,6 +1,5 @@
-import React, { useEffect } from "react";
+import React, { Suspense, useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import "src/global.css";
 import {
   clearChunkReloadAttempt,
   isChunkError,
@@ -10,12 +9,13 @@ import {
 // ----------------------------------------------------------------------
 
 import Router from "src/routes/sections";
+import DefaultDocumentTitle from "src/layouts/dashboard/DefaultDocumentTitle";
 
 import ThemeProvider from "src/theme";
 
 import { useScrollToTop } from "src/hooks/use-scroll-to-top";
 
-import ProgressBar from "src/components/progress-bar";
+import { releaseBootSplash } from "src/components/loading-screen";
 import { MotionLazy } from "src/components/animate/motion-lazy";
 import { SettingsDrawer, SettingsProvider } from "src/components/settings";
 
@@ -31,12 +31,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { BrowserAgent } from "@newrelic/browser-agent/loaders/browser-agent";
-import { newRelicTracing } from "./newrelic";
-import {
-  CURRENT_ENVIRONMENT,
-  REACT_QUERY_DEVTOOLS_ENABLED,
-} from "./config-global";
+import { queryDevtoolsVisible } from "./utils/queryDevtools";
 import { ErrorBoundary } from "react-error-boundary";
 import ErrorFallback from "./pages/ErrorFallback";
 import UploadLimitNotification from "./components/rate-limit-modal/RateLimitModal";
@@ -48,7 +43,7 @@ import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
 import { handleError } from "./utils/queryErrorHandler";
-import { syncMixpanelSessionReplay } from "./utils/Mixpanel";
+import ObserveQueryDevtools from "./components/ObserveQueryDevtools";
 
 // ----------------------------------------------------------------------
 const queryClient = new QueryClient({
@@ -75,29 +70,50 @@ const queryClient = new QueryClient({
   },
 });
 
-// Initialize the BrowserAgent, only in a build with New Relic keys.
-const newRelic = newRelicTracing(CURRENT_ENVIRONMENT);
-if (newRelic) new BrowserAgent(newRelic);
+// R3 G0: the React Query Devtools palm-tree bubble sat over content on every
+// screen. It renders only with `?rqdevtools=1` (remembered for the tab;
+// `?rqdevtools=0` turns it off).
+function useRqDevtoolsFlag(search) {
+  const param = new URLSearchParams(search).get("rqdevtools");
+  try {
+    if (param === "1") window.sessionStorage.setItem("fa.rqdevtools", "1");
+    if (param === "0") window.sessionStorage.removeItem("fa.rqdevtools");
+    return window.sessionStorage.getItem("fa.rqdevtools") === "1";
+  } catch {
+    return param === "1";
+  }
+}
+
+// the capability contract: a prototype build labels every page. The env check is static,
+// so a build without prototype mode emits no label chunk and no label text.
+const PrototypeLabel =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true"
+    ? React.lazy(() => import("src/components/prototype-label/PrototypeLabel"))
+    : null;
+
+// The TanStack Query devtools button: development builds only, never with the embedded Omega console.
+const SHOW_QUERY_DEVTOOLS = queryDevtoolsVisible(import.meta.env);
 
 export default function App() {
   useScrollToTop();
   const location = useLocation();
+  const showRqDevtools = useRqDevtoolsFlag(location.search);
 
   // Register global memory cleanup
   useEffect(() => {
     return registerGlobalCleanup();
   }, []);
 
+  // First commit: drop the index.html boot splash unless a SplashScreen
+  // (auth or deployment check) took it over.
   useEffect(() => {
-    if (window.Appcues) {
-      window.Appcues.page();
-    }
-    syncMixpanelSessionReplay(location.pathname);
-  }, [location.pathname]);
+    releaseBootSplash();
+  }, []);
 
   const logError = (error, info) => {
     // Chunk errors after a deploy — silently reload once instead of showing error page
-    if (isChunkError(error) && requestChunkReload()) return;
+    if (isChunkError(error) && requestChunkReload(error)) return;
 
     Sentry.captureException(error, {
       contexts: {
@@ -136,11 +152,15 @@ export default function App() {
                   }}
                 >
                   <ThemeProvider>
+                    {PrototypeLabel && (
+                      <Suspense fallback={null}>
+                        <PrototypeLabel />
+                      </Suspense>
+                    )}
                     <MotionLazy>
                       <SnackbarProvider>
                         <AudioPlaybackProvider>
                           <SettingsDrawer />
-                          <ProgressBar />
                           <ErrorBoundary
                             FallbackComponent={({
                               error,
@@ -159,6 +179,7 @@ export default function App() {
                             }}
                             onError={logError}
                           >
+                            <DefaultDocumentTitle />
                             <Router />
                             <UploadLimitNotification />
                           </ErrorBoundary>
@@ -172,7 +193,7 @@ export default function App() {
           </WorkspaceProvider>
         </OrganizationProvider>
       </AuthProvider>
-      {REACT_QUERY_DEVTOOLS_ENABLED && (
+      {SHOW_QUERY_DEVTOOLS && showRqDevtools && (
         <ReactQueryDevtools initialIsOpen={false} />
       )}
     </QueryClientProvider>

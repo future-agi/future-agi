@@ -130,7 +130,19 @@ class MemoryClient:
                 " ".join(cdc._key(clauses.get("PRIMARY", clauses["ORDER"]))),
                 ddl,
             )
-            cols = {n: (" ".join(t), k, " ".join(e)) for n, (t, k, e) in parsed.items()}
+
+            def _fmt(tokens):
+                return " ".join(
+                    f"`{token}`"
+                    if "." in token
+                    and len(token) > 1
+                    and not token.startswith("'")
+                    and not token.replace(".", "", 1).isdigit()
+                    else token
+                    for token in tokens
+                )
+
+            cols = {n: (_fmt(t), k, _fmt(e)) for n, (t, k, e) in parsed.items()}
         self.tables[name], self.columns[name] = row, cols
         self.data[name] = False
 
@@ -157,6 +169,11 @@ class MemoryClient:
                 "names": tuple(self.definitions),
             }
             rows = [(n, *row) for n, row in self.tables.items()]
+        elif (
+            sql == "SELECT engine FROM system.databases WHERE name = currentDatabase()"
+        ):
+            # The Skills extension refuses a replicated or remote database.
+            rows = [("Atomic",)]
         elif "FROM system.columns" in sql:
             rows = [
                 (n, col, *shape)
@@ -220,6 +237,14 @@ def test_default_manifest_final_fields_and_order():
     assert "attributes_extra String DEFAULT '{}' CODEC(ZSTD(3))" in definitions["spans"]
     assert columns["max_tokens"][0] == ("Nullable", "(", "Int32", ")")
     assert columns["_peerdb_is_deleted"] == (("UInt8",), "ALIAS", ("is_deleted",))
+    assert columns["environment"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
+    assert columns["release"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
     assert f"'{DATABASE}.trace_dict'" in definitions["spans"]
     assert set(indexes) >= {
         "idx_trace_name",
@@ -227,6 +252,8 @@ def test_default_manifest_final_fields_and_order():
         "idx_attrs_num_values",
         "idx_attrs_str_ngram",
         "auto_minmax_index_created_at",
+        "idx_environment",
+        "idx_release",
     }
     assert "storage_policy" in clauses["SETTINGS"]
     for name in (
@@ -304,6 +331,40 @@ def test_each_existing_object_is_inspect_only(name):
     before = copy.deepcopy(client.tables[name])
     assert native.inspect_native(client, database=DATABASE) == ()
     assert client.tables[name] == before and not client.writes
+
+
+def test_retained_pre_039_spans_with_028_defaults_is_inspect_only():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults:
+    # nothing on the native path ALTERs it, so the upgrade Job must accept it.
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    client.data["spans"] = True
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert not client.writes
+
+
+@pytest.mark.parametrize(
+    "column,shape",
+    [
+        ("environment", ("LowCardinality(String)", "DEFAULT", "'prod'")),
+        ("environment", ("String", "DEFAULT", "'default'")),
+        ("environment", ("LowCardinality(String)", "MATERIALIZED", "'default'")),
+        ("release", ("LowCardinality(String)", "DEFAULT", "'default'")),
+        ("release", ("LowCardinality(String)", "", "")),
+    ],
+)
+def test_other_environment_release_shapes_still_fail_inspection(column, shape):
+    client = MemoryClient(complete=True)
+    client.columns["spans"][column] = shape
+    with pytest.raises(native.NativeBootstrapError):
+        native.bootstrap_native(client, database=DATABASE)
+    assert not client.writes
 
 
 @pytest.mark.parametrize(
@@ -786,3 +847,34 @@ def test_all_optional_fresh_tables_have_final_no_ttl_but_retained_ttl_is_untouch
             include_dashboard_rollup=True,
         )
     assert (client.tables, client.writes) == before
+
+
+def test_current_fact_opt_in_adds_only_packaged_immutable_tables():
+    client = MemoryClient(include_current_lists=True)
+    created = native.bootstrap_native(
+        client, database=DATABASE, include_current_lists=True
+    )
+    assert set(created) == set(DEFAULT_NAMES) | {
+        "list_current_root_facts",
+        "list_current_members",
+        "list_current_user_activity",
+    }
+    for name in (
+        "list_current_root_facts",
+        "list_current_members",
+        "list_current_user_activity",
+    ):
+        ddl = client.definitions[name]
+        assert "ReplacingMergeTree(_version)" in ddl
+        assert "generation, attempt_id" in ddl
+        assert "TTL" not in cdc._table(ddl)[2]
+    assert (
+        native.inspect_native(client, database=DATABASE, include_current_lists=True)
+        == ()
+    )
+
+
+@pytest.mark.parametrize("value", [1, "true", None])
+def test_current_fact_bootstrap_option_requires_explicit_boolean(value):
+    with pytest.raises(native.NativeBootstrapError):
+        native.native_definitions(DATABASE, include_current_lists=value)

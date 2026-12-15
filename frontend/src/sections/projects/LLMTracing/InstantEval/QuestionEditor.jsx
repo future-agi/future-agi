@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Chip,
   IconButton,
   Stack,
   TextField,
@@ -20,11 +19,16 @@ import {
 } from "./instantEvalPayloads";
 
 // Each category can carry a definition: Jev's rule for when to pick it.
-function CategoryEditor({ categories, definitions, onChange }) {
+function CategoryEditor({
+  categories,
+  definitions,
+  onChange,
+  maxCategories = MAX_CATEGORIES,
+}) {
   const [draft, setDraft] = useState("");
   const add = () => {
     const value = draft.trim();
-    if (!value || categories.length >= MAX_CATEGORIES) return;
+    if (!value || categories.length >= maxCategories) return;
     if (categories.some((c) => c.toLowerCase() === value.toLowerCase())) {
       setDraft("");
       return;
@@ -50,12 +54,14 @@ function CategoryEditor({ categories, definitions, onChange }) {
           alignItems="center"
           spacing={1}
         >
-          <Chip
-            label={category}
-            size="small"
+          <Typography
+            variant="body2"
+            noWrap
             title={category}
-            sx={{ maxWidth: 160, flexShrink: 0 }}
-          />
+            sx={{ width: 120, flexShrink: 0 }}
+          >
+            {category}
+          </Typography>
           <TextField
             size="small"
             fullWidth
@@ -71,7 +77,7 @@ function CategoryEditor({ categories, definitions, onChange }) {
               maxLength: MAX_DEFINITION_LENGTH,
               "aria-label": `Definition of ${category}`,
             }}
-            sx={{ "& .MuiInputBase-input": { py: 0.5, fontSize: 13 } }}
+            sx={{ "& .MuiInputBase-input": { py: 0.5 } }}
           />
           <Tooltip title={`Remove ${category}`}>
             <IconButton
@@ -79,7 +85,7 @@ function CategoryEditor({ categories, definitions, onChange }) {
               onClick={() => remove(index)}
               aria-label={`Remove ${category}`}
             >
-              <Iconify icon="mdi:close" width={16} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -88,12 +94,12 @@ function CategoryEditor({ categories, definitions, onChange }) {
         size="small"
         fullWidth
         placeholder={
-          categories.length >= MAX_CATEGORIES
-            ? `Up to ${MAX_CATEGORIES} categories`
+          categories.length >= maxCategories
+            ? `Up to ${maxCategories} categories`
             : "Type a category and press Enter"
         }
         value={draft}
-        disabled={categories.length >= MAX_CATEGORIES}
+        disabled={categories.length >= maxCategories}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === ",") {
@@ -112,6 +118,7 @@ CategoryEditor.propTypes = {
   categories: PropTypes.arrayOf(PropTypes.string).isRequired,
   definitions: PropTypes.object,
   onChange: PropTypes.func.isRequired,
+  maxCategories: PropTypes.number,
 };
 
 // A toggle shows no keyboard focus of its own: ring it like the size cards.
@@ -120,7 +127,7 @@ const answerTypeSx = {
   py: 0.25,
   "&:focus-visible": {
     outline: "2px solid",
-    outlineColor: "primary.main",
+    outlineColor: "border.focus",
     outlineOffset: 1,
   },
 };
@@ -133,14 +140,17 @@ export default function QuestionEditor({
   onRemove,
   autoFocus,
   placeholder,
+  // A surface that holds questions to fewer categories than Jev takes (the
+  // simulation run page: 8). Observe leaves it at the default.
+  maxCategories = MAX_CATEGORIES,
 }) {
   const update = (patch) => onChange({ ...value, ...patch });
   return (
     <Box
       sx={{
         border: "1px solid",
-        borderColor: error ? "error.main" : "divider",
-        borderRadius: 1,
+        borderColor: error ? "status.danger.solid" : "divider",
+        borderRadius: "8px",
         p: 1.5,
       }}
     >
@@ -160,7 +170,7 @@ export default function QuestionEditor({
               onClick={onRemove}
               aria-label={`Remove question ${index + 1}`}
             >
-              <Iconify icon="mdi:close" width={16} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Tooltip>
         )}
@@ -205,6 +215,7 @@ export default function QuestionEditor({
             categories={value.categories || []}
             definitions={value.definitions || {}}
             onChange={update}
+            maxCategories={maxCategories}
           />
         </Box>
       )}
@@ -225,4 +236,5 @@ QuestionEditor.propTypes = {
   onRemove: PropTypes.func,
   autoFocus: PropTypes.bool,
   placeholder: PropTypes.string,
+  maxCategories: PropTypes.number,
 };

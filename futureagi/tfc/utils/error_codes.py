@@ -104,8 +104,15 @@ err_dict = {
     "FILTER_VALUE_INVENTORY_TOO_BROAD": [
         "Too many values to browse exactly. Enter a more specific search."
     ],
+    "FILTER_VALUES_UNAVAILABLE": [
+        "Filter values are temporarily unavailable. Please retry."
+    ],
     "DATASET_LIMIT_CHECK_FAILED": [
         "Could not verify your plan's dataset limit. Please try again in a moment."
+    ],
+    "VIEWER_READ_ONLY": [
+        "Viewers can't make changes in this workspace. "
+        "Ask a workspace admin for the Member role."
     ],
     "DATASET_NAME_MISSING": ["Dataset name is required for Hugging Face datasets."],
     "DATASET_EXIST_IN_ORG": [
@@ -285,6 +292,9 @@ err_dict = {
     ],
     "FAILED_TO_RUN_STANDALONE_EVAL": [
         "Unable to run standalone evaluation. Please try again."
+    ],
+    "PROTECT_UPSTREAM_UNAVAILABLE": [
+        "The evaluation model is temporarily unavailable. Please try again."
     ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."
@@ -828,6 +838,11 @@ err_dict = {
     "SECRET_KEY_NOT_DISABLED": ["Keys not disabled. Please try again."],
     "API_KEY_DISABLED": ["Keys already disabled."],
     "API_KEY_ENABLED": ["Keys already enabled."],
+    "API_KEY_EXPIRED": ["API key has expired"],
+    "API_KEY_EXPIRY_IN_PAST": ["Expiry must be in the future."],
+    "API_KEY_EXPIRED_CANNOT_ENABLE": [
+        "This key has expired and can't be re-enabled. Generate a new key."
+    ],
     "SECRET_KEY_NOT_ENABLED": ["Keys not enabled. Please try again."],
     "FAILED_TO_GET_KEYS": ["Unable to fetch keys. Please try again."],
     "KEY_NAME_EXISTS": ["Keys with this already name exists."],
@@ -850,7 +865,6 @@ err_dict = {
     "MEMBER_ALREADY_ACTIVE": ["Cannot Update Role of Active User."],
     "ROLE_NOT_MENTIONED": ["Please mention the updated role of the user."],
     "USER_CANNOT_CHANGE_ROLE": ["You cannot change your own role."],
-    "MEMBER_NOT_IN_ORG": ["User not found in the organization."],
     "UNABLE_TO_UPDATE_ROLE": ["Unable to update role. Please try again."],
     "FAILED_TO_RUN_EVAL": ["Unable to run evaluation. Please try again."],
     "ERROR_AUDIO_UPLOAD": ["Audio upload failed. Try again."],
@@ -1085,6 +1099,7 @@ err_dict = {
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
+    "CANNOT_INVITE_ADDRESS": ["This email address cannot be invited."],
     "ALREADY_ORG_MEMBER": ["is already an active member of this organization."],
     "CANNOT_REMOVE_SELF": ["You cannot remove yourself."],
     "CANNOT_REACTIVATE_SELF": ["You cannot reactivate yourself."],
@@ -1092,6 +1107,14 @@ err_dict = {
         "You cannot reactivate a user at or above your own level."
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
+    "INVITE_MEMBERSHIP_REMOVED": [
+        "This user is no longer a member of this organization. An organization "
+        "Admin can reactivate them or invite them again."
+    ],
+    "INVITE_PENDING_EXPIRED": [
+        "This person's invitation has expired. Resend their organization invite, "
+        "then add them to workspaces."
+    ],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [
         "Cannot change workspace role for organization admins or owners. "
@@ -1119,6 +1142,11 @@ err_dict = {
     "ANALYTICS_METRICS_ERROR": ["Unable to fetch simulation metrics."],
     "ANALYTICS_RUNS_ERROR": ["Unable to fetch simulation runs."],
     "ANALYTICS_ERROR": ["Unable to fetch simulation analytics."],
+    # Omega Hub error codes
+    "OMEGA_HUB_CHECKER_NOT_CONFIGURED": [
+        "The Hub checker is not configured. Nothing was stored.",
+        "Configure OMEGA_HUB_CHECKER_TOKEN on the server.",
+    ],
 }
 
 
@@ -1286,6 +1314,23 @@ def get_error_for_api_status(status):
         return f"API call not allowed: {status}"
 
 
+class UsageLimitDeclined(ValueError):
+    """The usage limiter declined a call before it was made.
+
+    Raised only for the ``rate_limited`` API call status: nothing was sent to a
+    model provider and nothing was charged. The message is the plan text users
+    see, and ``error_code`` is the per-cell usage code the upgrade banner reads
+    (see get_usage_error_code). Every other status keeps
+    get_error_for_api_status.
+    """
+
+    error_code = "RATE_LIMITED"
+
+    def __init__(self, status):
+        super().__init__(get_error_message("RATE_LIMIT_REACHED"))
+        self.status = str(status)
+
+
 # ── Billing & Entitlement Error Codes (Phase 4.7) ──────────────────────────
 # These codes are returned by billing/entitlement checks in API responses.
 # Each entry: code → [message]. HTTP status is set by the view, not here.
@@ -1359,6 +1404,60 @@ LOGIN_ERROR_CODES = {
     "LOGIN_PASSWORD_RESET_RATE_LIMITED": [
         "Too many password reset requests. Please try again later."
     ],
+    "WEBHOOK_URL_NOT_HTTPS": ["Webhook URLs must use HTTPS."],
+    "WEBHOOK_URL_INVALID": [
+        "Use a host name or a standard IP address, with no user name, password or fragment."
+    ],
+    "WEBHOOK_URL_UNSAFE_ADDRESS": [
+        "This URL points to a private, local or internal address. Private, local and cloud metadata addresses are blocked."
+    ],
+    "WEBHOOK_HOST_NOT_ALLOWED": ["This host is not in the allowed hosts for webhooks."],
+    "WEBHOOK_HEADER_RESERVED": [
+        "This header name is reserved: Future AGI sets it on every request."
+    ],
+    "WEBHOOK_HEADER_INVALID": [
+        "Headers need RFC 7230 token names and values without control characters: at most 20, 4 KB in total."
+    ],
+    "WEBHOOK_SECRET_INVALID": [
+        "A signing secret is whsec_ followed by the base64 of 24 to 64 bytes."
+    ],
+    "WEBHOOK_EVENT_TYPE_UNKNOWN": [
+        "This event type is not in the webhooks event catalog."
+    ],
+    "WEBHOOK_FILTER_INVALID": ["This filter is not valid for the event type."],
+    "WEBHOOK_ENDPOINT_LIMIT": ["You have reached the limit of webhooks here."],
+    "WEBHOOK_ENDPOINT_DISABLED": ["Turn this webhook on first."],
+    "WEBHOOK_BODY_EXPIRED": [
+        "This delivery is older than 30 days, so its body is no longer kept."
+    ],
+    "WEBHOOK_PAYLOAD_FULL_NOT_ALLOWED": [
+        "Your organization doesn't allow prompt text in webhooks. An org admin can change this."
+    ],
+    "WEBHOOK_RATE_LIMITED": [
+        "Too many webhook changes in a short time. Wait a moment and try again."
+    ],
+    "WEBHOOK_TEST_RATE_LIMITED": ["Wait a moment before sending another test."],
+    "WEBHOOK_LISTEN_EXPIRED": ["This listen session has expired."],
+    "WEBHOOK_KIND_UNAVAILABLE": ["Only HTTPS endpoints can be created here."],
+    "WEBHOOK_SENDING_OFF": ["Sending is off on this install, so a test can't be sent."],
+    "WEBHOOK_KEYS_MISSING": [
+        "Webhooks can't store URLs or secrets on this install yet: WEBHOOKS_ENCRYPTION_KEYS is not set."
+    ],
+    "WEBHOOK_DELIVERY_IN_FLIGHT": [
+        "This delivery is being sent right now. Try again in a moment."
+    ],
+    "WEBHOOK_DELIVERY_NOT_REDELIVERABLE": [
+        "A cancelled delivery can't be redelivered."
+    ],
+    "WEBHOOK_BULK_TOO_LARGE": [
+        "A bulk redelivery takes at most 1,000 deliveries. Narrow the filter."
+    ],
+    "WEBHOOK_NAME_TAKEN": ["A webhook with this name already exists here."],
+    "WEBHOOK_POLICY_INVALID": [
+        "A workspace can narrow the organization's allowed hosts, never widen them."
+    ],
+    "WEBHOOK_NOT_FOUND": ["Not found."],
+    "WEBHOOK_FORBIDDEN": ["You don't have permission to do this with webhooks."],
 }
 
 err_dict.update(LOGIN_ERROR_CODES)

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-aws-terraform-mcp"
+version: "1.0.0"
+name: "AWS Terraform Local MCP"
+description: "Local stdio MCP server for AWS Terraform provider docs, registry modules, and plan execution."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "github.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aws"
+  - "terraform"
+  - "mcp"
+tags:
+  - "aws"
+  - "terraform"
+  - "checkov"
+  - "stdio"
+docsUrl: "https://awslabs.github.io/mcp/servers/terraform-mcp-server/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://awslabs.github.io/mcp/servers/terraform-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

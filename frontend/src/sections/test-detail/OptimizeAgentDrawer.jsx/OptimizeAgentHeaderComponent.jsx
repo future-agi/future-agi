@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
   Box,
@@ -125,7 +126,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
             icon={
               <Image
                 ratio="1/1"
-                src={providerLogo}
+                src={localProviderLogo(optimization)}
                 alt={model}
                 style={{ width: "16px", height: "16px" }}
               />
@@ -264,10 +265,10 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
               target="_blank"
               rel="noopener noreferrer"
               fontWeight="fontWeightMedium"
-              fontSize="13px"
+              fontSize="12px"
               sx={{
                 textDecoration: "underline",
-                fontSize: "13px",
+                fontSize: "12px",
                 alignSelf: "center",
                 marginBottom: 1,
               }}

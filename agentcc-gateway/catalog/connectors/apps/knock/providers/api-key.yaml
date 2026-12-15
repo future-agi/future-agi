@@ -1,0 +1,83 @@
+# Vendor evidence, fetched 2026-11-16: https://docs.knock.app/ai/mcp-server.md
+# "The Knock MCP server is a remote server—no local installation or Node.js setup is required."
+# "You connect to `https://mcp.knock.app/mcp` directly from your MCP client."
+# The documented header is "Authorization": "Bearer ${KNOCK_SERVICE_TOKEN}".
+# "Service-token sessions skip the consent screen and enable all MCP capabilities. Restrict access with the service token rather than MCP capability checkboxes."
+# "Service-token sessions enable all capabilities, including the deprecated ones, so you may see this warning in headless clients."
+# Additional evidence: https://docs.knock.app/developer-tools/service-tokens.md
+# "Service tokens will inherit the privilege of the owner or"
+# "the admin that creates the service token, and therefore have full access"
+# "to the management API."
+# "only account owners or admins have the privilege to generate (or revoke)"
+# "service tokens."
+# Pricing evidence: https://docs.knock.app/mapi-reference/billing/retrieve_summary.md
+# "Returns a snapshot of the current draft invoice for the account, including amount due, plan, per-metric usage, and remaining credit blocks."
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: knock
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.knock.app/mcp
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Knock service token
+      help: "Have an account owner or admin create a service token in Settings > Service tokens; it inherits full Management API access. Service-token sessions skip consent and enable all MCP capabilities, including deprecated ones; treat the token as a secret."
+      helpUrl: https://docs.knock.app/ai/mcp-server.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  notes: "The account invoice includes its plan and per-metric usage."
+  source: https://docs.knock.app/mapi-reference/billing/retrieve_summary.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://docs.knock.app/developer-tools/service-tokens.md
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://docs.knock.app/mapi-reference/billing/retrieve_summary.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://docs.knock.app/mapi-reference/billing/retrieve_summary.md
+    fetchedAt: 2026-11-16

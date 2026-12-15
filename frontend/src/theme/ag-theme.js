@@ -4,7 +4,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
 
 // ----------------------------------------------------------------------
 // AG Grid params, derived from the Future AGI Design System palette so grids
-// match MUI tables: no outer box, 13px cells, 12px/500 headers in fg.tertiary
+// match MUI tables: no outer box, 12px cells, 12px/500 headers in fg.tertiary
 // with no fill, border.default row lines, bg.hover / bg.selected rows,
 // control.checked boxes.
 // ----------------------------------------------------------------------
@@ -32,7 +32,8 @@ function core(mode) {
       headerFontWeight: 500,
       selectedRowBackgroundColor: p.action.selected,
       rowHoverColor: p.action.hover,
-      checkboxUncheckedBorderColor: p.border.strong,
+      // Same unchecked outline as the MUI checkbox: 3:1 on every surface.
+      checkboxUncheckedBorderColor: p.action.active,
       checkboxBorderWidth: 1,
       checkboxCheckedBackgroundColor: p.control.checked,
       checkboxCheckedBorderColor: p.control.checked,

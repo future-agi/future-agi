@@ -4,6 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
 import SessionExplorer from "./SessionExplorer";
 
+import RequestDetailDrawer from "./RequestDetailDrawer";
+import useRequestDetail from "./hooks/useRequestDetail";
+
+vi.mock("./hooks/useRequestDetail");
+vi.mock("../guardrails/FeedbackWidget", () => ({ default: () => null }));
+
 const mockUseSessions = vi.hoisted(() => vi.fn());
 
 vi.mock("@tanstack/react-query", () => ({
@@ -15,6 +21,52 @@ vi.mock("./hooks/useSessions", () => ({
 }));
 
 describe("SessionExplorer", () => {
+  it.each([
+    ["priced", "0.5", { cost_source: "catalog" }, "$0.50", null],
+    ["free", 0, { cost_source: "org_custom" }, "$0.00", null],
+    ["unpriced", 0, { cost_source: "unpriced" }, "—", "No price found"],
+    ["empty unpriced", null, { cost_source: "unpriced" }, "—", "No price found"],
+    ["unknown source", 0, {}, "—", "No charge computed"],
+  ])(
+    "matches the drawer for a %s request",
+    async (_, cost, metadata, expected, expectedTitle) => {
+      const log = {
+        id: "cost-log",
+        model: "test-model",
+        status_code: 200,
+        cost,
+        metadata,
+      };
+      mockUseSessions.mockReturnValue({
+        data: {
+          results: [{ session_id: "cost-session", request_count: 1 }],
+          count: 1,
+        },
+      });
+      vi.mocked(useQuery).mockReturnValue({ data: { results: [log] } });
+      const view = render(
+        <SessionExplorer filters={{}} onRequestClick={vi.fn()} />,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: /cost-session/ }),
+      );
+      const row = await screen.findByRole("row", { name: /test-model/ });
+      const costEl = expectedTitle
+        ? within(row).getByTitle(expectedTitle)
+        : within(row).getByText(expected);
+      expect(costEl).toHaveTextContent(expected);
+      view.unmount();
+      vi.mocked(useRequestDetail).mockReturnValue({ data: { result: log } });
+      render(<RequestDetailDrawer open logId={log.id} onClose={vi.fn()} />);
+      const costRow = screen.getByText("Cost").parentElement;
+      if (expectedTitle) {
+        expect(within(costRow).getByText(expectedTitle)).toBeInTheDocument();
+      } else {
+        expect(within(costRow).getByText(expected)).toBeInTheDocument();
+      }
+    },
+  );
+
   it("renders session aggregate and detail rows using canonical snake_case fields", async () => {
     const onRequestClick = vi.fn();
     mockUseSessions.mockReturnValue({

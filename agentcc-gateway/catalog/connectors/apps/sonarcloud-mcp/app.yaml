@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sonarcloud-mcp"
+version: "1.0.0"
+name: "SonarQube Cloud MCP"
+description: "Remote MCP server for SonarQube Cloud quality gate checks, code smells, and reliability issues."
+vendor:
+  name: "SonarSource"
+  domains:
+    - "sonarsource.com"
+    - "sonarcloud.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-quality"
+  - "static-analysis"
+  - "mcp"
+tags:
+  - "sonarqube"
+  - "quality-gates"
+  - "bugs"
+  - "mcp"
+docsUrl: "https://docs.sonarsource.com/sonarqube-cloud/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sonarsource.com/sonarqube-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

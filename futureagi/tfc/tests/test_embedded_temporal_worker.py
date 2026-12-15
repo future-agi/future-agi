@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
 import signal
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -79,6 +83,7 @@ def fake_registry(monkeypatch):
             "tasks_s",
             "default",
             "exact_aggregation",
+            "sql_workbench",
             "simulation_runner",
             "trace_ingestion",
         ],
@@ -101,19 +106,26 @@ def test_plans_poll_generic_queues_and_a_single_slot_exact_queue(fake_registry):
         "tasks_s",
         "trace_ingestion",
         "exact_aggregation",
+        "sql_workbench",
     ]
     generic = plans[0]
     assert generic.workflows == ["AllWorkflows"]
     assert generic.activities == ["all_activities"]
     assert (generic.max_activities, generic.max_workflow_tasks) == (8, 8)
-    exact = plans[-1]
+    exact = next(plan for plan in plans if plan.queue == "exact_aggregation")
     assert exact.workflows == ["exact_aggregation-workflow"]
     assert exact.activities == ["exact_aggregation-activity"]
     assert (exact.max_activities, exact.max_workflow_tasks) == (1, 1)
+    sql = next(plan for plan in plans if plan.queue == "sql_workbench")
+    assert sql.workflows == ["sql_workbench-workflow"]
+    assert sql.activities == ["sql_workbench-activity"]
+    assert (sql.max_activities, sql.max_workflow_tasks) == (2, 2)
 
 
 def test_plans_honour_excluded_queues_and_slot_env(fake_registry, monkeypatch):
-    monkeypatch.setenv("TEMPORAL_EXCLUDED_QUEUES", "exact_aggregation, tasks_s")
+    monkeypatch.setenv(
+        "TEMPORAL_EXCLUDED_QUEUES", "exact_aggregation, tasks_s, sql_workbench"
+    )
     monkeypatch.setenv("TEMPORAL_MAX_CONCURRENT_ACTIVITIES", "3")
 
     plans = embedded._worker_plans()
@@ -136,7 +148,11 @@ def test_own_slot_settings_win_over_full_install_ones(fake_registry, monkeypatch
 
     plans = embedded._worker_plans()
 
-    generic = [plan for plan in plans if plan.queue != "exact_aggregation"]
+    generic = [
+        plan
+        for plan in plans
+        if plan.queue not in {"exact_aggregation", "sql_workbench"}
+    ]
     assert {(p.max_activities, p.max_workflow_tasks) for p in generic} == {(12, 2)}
     exact = next(plan for plan in plans if plan.queue == "exact_aggregation")
     assert (exact.max_activities, exact.max_workflow_tasks) == (1, 1)
@@ -181,17 +197,24 @@ def test_worker_kwargs_size_each_worker_to_its_own_slots():
     interceptor = object()
     generic = embedded._QueuePlan("tasks_xl", [], [], 8, 8)
     exact = embedded._QueuePlan("exact_aggregation", [], [], 1, 1)
+    generic_pool = object()
+    exact_pool = object()
 
-    generic_kwargs = embedded._worker_kwargs(client, generic, interceptor)
-    exact_kwargs = embedded._worker_kwargs(client, exact, interceptor)
+    generic_kwargs = embedded._worker_kwargs(client, generic, interceptor, generic_pool)
+    exact_kwargs = embedded._worker_kwargs(client, exact, interceptor, exact_pool)
 
+    # Each worker runs its activities on the pool made for its own queue.
+    assert generic_kwargs["activity_executor"] is generic_pool
+    assert exact_kwargs["activity_executor"] is exact_pool
     # temporalio builds a per-Worker workflow pool sized to the slots when no
     # shared executor is passed.
     assert "workflow_task_executor" not in generic_kwargs
     assert generic_kwargs["max_concurrent_activities"] == 8
     assert generic_kwargs["max_concurrent_workflow_tasks"] == 8
     assert generic_kwargs["max_cached_workflows"] == 100
-    assert generic_kwargs["interceptors"] == [interceptor]
+    media, own = generic_kwargs["interceptors"]
+    assert type(media).__name__ == "MediaToolActivityInterceptor"
+    assert own is interceptor
     assert exact_kwargs["max_concurrent_activities"] == 1
     assert exact_kwargs["max_concurrent_workflow_tasks"] == 1
     assert exact_kwargs["max_cached_workflows"] == 0
@@ -826,3 +849,39 @@ def test_embedded_mode_adds_temporal_ids_to_structlog(monkeypatch):
     # Outside a workflow or activity the event passes through untouched.
     event = {"event": "request_finished"}
     assert config._merge_temporal_context(None, "info", dict(event)) == event
+
+
+# -- standalone worker management command -------------------------------------
+
+
+def test_run_standalone_temporal_worker_command_delegates(monkeypatch):
+    from tfc.management.commands import run_standalone_temporal_worker
+
+    called = []
+    monkeypatch.setattr(
+        run_standalone_temporal_worker,
+        "run_standalone_worker",
+        lambda: called.append(True),
+    )
+
+    run_standalone_temporal_worker.Command().handle()
+
+    assert called == [True]
+
+
+def test_run_standalone_temporal_worker_manage_py_subprocess_loads_apps():
+    backend_dir = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.test"}
+    result = subprocess.run(
+        [sys.executable, "manage.py", "run_standalone_temporal_worker", "--help"],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, f"stderr:\n{result.stderr}\nstdout:\n{result.stdout}"
+    assert "AppRegistryNotReady" not in result.stderr
+    assert "Run the standalone multi-queue Temporal worker" in result.stdout

@@ -1,5 +1,6 @@
 import { startTransition } from "react";
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
+import { registerUserStoreReset } from "src/utils/auth/userStoreResets";
 import { devtools } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { CURRENT_ENVIRONMENT } from "src/config-global";
@@ -11,6 +12,7 @@ import {
   PORT_DIRECTION,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
+import { resolveResponsePortSchema } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -356,7 +358,7 @@ export const useAgentPlaygroundStore = create(
                 key: PORT_KEYS.RESPONSE,
                 display_name: generateOutputLabel(nodes),
                 direction: PORT_DIRECTION.OUTPUT,
-                data_schema: { type: "string" },
+                data_schema: resolveResponsePortSchema(config?.modelConfig),
                 required: true,
               },
             ];
@@ -860,3 +862,5 @@ export const useAgentPlaygroundStoreShallow = (fun) =>
 export const resetAgentPlaygroundStore = () => {
   useAgentPlaygroundStore.getState().reset();
 };
+
+registerUserStoreReset("agent-playground", resetAgentPlaygroundStore);
