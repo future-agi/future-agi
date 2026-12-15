@@ -136,15 +136,16 @@ class SubmitTraceFindingTool(BaseTool):
                 )
                 if existing_project_id is not None:
                     preferred_project_id = str(existing_project_id)
-            project, ambig_err = resolve_ch_trace_project(
+            resolved_project, ambig_err = resolve_ch_trace_project(
                 params.trace_id,
                 context,
                 preferred_project_id=preferred_project_id,
             )
             if ambig_err is not None:
                 return ToolResult.validation_error(ambig_err)
-            if project is None:
+            if resolved_project is None:
                 return ToolResult.not_found("Trace", str(params.trace_id))
+            project = resolved_project
             project_id = project.id
 
         # Reading the trace is enough to find it; storing a finding needs
