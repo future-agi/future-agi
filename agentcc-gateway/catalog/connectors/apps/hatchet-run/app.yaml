@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hatchet-run"
+version: "1.0.0"
+name: "Hatchet"
+description: "Distributed fault-tolerant task queue and DAG workflow orchestration engine."
+vendor:
+  name: "Hatchet"
+  domains:
+    - "hatchet.run"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "task-queues"
+  - "durable-execution"
+  - "workflow-engine"
+tags:
+  - "hatchet"
+  - "queues"
+  - "workflows"
+  - "workers"
+docsUrl: "https://docs.hatchet.run"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hatchet.run"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -36,6 +36,7 @@ from tfc.temporal.schedules import (
     a_register_schedules,
     a_trigger_schedule,
     a_unpause_schedule,
+    get_all_schedules,
 )
 
 
@@ -123,7 +124,7 @@ class Command(BaseCommand):
         if options["model_hub_only"]:
             schedules = MODEL_HUB_SCHEDULES
         else:
-            schedules = ALL_SCHEDULES
+            schedules = get_all_schedules(base_schedules=ALL_SCHEDULES)
 
         client = await get_client()
 
@@ -169,9 +170,14 @@ class Command(BaseCommand):
         # List what was registered
         self.stdout.write("\nRegistered schedules:")
         for config in schedules:
+            cadence = (
+                f"cron '{config.cron_expression}'"
+                if config.cron_expression
+                else f"every {config.interval_seconds}s"
+            )
             self.stdout.write(
                 f"  - {config.schedule_id}: {config.activity_name} "
-                f"(every {config.interval_seconds}s on queue '{config.queue}')"
+                f"({cadence} on queue '{config.queue}')"
             )
 
     async def _list_schedules(self, client):

@@ -5,7 +5,7 @@ import {
 } from "./versionLabels";
 
 // What the person does about a preflight check that didn't pass. `action` is
-// one of: retry, newVersion, keys, pickVersion, agents, definition, or null
+// one of: retry, newVersion, keys, pickVersion, agents, definition, confirm, or null
 // when nothing on our side fixes it (the text then says who to ask).
 export const FIX = {
   RETRY: "retry",
@@ -14,10 +14,16 @@ export const FIX = {
   PICK_VERSION: "pickVersion",
   AGENTS: "agents",
   DEFINITION: "definition",
+  CONFIRM: "confirm",
 };
 
 // Actions that change the agent, so a viewer or a managed agent can't take them.
-export const EDIT_FIXES = new Set([FIX.RETRY, FIX.NEW_VERSION, FIX.KEYS]);
+export const EDIT_FIXES = new Set([
+  FIX.RETRY,
+  FIX.NEW_VERSION,
+  FIX.KEYS,
+  FIX.CONFIRM,
+]);
 
 const CONTACT = "If this keeps happening, contact support.";
 // The backend's message as a sentence, so more can follow it.
@@ -63,12 +69,20 @@ const keyText = (failure, label, keysShown) => {
   return failureText(failure);
 };
 
+export const stillCheckingText = (label, checkStep) =>
+  `${label} is still being ${checkStep === "reading" ? "read" : "checked"}. This updates on its own.`;
+
+export const readByEnvironmentText = (label, environmentName) =>
+  `${label} is still being read for the environment "${environmentName}". This updates on its own.`;
+
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
-    const verb = version?.checkStep === "reading" ? "read" : "checked";
+    const label = version?.label ?? "This version";
     return {
-      text: `${version?.label ?? "This version"} is still being ${verb}. This updates on its own.`,
+      text: version?.readingEnvironment
+        ? readByEnvironmentText(label, version.readingEnvironment.name)
+        : stillCheckingText(label, version?.checkStep),
       action: null,
     };
   }
@@ -210,8 +224,8 @@ export function checkFix(check, ctx) {
         };
       }
       return {
-        text: "Check what we found about this agent on the Definition tab before building.",
-        action: FIX.DEFINITION,
+        text: "Confirm the entry, prompt, tools and model we found. You can also review them on the Definition tab.",
+        action: version?.check === "passed" ? FIX.CONFIRM : null,
       };
     default:
       if (CONNECTION_TEXT[check.name] && newVersion) {
@@ -227,4 +241,5 @@ export const FIX_LABEL = {
   [FIX.PICK_VERSION]: "Pick another version",
   [FIX.AGENTS]: "Open Agents",
   [FIX.DEFINITION]: "Review what we found",
+  [FIX.CONFIRM]: "Looks right",
 };

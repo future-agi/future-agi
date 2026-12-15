@@ -61,6 +61,20 @@ describe("checkFix", () => {
     });
   });
 
+  it("waits on a version another environment is still reading", () => {
+    const fix = checkFix(
+      { name: "version", status: "in_progress", message: "x" },
+      ctx({
+        check: "passed",
+        readingEnvironment: { id: "env-1", name: "Checkout read" },
+      }),
+    );
+    expect(fix).toEqual({
+      text: 'v2 is still being read for the environment "Checkout read". This updates on its own.',
+      action: null,
+    });
+  });
+
   it("says an unchecked version has no checked settings", () => {
     expect(checkFix(blocked, ctx({ check: null }))).toEqual({
       text: "v2 has no checked settings to build from, so it can't be built. Make a new version.",
@@ -96,5 +110,19 @@ describe("checkFix", () => {
       text: "Broke. If this keeps happening, contact support.",
       action: null,
     });
+  });
+
+  it.each([
+    ["passed", FIX.CONFIRM],
+    ["pending", null],
+    ["failed", null],
+    [null, null],
+  ])("for the found check on a version that is %s", (check, action) => {
+    const found = {
+      name: "found_check",
+      status: "pending",
+      message: "check what we found",
+    };
+    expect(checkFix(found, ctx({ check })).action).toBe(action);
   });
 });

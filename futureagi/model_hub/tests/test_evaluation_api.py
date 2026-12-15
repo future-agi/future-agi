@@ -43,6 +43,10 @@ from model_hub.models.evals_metric import (
     EvalTemplate,
     UserEvalMetric,
 )
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    FIX_CHECK_RUN_EVAL_SOURCE,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -516,22 +520,64 @@ class TestAddUserEvalView:
 class TestStartEvalsProcess:
     """Tests for StartEvalsProcess - POST /develops/<dataset_id>/start_evals_process/"""
 
-    def test_start_evals_process_success(self, auth_client, dataset, user_eval_metric):
-        """Test successfully starting evaluation process."""
-        payload = {
-            "user_eval_ids": [str(user_eval_metric.id)],
-        }
+    def test_failed_only_requires_experiment_before_reset(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.FAILED.value
+        user_eval_metric.save(update_fields=["status"])
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Eval Output",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+        )
+        for order, state in enumerate((CellStatus.PASS, CellStatus.ERROR)):
+            Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=Row.objects.create(dataset=dataset, order=order),
+                status=state.value,
+                value=f"original-{order}",
+            )
+        cells = Cell.objects.filter(dataset=dataset).values_list(
+            "id", "status", "value"
+        )
+        before = set(cells)
 
         with patch(
             "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
         ) as mock_task:
             response = auth_client.post(
                 f"/model-hub/develops/{dataset.id}/start_evals_process/",
-                payload,
+                {"user_eval_ids": [str(user_eval_metric.id)], "failed_only": True},
                 format="json",
             )
 
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["attr"] == "failed_only"
+        assert "experiment_id" in response.json()["details"]["failed_only"][0]
+        mock_task.assert_not_called()
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        assert set(cells.all()) == before
+
+    @pytest.mark.parametrize("options", [{}, {"failed_only": False}])
+    def test_start_evals_process_success(
+        self, auth_client, dataset, user_eval_metric, options
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/start_evals_process/",
+            {"user_eval_ids": [str(user_eval_metric.id)], **options},
+            format="json",
+        )
+
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value
 
     def test_start_evals_process_multiple_evals(
         self,
@@ -2105,7 +2151,8 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_refused_kb_id_changes_nothing(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         eval_template,
@@ -2114,19 +2161,26 @@ class TestEditAndRunUserEvalView:
     ):
         """A refused knowledge base is answered before the template copy and
         swap that save_as_template asks for, so nothing is written."""
-        config_before = dict(user_eval_metric.config)
+        from conftest import WorkspaceAwareAPIClient
 
-        response = auth_client.post(
-            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-            f"{user_eval_metric.id}/",
-            {
-                "name": "kb-refused-copy",
-                "config": {"mapping": {"output": "Output Column"}},
-                "kb_id": str(other_org_knowledge_base.id),
-                "save_as_template": True,
-            },
-            format="json",
-        )
+        config_before = dict(user_eval_metric.config)
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            response = client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "name": "kb-refused-copy",
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(other_org_knowledge_base.id),
+                    "save_as_template": True,
+                },
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Knowledge base not found" in str(response.data)
@@ -2139,22 +2193,33 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_accepts_own_kb_id(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         output_column,
         own_knowledge_base,
     ):
-        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
-            response = auth_client.post(
-                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-                f"{user_eval_metric.id}/",
-                {
-                    "config": {"mapping": {"output": "Output Column"}},
-                    "kb_id": str(own_knowledge_base.id),
-                },
-                format="json",
-            )
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            with patch(
+                "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
+            ):
+                response = client.post(
+                    f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                    f"{user_eval_metric.id}/",
+                    {
+                        "config": {"mapping": {"output": "Output Column"}},
+                        "kb_id": str(own_knowledge_base.id),
+                    },
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_200_OK, response.content
         user_eval_metric.refresh_from_db()
@@ -2297,6 +2362,66 @@ def evaluate(input, output, expected, context, **kwargs):
         preview = response.data["result"]["responses"][0]
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
+
+    @pytest.mark.parametrize(
+        "request_source",
+        [FIX_CHECK_RUN_EVAL_SOURCE, "dataset_optimization", "", None],
+        ids=["fix-check-run", "other-source", "blank", "absent"],
+    )
+    def test_preview_records_the_server_usage_source(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        workspace,
+        request_source,
+    ):
+        """The preview records its own usage source whatever source the request
+        names, so the call counts towards the organization's eval rate limits."""
+        template = EvalTemplate.objects.create(
+            name="preview_usage_source_test",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return 1.0\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        if request_source is not None:
+            payload["source"] = request_source
+        evaluated_rows = []
+
+        def evaluate(runner, user, evaluated_row, *args, organization=None):
+            evaluated_rows.append(evaluated_row.id)
+            return {"row_id": str(evaluated_row.id)}
+
+        with (
+            patch("model_hub.views.develop_dataset.EvaluationRunner") as runner_class,
+            patch(
+                "model_hub.views.develop_dataset.process_eval_for_single_row",
+                evaluate,
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert evaluated_rows == [row.id]
+        assert runner_class.call_count == 1
+        assert runner_class.call_args.kwargs["source"] == DATASET_EVALUATION_SOURCE
 
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""
@@ -2975,3 +3100,310 @@ class TestEvaluationOrganizationIsolation:
             status.HTTP_403_FORBIDDEN,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
+
+
+@pytest.mark.django_db(transaction=True)
+class TestMissingMappingAndColumnCompletionStatus:
+    """Missing-key validation, all-error/partial column status, and Answer Similarity hydration."""
+
+    def test_missing_required_mapping_refused_across_run_endpoints(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        tpl = EvalTemplate.objects.create(
+            name="groundedness-missing-check",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={
+                "required_keys": ["output", "input", "context"],
+                "optional_keys": ["input"],
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+            },
+        )
+        in_col = Column.objects.create(
+            name="question",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        out_col = Column.objects.create(
+            name="generated answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        Cell.objects.create(dataset=dataset, row=row, column=in_col, value="Q?")
+        Cell.objects.create(dataset=dataset, row=row, column=out_col, value="A.")
+
+        metric = UserEvalMetric.objects.create(
+            name="Groundedness Bad Mapping",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {"input": str(in_col.id), "output": str(out_col.id)}},
+            status=StatusType.COMPLETED.value,
+        )
+
+        # StartEvalsProcess refuses 400 naming missing key 'context'.
+        r_start = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/start_evals_process/",
+            {"user_eval_ids": [str(metric.id)]},
+            format="json",
+        )
+        assert r_start.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_start.data).lower()
+
+        # EditAndRunUserEvalView with run=True & missing-key config refuses 400 naming 'context'.
+
+        r_edit_bad_cfg = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "run": True,
+                "config": {
+                    "mapping": {"input": str(in_col.id), "output": str(out_col.id)}
+                },
+            },
+            format="json",
+        )
+        assert r_edit_bad_cfg.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_edit_bad_cfg.data).lower()
+
+        # SingleRowEvaluationView refuses 400 naming 'context'.
+        r_single = auth_client.post(
+            "/model-hub/evaluate-rows/",
+            {"user_eval_metric_ids": [str(metric.id)], "row_ids": [str(row.id)]},
+            format="json",
+        )
+        assert r_single.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_single.data).lower()
+
+    def test_all_error_and_partial_column_status_and_get_evals_list(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        from model_hub.views.develop_dataset import run_evaluation_task
+        from model_hub.views.eval_runner import EvaluationRunner
+
+        tpl = EvalTemplate.objects.create(
+            name="status-test-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={
+                "required_keys": ["output"],
+                "eval_type_id": "CustomPromptEvaluator",
+            },
+        )
+        in_col = Column.objects.create(
+            name="output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        Cell.objects.create(dataset=dataset, row=row, column=in_col, value="hello")
+
+        metric = UserEvalMetric.objects.create(
+            name="All Error Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {"output": str(in_col.id)}, "reason_column": True},
+            status=StatusType.RUNNING.value,
+        )
+        eval_col = Column.objects.create(
+            name="All Error Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.RUNNING.value,
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=eval_col,
+            status=CellStatus.PASS.value,
+            value="old score",
+        )
+
+        import json
+
+        class _FailingEval:
+            def run(self, **kwargs):
+                raise ValueError("Missing required key in kwargs: context")
+
+        # All rows fail -> Column and UserEvalMetric become Failed (not Completed)
+        # and cell stores actionable "Mapping is missing 'context'" reason.
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch("evaluations.engine.registry.get_eval_class", return_value=object),
+            patch(
+                "evaluations.engine.instance.create_eval_instance",
+                return_value=(_FailingEval(), None),
+            ),
+        ):
+            run_evaluation_task._original_func(
+                {"metric_ids": [str(metric.id)], "row_ids": [str(row.id)]}
+            )
+
+        eval_col.refresh_from_db()
+        eval_cell.refresh_from_db()
+        reason_col = Column.objects.get(
+            dataset=dataset, source=SourceChoices.EVALUATION_REASON.value, deleted=False
+        )
+        reason_cell = Cell.objects.get(dataset=dataset, row=row, column=reason_col)
+        assert eval_col.status == StatusType.FAILED.value
+        assert eval_cell.status == CellStatus.ERROR.value
+        assert (
+            json.loads(eval_cell.value_infos)["reason"]
+            == "Mapping is missing 'context'"
+        )
+        assert reason_cell.value == "Mapping is missing 'context'"
+
+        r_list = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        assert r_list.status_code == status.HTTP_200_OK
+        item = next(
+            e for e in r_list.data["result"]["evals"] if str(e["id"]) == str(metric.id)
+        )
+        assert item["status"] == StatusType.FAILED.value
+
+        # Now add a second passing row while leaving first cell ERROR -> PartialCompleted
+        row2 = Row.objects.create(dataset=dataset, order=1)
+        Cell.objects.create(dataset=dataset, row=row2, column=in_col, value="world")
+        Cell.objects.create(
+            dataset=dataset,
+            row=row2,
+            column=eval_col,
+            status=CellStatus.RUNNING.value,
+        )
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch.object(
+                EvaluationRunner,
+                "_process_eval_result",
+                return_value=({"reason": "ok"}, CellStatus.PASS.value, "Passed"),
+            ),
+        ):
+            run_evaluation_task._original_func(
+                {"metric_ids": [str(metric.id)], "row_ids": [str(row2.id)]}
+            )
+
+        eval_col.refresh_from_db()
+        assert eval_col.status == StatusType.PARTIAL_COMPLETED.value
+        r_list2 = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        item2 = next(
+            e for e in r_list2.data["result"]["evals"] if str(e["id"]) == str(metric.id)
+        )
+        assert item2["status"] == StatusType.PARTIAL_COMPLETED.value
+
+    def test_answer_similarity_visibility_and_comparator_preservation(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        from model_hub.utils.function_eval_params import merge_code_eval_kwargs
+
+        tpl = EvalTemplate.objects.create(
+            name="answer_similarity",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            visible_ui=False,
+            owner=OwnerChoices.SYSTEM.value,
+            config={
+                "required_keys": ["expected_response", "response"],
+                "eval_type_id": "CustomCodeEval",
+                "output": "score",
+                "config": {
+                    "comparator": {"type": "option", "default": "CosineSimilarity"},
+                    "failure_threshold": {"type": "float", "default": 0.5},
+                },
+            },
+        )
+        ans_col = Column.objects.create(
+            name="answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        gen_col = Column.objects.create(
+            name="generated answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Answer Similarity",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={
+                "mapping": {
+                    "expected_response": str(ans_col.id),
+                    "response": str(gen_col.id),
+                },
+                "config": {
+                    "comparator": "JaccardSimilarity",
+                    "failure_threshold": 0.7,
+                },
+                "reason_column": True,
+            },
+            status=StatusType.COMPLETED.value,
+        )
+
+        # Remains visible in get_evals_list despite answer_similarity being in NOT_UI_EVALS
+        r_list = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        assert r_list.status_code == status.HTTP_200_OK
+        assert any(
+            str(e["id"]) == str(metric.id) for e in r_list.data["result"]["evals"]
+        )
+
+        # GetEvalStructureView returns saved comparator without mutating template.config
+        r_struct = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/?eval_type=user"
+        )
+        assert r_struct.status_code == status.HTTP_200_OK, r_struct.data
+        tpl.refresh_from_db()
+        assert tpl.config["config"]["comparator"]["default"] == "CosineSimilarity"
+        assert (
+            r_struct.data["result"]["eval"]["config"]["comparator"]["default"]
+            == "JaccardSimilarity"
+        )
+        assert r_struct.data["result"]["eval"]["mapping"] == {
+            "expected_response": str(ans_col.id),
+            "response": str(gen_col.id),
+        }
+
+        # merge_code_eval_kwargs preserves configured comparator & (expected_response, response)
+        merged = merge_code_eval_kwargs(
+            {"expected_response": "ref text", "response": "hyp text"},
+            tpl,
+            metric.config,
+        )
+        assert merged["comparator"] == "JaccardSimilarity"
+        assert merged["failure_threshold"] == 0.7
+        assert merged["expected_response"] == "ref text"
+        assert merged["response"] == "hyp text"

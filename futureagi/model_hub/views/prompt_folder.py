@@ -14,11 +14,10 @@ from model_hub.serializers.prompt_folder import (
     PromptFolderSerializer,
 )
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
 )
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
-from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
+from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -38,14 +37,13 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         )
 
     def get_queryset(self):
-        if reads_no_workspace_rows(self.request):
-            # No workspace for a caller below organization Admin: no rows,
-            # as the viewset mixin answers.
-            return PromptFolder.no_workspace_objects.none()
-        organization = request_organization(self.request)
-        custom_scope = models.Q(organization=organization) & request_workspace_filter(
-            self.request
-        )
+        organization = getattr(self.request, "organization", None)
+        if organization is not None:
+            custom_scope = models.Q(
+                organization=organization
+            ) & request_workspace_filter(self.request)
+        else:
+            custom_scope = models.Q(pk__in=[])
         sample_scope = models.Q(
             is_sample=True,
             organization__isnull=True,
