@@ -1820,10 +1820,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         }
                     )
 
-                keep_idx = index if index < len(rules) else len(rules) - 1
-                guardrails[field] = _dedupe_guardrail_rows(
-                    rules, canonical_check_name(guardrail_name), keep_idx
-                )
+                guardrails[field] = rules
                 guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
 
@@ -2001,13 +1998,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 _require_supported_remediation(updated, guardrail_name)
                 if index < len(rules):
                     rules[index] = updated
-                    keep_idx = index
                 else:
                     rules.append(updated)
-                    keep_idx = len(rules) - 1
-                guardrails[field] = _dedupe_guardrail_rows(
-                    rules, canonical_check_name(guardrail_name), keep_idx
-                )
+                guardrails[field] = rules
                 cfg.guardrails = guardrails
 
             new_config, synced = self._update_org_config(
