@@ -142,6 +142,25 @@ async def run_simulate_evaluations(
                 "scenario",
             ).aget(id=input.call_execution_id)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing evaluations for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunSimulateEvaluationsOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Update status to ANALYZING to indicate evaluation is in progress
             call_execution.status = CallExecution.CallStatus.ANALYZING
             await call_execution.asave(update_fields=["status"])
@@ -195,15 +214,17 @@ async def run_simulate_evaluations(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_evaluations_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunSimulateEvaluationsOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1478,8 +1499,12 @@ def _run_evaluations_standalone(
             )
         except Exception:
             pass
-        logger.error(f"Error in _run_evaluations_standalone: {str(e)}")
-        traceback.print_exc()
+        logger.error(
+            "simulate_evaluations_standalone_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
 
 # ============================================================================
@@ -1542,6 +1567,25 @@ async def run_tool_call_evaluation(
                 )
                 return RunToolCallEvaluationOutput(success=True)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing tool evaluation for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunToolCallEvaluationOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Run tool evaluation in sync context
             heartbeater.details = (
                 "running_tool_evaluation",
@@ -1574,15 +1618,17 @@ async def run_tool_call_evaluation(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_tool_call_evaluation_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunToolCallEvaluationOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1888,9 +1934,12 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    f"Error initializing tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_call_init_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
         if new_tool_columns:
             append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
@@ -1933,7 +1982,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(
                     organization=organization,

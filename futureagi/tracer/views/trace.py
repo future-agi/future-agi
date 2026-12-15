@@ -250,6 +250,7 @@ from tracer.utils.request_authority import (
     project_workspace_scope_q as _project_workspace_scope_q,
 )
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -4260,8 +4261,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "remove_simulation_calls", False
             )
 
-            # Validate project exists
-            _project_queryset_for_request(self.request).get(id=project_id)
+            # Validate project exists within the explicit request scope
+            project = (
+                request_project_queryset(
+                    request, organization=getattr(request, "organization", None)
+                )
+                .filter(id=project_id)
+                .first()
+            )
+            if project is None:
+                raise Project.DoesNotExist
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # body (Trace.objects + has_conversation_root Exists +

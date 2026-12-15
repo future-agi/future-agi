@@ -564,20 +564,16 @@ class SecretKeyAPIViewSet(ViewSet):
     @action(detail=False, methods=["DELETE"])
     def delete_secret_key(self, request, *args, **kwargs):
         try:
-            # Check role in the current org (membership first, FK fallback)
+            # Check role in the current org through resolve_org_role so removed
+            # members cannot fall back to legacy User.organization_role.
             _current_org = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.utils import resolve_org_role
 
-            _mem = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=request.user, organization=_current_org, is_active=True
-                ).first()
-                if _current_org
-                else None
+            _role = (
+                resolve_org_role(request.user, _current_org) if _current_org else None
             )
-            _role = _mem.role if _mem else request.user.organization_role
             if _role not in RolePermissions.OWNER_ROLES:
                 return self._gm.bad_request(get_error_message("UNAUTHORIZED_ACCESS"))
 

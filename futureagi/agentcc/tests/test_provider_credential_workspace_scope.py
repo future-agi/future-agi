@@ -134,6 +134,13 @@ def member_of_a(organization, two_workspaces):
 
 
 @pytest.fixture
+def admin_of_a(organization, two_workspaces):
+    # Changing a provider credential is Owner or Admin only.
+    workspace_a, _ = two_workspaces
+    return _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN, (workspace_a,))
+
+
+@pytest.fixture
 def member_without_workspace(organization):
     return _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
 
@@ -443,11 +450,11 @@ class TestWritesOutsideTheWorkspace:
             ("delete", "destroy", "", None),
         ],
     )
-    def test_member_in_workspace_a_gets_404_writing_a_credential_of_b(
+    def test_admin_in_workspace_a_gets_404_writing_a_credential_of_b(
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         method,
         action,
@@ -463,7 +470,7 @@ class TestWritesOutsideTheWorkspace:
                 method,
                 action,
                 f"{CREDENTIALS}{row.id}/{suffix}",
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data=data,
@@ -486,7 +493,7 @@ class TestCreateWithANameInUse:
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         label,
         offers_update,
@@ -500,7 +507,7 @@ class TestCreateWithANameInUse:
                 "post",
                 "create",
                 CREDENTIALS,
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data={
@@ -520,6 +527,10 @@ class TestCreateWithANameInUse:
         self, organization, two_workspaces
     ):
         workspace_a, workspace_b = two_workspaces
+        # Creating is Owner or Admin only; Members of each workspace read.
+        admin_a = _org_user(
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (workspace_a,)
+        )
         member_a = _org_user(
             organization, Level.MEMBER, OrganizationRoles.MEMBER, (workspace_a,)
         )
@@ -532,7 +543,7 @@ class TestCreateWithANameInUse:
                 "post",
                 "create",
                 CREDENTIALS,
-                member_a,
+                admin_a,
                 organization=organization,
                 workspace=workspace_a,
                 data={

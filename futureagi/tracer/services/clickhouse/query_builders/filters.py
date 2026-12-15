@@ -1377,10 +1377,11 @@ class ClickHouseFilterBuilder:
         # same root. Default off keeps the subquery SQL byte-identical.
         self.root_row_metrics = bool(root_row_metrics)
         # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
-        # of a system-metric leaf also requires ``project_version_id =
-        # %(project_version_id)s``, so a version-scoped list matches only
-        # spans of its own project version. The caller binds that param.
-        # Default off keeps the subquery SQL byte-identical.
+        # of a system-metric leaf resolves each span key's latest version and
+        # requires ``latest_is_deleted = 0`` and ``latest_project_version_id =
+        # %(project_version_id)s`` so superseded or deleted span versions do
+        # not match. The caller binds that param. Default off keeps the
+        # subquery SQL byte-identical.
         self.span_version_scope = bool(span_version_scope)
         # Trace-list surfaces filter ``trace_name`` against the displayed root
         # name (``coalesce(nullIf(trace_name, ''), name, '')``) rather than the
@@ -3533,20 +3534,60 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
-        version_filter = (
-            " AND project_version_id = %(project_version_id)s"
-            if self.span_version_scope
-            else ""
-        )
+        if self.span_version_scope:
+            return self._version_scoped_latest_span_subquery(
+                project_pred,
+                candidate_filter,
+                inner,
+                is_root_only=is_root_only,
+            )
         return (
             f"trace_id IN ("
             f"SELECT trace_id FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
             f"{self._span_membership_date_filter()}"
-            f"{version_filter} "
-            f"{candidate_filter} "
+            f" {candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"
+        )
+
+    def _version_scoped_latest_span_subquery(
+        self,
+        project_pred: str,
+        candidate_filter: str,
+        inner: str,
+        *,
+        is_root_only: bool = False,
+    ) -> str:
+        """Match traces via each span's latest version in the project version."""
+        root_pred = (
+            " AND (parent_span_id IS NULL OR parent_span_id = '')"
+            if is_root_only
+            else ""
+        )
+        # Replay every complete span identity before filtering tombstones,
+        # project_version_id, or the predicate; otherwise a superseded or
+        # deleted span version would resurrect a trace match. Wrapping
+        # project_version_id in tuple() prevents ClickHouse argMax from
+        # skipping NULL on a newer version, and ifNull(..., 0) keeps the
+        # match flag non-nullable UInt8.
+        return (
+            f"trace_id IN ("
+            f"SELECT trace_id FROM ("
+            f"SELECT project_id, trace_id, id, start_time, "
+            f"argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted, "
+            f"argMax(tuple(project_version_id), _peerdb_version).1 "
+            f"AS latest_project_version_id, "
+            f"argMax(ifNull(toUInt8(({inner}){root_pred}), 0), _peerdb_version) "
+            f"AS latest_match "
+            f"FROM {self.table} "
+            f"WHERE {project_pred}"
+            f"{self._span_membership_date_filter()}"
+            f"{candidate_filter} "
+            f"GROUP BY project_id, trace_id, id, start_time"
+            f") WHERE latest_is_deleted = 0 "
+            f"AND latest_project_version_id = %(project_version_id)s "
+            f"AND latest_match = 1)"
         )
 
     def _span_attr_key_sql(self, attribute_key: str) -> str:

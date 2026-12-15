@@ -874,6 +874,26 @@ class NativeAcceptance:
         return result.returncode
 
 
+UPGRADE_SOURCE_UNRESOLVED = "upgrade_source_unresolved"
+ACCEPTANCE_FAILED = "acceptance_failed"
+FAILURE_CODES = frozenset({UPGRADE_SOURCE_UNRESOLVED, ACCEPTANCE_FAILED})
+
+
+def _write_failure_report(out: Path, code: str, error: BaseException) -> None:
+    """Write a bounded, text-free failure report with only closed code and error class."""
+    if code not in FAILURE_CODES:
+        raise ValueError(f"Unknown failure code: {code}")
+    (out / "failure.json").write_bytes(
+        canonical_json(
+            {
+                "status": "failed",
+                "code": code,
+                "error_type": type(error).__name__,
+            }
+        )
+    )
+
+
 def resolve_source(out):
     """Write the upgrade source tag to out/source-tag; 0 on success, 1 on a refusal.
 
@@ -883,19 +903,17 @@ def resolve_source(out):
     Never a source build.
     """
     try:
-        tag=NativeAcceptance(out).upgrade_source()['tag_name']
-        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
-            raise ValueError('upgrade source is not a stable vX.Y.Z tag')
+        tag = NativeAcceptance(out).upgrade_source()["tag_name"]
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+            raise ValueError("upgrade source is not a stable vX.Y.Z tag")
     except Exception as error:
-        reason = str(error)
-        token = os.environ.get(RELEASE_TOKEN_ENV)
-        if token:
-            reason = reason.replace(token, '[REDACTED]')
-        reason = redacted_tail(reason, limit=512)
-        (out/'failure.json').write_bytes(canonical_json(dict(status='failed',reason=reason)))
-        print('upgrade source not resolved: '+reason,file=sys.stderr)
+        _write_failure_report(out, UPGRADE_SOURCE_UNRESOLVED, error)
+        print(
+            f"upgrade source not resolved: {UPGRADE_SOURCE_UNRESOLVED} ({type(error).__name__})",
+            file=sys.stderr,
+        )
         return 1
-    (out/'source-tag').write_bytes(tag.encode('ascii')+b'\n')
+    (out / "source-tag").write_bytes(tag.encode("ascii") + b"\n")
     return 0
 
 
@@ -934,13 +952,12 @@ def main(argv=None):
         with OCIRegistry() as registry:
             status=run.run_tests(args.mode,registry)
     except Exception as error:
-        # Do not leak private command output, credentials or DB data to CI logs.
-        reason = str(error)
-        token = os.environ.get(RELEASE_TOKEN_ENV)
-        if token:
-            reason = reason.replace(token, '[REDACTED]')
-        (out/'failure.json').write_bytes(canonical_json(dict(status='failed',reason=redacted_tail(reason))))
-        print('real automatic acceptance failed; bounded diagnostics retained',file=sys.stderr)
+        # Never write raw or masked exception text to CI artifacts or stderr.
+        _write_failure_report(out, ACCEPTANCE_FAILED, error)
+        print(
+            f"real automatic acceptance failed: {ACCEPTANCE_FAILED} ({type(error).__name__})",
+            file=sys.stderr,
+        )
     finally:
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
             status='passed' if status == 0 else 'failed',product_acceptance_passed=status == 0,

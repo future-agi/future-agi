@@ -270,6 +270,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
 	}
+	// The suffix is a second user message of rc.Request (requestview.Completion),
+	// which the cache keeps apart from a chat request's.
+	if req.Suffix != "" {
+		rc.Metadata["cache_native_suffix"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse

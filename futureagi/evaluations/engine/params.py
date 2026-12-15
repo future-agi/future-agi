@@ -147,11 +147,17 @@ def _get_few_shot_examples(
             )
             # print(f"[FEEDBACK RETRIEVAL] RAG returned {len(examples)} examples for eval_template={eval_template.id}", flush=True)
 
-            few_shots = embedding_manager.process_examples(
+            from agentic_eval.core.embeddings.feedback_image_guard import (
+                process_feedback_examples_safely,
+            )
+
+            few_shots = process_feedback_examples_safely(
+                embedding_manager,
                 examples,
                 inputs=input_keys,
                 feedback_col_name="feedback_comment",
                 corrected_label_col_name="feedback_value",
+                organization_id=organization_id,
             )
 
             shot_count = (
