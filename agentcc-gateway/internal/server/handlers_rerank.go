@@ -154,7 +154,11 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.RerankRequest.Model, credentialType(rc))
+		var selected []providers.Provider
+		if prov, ok := rp.(providers.Provider); ok {
+			selected = append(selected, prov)
+		}
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, rc.RerankRequest.Model, credentialType(rc), selected...)
 		resp, err := rp.Rerank(attemptCtx, rc.RerankRequest)
 		if err == nil && resp == nil {
 			err = models.ErrInternal("no response from provider")
