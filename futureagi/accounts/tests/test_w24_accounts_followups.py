@@ -598,7 +598,7 @@ def test_workspace_create_repeated_and_case_variant_emails_and_cross_org_lock():
         is_active=True,
     )
 
-    locked_ids = []
+    locked_ids: list[object] = []
     orig_sfu = User.objects.select_for_update
 
     def _spy_sfu(*args, **kwargs):
