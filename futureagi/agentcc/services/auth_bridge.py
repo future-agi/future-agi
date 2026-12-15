@@ -5,6 +5,7 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.gateway_client import (
@@ -220,8 +221,10 @@ BULK_KEY_VALUE_FIELDS = (
     "allowed_models",
     "allowed_providers",
     "metadata",
+    "metadata_enforcement",
     "expires_at",
     "organization_id",
+    "user_id",
 )
 
 
@@ -248,14 +251,16 @@ def gateway_key_payload(key):
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    # A stored org_id or reserved name never reaches the gateway: org_id is
-    # always the key's own organization. The platform's speech marker is the
-    # one reserved entry sent, and only when the stored value is the
-    # platform's own for this key.
+    # A stored org_id, user_id or reserved name never reaches the gateway:
+    # org_id is always the key's own organization and user_id the key's own
+    # user, so a sync rebuilds the key with the person it was created for.
+    # The platform's speech marker is the one reserved entry sent, and only
+    # when the stored value is the platform's own for this key.
     metadata = _stringify_metadata(
         platform_key_metadata(
             key.metadata or {},
             key.organization_id,
+            user_id=key.user_id,
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
@@ -268,6 +273,7 @@ def gateway_key_payload(key):
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
         "metadata": metadata,
+        "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 
@@ -295,6 +301,7 @@ def provision_key(
     providers=None,
     metadata=None,
     organization=None,
+    metadata_enforcement="off",
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -302,15 +309,27 @@ def provision_key(
     """
     org = organization or (user.organization if user else None)
 
+    if metadata_enforcement != "off" and org is not None:
+        from agentcc.services.org_config_service import get_or_create_org_config
+
+        get_or_create_org_config(org)
     gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
+    # The gateway binds a key to the person it acts for when the key is
+    # created, from user_id in its metadata. That is the user this key is
+    # provisioned for, set here by the server; a user_id in the caller's
+    # metadata is dropped with the other reserved names. The row keeps the
+    # person in its user field, not in its metadata.
     client = get_gateway_client()
     result = client.create_key(
         name=name,
         owner=owner,
         models=models,
         providers=providers,
-        metadata=gw_metadata,
+        metadata=platform_key_metadata(
+            metadata, org.id if org else None, user_id=user.pk if user else None
+        ),
+        metadata_enforcement=metadata_enforcement,
     )
 
     raw_key = result.get("key", "")
@@ -350,6 +369,7 @@ def provision_key(
                 "allowed_models": result.get("models") or [],
                 "allowed_providers": result.get("providers") or [],
                 "metadata": gw_metadata,
+                "metadata_enforcement": metadata_enforcement,
                 "deleted": False,
             },
         )
@@ -368,7 +388,9 @@ def update_key(api_key, **kwargs):
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
-        # the key's own org_id and never a reserved name. A platform speech
+        # the key's own org_id and never a reserved name: the person a key
+        # acts for is set once, at create, and an update never sends user_id,
+        # so the gateway keeps the one it holds. A platform speech
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
@@ -390,6 +412,7 @@ def update_key(api_key, **kwargs):
         "allowed_models": "models",
         "allowed_providers": "providers",
         "metadata": "metadata",
+        "metadata_enforcement": "metadata_enforcement",
     }
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
@@ -397,12 +420,24 @@ def update_key(api_key, **kwargs):
     if "metadata" in kwargs:
         gw_kwargs["metadata"] = gw_metadata
 
+    if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
+        from agentcc.services.org_config_service import get_or_create_org_config
+
+        get_or_create_org_config(api_key.organization)
+
     if gw_kwargs:
         client.update_key(api_key.gateway_key_id, **gw_kwargs)
 
     # Update local DB fields
     update_fields = ["updated_at"]
-    for field in ("name", "owner", "allowed_models", "allowed_providers", "metadata"):
+    for field in (
+        "name",
+        "owner",
+        "allowed_models",
+        "allowed_providers",
+        "metadata",
+        "metadata_enforcement",
+    ):
         if field in kwargs:
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
@@ -437,6 +472,26 @@ def revoke_key(api_key):
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
+
+
+def retire_key(api_key):
+    """
+    Revoke an API key on the Go gateway, then delete it locally.
+
+    The gateway answers first, so a deleted key stops authenticating at once.
+    A gateway that does not hold the key (404) counts as revoked; any other
+    gateway error raises ``GatewayClientError`` and leaves the key as it was.
+    """
+    if api_key.gateway_key_id:
+        try:
+            get_gateway_client().revoke_key(api_key.gateway_key_id)
+        except GatewayClientError as e:
+            if e.status_code != 404:
+                raise
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+    api_key.delete()
+    return api_key
 
 
 def sync_keys(org=None):
@@ -509,6 +564,13 @@ def sync_keys(org=None):
             gateway_key_id__in=all_gw_ids,
         )
     }
+    # Keys deleted in Django stay deleted: Sync never stores them again.
+    deleted_keys = {
+        k.gateway_key_id: k
+        for k in AgentccAPIKey._base_manager.filter(
+            gateway_key_id__in=all_gw_ids, deleted=True
+        )
+    }
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
@@ -552,6 +614,12 @@ def sync_keys(org=None):
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
+        elif gateway_key_id in deleted_keys and _is_same_key(
+            deleted_keys[gateway_key_id], key_prefix=gk.get("key_prefix", "")
+        ):
+            # Deleted in Django: revoke it on the gateway if still active.
+            if gk.get("status", "active") != "revoked":
+                client.revoke_key(gateway_key_id)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
@@ -582,11 +650,32 @@ def sync_keys(org=None):
                     "allowed_models": gk.get("models") or [],
                     "allowed_providers": gk.get("providers") or [],
                     "metadata": gk.get("metadata") or {},
+                    "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                    # The row records the key's expiry as the gateway holds it.
+                    "expires_at": _gateway_expires_at(gk),
                     "deleted": False,
                 },
             )
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _gateway_expires_at(gateway_key):
+    """The expiry a gateway key list entry carries, as a datetime, or None
+    when it has none."""
+    value = gateway_key.get("expires_at")
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None:
+        logger.warning(
+            "sync_keys_unreadable_expiry",
+            gateway_key_id=gateway_key.get("id", ""),
+        )
+    return parsed
 
 
 def _restore_missing_keys(client, org, gateway_key_ids):

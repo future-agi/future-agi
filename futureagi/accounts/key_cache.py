@@ -1,6 +1,7 @@
 """Invalidate OrgApiKey snapshots without coupling model saves to API views."""
 
 import hashlib
+import time
 from typing import Any
 
 import redis
@@ -11,6 +12,8 @@ from redis.retry import Retry
 
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
+FI_AUTH_REVOKE_KEY_PREFIX = "fi:auth:revoked:"
+FI_AUTH_REVOKE_TTL_SECONDS = 3600
 
 
 def publish_key_revocation(api_key: str, secret_key: str) -> None:
@@ -41,6 +44,11 @@ def publish_key_revocation(api_key: str, secret_key: str) -> None:
         # arguments when redis-py parses the URL; apply the limits after that.
         client.connection_pool.connection_kwargs.update(limits)
         with client as conn:
+            conn.set(
+                f"{FI_AUTH_REVOKE_KEY_PREFIX}{cache_key}",
+                str(int(time.time() * 1000)),
+                ex=FI_AUTH_REVOKE_TTL_SECONDS,
+            )
             conn.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
     except Exception:
         logger.warning("fi_auth_revoke_publish_failed", exc_info=True)

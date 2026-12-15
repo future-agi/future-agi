@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.planful.com/",
+    "sha256": "5c94dfbd3a2b4f6e2bb180d3a42cbed761289e4e76b0ee69840d35b8dae5b3c0"
+  },
+  "tools": [
+    {
+      "name": "list_planful_scenarios",
+      "title": "List Planful planful scenarios",
+      "description": "Retrieve a paginated list of planful scenarios from Planful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/LOCKED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum planful scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planful_scenario",
+      "title": "Get Planful planful scenario",
+      "description": "Fetch full details for one Planful planful scenario by planful_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scenarios/{planful_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/LOCKED"
+          },
+          "planful_scenario_id": {
+            "type": "string",
+            "description": "Planful planful scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_planful_scenario",
+      "title": "Create Planful planful scenario",
+      "description": "Create a new planful scenario record in Planful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/LOCKED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Budget scenario name"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "name",
+          "fiscal_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_planful_scenario",
+      "title": "Delete Planful planful scenario",
+      "description": "Permanently delete a planful scenario from Planful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/scenarios/{planful_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/LOCKED"
+          },
+          "planful_scenario_id": {
+            "type": "string",
+            "description": "Planful planful scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_planful_load_rules",
+      "title": "List Planful planful load rules",
+      "description": "Retrieve a paginated list of planful load rules from Planful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data-loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/ERROR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum planful load rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planful_load_rule",
+      "title": "Get Planful planful load rule",
+      "description": "Fetch full details for one Planful planful load rule by planful_load_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data-loads/{planful_load_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/ERROR"
+          },
+          "planful_load_rule_id": {
+            "type": "string",
+            "description": "Planful planful load rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_load_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_planful_load_rule",
+      "title": "Create Planful planful load rule",
+      "description": "Create a new planful load rule record in Planful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/data-loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/ERROR"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Data load rule title"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "GL/TrialBalance/Workforce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "rule_name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_planful_load_rule",
+      "title": "Update Planful planful load rule",
+      "description": "Update fields on an existing Planful planful load rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/data-loads/{planful_load_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/ERROR"
+          },
+          "planful_load_rule_id": {
+            "type": "string",
+            "description": "Planful planful load rule identifier"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Data load rule title"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "GL/TrialBalance/Workforce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_load_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_planful_entities",
+      "title": "List Planful planful entities",
+      "description": "Retrieve a paginated list of planful entities from Planful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dimensions/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_code": {
+            "type": "string",
+            "description": "Parent consolidation code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum planful entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planful_entity",
+      "title": "Get Planful planful entity",
+      "description": "Fetch full details for one Planful planful entity by planful_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dimensions/entities/{planful_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_code": {
+            "type": "string",
+            "description": "Parent consolidation code"
+          },
+          "planful_entity_id": {
+            "type": "string",
+            "description": "Planful planful entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_planful_entity",
+      "title": "Create Planful planful entity",
+      "description": "Create a new planful entity record in Planful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dimensions/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_code": {
+            "type": "string",
+            "description": "Parent consolidation code"
+          },
+          "code": {
+            "type": "string",
+            "description": "Entity dimension code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Legal entity name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "code",
+          "name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_planful_entity",
+      "title": "Update Planful planful entity",
+      "description": "Update fields on an existing Planful planful entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dimensions/entities/{planful_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_code": {
+            "type": "string",
+            "description": "Parent consolidation code"
+          },
+          "planful_entity_id": {
+            "type": "string",
+            "description": "Planful planful entity identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Entity dimension code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Legal entity name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_planful_reports",
+      "title": "List Planful planful reports",
+      "description": "Retrieve a paginated list of planful reports from Planful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "description": "Financial/Structured/Dynamic"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum planful reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planful_report",
+      "title": "Get Planful planful report",
+      "description": "Fetch full details for one Planful planful report by planful_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/{planful_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "description": "Financial/Structured/Dynamic"
+          },
+          "planful_report_id": {
+            "type": "string",
+            "description": "Planful planful report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "planful_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_planful_reports",
+      "title": "Search Planful planful reports",
+      "description": "Search and filter Planful planful reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "description": "Financial/Structured/Dynamic"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for planful reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_planful_consolidation",
+      "title": "Run Planful Consolidation",
+      "description": "Execute intercompany elimination and currency translation rules.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/consolidations/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario ID"
+          },
+          "period": {
+            "type": "string",
+            "description": "Accounting period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "scenario_id",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_planful_report",
+      "title": "Execute Planful Financial Report",
+      "description": "Generate structured JSON output for a saved Planful board report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reports/{report_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Report ID"
+          },
+          "scenario": {
+            "type": "string",
+            "description": "Target scenario code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planful.com",
+        "required": [
+          "report_id",
+          "scenario"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

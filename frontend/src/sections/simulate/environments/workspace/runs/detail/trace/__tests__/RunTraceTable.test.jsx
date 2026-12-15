@@ -369,6 +369,18 @@ describe("RunTraceTable", () => {
       expect(persona.timeout()).toBeNull();
     });
 
+    it("hides the Scenario column while every group is closed and shows it once one opens", async () => {
+      const user = userEvent.setup();
+      renderTable();
+      const scenarioHead = () =>
+        screen.queryByRole("columnheader", { name: "Scenario" });
+      expect(scenarioHead()).toBeNull();
+      await user.click(header("Refund a double charge"));
+      expect(scenarioHead()).toBeInTheDocument();
+      await user.click(header("Refund a double charge"));
+      expect(scenarioHead()).toBeNull();
+    });
+
     it("turns Expand all on only once every group is open", async () => {
       const user = userEvent.setup();
       renderTable();

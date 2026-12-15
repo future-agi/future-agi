@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "quickbooks"
+version: "1.0.0"
+name: "QuickBooks Online"
+description: "Query invoices, customers, bills, and Profit & Loss statements via Intuit QuickBooks Online."
+vendor:
+  name: "QuickBooks Online"
+  domains:
+    - "intuit.com"
+    - "quickbooks.intuit.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "finance"
+tags:
+  - "accounting"
+  - "finance"
+docsUrl: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

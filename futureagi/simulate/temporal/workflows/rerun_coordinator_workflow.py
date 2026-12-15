@@ -100,6 +100,8 @@ class RerunCoordinatorWorkflow:
 
         # Track all call IDs (for cancellation)
         self._all_call_ids: list[str] = []
+        self._active_call_ids: set[str] = set()
+        self._launch_counts: dict[str, int] = {}
 
         # Cancellation flag
         self._cancelled = False
@@ -153,6 +155,7 @@ class RerunCoordinatorWorkflow:
         # Convert call IDs to tuples with their eval_only flag
         # (done for both initial and restored runs)
         self._pending_calls = self._pairs_from_input(input)
+        self._active_call_ids = {call_id for call_id, _ in self._pending_calls}
         # Restore full call ID list from continue-as-new, or initialize from input
         if input.all_call_ids:
             self._all_call_ids = input.all_call_ids.copy()
@@ -183,6 +186,7 @@ class RerunCoordinatorWorkflow:
         signal_failed = self._failed_calls
 
         self._pending_calls = self._pairs_from_input(input)
+        self._active_call_ids = {call_id for call_id, _ in self._pending_calls}
         if input.all_call_ids:
             self._all_call_ids = input.all_call_ids.copy()
         else:
@@ -319,6 +323,7 @@ class RerunCoordinatorWorkflow:
         """Signal from child CallExecutionWorkflow on completion."""
         self._event_count += 1
 
+        self._active_call_ids.discard(signal.call_id)
         if signal.failed:
             self._failed_calls += 1
         else:
@@ -340,23 +345,29 @@ class RerunCoordinatorWorkflow:
         Each merged call carries its own eval_only flag - the coordinator doesn't
         enforce a single mode. Children can be a mix of eval-only and call+eval.
         """
-        # Filter out calls that are already being processed
-        existing_calls = set(self._all_call_ids)
-        new_calls = [
-            call_id
-            for call_id in signal.call_execution_ids
-            if call_id not in existing_calls
-        ]
+        # Filter out only calls that are still pending or in flight; a call
+        # that already finished in this coordinator can be relaunched.
+        new_calls: list[str] = []
+        seen: set[str] = set()
+        for call_id in signal.call_execution_ids:
+            if call_id in self._active_call_ids or call_id in seen:
+                continue
+            seen.add(call_id)
+            new_calls.append(call_id)
 
         if not new_calls:
-            workflow.logger.info("No new calls to merge - all already in queue")
+            workflow.logger.info("No new calls to merge - all already active")
             return
 
         # Add new calls to pending list and tracking
         # Store as tuples of (call_id, eval_only) for proper child workflow launch
+        all_known = set(self._all_call_ids)
         for call_id in new_calls:
             self._pending_calls.append((call_id, signal.eval_only))
-            self._all_call_ids.append(call_id)
+            self._active_call_ids.add(call_id)
+            if call_id not in all_known:
+                self._all_call_ids.append(call_id)
+                all_known.add(call_id)
 
         self._total_calls += len(new_calls)
         self._event_count += 1
@@ -419,10 +430,12 @@ class RerunCoordinatorWorkflow:
             ) from exc
 
         for call_id, eval_only in calls:
-            # Unique workflow ID includes rerun_id to allow multiple reruns
-            workflow_id = (
-                f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{input.rerun_id}"
-            )
+            # Unique workflow ID includes rerun_id (plus a suffix when a
+            # finished call is relaunched inside the same coordinator).
+            attempt = self._launch_counts.get(call_id, 0) + 1
+            self._launch_counts[call_id] = attempt
+            suffix = f"-r{attempt}" if attempt > 1 else ""
+            workflow_id = f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{input.rerun_id}{suffix}"
 
             await workflow.start_child_workflow(
                 CallExecutionWorkflow.run,
