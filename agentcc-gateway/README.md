@@ -1098,6 +1098,7 @@ providers:
     # A trailing /v1 is optional; both URL styles are accepted.
     base_url: "http://localhost:8000/v1"
     type: "vllm"
+    api_format: "openai"
     api_key: "${VLLM_API_KEY}"  # when vLLM is started with --api-key
     # Models are discovered automatically from the authenticated /v1/models endpoint.
 
