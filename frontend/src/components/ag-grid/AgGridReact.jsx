@@ -728,6 +728,13 @@ CommunityAgGridReact.propTypes = {
   onGridReady: PropTypes.func,
 };
 
+// Typed for TypeScript callers: the same props as AG Grid's own AgGridReact,
+// and a ref whose instance has `.api`.
+/**
+ * @type {import("react").ForwardRefExoticComponent<
+ *   import("ag-grid-react").AgGridReactProps & import("react").RefAttributes<any>
+ * >}
+ */
 export const AgGridReact = forwardRef(function AgGridReact(props, ref) {
   const [enterprise] = useState(isAgGridEnterpriseEnabled);
   if (enterprise) return <AgGridReactBase ref={ref} {...props} />;
