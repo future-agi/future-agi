@@ -2839,10 +2839,14 @@ class RunPrompt:
                         )
             except Exception as retry_error:
                 concise_error = handle_api_error(retry_error, logger, context)
+                if find_provider_auth_error(retry_error) is not None:
+                    raise Exception(concise_error) from None
                 raise Exception(concise_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
+            if find_provider_auth_error(e) is not None:
+                raise Exception(concise_error) from None
             raise Exception(concise_error)
 
     async def _streaming_response_async(
@@ -3134,6 +3138,8 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
+            if find_provider_auth_error(e) is not None:
+                raise Exception(concise_error) from None
             raise Exception(concise_error)
 
         if chunk_buffer:
@@ -3328,7 +3334,9 @@ class RunPrompt:
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 record_auth_failure(key_entry, auth_error.__class__.__name__)
-                raise ProviderKeyRejectedError(provider) from e
+                raise ProviderKeyRejectedError(provider) from None
+            if auth_error is not None:
+                raise Exception(concise_error) from None
             raise Exception(concise_error) from e
 
     async def _litellm_response_async_new(
@@ -3446,7 +3454,9 @@ class RunPrompt:
                 await sync_to_async(record_auth_failure)(
                     key_entry, auth_error.__class__.__name__
                 )
-                raise ProviderKeyRejectedError(provider) from e
+                raise ProviderKeyRejectedError(provider) from None
+            if auth_error is not None:
+                raise Exception(concise_error) from None
             raise Exception(concise_error) from e
 
     # =========================================================================
