@@ -993,7 +993,9 @@ class UserListAPIView(APIView):
                         )
                     except Workspace.DoesNotExist:
                         return self._gm.bad_request("No workspace context available")
-            if bound_key_names_other_workspace(request, current_workspace.id):
+            if bound_key_names_other_workspace(
+                request, getattr(current_workspace, "id", None)
+            ):
                 return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             # Check permissions: organization Member or above, or workspace

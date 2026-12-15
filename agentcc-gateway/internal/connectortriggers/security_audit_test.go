@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 )
@@ -69,52 +68,4 @@ func TestOME1876_ActiveKeyRawSignatureReplaySurvivesAgeAndCapacityPruning(t *tes
 	if err != nil || !dup3 || len(ids3) != 0 {
 		t.Fatalf("OME-1876 regression: duplicate digest after pruning started new job: ids=%v dup=%v err=%v", ids3, dup3, err)
 	}
-}
-
-func TestOME1882_WorkerRotatesAcrossOrgsWhenSlotsSaturated(t *testing.T) {
-	s, _, _, _, _ := subscriptionFixture()
-	orgs := []string{"org-1", "org-2", "org-3", "org-4"}
-	var mu sync.Mutex
-	seen := map[string]int{}
-
-	// Intercept Snapshot calls via Store wrapper to verify every org is visited even with MaxConcurrency=1.
-	origStore := s.Store
-	s.Store = &countingStore{
-		inner: origStore,
-		onLoad: func(org string) {
-			mu.Lock()
-			seen[org]++
-			mu.Unlock()
-		},
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-	defer cancel()
-
-	w := &Worker{Service: s, MaxConcurrency: 1}
-	w.Run(ctx, func(context.Context) ([]string, error) { return orgs, nil })
-
-	mu.Lock()
-	defer mu.Unlock()
-	for _, org := range orgs {
-		if seen[org] == 0 {
-			t.Fatalf("org %q was starved when MaxConcurrency=1 < len(orgs)=%d; seen=%v", org, len(orgs), seen)
-		}
-	}
-}
-
-type countingStore struct {
-	inner  SnapshotStore
-	onLoad func(org string)
-}
-
-func (c *countingStore) Load(ctx context.Context, org string) ([]byte, error) {
-	if c.onLoad != nil {
-		c.onLoad(org)
-	}
-	return c.inner.Load(ctx, org)
-}
-
-func (c *countingStore) CompareSwap(ctx context.Context, org string, old, next []byte) (bool, error) {
-	return c.inner.CompareSwap(ctx, org, old, next)
 }

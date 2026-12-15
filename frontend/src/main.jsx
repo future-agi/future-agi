@@ -59,6 +59,7 @@ import {
   withoutDocumentAddresses,
 } from "./utils/replay-link-events";
 import logger from "./utils/logger";
+import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
@@ -371,6 +372,12 @@ function AfterFirstPaint() {
 const root = ReactDOM.createRoot(document.getElementById("root"));
 
 bootstrapSamlSession();
+
+// With VITE_OMEGA_CONSOLE unset, the Omega products show only where this
+// origin's Omega gateway answers (sections/omega/shell/gatewayProbe.js). Ask it
+// once as the app boots; the first render does not wait. A set switch ("1",
+// "0", "false") asks nothing.
+settleOmegaConsoleSwitch();
 
 root.render(
   <HelmetProvider>

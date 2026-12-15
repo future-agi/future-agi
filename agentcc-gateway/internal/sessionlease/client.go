@@ -8,8 +8,11 @@ import (
 )
 
 // New borrows a qualified primary-only client. It does not close that client.
-func New(client redis.UniversalClient, p Policy) (*Store, error) {
-	if validatePolicy(p) != nil {
+// idKey signs and verifies the lease ids the store mints (MintID); it must be
+// at least MinIDKeyBytes of secret, shared by every gateway replica that uses
+// the same Redis. The store keeps its own copy.
+func New(client redis.UniversalClient, p Policy, idKey []byte) (*Store, error) {
+	if validatePolicy(p) != nil || len(idKey) < MinIDKeyBytes {
 		return nil, ErrBinding
 	}
 	qualified := false
@@ -31,7 +34,7 @@ func New(client redis.UniversalClient, p Policy) (*Store, error) {
 	if !qualified {
 		return nil, ErrUnavailable
 	}
-	return &Store{policy: p, eval: func(ctx context.Context, script string, keys []string, args ...any) (any, error) {
+	return &Store{policy: p, idKey: append([]byte(nil), idKey...), eval: func(ctx context.Context, script string, keys []string, args ...any) (any, error) {
 		return client.Eval(ctx, script, keys, args...).Result()
 	}}, nil
 }
@@ -43,14 +46,14 @@ func timeouts(ds ...time.Duration) bool {
 	}
 	return true
 }
-func NewSingle(options redis.Options, p Policy) (*Store, error) {
+func NewSingle(options redis.Options, p Policy, idKey []byte) (*Store, error) {
 	options.ContextTimeoutEnabled = true
 	options.MaxRetries = -1
 	options.DialTimeout = operationBudget
 	options.ReadTimeout = operationBudget
 	options.WriteTimeout = operationBudget
 	client := redis.NewClient(&options)
-	s, err := New(client, p)
+	s, err := New(client, p, idKey)
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -58,7 +61,7 @@ func NewSingle(options redis.Options, p Policy) (*Store, error) {
 	s.close = client.Close
 	return s, nil
 }
-func NewCluster(options redis.ClusterOptions, p Policy) (*Store, error) {
+func NewCluster(options redis.ClusterOptions, p Policy, idKey []byte) (*Store, error) {
 	if options.ReadOnly || options.RouteByLatency || options.RouteRandomly {
 		return nil, ErrUnavailable
 	}
@@ -71,7 +74,7 @@ func NewCluster(options redis.ClusterOptions, p Policy) (*Store, error) {
 	options.ReadTimeout = operationBudget
 	options.WriteTimeout = operationBudget
 	client := redis.NewClusterClient(&options)
-	s, err := New(client, p)
+	s, err := New(client, p, idKey)
 	if err != nil {
 		_ = client.Close()
 		return nil, err

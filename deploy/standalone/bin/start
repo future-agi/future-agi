@@ -204,6 +204,39 @@ EOF
   chmod 0644 "$dst"
 }
 
+# Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
+# unset, so saved provider credentials stay decryptable across container
+# restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
+resolve_standalone_integration_encryption_key() {
+  local key_file="${1:-/data/.integration-encryption-key}"
+  if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
+    export INTEGRATION_ENCRYPTION_KEY
+    return 0
+  fi
+  INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
+import base64
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+except FileExistsError:
+    pass
+else:
+    key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    try:
+        os.write(fd, (key + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+with open(path, "r", encoding="ascii") as fh:
+    print(fh.read().strip(), end="")
+EOF
+  )
+  chmod 0600 "$key_file" 2>/dev/null || true
+  export INTEGRATION_ENCRYPTION_KEY
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -275,6 +308,7 @@ install -d -m 0755 /var/lib/nginx
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"

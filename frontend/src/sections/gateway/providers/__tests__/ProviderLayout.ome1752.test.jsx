@@ -2,7 +2,7 @@ import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { faTestTheme } from "../../__tests__/faTheme";
 const state = vi.hoisted(() => ({
   config: null,
   health: null,
+  reloadMutate: null,
 }));
 
 vi.mock("ag-grid-react", async () => await import("./grid-mock"));
@@ -30,7 +31,7 @@ vi.mock("../hooks/useGatewayConfig", () => ({
     isError: false,
     refetch: vi.fn(),
   }),
-  useReloadConfig: () => ({ mutate: vi.fn(), isPending: false }),
+  useReloadConfig: () => ({ mutate: state.reloadMutate, isPending: false }),
   useRemoveProvider: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateProvider: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateConfig: () => ({ mutate: vi.fn(), isPending: false }),
@@ -120,6 +121,7 @@ beforeEach(() => {
     },
   };
   state.health = { providers: [] };
+  state.reloadMutate = vi.fn();
 });
 
 describe("OME-1752: Gateway Providers decluttered layout", () => {
@@ -166,6 +168,22 @@ describe("OME-1752: Gateway Providers decluttered layout", () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
+  });
+
+  it("lets an Owner reach Reload config from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderProviders();
+
+    screen.getByRole("button", { name: "More provider actions" }).focus();
+    await user.keyboard("{Enter}");
+
+    const item = await screen.findByRole("menuitem", { name: "Reload config" });
+    await waitFor(() => expect(item).toHaveFocus());
+    expect(item).toHaveAttribute("tabindex", "0");
+
+    await user.keyboard("{Enter}");
+    expect(state.reloadMutate).toHaveBeenCalledTimes(1);
+    expect(state.reloadMutate.mock.calls[0][0]).toBe("default");
   });
 
   it("shows Popular providers strip only when the workspace has no providers", () => {
