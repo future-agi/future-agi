@@ -80,7 +80,7 @@ class ShardRetryTest(unittest.TestCase):
         "'--store-durations' || ''": "",
         "github.workflow == 'Backend CI' && github.event_name == 'push' && "
         "github.ref == 'refs/heads/dev' && "
-        '\'--ci-contract-record="$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl"\' || \'\'': "",
+        "'--ci-contract-record=\"$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl\"' || ''": "",
     }
 
     @classmethod
