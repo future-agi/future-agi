@@ -810,6 +810,10 @@ def test_prompt_analyze_resolves_only_the_callers_column_placeholders(
         "model_hub.views.prompt_template.PromptSuggestionGenerator",
         FakePromptSuggestionGenerator,
     )
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm.configure_prompt_generator_llm",
+        lambda *_, **__: None,
+    )
     prompt, expected = _placeholder_prompt(organization, workspace, user)
 
     response = auth_client.post(
