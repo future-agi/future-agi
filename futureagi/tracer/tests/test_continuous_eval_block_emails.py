@@ -48,7 +48,9 @@ from tracer.utils.eval import _run_failure_text
 pytestmark = pytest.mark.django_db
 
 
-def _make_user(email: str, *, is_active: bool = True, optouts: list[str] | None = None) -> User:
+def _make_user(
+    email: str, *, is_active: bool = True, optouts: list[str] | None = None
+) -> User:
     user = User.objects.create(
         email=email,
         name="Test User",
@@ -136,7 +138,8 @@ def _make_eval_log(
     *,
     status: str = EvalEntryStatus.ERRORED,
     error: bool = True,
-    error_message: str | None = "Rate limit reached. Please try again later or upgrade your plan.",
+    error_message: str
+    | None = "Rate limit reached. Please try again later or upgrade your plan.",
     skipped_reason: str | None = None,
     output_metadata: dict | None = None,
     updated_at=None,
@@ -153,7 +156,9 @@ def _make_eval_log(
         output_metadata=output_metadata,
     )
     if updated_at is not None:
-        EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(updated_at=updated_at)
+        EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(
+            updated_at=updated_at
+        )
         entry.refresh_from_db()
     return entry
 
@@ -297,7 +302,9 @@ class TestClassification:
         assert classify_eval_logger_block(non_plan_child) is None
 
     def test_run_failure_text_preserves_api_call_limit_status(self):
-        rl_text = _run_failure_text(ValueError("API call not allowed : ", "rate_limited"))
+        rl_text = _run_failure_text(
+            ValueError("API call not allowed : ", "rate_limited")
+        )
         cr_text = _run_failure_text(
             ValueError("API call not allowed : ", "insufficient_credits")
         )
@@ -316,7 +323,9 @@ class TestDeliveryAndDigest:
         t1 = _make_task(p1, name="Toxicity Check")
         t2 = _make_task(p2, name="Groundedness Check")
         # Historical task should be ignored
-        historical = _make_task(p1, name="One-off Backfill", run_type=RunType.HISTORICAL)
+        historical = _make_task(
+            p1, name="One-off Backfill", run_type=RunType.HISTORICAL
+        )
 
         _make_eval_log(t1, updated_at=now - timedelta(minutes=10))
         _make_eval_log(t1, updated_at=now - timedelta(minutes=5))

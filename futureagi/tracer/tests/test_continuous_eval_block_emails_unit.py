@@ -41,7 +41,8 @@ def _entry(
     eval_task_id: str | None = None,
     status: str = EvalEntryStatus.ERRORED,
     error: bool = True,
-    error_message: str | None = "Rate limit reached. Please try again later or upgrade your plan.",
+    error_message: str
+    | None = "Rate limit reached. Please try again later or upgrade your plan.",
     skipped_reason: str | None = None,
     output_metadata: dict | None = None,
     updated_at: datetime | None = None,
@@ -81,7 +82,9 @@ class TestClassificationUnit:
         )
         assert (
             classify_eval_logger_block(
-                _entry(error_message="Insufficient credits. Please recharge your account.")
+                _entry(
+                    error_message="Insufficient credits. Please recharge your account."
+                )
             )
             == EvalBlockCause.INSUFFICIENT_CREDITS
         )
@@ -188,17 +191,26 @@ class TestClassificationUnit:
             },
         )
         assert classify_eval_logger_block(all_rl) == EvalBlockCause.RATE_LIMIT
-        assert classify_eval_logger_block(all_credits) == EvalBlockCause.INSUFFICIENT_CREDITS
+        assert (
+            classify_eval_logger_block(all_credits)
+            == EvalBlockCause.INSUFFICIENT_CREDITS
+        )
         assert classify_eval_logger_block(partial) is None
         assert classify_eval_logger_block(non_plan) is None
 
     def test_run_failure_text_preserves_api_call_limit_status(self):
-        assert "rate limit" in _run_failure_text(
-            ValueError("API call not allowed : ", "rate_limited")
-        ).lower()
-        assert "insufficient credits" in _run_failure_text(
-            ValueError("API call not allowed : ", "insufficient_credits")
-        ).lower()
+        assert (
+            "rate limit"
+            in _run_failure_text(
+                ValueError("API call not allowed : ", "rate_limited")
+            ).lower()
+        )
+        assert (
+            "insufficient credits"
+            in _run_failure_text(
+                ValueError("API call not allowed : ", "insufficient_credits")
+            ).lower()
+        )
 
         denied_text = _run_failure_text(
             EvaluationDenied("Free tier allowance exhausted.", code="FREE_TIER_LIMIT")
@@ -395,7 +407,11 @@ class TestSweepOrchestrationUnit:
             organization=org,
             user_id=uuid.uuid4(),
         )
-        return SimpleNamespace(id=uuid.uuid4(), name=task_name, project=project), ws, org
+        return (
+            SimpleNamespace(id=uuid.uuid4(), name=task_name, project=project),
+            ws,
+            org,
+        )
 
     def test_recipient_lookup_failure_and_send_failure_retry_after_15m_window(
         self, settings
@@ -417,9 +433,7 @@ class TestSweepOrchestrationUnit:
             str(t_fail_send.id): [
                 _entry(eval_task_id=str(t_fail_send.id), updated_at=blocked_at)
             ],
-            str(t_ok.id): [
-                _entry(eval_task_id=str(t_ok.id), updated_at=blocked_at)
-            ],
+            str(t_ok.id): [_entry(eval_task_id=str(t_ok.id), updated_at=blocked_at)],
         }
 
         state_store: dict[tuple[uuid.UUID, str], SimpleNamespace] = {}
@@ -497,9 +511,17 @@ class TestSweepOrchestrationUnit:
             r1 = check_and_notify_blocked_continuous_evals(now=t0)
             assert r1 == {"emails_sent": 1, "workspaces_skipped": 0, "errors": 2}
             # HealthyWS succeeded using FRONTEND_BASE_URL
-            assert delivered_contexts[0][1]["pricing_url"] == "https://ui.example.test/dashboard/settings/pricing"
-            assert state_store[(ws_ok.id, EvalBlockCause.RATE_LIMIT)].last_notified_at == t0
-            assert state_store[(ws_ok.id, EvalBlockCause.RATE_LIMIT)].pending_since is None
+            assert (
+                delivered_contexts[0][1]["pricing_url"]
+                == "https://ui.example.test/dashboard/settings/pricing"
+            )
+            assert (
+                state_store[(ws_ok.id, EvalBlockCause.RATE_LIMIT)].last_notified_at
+                == t0
+            )
+            assert (
+                state_store[(ws_ok.id, EvalBlockCause.RATE_LIMIT)].pending_since is None
+            )
             # Both failed workspaces kept last_notified_at=None and persisted pending_since=blocked_at
             for failed_ws in (ws_fail_lookup, ws_fail_send):
                 st = state_store[(failed_ws.id, EvalBlockCause.RATE_LIMIT)]
@@ -620,7 +642,11 @@ class TestSweepOrchestrationUnit:
         now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
         # Internal org by name
-        assert bn._is_internal_org(SimpleNamespace(id=uuid.uuid4(), name="Future AGI", display_name="Future AGI"))
+        assert bn._is_internal_org(
+            SimpleNamespace(
+                id=uuid.uuid4(), name="Future AGI", display_name="Future AGI"
+            )
+        )
 
         # Internal org by @futureagi.com owners
         with patch.object(
@@ -636,7 +662,9 @@ class TestSweepOrchestrationUnit:
             ),
         ):
             assert bn._is_internal_org(
-                SimpleNamespace(id=uuid.uuid4(), name="Internal QA", display_name="Internal QA")
+                SimpleNamespace(
+                    id=uuid.uuid4(), name="Internal QA", display_name="Internal QA"
+                )
             )
 
         # Enterprise skips rate_limit but still sends insufficient_credits
@@ -654,7 +682,9 @@ class TestSweepOrchestrationUnit:
         with (
             patch.object(bn, "email_delivery_configured", return_value=True),
             patch.object(bn, "_is_internal_org", return_value=False),
-            patch.object(bn, "_org_plan_info", return_value=("enterprise", "Enterprise")),
+            patch.object(
+                bn, "_org_plan_info", return_value=("enterprise", "Enterprise")
+            ),
             patch.object(
                 bn.EvalTask.no_workspace_objects,
                 "select_related",
@@ -704,4 +734,6 @@ class TestSweepOrchestrationUnit:
             ProjectState.from_apps(apps),
         )
         changes = autodetector.changes(graph=loader.graph)
-        assert "tracer" not in changes, f"Unmigrated tracer changes: {changes.get('tracer')}"
+        assert "tracer" not in changes, (
+            f"Unmigrated tracer changes: {changes.get('tracer')}"
+        )
