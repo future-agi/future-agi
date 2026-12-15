@@ -57866,6 +57866,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/insights/runs/{run_id}/evals/": {
+      post: {
+        operationId: "tracer_insights_runs_evals_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunEvalsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunEvalsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/insights/runs/{run_id}/media/": {
       get: {
         operationId: "tracer_insights_runs_media_list",
@@ -57903,6 +57943,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/insights/runs/{run_id}/slice/": {
+      post: {
+        operationId: "tracer_insights_runs_slice_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InsightRunSliceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunSliceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
             $ref: "#/definitions/ApiErrorResponse",
           },
           429: {
@@ -58356,6 +58439,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/instant-eval/recent/": {
+      get: {
+        operationId: "tracer_instant-eval_recent_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          per_project: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5,
+              default: 2,
+            },
+          },
+          projects: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+              default: 20,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/InstantEvalRecentResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/InstantEvalRecentDenial",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/instant-eval/rows/": {
       get: {
         operationId: "tracer_instant-eval_rows_list",
@@ -58743,6 +58880,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
               maxLength: 64,
               default: "UTC",
+            },
+          },
+          split: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 1000,
             },
           },
         },
@@ -60943,6 +61087,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/observe/filter-count/": {
+      post: {
+        operationId: "tracer_observe_filter-count_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ObserveFilterCountRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ObserveFilterCountResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/observe/filter-value-counts/": {
+      post: {
+        operationId: "tracer_observe_filter-value-counts_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ObserveFilterValueCountsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ObserveFilterValueCountsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/project-version/": {
       get: {
         operationId: "tracer_project-version_list",
@@ -63070,6 +63282,2333 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/topics/add-preview/": {
+      post: {
+        operationId: "tracer_topics_add-preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicAddPreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAddPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/alerts/": {
+      get: {
+        operationId: "tracer_topics_alerts_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          topic_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAlertListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_topics_alerts_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicAlertCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAlertResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/alerts/{alert_id}/": {
+      patch: {
+        operationId: "tracer_topics_alerts_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicAlertUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAlertResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "tracer_topics_alerts_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAlertDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/assignments/lookup/": {
+      post: {
+        operationId: "tracer_topics_assignments_lookup_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicAssignmentsLookupRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicAssignmentsLookupResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/changes/": {
+      get: {
+        operationId: "tracer_topics_changes_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 48,
+              default: "prev7",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 220,
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicChangesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/config/": {
+      get: {
+        operationId: "tracer_topics_config_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicConfigV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "tracer_topics_config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicConfigUpdateV2",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicConfigV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          415: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/cross/": {
+      post: {
+        operationId: "tracer_topics_cross_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicCrossRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicCrossResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/cross/cell/": {
+      post: {
+        operationId: "tracer_topics_cross_cell_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicCrossCellRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicCrossCellResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/dashboard-widget/": {
+      post: {
+        operationId: "tracer_topics_dashboard-widget_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicsDashboardWidgetRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicsDashboardWidgetResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/edits/": {
+      get: {
+        operationId: "tracer_topics_edits_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicEditsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_topics_edits_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicEditV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicEditV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/explore/{view}/": {
+      get: {
+        operationId: "tracer_topics_explore_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 48,
+              default: "prev7",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 220,
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          topic_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["live", "insights_report"],
+              default: "live",
+            },
+          },
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          signal: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["reasked", "corrected", "left_mid", "asked_human"],
+            },
+          },
+          eval_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          attributes: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 4000,
+            },
+          },
+          split: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          grid: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicExploreResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/grid/": {
+      post: {
+        operationId: "tracer_topics_grid_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicGridRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicGridResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/lenses/": {
+      post: {
+        operationId: "tracer_topics_lenses_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicLensCreateV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicLensCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/lenses/preview-groups/": {
+      post: {
+        operationId: "tracer_topics_lenses_preview-groups_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicLensGroupsPreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSetupPreviewStartedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/lenses/preview/": {
+      post: {
+        operationId: "tracer_topics_lenses_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicLensPreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicLensPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/map/": {
+      get: {
+        operationId: "tracer_topics_map_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          topic_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          max_points: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 100,
+              maximum: 6000,
+              default: 6000,
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicMapResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/map/explain/": {
+      post: {
+        operationId: "tracer_topics_map_explain_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicMapExplainRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicMapExplainResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/map/mini/": {
+      get: {
+        operationId: "tracer_topics_map_mini_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          review_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicMapMiniResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/measures/": {
+      get: {
+        operationId: "tracer_topics_measures_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicMeasuresResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/org-filter-fields/": {
+      get: {
+        operationId: "tracer_topics_org-filter-fields_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicsOrgFilterFieldsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/org-overview/": {
+      get: {
+        operationId: "tracer_topics_org-overview_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "prev7",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicsOrgOverviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/overview/": {
+      get: {
+        operationId: "tracer_topics_overview_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 48,
+              default: "prev7",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 220,
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["sessions", "measure", "change", "name", "position"],
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["live", "insights_report"],
+              default: "live",
+            },
+          },
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          with_why: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicOverviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/pricing/": {
+      get: {
+        operationId: "tracer_topics_pricing_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicsPricingResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/rate/": {
+      get: {
+        operationId: "tracer_topics_rate_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "want",
+            },
+          },
+          topic_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 128,
+              default: "resolution_rate",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicsRateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/review/": {
+      get: {
+        operationId: "tracer_topics_review_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicReviewListV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/review/{item_id}/": {
+      post: {
+        operationId: "tracer_topics_review_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicReviewDecisionV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicReviewDecisionV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/setup/disable/": {
+      post: {
+        operationId: "tracer_topics_setup_disable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicSetupDisableRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSetupDisableResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/setup/enable/": {
+      post: {
+        operationId: "tracer_topics_setup_enable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicSetupEnableRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSetupEnableResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/setup/preview/": {
+      post: {
+        operationId: "tracer_topics_setup_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicSetupPreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSetupPreviewStartedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/setup/preview/{preview_id}/": {
+      get: {
+        operationId: "tracer_topics_setup_preview_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSetupPreviewV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/split-suggest/": {
+      post: {
+        operationId: "tracer_topics_split-suggest_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ToolsTopicSplitSuggestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ToolsTopicSplitSuggestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/split/": {
+      post: {
+        operationId: "tracer_topics_split_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicSplitRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSplitResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/split/suggest/": {
+      post: {
+        operationId: "tracer_topics_split_suggest_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SplitTopicSplitSuggestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SplitTopicSplitSuggestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/track/": {
+      get: {
+        operationId: "tracer_topics_track_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          config_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicTrackedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_topics_track_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicTrackV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicTrackV2Response",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/transcript/": {
+      get: {
+        operationId: "tracer_topics_transcript_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          unit_id: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 128,
+            },
+          },
+          lens: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+              default: "want",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicTranscriptResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/": {
+      get: {
+        operationId: "tracer_topics_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "prev7",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/concentration/": {
+      get: {
+        operationId: "tracer_topics_concentration_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "prev7",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+          property: {
+            required: true,
+            schema: {
+              type: "string",
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["measure", "incidence"],
+              default: "measure",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicConcentrationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/errors/": {
+      get: {
+        operationId: "tracer_topics_errors_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicErrorsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/root-cause/": {
+      post: {
+        operationId: "tracer_topics_root-cause_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TopicRootCauseRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicRootCauseResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/sessions/": {
+      get: {
+        operationId: "tracer_topics_sessions_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["examples", "all", "ended_badly", "ids"],
+              default: "all",
+            },
+          },
+          sub_topic_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          outcome: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "resolved",
+                "partial",
+                "escalated",
+                "unresolved",
+                "unclear",
+              ],
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 50,
+              default: 20,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 1000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicSessionsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/topics/{topic_id}/units/": {
+      get: {
+        operationId: "tracer_topics_units_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 5000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TopicUnitsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/trace-annotation/get_annotation_values/": {
       get: {
         operationId: "tracer_trace-annotation_get_annotation_values",
@@ -63607,6 +66146,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "boolean",
             },
           },
+          topic: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
         },
         responses: {
           200: {
@@ -63635,7 +66181,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/TraceSessionListQuery",
+          $ref: "#/definitions/TraceSessionListTopicQuery",
         },
         queryParameters: {},
         responses: {
@@ -64025,48 +66571,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/trace/get_eval_names/": {
       get: {
         operationId: "tracer_trace_get_eval_names",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
-          page: {
-            required: false,
+          project_id: {
+            required: true,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
             },
           },
-          limit: {
+          eval_id: {
             required: false,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
+            },
+          },
+          name: {
+            required: false,
+            schema: {
+              type: "string",
             },
           },
         },
         responses: {
           200: {
-            required: ["count", "results"],
-            type: "object",
-            properties: {
-              count: {
-                type: "integer",
-              },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/Trace",
-                },
-              },
-            },
+            $ref: "#/definitions/TraceEvalNamesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -64415,6 +66947,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "boolean",
             },
           },
+          topic: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
         },
         responses: {
           200: {
@@ -64443,7 +66982,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/TraceListQuery",
+          $ref: "#/definitions/TraceListTopicQuery",
         },
         queryParameters: {},
         responses: {
@@ -64576,6 +67115,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "exclude",
             },
           },
+          topic: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
         },
         responses: {
           200: {
@@ -64604,7 +67150,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/TraceObserveListQuery",
+          $ref: "#/definitions/TraceObserveListTopicQuery",
         },
         queryParameters: {},
         responses: {
@@ -65816,6 +68362,120 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/actions/guard/": {
+      post: {
+        operationId: "tracer_why_actions_guard_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyGuardRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyGuardResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/actions/revert-eval/": {
+      post: {
+        operationId: "tracer_why_actions_revert-eval_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyRevertEvalRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyRevertEvalResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/behaviour/": {
+      post: {
+        operationId: "tracer_why_behaviour_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyBehaviourRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyBehaviourResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/change-points/": {
       post: {
         operationId: "tracer_why_change-points_create",
@@ -65850,6 +68510,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/changes-summary/": {
+      get: {
+        operationId: "tracer_why_changes-summary_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          start: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          seen_at: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          include_events: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyChangesSummaryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/compare/": {
       post: {
         operationId: "tracer_why_compare_create",
@@ -65862,6 +68590,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyCompareResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/decompose/": {
+      post: {
+        operationId: "tracer_why_decompose_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyDecomposeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyDecomposeResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -65935,6 +68697,428 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/": {
+      get: {
+        operationId: "tracer_why_explanations_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_why_explanations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyExplanationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/WhyExplanationLicenseResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/{explanation_id}/": {
+      get: {
+        operationId: "tracer_why_explanations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/{explanation_id}/expected/": {
+      post: {
+        operationId: "tracer_why_explanations_expected_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExpectedMarkerResponse",
+          },
+          201: {
+            $ref: "#/definitions/WhyExpectedMarkerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/explanations/{explanation_id}/saved/": {
+      post: {
+        operationId: "tracer_why_explanations_saved_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationSavedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "tracer_why_explanations_saved_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyExplanationSavedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/lookup/": {
+      post: {
+        operationId: "tracer_why_lookup_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyLookupRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyLookupResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/markers/": {
+      get: {
+        operationId: "tracer_why_markers_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          recent: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          kinds: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+              default: "release",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "tracer_why_markers_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyMarkerRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerResponse",
+          },
+          201: {
+            $ref: "#/definitions/WhyMarkerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/markers/{marker_id}/": {
+      delete: {
+        operationId: "tracer_why_markers_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyMarkerDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/replay/": {
+      post: {
+        operationId: "tracer_why_replay_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyReplayRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/WhyReplayRequest",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/WhyReplayUnavailableResponse",
           },
           503: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -88284,6 +91468,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        pinned_version: {
+          title: "Pinned version",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
       },
     },
     CustomEvalConfigCheckExistsRequest: {
@@ -93314,6 +96505,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Progress",
           type: "string",
           readOnly: true,
+        },
+        reuse_existing: {
+          title: "Reuse existing",
+          type: "boolean",
         },
       },
     },
@@ -108982,6 +112177,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsRequest: {
+      required: ["config_ids"],
+      type: "object",
+      properties: {
+        config_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 5,
+          minItems: 1,
+        },
+      },
+    },
+    InsightRunEvalsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunEvalsResult",
+        },
+      },
+    },
     InsightRunResponse: {
       required: ["result"],
       type: "object",
@@ -108993,6 +112217,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InsightRunDetail",
+        },
+      },
+    },
+    InsightRunSliceRequest: {
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+          default: [],
+        },
+      },
+    },
+    InsightRunSliceResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InsightRunSliceResult",
         },
       },
     },
@@ -109286,6 +112536,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 200,
         },
+        topic: {
+          $ref: "#/definitions/InstantEvalTopicScope",
+        },
         questions: {
           title: "Questions",
           type: "integer",
@@ -109470,6 +112723,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InstantEvalLimitDetail",
+        },
+      },
+    },
+    InstantEvalRecentDenial: {
+      required: ["error", "upgrade_required"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        upgrade_required: {
+          title: "Upgrade required",
+          type: "boolean",
+        },
+        upgrade_cta: {
+          title: "Upgrade cta",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+      },
+    },
+    InstantEvalRecentResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InstantEvalRecentResult",
         },
       },
     },
@@ -109754,6 +113104,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Search",
           type: "string",
           maxLength: 200,
+        },
+        topic: {
+          $ref: "#/definitions/InstantEvalTopicScope",
         },
         config_ids: {
           type: "array",
@@ -114348,6 +117701,181 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           readOnly: true,
+        },
+      },
+    },
+    ObserveFilterCountRequest: {
+      required: ["project_id", "unit"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["traces", "spans", "sessions", "users"],
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    ObserveFilterCountResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/ObserveFilterCountResult",
+        },
+      },
+    },
+    ObserveFilterValueCountsRequest: {
+      required: ["project_id", "unit", "property", "values"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["traces", "spans", "sessions", "users"],
+        },
+        property: {
+          $ref: "#/definitions/ObserveFilterProperty",
+        },
+        values: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 4096,
+            minLength: 1,
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    ObserveFilterValueCountsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/ObserveFilterValueCountsResult",
         },
       },
     },
@@ -131110,6 +134638,153 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SplitTopicSplitSuggestRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          default: "want",
+          maxLength: 64,
+          minLength: 1,
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          default: "",
+          maxLength: 128,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["live", "insights_report"],
+          default: "live",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    SplitTopicSplitSuggestResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/SplitTopicSplitSuggestResult",
+        },
+      },
+    },
     StartEvalsProcessRequest: {
       required: ["user_eval_ids"],
       type: "object",
@@ -132753,6 +136428,283 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ToolsTopicSplitSuggestRequest: {
+      required: ["project_id", "topic_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    ToolsTopicSplitSuggestResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/ToolsTopicSplitSuggestResult",
+        },
+      },
+    },
+    TopicAddPreviewRequest: {
+      required: ["project_id", "lens"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        examples: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 200,
+          },
+          default: [],
+          maxItems: 3,
+        },
+      },
+    },
+    TopicAddPreviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicAddPreviewResult",
+        },
+      },
+    },
+    TopicAlertCreateRequest: {
+      required: ["project_id", "kind"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          default: "want",
+          maxLength: 64,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "measure_below",
+            "measure_above",
+            "volume_jump",
+            "new_topic",
+            "measure_drop_points",
+          ],
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          default: "resolution_rate",
+          maxLength: 128,
+          minLength: 1,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+          default: 0,
+        },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 1000,
+          "x-nullable": true,
+        },
+        emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+          default: [],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicAlertDeletedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicAlertDeleted",
+        },
+      },
+    },
+    TopicAlertListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicAlertList",
+        },
+      },
+    },
+    TopicAlertResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicAlert",
+        },
+      },
+    },
+    TopicAlertUpdateRequest: {
+      type: "object",
+      properties: {
+        threshold: {
+          title: "Threshold",
+          type: "number",
+        },
+        is_mute: {
+          title: "Is mute",
+          type: "boolean",
+        },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 1000,
+          "x-nullable": true,
+        },
+        emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "measure_below",
+            "measure_above",
+            "volume_jump",
+            "new_topic",
+            "measure_drop_points",
+          ],
+        },
+      },
+    },
+    TopicAssignmentsLookupRequest: {
+      required: ["project_id", "unit_ids"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 500,
+          minItems: 1,
+        },
+        lenses: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 20,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicAssignmentsLookupResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicAssignmentsLookupResult",
+        },
+      },
+    },
     TopicCategoriesResponse: {
       required: ["status", "result"],
       type: "object",
@@ -132766,6 +136718,1648 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/TopicCategory",
           },
+        },
+      },
+    },
+    TopicChangesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicChanges",
+        },
+      },
+    },
+    TopicConcentrationResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicConcentrationResult",
+        },
+      },
+    },
+    TopicConfigUpdateV2: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "previewing", "backfilling", "live", "paused_credits"],
+        },
+        lenses: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicLensInputV2",
+          },
+        },
+        coverage_rate: {
+          title: "Coverage rate",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        readiness_s: {
+          title: "Readiness s",
+          type: "integer",
+          maximum: 86400,
+          minimum: 60,
+        },
+        scope_filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+        },
+        redact_pii: {
+          title: "Redact pii",
+          type: "boolean",
+        },
+        naming_language: {
+          title: "Naming language",
+          type: "string",
+          maxLength: 32,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["sessions", "traces"],
+        },
+        environment: {
+          title: "Environment",
+          type: "string",
+          maxLength: 32,
+        },
+        reading_model: {
+          title: "Reading model",
+          type: "string",
+          enum: ["fast", "balanced", "thorough"],
+        },
+        reading_mode: {
+          title: "Reading mode",
+          type: "string",
+          enum: ["model", "basic"],
+        },
+        credit_cap: {
+          title: "Credit cap",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicConfigV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicConfigV2",
+        },
+      },
+    },
+    TopicCrossCellRequest: {
+      required: ["project_id", "row_topic_id", "col_topic_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        row_topic_id: {
+          title: "Row topic id",
+          type: "string",
+          format: "uuid",
+        },
+        col_topic_id: {
+          title: "Col topic id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    TopicCrossCellResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicCrossCellResult",
+        },
+      },
+    },
+    TopicCrossRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        rows_lens: {
+          title: "Rows lens",
+          type: "string",
+          default: "want",
+          maxLength: 64,
+          minLength: 1,
+        },
+        cols_lens: {
+          title: "Cols lens",
+          type: "string",
+          default: "short",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    TopicCrossResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicCrossResult",
+        },
+      },
+    },
+    TopicDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicDetailResult",
+        },
+      },
+    },
+    TopicEditV2Request: {
+      required: ["project_id", "lens", "op"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: [
+            "rename",
+            "hide",
+            "unhide",
+            "merge",
+            "split",
+            "add",
+            "move_session",
+            "unmerge",
+            "reorder",
+            "mark_handoff",
+            "undo",
+          ],
+        },
+        topic_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 50,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 2000,
+          "x-nullable": true,
+        },
+        examples: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 200,
+          },
+          default: [],
+          maxItems: 20,
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        into: {
+          title: "Into",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 500,
+        },
+        parts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSplitPart",
+          },
+          default: [],
+          maxItems: 6,
+        },
+        order: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 200,
+        },
+        edit_id: {
+          title: "Edit id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicEditV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicEditV2Result",
+        },
+      },
+    },
+    TopicEditsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicEdits",
+        },
+      },
+    },
+    TopicErrorsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicErrors",
+        },
+      },
+    },
+    TopicExploreResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicExploreResult",
+        },
+      },
+    },
+    TopicGridRequest: {
+      required: ["project_id", "topic_id", "x", "y"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          default: "",
+          maxLength: 64,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          default: "resolution_rate",
+          maxLength: 128,
+          minLength: 1,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        x: {
+          $ref: "#/definitions/TopicGridAxis",
+        },
+        y: {
+          $ref: "#/definitions/TopicGridAxis",
+        },
+      },
+    },
+    TopicGridResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicGridResult",
+        },
+      },
+    },
+    TopicLensCreateV2Request: {
+      required: ["project_id", "name", "question"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 80,
+          minLength: 1,
+        },
+        question: {
+          title: "Question",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "list"],
+          default: "auto",
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 60,
+            minLength: 1,
+          },
+          maxItems: 20,
+        },
+        from: {
+          $ref: "#/definitions/TopicLensFrom",
+        },
+      },
+    },
+    TopicLensCreatedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicLensCreated",
+        },
+      },
+    },
+    TopicLensGroupsPreviewRequest: {
+      required: ["project_id", "name", "question"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 80,
+          minLength: 1,
+        },
+        question: {
+          title: "Question",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "list"],
+          default: "auto",
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 60,
+            minLength: 1,
+          },
+          maxItems: 20,
+        },
+        sample_size: {
+          title: "Sample size",
+          type: "integer",
+          default: 500,
+          maximum: 500,
+          minimum: 1,
+        },
+      },
+    },
+    TopicLensPreviewRequest: {
+      required: ["project_id", "question"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        question: {
+          title: "Question",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "list"],
+          default: "auto",
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 60,
+            minLength: 1,
+          },
+          maxItems: 20,
+        },
+        sample_size: {
+          title: "Sample size",
+          type: "integer",
+          default: 5,
+          maximum: 10,
+          minimum: 1,
+        },
+      },
+    },
+    TopicLensPreviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicLensPreview",
+        },
+      },
+    },
+    TopicMapExplainRequest: {
+      required: ["project_id", "target"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          default: "want",
+          maxLength: 64,
+          minLength: 1,
+        },
+        layout_version: {
+          title: "Layout version",
+          type: "string",
+          maxLength: 64,
+        },
+        target: {
+          $ref: "#/definitions/TopicMapExplainTarget",
+        },
+        window: {
+          title: "Window",
+          type: "string",
+          enum: ["this", "last", "both"],
+          default: "this",
+        },
+      },
+    },
+    TopicMapExplainResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicMapExplain",
+        },
+      },
+    },
+    TopicMapMiniResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicMapMini",
+        },
+      },
+    },
+    TopicMapResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicMapResult",
+        },
+      },
+    },
+    TopicMeasuresResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicMeasures",
+        },
+      },
+    },
+    TopicOverviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicOverview",
+        },
+      },
+    },
+    TopicReviewDecisionV2Request: {
+      required: ["action"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["accept", "merge", "ignore", "reopen"],
+        },
+        into: {
+          title: "Into",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicReviewDecisionV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicReviewDecisionV2",
+        },
+      },
+    },
+    TopicReviewListV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicReviewListV2",
+        },
+      },
+    },
+    TopicRootCauseRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        refresh: {
+          title: "Refresh",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    TopicRootCauseResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicRootCause",
+        },
+      },
+    },
+    TopicSessionsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSessions",
+        },
+      },
+    },
+    TopicSetupDisableRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    TopicSetupDisableResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSetupDisableResult",
+        },
+      },
+    },
+    TopicSetupEnableRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        preview_id: {
+          title: "Preview id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        confirm: {
+          title: "Confirm",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    TopicSetupEnableResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSetupEnableResult",
+        },
+      },
+    },
+    TopicSetupPreviewRequest: {
+      required: ["project_id"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        scope_filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+        },
+        sample_size: {
+          title: "Sample size",
+          type: "integer",
+          default: 500,
+          maximum: 500,
+          minimum: 1,
+        },
+      },
+    },
+    TopicSetupPreviewStartedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSetupPreviewStarted",
+        },
+      },
+    },
+    TopicSetupPreviewV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSetupPreviewV2",
+        },
+      },
+    },
+    TopicSplitRequest: {
+      required: ["project_id", "property"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          default: "want",
+          maxLength: 64,
+          minLength: 1,
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          default: "",
+          maxLength: 128,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["live", "insights_report"],
+          default: "live",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        topic_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+          "x-nullable": true,
+        },
+        property: {
+          $ref: "#/definitions/SplitProperty",
+        },
+      },
+    },
+    TopicSplitResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicSplitResult",
+        },
+      },
+    },
+    TopicTrackV2Request: {
+      required: ["project_id", "lens", "name", "from"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        force: {
+          title: "Force",
+          type: "boolean",
+          default: false,
+        },
+        from: {
+          $ref: "#/definitions/TopicTrackSource",
+        },
+      },
+    },
+    TopicTrackV2Response: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicTrackV2Result",
+        },
+      },
+    },
+    TopicTrackedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicTrackedResult",
+        },
+      },
+    },
+    TopicTranscriptResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicTranscript",
+        },
+      },
+    },
+    TopicUnitsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicUnitsResult",
+        },
+      },
+    },
+    TopicsDashboardWidgetRequest: {
+      required: ["view"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        view: {
+          title: "View",
+          type: "string",
+          pattern:
+            "^(org_overview|map|explore:(moved|fixfirst|hurt|trends|silent|evals|spend))$",
+          minLength: 1,
+        },
+        params: {
+          title: "Params",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
+      },
+    },
+    TopicsDashboardWidgetResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicsDashboardWidgetResult",
+        },
+      },
+    },
+    TopicsOrgFilterFieldsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicsOrgFilterFieldsResult",
+        },
+      },
+    },
+    TopicsOrgOverviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicsOrgOverviewResult",
+        },
+      },
+    },
+    TopicsPricingResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicsPricingResult",
+        },
+      },
+    },
+    TopicsRateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TopicsRate",
         },
       },
     },
@@ -132942,6 +138536,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/TraceErrorTaskUpdateResult",
+        },
+      },
+    },
+    TraceEvalNamesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceEvalOption",
+          },
         },
       },
     },
@@ -133151,7 +138761,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    TraceListQuery: {
+    TraceListTopicQuery: {
       required: ["project_version_id"],
       type: "object",
       properties: {
@@ -133213,6 +138823,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
           type: "boolean",
         },
+        topic: {
+          title: "Topic",
+          description:
+            "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+          type: "string",
+          maxLength: 128,
+        },
       },
     },
     TraceNavigationResponse: {
@@ -133251,7 +138868,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    TraceObserveListQuery: {
+    TraceObserveListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TraceObserveListResult",
+        },
+      },
+    },
+    TraceObserveListTopicQuery: {
       type: "object",
       properties: {
         include_skill_links: {
@@ -133352,18 +138982,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["exclude", "include", "only"],
           default: "exclude",
         },
-      },
-    },
-    TraceObserveListResponse: {
-      required: ["status", "result"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "boolean",
-        },
-        result: {
-          $ref: "#/definitions/TraceObserveListResult",
+        topic: {
+          title: "Topic",
+          description:
+            "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+          type: "string",
+          maxLength: 128,
         },
       },
     },
@@ -133600,7 +139224,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    TraceSessionListQuery: {
+    TraceSessionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TraceSessionListResult",
+        },
+      },
+    },
+    TraceSessionListTopicQuery: {
       type: "object",
       properties: {
         project_id: {
@@ -133682,18 +139319,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
           type: "boolean",
         },
-      },
-    },
-    TraceSessionListResponse: {
-      required: ["status", "result"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "boolean",
-        },
-        result: {
-          $ref: "#/definitions/TraceSessionListResult",
+        topic: {
+          title: "Topic",
+          description:
+            "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+          type: "string",
+          maxLength: 128,
         },
       },
     },
@@ -135248,6 +140879,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "evaluation_metrics",
             "derived_metric",
             "annotation_score",
+            "topic_measure",
+            "topic_volume",
+            "topic_new",
           ],
         },
         metric: {
@@ -136071,6 +141705,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "evaluation_metrics",
             "derived_metric",
             "annotation_score",
+            "topic_measure",
+            "topic_volume",
+            "topic_new",
           ],
         },
         metric: {
@@ -137534,6 +143171,47 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourRequest: {
+      required: ["project_id", "start", "end", "candidate"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        candidate: {
+          $ref: "#/definitions/WhyBehaviourCandidate",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+      },
+    },
+    WhyBehaviourResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyBehaviourResult",
+        },
+      },
+    },
     WhyChangePointsRequest: {
       required: ["points"],
       type: "object",
@@ -137576,6 +143254,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyChangePointsResult",
+        },
+      },
+    },
+    WhyChangesSummaryResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyChangesSummary",
         },
       },
     },
@@ -137634,6 +143326,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyDecomposeRequest: {
+      required: ["project_id", "metric", "before", "after"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        before: {
+          $ref: "#/definitions/WhyWindow",
+        },
+        after: {
+          $ref: "#/definitions/WhyWindow",
+        },
+        segment_key: {
+          title: "Segment key",
+          type: "string",
+          maxLength: 4101,
+          minLength: 1,
+        },
+        candidate: {
+          $ref: "#/definitions/WhyDecomposeCandidate",
+        },
+        top: {
+          title: "Top",
+          type: "integer",
+          default: 4,
+          maximum: 10,
+          minimum: 1,
+        },
+      },
+    },
+    WhyDecomposeResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyDecomposeResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -137645,6 +143387,551 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
+        },
+      },
+    },
+    WhyExpectedMarkerResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExpectedMarker",
+        },
+      },
+    },
+    WhyExplanationCreatedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationCreated",
+        },
+      },
+    },
+    WhyExplanationDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationDetail",
+        },
+      },
+    },
+    WhyExplanationLicenseResponse: {
+      required: ["error", "upgrade_required"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        upgrade_required: {
+          title: "Upgrade required",
+          type: "boolean",
+        },
+        upgrade_cta: {
+          title: "Upgrade cta",
+          type: "object",
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    WhyExplanationListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationListResult",
+        },
+      },
+    },
+    WhyExplanationRequest: {
+      required: ["project_id", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyExplanationMetric",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          enum: ["hour", "day"],
+          default: "hour",
+        },
+        compare: {
+          title: "Compare",
+          type: "string",
+          enum: ["auto", "before_marker"],
+          default: "auto",
+        },
+        marker_id: {
+          title: "Marker id",
+          type: "string",
+          format: "uuid",
+        },
+        scope: {
+          $ref: "#/definitions/WhyScope",
+        },
+        topic_filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+        },
+        filters_from: {
+          title: "Filters from",
+          type: "string",
+          format: "uuid",
+        },
+        split_at: {
+          title: "Split at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyExplanationSavedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyExplanationSaved",
+        },
+      },
+    },
+    WhyGuardRequest: {
+      required: ["explanation_id"],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          format: "uuid",
+        },
+        max_sessions: {
+          title: "Max sessions",
+          type: "integer",
+          default: 200,
+          maximum: 200,
+          minimum: 1,
+        },
+      },
+    },
+    WhyGuardResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyGuardResult",
+        },
+      },
+    },
+    WhyLookupRequest: {
+      required: ["project_id", "queries"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        queries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyLookupQuery",
+          },
+        },
+      },
+    },
+    WhyLookupResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyLookupResult",
+        },
+      },
+    },
+    WhyMarkerDeletedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarkerDeleted",
+        },
+      },
+    },
+    WhyMarkerListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarkerListResult",
+        },
+      },
+    },
+    WhyMarkerRequest: {
+      required: ["project_id", "name", "at"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "release",
+            "prompt",
+            "model",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+            "other",
+          ],
+          default: "release",
+        },
+      },
+    },
+    WhyMarkerResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyMarker",
+        },
+      },
+    },
+    WhyReplayRequest: {
+      required: ["explanation_id"],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          format: "uuid",
+        },
+        sample: {
+          title: "Sample",
+          type: "integer",
+          default: 200,
+          maximum: 500,
+          minimum: 20,
+        },
+      },
+    },
+    WhyReplayUnavailableResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          $ref: "#/definitions/WhyReplayUnavailable",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    WhyRevertEvalRequest: {
+      required: ["explanation_id", "confirm"],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          format: "uuid",
+        },
+        confirm: {
+          title: "Confirm",
+          type: "boolean",
+        },
+      },
+    },
+    WhyRevertEvalResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyRevertEvalResult",
         },
       },
     },
@@ -152108,6 +158395,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Id",
           type: "string",
           format: "uuid",
+        },
+        matched_status: {
+          title: "Matched status",
+          description:
+            "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+          type: "string",
+          enum: [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "paused",
+            "deleted",
+          ],
+          "x-nullable": true,
         },
       },
     },
@@ -167080,6 +173382,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalsResult: {
+      required: ["evals", "total"],
+      type: "object",
+      properties: {
+        evals: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEval",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     InsightRunDetail: {
       required: [
         "id",
@@ -167233,6 +173551,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunSliceResult: {
+      required: ["unit_ids", "matched", "total"],
+      type: "object",
+      properties: {
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     InsightRunStopResult: {
       required: ["id", "status", "error", "error_code"],
       type: "object",
@@ -167296,6 +173635,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    InstantEvalTopicScope: {
+      required: ["lens", "topic_id"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+      "x-nullable": true,
     },
     InstantEvalEstimate: {
       required: [
@@ -167431,6 +173788,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/InstantEvalBusyRun",
+          },
+        },
+      },
+    },
+    ApiErrorObject: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+      },
+    },
+    InstantEvalRecentResult: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InstantEvalRecentRun",
           },
         },
       },
@@ -167692,6 +174085,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Sessions read",
           type: "integer",
           "x-nullable": true,
+        },
+        split: {
+          title: "Split",
+          type: "object",
         },
       },
     },
@@ -170814,6 +177211,100 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Can delete",
           type: "boolean",
           readOnly: true,
+        },
+      },
+    },
+    ObserveFilterCountResult: {
+      required: ["matched", "total"],
+      type: "object",
+      properties: {
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        lower_bound: {
+          title: "Lower bound",
+          type: "boolean",
+        },
+      },
+    },
+    ObserveFilterProperty: {
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        attribute_key: {
+          title: "Attribute key",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "map",
+            "date",
+            "categorical",
+            "thumbs",
+            "text",
+            "annotator",
+          ],
+          default: "string",
+        },
+        col_type: {
+          title: "Col type",
+          type: "string",
+          enum: [
+            "SYSTEM_METRIC",
+            "SPAN_ATTRIBUTE",
+            "EVAL_METRIC",
+            "ANNOTATION",
+          ],
+          "x-nullable": true,
+        },
+        property_id: {
+          title: "Property id",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        filter_type: {
+          title: "Filter type",
+          type: "string",
+          maxLength: 32,
+          "x-nullable": true,
+        },
+        filter_op: {
+          title: "Filter op",
+          type: "string",
+          enum: ["in", "equals", "contains"],
+          "x-nullable": true,
+        },
+      },
+    },
+    ObserveFilterValueCountsResult: {
+      required: ["counts"],
+      type: "object",
+      properties: {
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
         },
       },
     },
@@ -187958,6 +194449,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SplitTopicSplitSuggestResult: {
+      required: ["suggested"],
+      type: "object",
+      properties: {
+        suggested: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SplitTopicSplitSuggestion",
+          },
+        },
+      },
+    },
     StoredAgent: {
       required: [
         "schema_version",
@@ -189086,6 +195589,93 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ToolsTopicSplitSuggestResult: {
+      required: ["suggestions"],
+      type: "object",
+      properties: {
+        suggestions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ToolsTopicSplitSuggestion",
+          },
+        },
+      },
+    },
+    TopicAddPreviewResult: {
+      required: ["weekly_matches", "daily", "sorted_today", "examples"],
+      type: "object",
+      properties: {
+        weekly_matches: {
+          title: "Weekly matches",
+          type: "integer",
+        },
+        daily: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicAddPreviewDay",
+          },
+        },
+        sorted_today: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicAddPreviewTopic",
+          },
+        },
+        examples: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicAddPreviewExample",
+          },
+        },
+      },
+    },
+    TopicAlertDeleted: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+      },
+    },
+    TopicAlertList: {
+      required: ["alerts"],
+      type: "object",
+      properties: {
+        alerts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicAlertRow",
+          },
+        },
+      },
+    },
+    TopicAlert: {
+      required: ["alert"],
+      type: "object",
+      properties: {
+        alert: {
+          $ref: "#/definitions/TopicAlertRow",
+        },
+      },
+    },
+    TopicAssignmentsLookupResult: {
+      required: ["topics"],
+      type: "object",
+      properties: {
+        topics: {
+          title: "Topics",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              $ref: "#/definitions/TopicUnitTopic",
+            },
+          },
+        },
+      },
+    },
     TopicCategory: {
       required: ["id", "label", "subcategories"],
       type: "object",
@@ -189106,6 +195696,1669 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    TopicChanges: {
+      required: ["hero_id", "cards"],
+      type: "object",
+      properties: {
+        hero_id: {
+          title: "Hero id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        cards: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicChangeCard",
+          },
+        },
+      },
+    },
+    TopicConcentrationResult: {
+      required: ["card"],
+      type: "object",
+      properties: {
+        card: {
+          $ref: "#/definitions/TopicConcentrationCard",
+        },
+      },
+    },
+    TopicLensInputV2: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 80,
+        },
+        builtin: {
+          title: "Builtin",
+          type: "boolean",
+        },
+        question: {
+          title: "Question",
+          type: "string",
+          maxLength: 500,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "list"],
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 60,
+            minLength: 1,
+          },
+          maxItems: 20,
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    TopicConfigV2: {
+      required: [
+        "project_id",
+        "enabled",
+        "status",
+        "lenses",
+        "coverage_rate",
+        "readiness_s",
+        "redact_pii",
+        "scope_filters",
+        "naming_language",
+        "coverage",
+        "taxonomy_versions",
+        "review_count",
+        "credits",
+        "paused_reason",
+        "unit",
+        "unit_label",
+        "environment",
+        "reading_model",
+        "reading_mode",
+        "backfill",
+        "topics_per_lens",
+        "pipeline",
+      ],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "previewing", "backfilling", "live", "paused_credits"],
+        },
+        lenses: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicsTopicLens",
+          },
+        },
+        coverage_rate: {
+          title: "Coverage rate",
+          type: "number",
+        },
+        readiness_s: {
+          title: "Readiness s",
+          type: "integer",
+        },
+        redact_pii: {
+          title: "Redact pii",
+          type: "boolean",
+        },
+        scope_filters: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+        },
+        naming_language: {
+          title: "Naming language",
+          type: "string",
+        },
+        coverage: {
+          $ref: "#/definitions/TopicCoverageV2",
+        },
+        taxonomy_versions: {
+          title: "Taxonomy versions",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        review_count: {
+          title: "Review count",
+          type: "integer",
+        },
+        credits: {
+          $ref: "#/definitions/TopicCreditsV2",
+        },
+        paused_reason: {
+          title: "Paused reason",
+          type: "string",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["sessions", "traces"],
+        },
+        unit_label: {
+          $ref: "#/definitions/SetupTopicUnitLabel",
+        },
+        environment: {
+          title: "Environment",
+          type: "string",
+        },
+        reading_model: {
+          title: "Reading model",
+          type: "string",
+          enum: ["fast", "balanced", "thorough"],
+        },
+        reading_mode: {
+          title: "Reading mode",
+          type: "string",
+          enum: ["model", "basic"],
+        },
+        backfill: {
+          $ref: "#/definitions/TopicBackfill",
+        },
+        topics_per_lens: {
+          title: "Topics per lens",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        pipeline: {
+          $ref: "#/definitions/TopicPipeline",
+        },
+      },
+    },
+    TopicCrossCellResult: {
+      required: ["row", "col", "sessions", "outcomes", "examples"],
+      type: "object",
+      properties: {
+        row: {
+          $ref: "#/definitions/TopicCrossRef",
+        },
+        col: {
+          $ref: "#/definitions/TopicCrossRef",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        outcomes: {
+          $ref: "#/definitions/TopicCrossOutcomes",
+        },
+        examples: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossExampleCard",
+          },
+        },
+      },
+    },
+    TopicCrossResult: {
+      required: [
+        "rows",
+        "cols",
+        "cells",
+        "top_pairs",
+        "no_standout_rows",
+        "min_share",
+      ],
+      type: "object",
+      properties: {
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossTopic",
+          },
+        },
+        cols: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossTopic",
+          },
+        },
+        cells: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossCellCount",
+          },
+        },
+        top_pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossCellCount",
+          },
+        },
+        no_standout_rows: {
+          title: "No standout rows",
+          type: "integer",
+        },
+        min_share: {
+          title: "Min share",
+          type: "number",
+        },
+      },
+    },
+    TopicDetailResult: {
+      required: [
+        "topic",
+        "lens",
+        "unit",
+        "unit_label",
+        "source",
+        "metrics",
+        "series",
+        "markers",
+        "alert",
+        "subtopics",
+        "cross_lens",
+        "signals",
+        "concentration",
+        "story",
+      ],
+      type: "object",
+      properties: {
+        topic: {
+          $ref: "#/definitions/TopicDetailTopic",
+        },
+        lens: {
+          $ref: "#/definitions/TopicTopicLens",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["sessions", "traces"],
+        },
+        unit_label: {
+          $ref: "#/definitions/TopicTopicUnitLabel",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMetric",
+          },
+        },
+        series: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSeriesPoint",
+          },
+        },
+        markers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicTopicMarker",
+          },
+        },
+        alert: {
+          $ref: "#/definitions/TopicAlertRef",
+        },
+        subtopics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSubtopic",
+          },
+        },
+        cross_lens: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossLens",
+          },
+        },
+        signals: {
+          title: "Signals",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/TopicSignal",
+          },
+        },
+        concentration: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicConcentrationCard",
+          },
+        },
+        story: {
+          title: "Story",
+          type: "string",
+          enum: ["silent", "concentrated", "falls_short", "default"],
+        },
+      },
+    },
+    TopicSplitPart: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 500,
+          "x-nullable": true,
+        },
+        sub_topic_id: {
+          title: "Sub topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicEditV2Result: {
+      required: ["edit_id", "taxonomy_version", "resort", "topic_ids", "undo"],
+      type: "object",
+      properties: {
+        edit_id: {
+          title: "Edit id",
+          type: "string",
+          format: "uuid",
+        },
+        taxonomy_version: {
+          title: "Taxonomy version",
+          type: "integer",
+        },
+        resort: {
+          title: "Resort",
+          type: "string",
+          enum: ["none", "queued"],
+        },
+        topic_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        undo: {
+          $ref: "#/definitions/TopicEditUndoRef",
+        },
+      },
+    },
+    TopicEdits: {
+      required: ["version", "edits"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        edits: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicEditItem",
+          },
+        },
+      },
+    },
+    TopicErrors: {
+      required: [
+        "sessions",
+        "sessions_with_errors",
+        "silent",
+        "error_feed_url",
+      ],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        sessions_with_errors: {
+          title: "Sessions with errors",
+          type: "integer",
+        },
+        silent: {
+          title: "Silent",
+          type: "boolean",
+        },
+        error_feed_url: {
+          title: "Error feed url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicExploreResult: {
+      required: [
+        "view",
+        "lens",
+        "title",
+        "scope_tag",
+        "answer",
+        "state",
+        "note",
+        "sorting_note",
+        "items",
+        "extra",
+      ],
+      type: "object",
+      properties: {
+        view: {
+          title: "View",
+          type: "string",
+          enum: [
+            "moved",
+            "fixfirst",
+            "hurt",
+            "trends",
+            "silent",
+            "evals",
+            "spend",
+          ],
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        scope_tag: {
+          title: "Scope tag",
+          type: "string",
+        },
+        answer: {
+          $ref: "#/definitions/TopicExploreAnswer",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["ok", "weak", "cannot_draw", "sorting", "bridge_unavailable"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          "x-nullable": true,
+        },
+        sorting_note: {
+          title: "Sorting note",
+          type: "string",
+          "x-nullable": true,
+        },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: true,
+          },
+        },
+        extra: {
+          title: "Extra",
+          type: "object",
+          additionalProperties: true,
+        },
+      },
+    },
+    TopicGridAxis: {
+      required: ["key", "type"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system", "attribute", "eval", "annotation"],
+        },
+        value_type: {
+          title: "Value type",
+          type: "string",
+          enum: ["string", "number", "bool"],
+          default: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          default: "",
+          maxLength: 512,
+        },
+      },
+    },
+    TopicGridResult: {
+      required: [
+        "mode",
+        "measure",
+        "x",
+        "y",
+        "cells",
+        "margins",
+        "answer",
+        "sessions_total",
+        "truncated",
+      ],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["measure", "frequency"],
+        },
+        measure: {
+          $ref: "#/definitions/TopicGridMeasure",
+        },
+        x: {
+          $ref: "#/definitions/TopicGridAxisResult",
+        },
+        y: {
+          $ref: "#/definitions/TopicGridAxisResult",
+        },
+        cells: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicGridCell",
+          },
+        },
+        margins: {
+          $ref: "#/definitions/TopicGridMargins",
+        },
+        answer: {
+          $ref: "#/definitions/TopicGridAnswer",
+        },
+        sessions_total: {
+          title: "Sessions total",
+          type: "integer",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+      },
+    },
+    TopicLensFrom: {
+      required: ["kind", "task_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["ask"],
+        },
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicLensCreated: {
+      required: ["lens_id", "status", "estimate"],
+      type: "object",
+      properties: {
+        lens_id: {
+          title: "Lens id",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["sorting"],
+        },
+        estimate: {
+          $ref: "#/definitions/TopicEstimate",
+        },
+      },
+    },
+    TopicLensPreview: {
+      required: ["rows"],
+      type: "object",
+      properties: {
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicLensPreviewRow",
+          },
+        },
+      },
+    },
+    TopicMapExplainTarget: {
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        lobe_id: {
+          title: "Lobe id",
+          type: "string",
+          maxLength: 160,
+          minLength: 1,
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 5000,
+          minItems: 1,
+        },
+      },
+    },
+    TopicMapExplain: {
+      required: [
+        "kind",
+        "cluster_id",
+        "lobe_id",
+        "name",
+        "chip",
+        "definition",
+        "sessions",
+        "dots",
+        "share",
+        "change",
+        "keywords",
+        "stands_out",
+        "outcome_mix",
+        "bad_share",
+        "bad_label",
+        "when",
+        "typical",
+        "edge_cases",
+        "neighbors",
+        "links",
+        "lobe",
+        "clusters",
+        "actions",
+        "suggested_name",
+        "text",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["cluster", "lobe", "selection"],
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        lobe_id: {
+          title: "Lobe id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        chip: {
+          title: "Chip",
+          type: "string",
+          enum: [
+            "New",
+            "No tool",
+            "New group",
+            "Sorting",
+            "Map only",
+            "Hidden",
+          ],
+          "x-nullable": true,
+        },
+        definition: {
+          title: "Definition",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        dots: {
+          title: "Dots",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        change: {
+          $ref: "#/definitions/MapChange",
+        },
+        keywords: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapKeyword",
+          },
+        },
+        stands_out: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapStandsOut",
+          },
+        },
+        outcome_mix: {
+          $ref: "#/definitions/MapOutcomeMix",
+        },
+        bad_share: {
+          title: "Bad share",
+          type: "number",
+        },
+        bad_label: {
+          title: "Bad label",
+          type: "string",
+          minLength: 1,
+        },
+        when: {
+          $ref: "#/definitions/MapWhen",
+        },
+        typical: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapExample",
+          },
+        },
+        edge_cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapEdge",
+          },
+        },
+        neighbors: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapNeighbour",
+          },
+        },
+        links: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapLink",
+          },
+        },
+        lobe: {
+          $ref: "#/definitions/MapLobeRef",
+        },
+        clusters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapClusterShare",
+          },
+        },
+        actions: {
+          $ref: "#/definitions/MapActions",
+        },
+        suggested_name: {
+          title: "Suggested name",
+          type: "string",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+      },
+    },
+    TopicMapMini: {
+      required: ["points", "island", "target", "caption", "bounds"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapMiniPoint",
+          },
+        },
+        island: {
+          $ref: "#/definitions/TopicMapMiniRing",
+        },
+        target: {
+          $ref: "#/definitions/TopicMapMiniTarget",
+        },
+        caption: {
+          title: "Caption",
+          type: "string",
+        },
+        bounds: {
+          $ref: "#/definitions/TopicMapMiniBounds",
+        },
+      },
+    },
+    TopicMapResult: {
+      required: [
+        "layout_version",
+        "refreshed_at",
+        "bounds",
+        "meta",
+        "points",
+        "clusters",
+      ],
+      type: "object",
+      properties: {
+        layout_version: {
+          title: "Layout version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        refreshed_at: {
+          title: "Refreshed at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        bounds: {
+          $ref: "#/definitions/TopicMapBounds",
+        },
+        meta: {
+          $ref: "#/definitions/TopicMapMeta",
+        },
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapPoint",
+          },
+        },
+        clusters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapCluster",
+          },
+        },
+      },
+    },
+    TopicMeasures: {
+      required: ["default", "caption", "groups"],
+      type: "object",
+      properties: {
+        default: {
+          title: "Default",
+          type: "string",
+          minLength: 1,
+        },
+        caption: {
+          title: "Caption",
+          type: "string",
+          minLength: 1,
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMeasureGroup",
+          },
+        },
+      },
+    },
+    TopicOverview: {
+      required: [
+        "lens",
+        "taxonomy_version",
+        "source",
+        "sample",
+        "unit",
+        "unit_label",
+        "measure",
+        "compare",
+        "topics",
+        "other",
+        "no_problem",
+        "feelings",
+        "totals",
+        "filters_note",
+        "sorting",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        taxonomy_version: {
+          title: "Taxonomy version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["live", "insights_report"],
+        },
+        sample: {
+          $ref: "#/definitions/TopicSample",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        unit_label: {
+          $ref: "#/definitions/OverviewTopicUnitLabel",
+        },
+        measure: {
+          $ref: "#/definitions/TopicMeasureHeader",
+        },
+        compare: {
+          $ref: "#/definitions/TopicCompare",
+        },
+        topics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicRow",
+          },
+        },
+        other: {
+          $ref: "#/definitions/TopicOther",
+        },
+        no_problem: {
+          $ref: "#/definitions/TopicNoProblem",
+        },
+        feelings: {
+          $ref: "#/definitions/TopicFeelings",
+        },
+        totals: {
+          $ref: "#/definitions/TopicTotals",
+        },
+        filters_note: {
+          title: "Filters note",
+          type: "string",
+          "x-nullable": true,
+        },
+        sorting: {
+          $ref: "#/definitions/OverviewTopicSorting",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicReviewDecisionV2: {
+      required: ["topic_id", "taxonomy_version", "resort"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        taxonomy_version: {
+          title: "Taxonomy version",
+          type: "integer",
+        },
+        resort: {
+          title: "Resort",
+          type: "string",
+          enum: ["none", "queued"],
+        },
+      },
+    },
+    TopicReviewListV2: {
+      required: ["items"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicReviewItemV2",
+          },
+        },
+      },
+    },
+    TopicRootCause: {
+      required: ["text", "evidence", "fix", "as_of", "why"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        evidence: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicRootCauseEvidence",
+          },
+        },
+        fix: {
+          title: "Fix",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        as_of: {
+          title: "As of",
+          type: "string",
+          minLength: 1,
+        },
+        why: {
+          $ref: "#/definitions/SessionsTopicWhyRef",
+        },
+      },
+    },
+    TopicSessions: {
+      required: ["total", "rows", "next_cursor", "daily"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicExampleCard",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        daily: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSessionsDay",
+          },
+          "x-nullable": true,
+        },
+        ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    TopicSetupDisableResult: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "previewing", "backfilling", "live", "paused_credits"],
+        },
+      },
+    },
+    TopicSetupEnableResult: {
+      required: ["status", "progress", "workflow_id"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "previewing", "backfilling", "live", "paused_credits"],
+        },
+        progress: {
+          $ref: "#/definitions/TopicProgress",
+        },
+        workflow_id: {
+          title: "Workflow id",
+          type: "string",
+        },
+      },
+    },
+    TopicSetupPreviewStarted: {
+      required: ["preview_id"],
+      type: "object",
+      properties: {
+        preview_id: {
+          title: "Preview id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    TopicSetupPreviewV2: {
+      required: [
+        "status",
+        "population",
+        "sampled",
+        "topics",
+        "estimate",
+        "error",
+        "kind",
+        "daily",
+        "first_finding",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["running", "done", "failed"],
+        },
+        population: {
+          title: "Population",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sampled: {
+          title: "Sampled",
+          type: "integer",
+          "x-nullable": true,
+        },
+        topics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicPreviewTopic",
+          },
+        },
+        estimate: {
+          $ref: "#/definitions/TopicEstimateV2",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["setup", "lens"],
+        },
+        daily: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicDailyCount",
+          },
+        },
+        first_finding: {
+          $ref: "#/definitions/TopicFirstFinding",
+        },
+      },
+    },
+    SplitProperty: {
+      required: ["key", "type"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system", "attribute", "eval", "annotation"],
+        },
+        value_type: {
+          title: "Value type",
+          type: "string",
+          enum: ["string", "number", "bool"],
+          default: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          default: "",
+          maxLength: 512,
+        },
+      },
+    },
+    TopicSplitResult: {
+      required: [
+        "property",
+        "rule",
+        "note",
+        "values",
+        "rows",
+        "quiet_count",
+        "sessions_total",
+        "floor",
+        "blocked",
+      ],
+      type: "object",
+      properties: {
+        property: {
+          $ref: "#/definitions/SplitPropertyOut",
+        },
+        rule: {
+          title: "Rule",
+          type: "string",
+          enum: ["last_root_span", "most_called", "session"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        values: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SplitValue",
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SplitRow",
+          },
+        },
+        quiet_count: {
+          title: "Quiet count",
+          type: "integer",
+        },
+        sessions_total: {
+          title: "Sessions total",
+          type: "integer",
+        },
+        floor: {
+          title: "Floor",
+          type: "integer",
+        },
+        blocked: {
+          $ref: "#/definitions/SplitBlocked",
+        },
+      },
+    },
+    TopicTrackSource: {
+      required: ["kind", "config_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["insights", "ask"],
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        category_id: {
+          title: "Category id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+        },
+        answer: {
+          title: "Answer",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    TopicTrackV2Result: {
+      required: ["topic_id", "status", "already_exists"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["sorting"],
+        },
+        already_exists: {
+          title: "Already exists",
+          type: "boolean",
+        },
+        existing: {
+          $ref: "#/definitions/TopicTrackExisting",
+        },
+        near_duplicate: {
+          $ref: "#/definitions/TopicTrackNearDuplicate",
+        },
+      },
+    },
+    TopicTrackedResult: {
+      required: ["tracked"],
+      type: "object",
+      properties: {
+        tracked: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicTrackedItem",
+          },
+        },
+      },
+    },
+    TopicTranscript: {
+      required: [
+        "unit_id",
+        "unit",
+        "unit_label",
+        "started_at",
+        "outcome",
+        "topic",
+        "summary",
+        "chips",
+        "timeline",
+        "turns",
+        "links",
+      ],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["sessions", "traces"],
+        },
+        unit_label: {
+          $ref: "#/definitions/SessionsTopicUnitLabel",
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+        },
+        topic: {
+          $ref: "#/definitions/TopicTranscriptTopic",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        chips: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicExampleChip",
+          },
+        },
+        timeline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicTranscriptTimeline",
+          },
+        },
+        turns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicTranscriptTurn",
+          },
+        },
+        links: {
+          $ref: "#/definitions/TopicTranscriptLinks",
+        },
+      },
+    },
+    TopicUnitsResult: {
+      required: ["unit", "unit_ids", "truncated"],
+      type: "object",
+      properties: {
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["sessions", "traces"],
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+      },
+    },
+    TopicsDashboardWidgetResult: {
+      required: ["dashboard_id", "widget_id", "dashboard_name", "url"],
+      type: "object",
+      properties: {
+        dashboard_id: {
+          title: "Dashboard id",
+          type: "string",
+          format: "uuid",
+        },
+        widget_id: {
+          title: "Widget id",
+          type: "string",
+          format: "uuid",
+        },
+        dashboard_name: {
+          title: "Dashboard name",
+          type: "string",
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicsOrgFilterFieldsResult: {
+      required: ["fields"],
+      type: "object",
+      properties: {
+        fields: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicsOrgFilterField",
+          },
+        },
+      },
+    },
+    TopicsOrgOverviewResult: {
+      required: ["projects", "total", "shared_topics", "movers"],
+      type: "object",
+      properties: {
+        projects: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgProjectRow",
+          },
+        },
+        total: {
+          $ref: "#/definitions/OrgTotal",
+        },
+        shared_topics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgSharedTopic",
+          },
+        },
+        movers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgMover",
+          },
+        },
+      },
+    },
+    TopicsPricingResult: {
+      required: ["billed", "per_1k", "week_estimate", "cap"],
+      type: "object",
+      properties: {
+        billed: {
+          title: "Billed",
+          type: "boolean",
+        },
+        per_1k: {
+          $ref: "#/definitions/TopicsPerThousand",
+        },
+        week_estimate: {
+          $ref: "#/definitions/TopicsWeekEstimate",
+        },
+        cap: {
+          $ref: "#/definitions/TopicsCap",
+        },
+      },
+    },
+    TopicsRate: {
+      required: ["value", "n", "margin95", "source"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        margin95: {
+          title: "Margin95",
+          type: "number",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["live", "insights_report"],
+          "x-nullable": true,
         },
       },
     },
@@ -189403,6 +197656,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         new_rate: {
           title: "New rate",
           type: "number",
+        },
+      },
+    },
+    TraceEvalOption: {
+      required: ["id", "name", "output_type", "choices"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["Pass/Fail", "score", "choices"],
+        },
+        choices: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -190864,30 +199147,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ApiErrorObject: {
-      type: "object",
-      properties: {
-        code: {
-          title: "Code",
-          type: "string",
-          "x-nullable": true,
-        },
-        message: {
-          title: "Message",
-          type: "string",
-          "x-nullable": true,
-        },
-        detail: {
-          title: "Detail",
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            "x-json-value": true,
-            description: "Any valid JSON value.",
-          },
-        },
-      },
-    },
     UserAlertMonitorListResult: {
       required: ["column_config", "table", "metadata"],
       type: "object",
@@ -191952,6 +200211,110 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourCandidate: {
+      required: ["kind", "value"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    WhyMetric: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric", "ask_answer"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyBehaviourResult: {
+      required: [
+        "a",
+        "b",
+        "rows",
+        "path",
+        "traces",
+        "reason",
+        "flips",
+        "example_pair",
+        "pairs_reason",
+      ],
+      type: "object",
+      properties: {
+        a: {
+          $ref: "#/definitions/WhyBehaviourSide",
+        },
+        b: {
+          $ref: "#/definitions/WhyBehaviourSide",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyBehaviourRow",
+          },
+          "x-nullable": true,
+        },
+        path: {
+          $ref: "#/definitions/WhyPath",
+        },
+        traces: {
+          $ref: "#/definitions/WhyBehaviourTraces",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["no_same_days", "too_few_traces", "path_budget_exceeded"],
+          "x-nullable": true,
+        },
+        flips: {
+          $ref: "#/definitions/WhyFlips",
+        },
+        example_pair: {
+          $ref: "#/definitions/WhyExamplePair",
+        },
+        pairs_reason: {
+          title: "Pairs reason",
+          type: "string",
+          enum: ["too_few_pairs", "not_pass_fail", "pairs_unreadable"],
+          "x-nullable": true,
+        },
+      },
+    },
     WhyPoint: {
       required: ["t", "value", "n"],
       type: "object",
@@ -191996,6 +200359,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyChangesSummary: {
+      required: ["changes", "moved", "new_since_last_visit", "text", "tooltip"],
+      type: "object",
+      properties: {
+        changes: {
+          title: "Changes",
+          type: "integer",
+          minimum: 0,
+        },
+        moved: {
+          title: "Moved",
+          type: "integer",
+          minimum: 0,
+        },
+        new_since_last_visit: {
+          title: "New since last visit",
+          type: "integer",
+          minimum: 0,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        tooltip: {
+          title: "Tooltip",
+          type: "string",
+          minLength: 1,
+        },
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyChangeEvent",
+          },
+        },
+      },
+    },
     WhyCandidate: {
       required: ["kind", "value"],
       type: "object",
@@ -192013,23 +200413,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyMetric: {
-      required: ["type", "id"],
-      type: "object",
-      properties: {
-        type: {
-          title: "Type",
-          type: "string",
-          enum: ["system_metric", "eval_metric"],
-        },
-        id: {
-          title: "Id",
-          type: "string",
-          maxLength: 64,
-          minLength: 1,
-        },
-      },
-    },
     WhyCompareResult: {
       required: [
         "without",
@@ -192039,6 +200422,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "balance",
         "reweighted_effect",
         "also_moved",
+        "interaction_grid",
+        "sides",
         "days",
         "unit",
         "skipped_session_rows",
@@ -192078,6 +200463,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/WhyAlsoMoved",
           },
         },
+        interaction_grid: {
+          $ref: "#/definitions/WhyInteractionGrid",
+        },
+        sides: {
+          $ref: "#/definitions/WhySides",
+        },
         days: {
           title: "Days",
           type: "integer",
@@ -192098,6 +200489,152 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyDecomposeCandidate: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 4101,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 4096,
+        },
+      },
+    },
+    WhyWindow: {
+      required: ["start", "end"],
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyDecomposeResult: {
+      required: [
+        "unit",
+        "before",
+        "after",
+        "delta",
+        "delta_display",
+        "digits",
+        "mix_part",
+        "behaviour_part",
+        "counterfactual_value",
+        "even",
+        "worst",
+        "score",
+        "folded",
+        "segments",
+        "factors",
+        "traces",
+      ],
+      type: "object",
+      properties: {
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "number",
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_display: {
+          title: "Delta display",
+          type: "number",
+          "x-nullable": true,
+        },
+        digits: {
+          title: "Digits",
+          type: "integer",
+        },
+        mix_part: {
+          title: "Mix part",
+          type: "number",
+          "x-nullable": true,
+        },
+        behaviour_part: {
+          title: "Behaviour part",
+          type: "number",
+          "x-nullable": true,
+        },
+        counterfactual_value: {
+          title: "Counterfactual value",
+          type: "number",
+          "x-nullable": true,
+        },
+        even: {
+          title: "Even",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        worst: {
+          title: "Worst",
+          type: "string",
+          maxLength: 256,
+          "x-nullable": true,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        folded: {
+          title: "Folded",
+          type: "boolean",
+        },
+        segments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyDecomposeSegment",
+          },
+        },
+        factors: {
+          $ref: "#/definitions/WhyCostFactors",
+        },
+        traces: {
+          $ref: "#/definitions/WhyDecomposeTraces",
+        },
+      },
+    },
     WhyEventsResult: {
       required: ["sources", "events"],
       type: "object",
@@ -192113,6 +200650,540 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
+        },
+      },
+    },
+    WhyExpectedMarker: {
+      required: [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "at",
+        "source",
+        "metadata",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["expected"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["api", "ui"],
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyExplanationCreated: {
+      required: ["id", "status"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+      },
+    },
+    WhyExplanationDetail: {
+      required: [
+        "id",
+        "project_id",
+        "status",
+        "stage",
+        "metric",
+        "label",
+        "window",
+        "headline",
+        "family",
+        "confidence",
+        "truth_status",
+        "truth_checked_at",
+        "recovered_at",
+        "snapshot_at",
+        "saved_at",
+        "created_at",
+        "progress",
+        "request",
+        "result",
+        "error",
+        "error_code",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+        },
+        metric: {
+          title: "Metric",
+          type: "object",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        window: {
+          title: "Window",
+          type: "object",
+        },
+        headline: {
+          title: "Headline",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        truth_status: {
+          title: "Truth status",
+          type: "string",
+          enum: ["still_true", "recovered", "unknown"],
+        },
+        truth_checked_at: {
+          title: "Truth checked at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        recovered_at: {
+          title: "Recovered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        snapshot_at: {
+          title: "Snapshot at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        saved_at: {
+          title: "Saved at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+        },
+        request: {
+          title: "Request",
+          type: "object",
+        },
+        result: {
+          title: "Result",
+          type: "object",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+        },
+        marked_expected: {
+          title: "Marked expected",
+          type: "boolean",
+        },
+        recovery_evidence: {
+          title: "Recovery evidence",
+          type: "object",
+        },
+        change_context: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        prompt_restore: {
+          $ref: "#/definitions/WhyPromptRestore",
+        },
+      },
+    },
+    WhyExplanationListResult: {
+      required: ["explanations"],
+      type: "object",
+      properties: {
+        explanations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyExplanationSummary",
+          },
+        },
+      },
+    },
+    WhyExplanationMetric: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric", "ask_answer", "topic_measure"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    WhyScope: {
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyScopeFilter",
+          },
+        },
+      },
+    },
+    WhyExplanationSaved: {
+      required: ["id", "saved_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        saved_at: {
+          title: "Saved at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyGuardResult: {
+      required: [
+        "dataset_id",
+        "dataset_name",
+        "dataset_url",
+        "saved",
+        "existing",
+        "scenario_id",
+        "simulate_url",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_url: {
+          title: "Dataset url",
+          type: "string",
+          minLength: 1,
+        },
+        saved: {
+          title: "Saved",
+          type: "integer",
+        },
+        existing: {
+          title: "Existing",
+          type: "boolean",
+        },
+        scenario_id: {
+          title: "Scenario id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        simulate_url: {
+          title: "Simulate url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyLookupQuery: {
+      required: ["key", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        metric: {
+          $ref: "#/definitions/WhyEntryMetric",
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        new_topic: {
+          title: "New topic",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    WhyLookupResult: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          title: "Results",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/WhyRef",
+          },
+        },
+      },
+    },
+    WhyMarkerDeleted: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    WhyMarkerListResult: {
+      required: ["markers"],
+      type: "object",
+      properties: {
+        markers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyMarker",
+          },
+        },
+      },
+    },
+    WhyMarker: {
+      required: [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "at",
+        "source",
+        "metadata",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "release",
+            "prompt",
+            "model",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+            "other",
+          ],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["api", "ui"],
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyReplayUnavailable: {
+      required: ["estimate", "message"],
+      type: "object",
+      properties: {
+        estimate: {
+          $ref: "#/definitions/WhyReplayEstimate",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    WhyRevertEvalResult: {
+      required: ["eval_config_id", "version", "lands"],
+      type: "object",
+      properties: {
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        lands: {
+          title: "Lands",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -204835,6 +213906,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    InsightRunEval: {
+      required: [
+        "config_id",
+        "name",
+        "output",
+        "value",
+        "units",
+        "sessions",
+        "days",
+      ],
+      type: "object",
+      properties: {
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+          enum: ["PASS_FAIL", "SCORE"],
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+        sessions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalSession",
+          },
+        },
+        days: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightRunEvalDay",
+          },
+        },
+      },
+    },
     InsightUnitItem: {
       required: [
         "unit_id",
@@ -205061,6 +214181,175 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    InstantEvalRecentRun: {
+      required: [
+        "task_id",
+        "name",
+        "created_at",
+        "status",
+        "run_type",
+        "unit",
+        "reads",
+        "rows",
+        "config_ids",
+        "questions",
+        "counts",
+        "answered",
+        "pending",
+        "project_id",
+        "project_name",
+        "answer_type",
+        "labels",
+      ],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        run_type: {
+          title: "Run type",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        reads: {
+          title: "Reads",
+          type: "string",
+          "x-nullable": true,
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+        config_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        questions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "integer",
+            },
+          },
+        },
+        answered: {
+          title: "Answered",
+          type: "integer",
+        },
+        pending: {
+          title: "Pending",
+          type: "integer",
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_activity_at: {
+          title: "Last activity at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        credits_estimate: {
+          title: "Credits estimate",
+          type: "number",
+          "x-nullable": true,
+        },
+        population: {
+          title: "Population",
+          type: "integer",
+          "x-nullable": true,
+        },
+        is_sample: {
+          title: "Is sample",
+          type: "boolean",
+        },
+        date_preset: {
+          title: "Date preset",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+        window: {
+          title: "Window",
+          type: "object",
+          "x-nullable": true,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          minLength: 1,
+        },
+        project_name: {
+          title: "Project name",
+          type: "string",
+        },
+        answer_type: {
+          title: "Answer type",
+          type: "string",
+          enum: ["yes_no", "category"],
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -207109,6 +216398,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         linked_agent: {
           $ref: "#/definitions/LinkedAgentRef",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["demo", "prototype", "simulator"],
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["chat", "agent", "voice"],
+          "x-nullable": true,
         },
       },
     },
@@ -216656,6 +225956,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SplitTopicSplitSuggestion: {
+      required: [
+        "key",
+        "label",
+        "type",
+        "value_type",
+        "gap",
+        "gap_label",
+        "topic_id",
+        "why",
+        "top",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system", "attribute"],
+        },
+        value_type: {
+          title: "Value type",
+          type: "string",
+          minLength: 1,
+        },
+        gap: {
+          title: "Gap",
+          type: "number",
+          "x-nullable": true,
+        },
+        gap_label: {
+          title: "Gap label",
+          type: "string",
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        why: {
+          title: "Why",
+          type: "string",
+        },
+        top: {
+          title: "Top",
+          type: "boolean",
+        },
+      },
+    },
     StoredBehaviourUnit: {
       required: ["id", "shape", "instructions", "tools", "transitions"],
       type: "object",
@@ -217133,6 +226492,3619 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Metadata",
           type: "object",
           readOnly: true,
+          "x-nullable": true,
+        },
+      },
+    },
+    ToolsTopicSplitSuggestion: {
+      required: [
+        "name",
+        "sessions",
+        "share",
+        "outcomes",
+        "unit_ids_sample",
+        "from",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        outcomes: {
+          $ref: "#/definitions/TopicOutcomeCounts",
+        },
+        unit_ids_sample: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        from: {
+          title: "From",
+          type: "string",
+          enum: ["subtopic", "cluster"],
+        },
+      },
+    },
+    TopicAddPreviewDay: {
+      required: ["date", "sessions"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          format: "date",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicAddPreviewExample: {
+      required: ["unit_id", "excerpt", "from_topic"],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        excerpt: {
+          title: "Excerpt",
+          type: "string",
+        },
+        from_topic: {
+          $ref: "#/definitions/ToolsTopicRef",
+        },
+      },
+    },
+    TopicAddPreviewTopic: {
+      required: ["topic_id", "name", "sessions"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicAlertRow: {
+      required: [
+        "id",
+        "name",
+        "topic_id",
+        "lens",
+        "kind",
+        "measure",
+        "threshold",
+        "status",
+        "disabled_reason",
+        "frequency_min",
+        "send_to",
+        "last_value",
+        "fires_now",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "measure_below",
+            "measure_above",
+            "volume_jump",
+            "new_topic",
+            "measure_drop_points",
+          ],
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          minLength: 1,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["on", "muted", "disabled"],
+        },
+        disabled_reason: {
+          title: "Disabled reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        frequency_min: {
+          title: "Frequency min",
+          type: "integer",
+        },
+        send_to: {
+          $ref: "#/definitions/TopicAlertSendTo",
+        },
+        last_value: {
+          title: "Last value",
+          type: "number",
+          "x-nullable": true,
+        },
+        fires_now: {
+          title: "Fires now",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicUnitTopic: {
+      required: ["lens", "topic_id", "name", "status", "sorting"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        sorting: {
+          title: "Sorting",
+          type: "boolean",
+        },
+      },
+    },
+    TopicChangeCard: {
+      required: [
+        "id",
+        "kind",
+        "topic_id",
+        "title",
+        "tooltip",
+        "value",
+        "goal",
+        "chip",
+        "series",
+        "marker",
+        "action",
+        "why",
+        "filtered_note",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "regression",
+            "new",
+            "unmet",
+            "cost",
+            "concentration",
+            "silent",
+            "grew",
+            "fewer",
+            "mix_changed",
+            "peaks",
+            "volume",
+            "most_unresolved",
+          ],
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        tooltip: {
+          title: "Tooltip",
+          type: "string",
+        },
+        value: {
+          $ref: "#/definitions/TopicCardValue",
+        },
+        goal: {
+          title: "Goal",
+          type: "number",
+          "x-nullable": true,
+        },
+        chip: {
+          title: "Chip",
+          type: "string",
+          enum: [
+            "got_worse",
+            "new",
+            "no_tool",
+            "costs_most",
+            "no_errors",
+            "concentrated",
+            "grew",
+            "fewer",
+            "worth_a_look",
+          ],
+        },
+        series: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCardPoint",
+          },
+        },
+        marker: {
+          $ref: "#/definitions/OverviewTopicMarker",
+        },
+        action: {
+          $ref: "#/definitions/TopicCardAction",
+        },
+        why: {
+          $ref: "#/definitions/OverviewTopicWhyRef",
+        },
+        filtered_note: {
+          title: "Filtered note",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicConcentrationCard: {
+      required: [
+        "kind",
+        "property",
+        "answer",
+        "values",
+        "worst",
+        "folded",
+        "note",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["measure", "incidence"],
+        },
+        property: {
+          $ref: "#/definitions/ConcentrationProperty",
+        },
+        answer: {
+          title: "Answer",
+          type: "string",
+        },
+        values: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConcentrationValue",
+          },
+        },
+        worst: {
+          $ref: "#/definitions/ConcentrationWorst",
+        },
+        folded: {
+          title: "Folded",
+          type: "boolean",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    SetupTopicUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicBackfill: {
+      required: ["done", "total", "started_at"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicCoverageV2: {
+      required: [
+        "sessions_total",
+        "sessions_sorted",
+        "last_sorted_at",
+        "sorting",
+      ],
+      type: "object",
+      properties: {
+        sessions_total: {
+          title: "Sessions total",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sessions_sorted: {
+          title: "Sessions sorted",
+          type: "integer",
+          "x-nullable": true,
+        },
+        last_sorted_at: {
+          title: "Last sorted at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        sorting: {
+          $ref: "#/definitions/SetupTopicSorting",
+        },
+      },
+    },
+    TopicCreditsV2: {
+      required: [
+        "per_1k_sessions",
+        "month_to_date",
+        "week_estimate",
+        "cap",
+        "used",
+        "paused",
+        "billed",
+      ],
+      type: "object",
+      properties: {
+        per_1k_sessions: {
+          title: "Per 1k sessions",
+          type: "number",
+          "x-nullable": true,
+        },
+        month_to_date: {
+          title: "Month to date",
+          type: "number",
+          "x-nullable": true,
+        },
+        week_estimate: {
+          title: "Week estimate",
+          type: "number",
+          "x-nullable": true,
+        },
+        cap: {
+          title: "Cap",
+          type: "number",
+          "x-nullable": true,
+        },
+        used: {
+          title: "Used",
+          type: "number",
+          "x-nullable": true,
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        billed: {
+          title: "Billed",
+          type: "boolean",
+        },
+      },
+    },
+    TopicPipeline: {
+      required: ["last_refit_at", "next_refit_at", "embed_model"],
+      type: "object",
+      properties: {
+        last_refit_at: {
+          title: "Last refit at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        next_refit_at: {
+          title: "Next refit at",
+          type: "string",
+          format: "date-time",
+        },
+        embed_model: {
+          title: "Embed model",
+          type: "string",
+        },
+      },
+    },
+    TopicsTopicLens: {
+      required: [
+        "id",
+        "name",
+        "builtin",
+        "question",
+        "mode",
+        "labels",
+        "enabled",
+        "map_only",
+        "sorting",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        builtin: {
+          title: "Builtin",
+          type: "boolean",
+        },
+        question: {
+          title: "Question",
+          type: "string",
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "list"],
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        map_only: {
+          title: "Map only",
+          type: "boolean",
+        },
+        sorting: {
+          $ref: "#/definitions/SetupTopicSorting",
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+      },
+    },
+    TopicCrossExampleCard: {
+      required: [
+        "unit_id",
+        "started_at",
+        "outcome",
+        "user_id",
+        "chips",
+        "ask",
+        "broke_reply",
+        "broke_turn",
+        "summary",
+        "moved_out",
+      ],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        chips: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicCrossExampleChip",
+          },
+        },
+        ask: {
+          title: "Ask",
+          type: "string",
+        },
+        broke_reply: {
+          title: "Broke reply",
+          type: "string",
+        },
+        broke_turn: {
+          title: "Broke turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        moved_out: {
+          title: "Moved out",
+          type: "boolean",
+        },
+      },
+    },
+    TopicCrossOutcomes: {
+      required: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+    },
+    TopicCrossRef: {
+      required: ["topic_id", "name"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+    },
+    TopicCrossCellCount: {
+      required: ["row", "col", "sessions", "share_of_row"],
+      type: "object",
+      properties: {
+        row: {
+          title: "Row",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        col: {
+          title: "Col",
+          type: "string",
+          format: "uuid",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share_of_row: {
+          title: "Share of row",
+          type: "number",
+        },
+      },
+    },
+    TopicCrossTopic: {
+      required: ["topic_id", "name", "sessions"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicAlertRef: {
+      required: ["id", "threshold", "measure", "kind", "status"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        measure: {
+          title: "Measure",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["on", "muted", "disabled"],
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicCrossLens: {
+      required: [
+        "lens",
+        "topic_id",
+        "name",
+        "sessions",
+        "share",
+        "usual_share",
+        "high",
+      ],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        usual_share: {
+          title: "Usual share",
+          type: "number",
+        },
+        high: {
+          title: "High",
+          type: "boolean",
+        },
+      },
+    },
+    TopicDetailTopic: {
+      required: [
+        "id",
+        "name",
+        "lens",
+        "parent_id",
+        "status",
+        "origin",
+        "sessions",
+        "share",
+        "users",
+        "outcomes",
+        "feelings",
+        "measure",
+        "cost",
+        "sparkline",
+        "chips",
+        "has_children",
+        "position",
+        "sorting",
+        "why",
+        "description",
+        "first_seen_at",
+        "origin_ref",
+        "merged_into",
+        "hidden",
+        "human_locked",
+        "expected_handoff",
+        "root_cause",
+        "silent_failure",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        parent_id: {
+          title: "Parent id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          "x-nullable": true,
+        },
+        users: {
+          title: "Users",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcomes: {
+          $ref: "#/definitions/TopicTopicOutcomes",
+        },
+        feelings: {
+          title: "Feelings",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+          "x-nullable": true,
+        },
+        measure: {
+          $ref: "#/definitions/TopicMeasureValue",
+        },
+        cost: {
+          $ref: "#/definitions/TopicTopicCost",
+        },
+        sparkline: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        chips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        has_children: {
+          title: "Has children",
+          type: "boolean",
+        },
+        position: {
+          title: "Position",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sorting: {
+          $ref: "#/definitions/TopicTopicSorting",
+        },
+        why: {
+          title: "Why",
+          type: "object",
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        first_seen_at: {
+          title: "First seen at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        origin_ref: {
+          title: "Origin ref",
+          type: "object",
+        },
+        merged_into: {
+          $ref: "#/definitions/TopicTopicRef",
+        },
+        hidden: {
+          title: "Hidden",
+          type: "boolean",
+        },
+        human_locked: {
+          title: "Human locked",
+          type: "boolean",
+        },
+        expected_handoff: {
+          title: "Expected handoff",
+          type: "boolean",
+        },
+        root_cause: {
+          title: "Root cause",
+          type: "object",
+          "x-nullable": true,
+        },
+        silent_failure: {
+          title: "Silent failure",
+          type: "boolean",
+        },
+      },
+    },
+    TopicMetric: {
+      required: [
+        "id",
+        "label",
+        "value",
+        "previous",
+        "delta",
+        "significant",
+        "unit",
+        "why",
+        "higher_is_better",
+        "delta_unit",
+        "hint",
+        "why_metric",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          enum: [
+            "sessions",
+            "ended_badly",
+            "measure",
+            "users",
+            "escalated",
+            "cost_per_session",
+          ],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        why: {
+          title: "Why",
+          type: "object",
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        delta_unit: {
+          title: "Delta unit",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        hint: {
+          title: "Hint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        why_metric: {
+          title: "Why metric",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicSeriesPoint: {
+      required: ["date", "sessions", "measure"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        measure: {
+          title: "Measure",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicSignal: {
+      required: ["rate", "project_rate"],
+      type: "object",
+      properties: {
+        rate: {
+          title: "Rate",
+          type: "number",
+        },
+        project_rate: {
+          title: "Project rate",
+          type: "number",
+        },
+      },
+    },
+    TopicSubtopic: {
+      required: ["id", "name", "sessions", "outcomes", "measure", "worse"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        outcomes: {
+          $ref: "#/definitions/TopicTopicOutcomes",
+        },
+        measure: {
+          $ref: "#/definitions/TopicSubtopicMeasure",
+        },
+        worse: {
+          title: "Worse",
+          type: "boolean",
+        },
+      },
+    },
+    TopicTopicLens: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicTopicMarker: {
+      required: ["id", "name", "at", "kind", "attributed", "rule"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        attributed: {
+          title: "Attributed",
+          type: "boolean",
+        },
+        rule: {
+          title: "Rule",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicTopicUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicEditUndoRef: {
+      required: ["op", "edit_id"],
+      type: "object",
+      properties: {
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["undo"],
+        },
+        edit_id: {
+          title: "Edit id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicEditItem: {
+      required: ["id", "op", "payload", "actor", "at", "taxonomy_version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: [
+            "rename",
+            "merge",
+            "hide",
+            "unhide",
+            "split",
+            "add",
+            "move_session",
+            "accept",
+            "ignore",
+            "unmerge",
+            "reorder",
+            "mark_handoff",
+            "undo",
+          ],
+        },
+        payload: {
+          title: "Payload",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        actor: {
+          $ref: "#/definitions/TopicActor",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        taxonomy_version: {
+          title: "Taxonomy version",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicExploreAnswer: {
+      required: ["text", "value", "tone"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        tone: {
+          title: "Tone",
+          type: "string",
+          enum: ["bad", "good", "neutral"],
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicGridAnswer: {
+      required: ["text", "kind", "x", "y"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["two_causes", "one_cause", "no_gap"],
+        },
+        x: {
+          title: "X",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        y: {
+          title: "Y",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicGridAxisResult: {
+      required: ["key", "label", "values", "buckets"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        values: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        buckets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicGridBucket",
+          },
+        },
+      },
+    },
+    TopicGridCell: {
+      required: ["x", "y", "sessions", "value", "worse", "too_few"],
+      type: "object",
+      properties: {
+        x: {
+          title: "X",
+          type: "string",
+          minLength: 1,
+        },
+        y: {
+          title: "Y",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        worse: {
+          title: "Worse",
+          type: "boolean",
+        },
+        too_few: {
+          title: "Too few",
+          type: "boolean",
+        },
+        ratio: {
+          title: "Ratio",
+          type: "number",
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicGridMargins: {
+      required: ["x", "y", "all"],
+      type: "object",
+      properties: {
+        x: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicGridMargin",
+          },
+        },
+        y: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicGridMargin",
+          },
+        },
+        all: {
+          $ref: "#/definitions/TopicGridMarginAll",
+        },
+      },
+    },
+    TopicGridMeasure: {
+      required: ["id", "unit", "higher_is_better"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+      },
+    },
+    TopicEstimate: {
+      required: ["sessions_per_month", "credits_per_month"],
+      type: "object",
+      properties: {
+        sessions_per_month: {
+          title: "Sessions per month",
+          type: "integer",
+          "x-nullable": true,
+        },
+        credits_per_month: {
+          title: "Credits per month",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicLensPreviewRow: {
+      required: ["session_id", "excerpt", "label"],
+      type: "object",
+      properties: {
+        session_id: {
+          title: "Session id",
+          type: "string",
+          minLength: 1,
+        },
+        excerpt: {
+          title: "Excerpt",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+      },
+    },
+    MapActions: {
+      required: [
+        "topic_route",
+        "why_query",
+        "can_rename",
+        "can_split",
+        "can_merge",
+        "split",
+        "merge_targets",
+      ],
+      type: "object",
+      properties: {
+        topic_route: {
+          $ref: "#/definitions/MapTopicRoute",
+        },
+        why_query: {
+          $ref: "#/definitions/MapWhyQuery",
+        },
+        can_rename: {
+          title: "Can rename",
+          type: "boolean",
+        },
+        can_split: {
+          title: "Can split",
+          type: "boolean",
+        },
+        can_merge: {
+          title: "Can merge",
+          type: "boolean",
+        },
+        split: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapSplitPart",
+          },
+        },
+        merge_targets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapMergeTarget",
+          },
+        },
+      },
+    },
+    MapChange: {
+      required: ["label", "dir"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        dir: {
+          title: "Dir",
+          type: "string",
+          enum: ["up", "down", "new"],
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    MapClusterShare: {
+      required: ["cluster_id", "name", "sessions", "share"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+    },
+    MapEdge: {
+      required: [
+        "unit_id",
+        "summary",
+        "outcome",
+        "day",
+        "day_label",
+        "closer_to",
+      ],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        day: {
+          title: "Day",
+          type: "integer",
+        },
+        day_label: {
+          title: "Day label",
+          type: "string",
+        },
+        closer_to: {
+          $ref: "#/definitions/MapClusterRef",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    MapExample: {
+      required: ["unit_id", "summary", "outcome", "day", "day_label"],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        day: {
+          title: "Day",
+          type: "integer",
+        },
+        day_label: {
+          title: "Day label",
+          type: "string",
+        },
+      },
+    },
+    MapKeyword: {
+      required: ["term", "here", "rest", "lift"],
+      type: "object",
+      properties: {
+        term: {
+          title: "Term",
+          type: "string",
+          minLength: 1,
+        },
+        here: {
+          title: "Here",
+          type: "number",
+        },
+        rest: {
+          title: "Rest",
+          type: "number",
+        },
+        lift: {
+          title: "Lift",
+          type: "number",
+        },
+      },
+    },
+    MapLink: {
+      required: ["lens", "cluster_id", "name", "share"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+    },
+    MapLobeRef: {
+      required: ["lobe_id", "name", "sessions", "why"],
+      type: "object",
+      properties: {
+        lobe_id: {
+          title: "Lobe id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        why: {
+          title: "Why",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    MapNeighbour: {
+      required: ["cluster_id", "name", "sessions", "diff", "keywords"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MapDiff",
+          },
+        },
+        keywords: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    MapOutcomeMix: {
+      required: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+    },
+    MapStandsOut: {
+      required: [
+        "key",
+        "label",
+        "v",
+        "v_label",
+        "share",
+        "rest",
+        "lift",
+        "bad_here",
+        "bad_rest",
+        "kind",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        v_label: {
+          title: "V label",
+          type: "string",
+          minLength: 1,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        rest: {
+          title: "Rest",
+          type: "number",
+        },
+        lift: {
+          title: "Lift",
+          type: "number",
+        },
+        bad_here: {
+          title: "Bad here",
+          type: "number",
+          "x-nullable": true,
+        },
+        bad_rest: {
+          title: "Bad rest",
+          type: "number",
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["more", "fails"],
+        },
+      },
+    },
+    MapWhen: {
+      required: ["first_day", "label"],
+      type: "object",
+      properties: {
+        first_day: {
+          title: "First day",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapMiniBounds: {
+      required: ["min", "max"],
+      type: "object",
+      properties: {
+        min: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+        },
+        max: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapMiniPoint: {
+      required: ["x", "y", "cls"],
+      type: "object",
+      properties: {
+        x: {
+          title: "X",
+          type: "number",
+        },
+        y: {
+          title: "Y",
+          type: "number",
+        },
+        cls: {
+          title: "Cls",
+          type: "string",
+          enum: ["bg", "island", "target"],
+        },
+      },
+    },
+    TopicMapMiniRing: {
+      required: ["centroid", "radius"],
+      type: "object",
+      properties: {
+        centroid: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+        },
+        radius: {
+          title: "Radius",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapMiniTarget: {
+      required: ["centroid", "radius", "topic_id", "name"],
+      type: "object",
+      properties: {
+        centroid: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+        },
+        radius: {
+          title: "Radius",
+          type: "number",
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapBounds: {
+      required: ["min", "max"],
+      type: "object",
+      properties: {
+        min: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+        max: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapCluster: {
+      required: [
+        "id",
+        "kind",
+        "topic_id",
+        "name",
+        "short_name",
+        "centroid",
+        "radius",
+        "size",
+        "prev_size",
+        "share",
+        "dots",
+        "outcome_mix",
+        "flags",
+        "since",
+        "emerging",
+        "lobes",
+        "neighbors",
+        "region",
+        "links",
+        "merged_into",
+        "color_index",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["topic", "other", "emerging", "added", "behaviour", "feeling"],
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        short_name: {
+          title: "Short name",
+          type: "string",
+          minLength: 1,
+        },
+        centroid: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+        radius: {
+          title: "Radius",
+          type: "number",
+        },
+        size: {
+          title: "Size",
+          type: "integer",
+        },
+        prev_size: {
+          title: "Prev size",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        dots: {
+          title: "Dots",
+          type: "integer",
+        },
+        outcome_mix: {
+          title: "Outcome mix",
+          type: "object",
+        },
+        flags: {
+          title: "Flags",
+          type: "object",
+        },
+        since: {
+          title: "Since",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        emerging: {
+          $ref: "#/definitions/TopicMapEmerging",
+        },
+        lobes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapLobe",
+          },
+        },
+        neighbors: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        region: {
+          title: "Region",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        links: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapLink",
+          },
+        },
+        merged_into: {
+          title: "Merged into",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        color_index: {
+          title: "Color index",
+          type: "integer",
+          "x-nullable": true,
+        },
+        parts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapPart",
+          },
+        },
+        subtopics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapSubtopic",
+          },
+        },
+      },
+    },
+    TopicMapMeta: {
+      required: [
+        "lens",
+        "lens_label",
+        "unit",
+        "unit_label",
+        "sessions_per_point",
+        "min_dots",
+        "total",
+        "total_all",
+        "days",
+        "window",
+        "releases",
+        "highlights",
+        "answer",
+        "caption",
+        "attr_keys",
+        "story_key",
+        "filter_note",
+        "matched",
+        "state",
+        "sorting_pct",
+        "layout_queued",
+      ],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        lens_label: {
+          title: "Lens label",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        unit_label: {
+          $ref: "#/definitions/TopicMapUnitLabel",
+        },
+        sessions_per_point: {
+          title: "Sessions per point",
+          type: "integer",
+        },
+        min_dots: {
+          title: "Min dots",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        total_all: {
+          title: "Total all",
+          type: "integer",
+        },
+        days: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        window: {
+          $ref: "#/definitions/TopicMapWindow",
+        },
+        releases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapRelease",
+          },
+        },
+        highlights: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMapHighlight",
+          },
+        },
+        answer: {
+          $ref: "#/definitions/TopicMapAnswer",
+        },
+        caption: {
+          title: "Caption",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        attr_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        story_key: {
+          title: "Story key",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        filter_note: {
+          title: "Filter note",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+          "x-nullable": true,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["ok", "sorting", "no_layout"],
+        },
+        sorting_pct: {
+          title: "Sorting pct",
+          type: "number",
+          "x-nullable": true,
+        },
+        layout_queued: {
+          title: "Layout queued",
+          type: "boolean",
+        },
+      },
+    },
+    TopicMapPoint: {
+      required: [
+        "id",
+        "x",
+        "y",
+        "z",
+        "cluster_id",
+        "topic_id",
+        "outcome",
+        "feeling",
+        "day",
+        "placed",
+        "attrs",
+        "summary",
+        "sessions",
+        "lobe_id",
+        "sub_topic_id",
+        "edge",
+        "matches",
+        "links",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        x: {
+          title: "X",
+          type: "number",
+        },
+        y: {
+          title: "Y",
+          type: "number",
+        },
+        z: {
+          title: "Z",
+          type: "number",
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        feeling: {
+          title: "Feeling",
+          type: "string",
+        },
+        day: {
+          title: "Day",
+          type: "integer",
+        },
+        placed: {
+          title: "Placed",
+          type: "boolean",
+        },
+        attrs: {
+          title: "Attrs",
+          type: "object",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "number",
+        },
+        lobe_id: {
+          title: "Lobe id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        sub_topic_id: {
+          title: "Sub topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        edge: {
+          title: "Edge",
+          type: "boolean",
+        },
+        matches: {
+          title: "Matches",
+          type: "boolean",
+        },
+        links: {
+          title: "Links",
+          type: "object",
+        },
+      },
+    },
+    TopicMeasureGroup: {
+      required: ["id", "label", "items"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          enum: ["builtin", "signals", "feelings", "evals", "attributes"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicMeasureItem",
+          },
+        },
+      },
+    },
+    OverviewTopicSorting: {
+      required: ["done", "total", "pct"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        pct: {
+          title: "Pct",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    OverviewTopicUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicCompare: {
+      required: ["mode", "label", "start", "end", "marker"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        marker: {
+          $ref: "#/definitions/OverviewTopicMarker",
+        },
+      },
+    },
+    TopicFeelings: {
+      required: ["satisfied", "neutral", "confused", "frustrated"],
+      type: "object",
+      properties: {
+        satisfied: {
+          title: "Satisfied",
+          type: "integer",
+        },
+        neutral: {
+          title: "Neutral",
+          type: "integer",
+        },
+        confused: {
+          title: "Confused",
+          type: "integer",
+        },
+        frustrated: {
+          title: "Frustrated",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMeasureHeader: {
+      required: ["id", "label", "unit", "higher_is_better"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["pct", "usd", "ms", "score", "count"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+      },
+    },
+    TopicNoProblem: {
+      required: ["sessions", "share"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicOther: {
+      required: ["sessions", "label"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicRow: {
+      required: [
+        "id",
+        "name",
+        "lens",
+        "parent_id",
+        "status",
+        "origin",
+        "sessions",
+        "share",
+        "users",
+        "outcomes",
+        "feelings",
+        "measure",
+        "cost",
+        "sparkline",
+        "chips",
+        "has_children",
+        "position",
+        "sorting",
+        "why",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        parent_id: {
+          title: "Parent id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        users: {
+          title: "Users",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcomes: {
+          $ref: "#/definitions/OverviewTopicOutcomes",
+        },
+        feelings: {
+          $ref: "#/definitions/TopicFeelings",
+        },
+        measure: {
+          $ref: "#/definitions/TopicRowMeasure",
+        },
+        cost: {
+          $ref: "#/definitions/OverviewTopicCost",
+        },
+        sparkline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSparkPoint",
+          },
+        },
+        chips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 2,
+        },
+        has_children: {
+          title: "Has children",
+          type: "boolean",
+        },
+        position: {
+          title: "Position",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sorting: {
+          $ref: "#/definitions/OverviewTopicSorting",
+        },
+        why: {
+          $ref: "#/definitions/OverviewTopicWhyRef",
+        },
+      },
+    },
+    TopicSample: {
+      required: ["n", "as_of", "report_id", "run_id"],
+      type: "object",
+      properties: {
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        as_of: {
+          title: "As of",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        report_id: {
+          title: "Report id",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTotals: {
+      required: ["sessions", "matched_sessions", "measure"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        matched_sessions: {
+          title: "Matched sessions",
+          type: "integer",
+        },
+        measure: {
+          $ref: "#/definitions/TopicTotalsMeasure",
+        },
+      },
+    },
+    TopicReviewItemV2: {
+      required: [
+        "id",
+        "lens",
+        "name",
+        "sessions",
+        "first_seen",
+        "daily",
+        "quotes",
+        "merge_suggestion",
+        "description",
+        "mini_map",
+        "daily_end",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        first_seen: {
+          title: "First seen",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        daily: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        quotes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicQuote",
+          },
+        },
+        merge_suggestion: {
+          $ref: "#/definitions/TopicMergeSuggestion",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        mini_map: {
+          title: "Mini map",
+          type: "boolean",
+        },
+        daily_end: {
+          title: "Daily end",
+          type: "string",
+          format: "date",
+          "x-nullable": true,
+        },
+      },
+    },
+    SessionsTopicWhyRef: {
+      required: ["explanation_id", "cause", "confidence", "clickable"],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        cause: {
+          title: "Cause",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        clickable: {
+          title: "Clickable",
+          type: "boolean",
+        },
+        create: {
+          title: "Create",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicRootCauseEvidence: {
+      required: ["quote", "unit_id"],
+      type: "object",
+      properties: {
+        quote: {
+          title: "Quote",
+          type: "string",
+          minLength: 1,
+        },
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicExampleCard: {
+      required: [
+        "unit_id",
+        "started_at",
+        "outcome",
+        "user_id",
+        "chips",
+        "ask",
+        "broke_reply",
+        "broke_turn",
+        "summary",
+        "moved_out",
+      ],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        chips: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicExampleChip",
+          },
+        },
+        ask: {
+          title: "Ask",
+          type: "string",
+        },
+        broke_reply: {
+          title: "Broke reply",
+          type: "string",
+        },
+        broke_turn: {
+          title: "Broke turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        moved_out: {
+          title: "Moved out",
+          type: "boolean",
+        },
+      },
+    },
+    TopicSessionsDay: {
+      required: ["date", "sessions", "this_week"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          format: "date",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        this_week: {
+          title: "This week",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicProgress: {
+      required: ["done", "total"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicDailyCount: {
+      required: ["date", "sessions"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicEstimateV2: {
+      required: [
+        "sessions_per_month",
+        "credits_per_month",
+        "credits_per_week",
+        "credits_30_days",
+      ],
+      type: "object",
+      properties: {
+        sessions_per_month: {
+          title: "Sessions per month",
+          type: "integer",
+          "x-nullable": true,
+        },
+        credits_per_month: {
+          title: "Credits per month",
+          type: "number",
+          "x-nullable": true,
+        },
+        credits_per_week: {
+          title: "Credits per week",
+          type: "number",
+          "x-nullable": true,
+        },
+        credits_30_days: {
+          title: "Credits 30 days",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicFirstFinding: {
+      required: ["lens", "name", "sessions", "share", "text"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicPreviewTopic: {
+      required: ["lens", "name", "sessions", "outcomes"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        outcomes: {
+          title: "Outcomes",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+      },
+    },
+    SplitBlocked: {
+      required: ["reason", "message", "suggestions"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "below_floor",
+            "single_value_filter",
+            "no_values",
+            "ineligible",
+          ],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        suggestions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SplitSuggestionRef",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    SplitPropertyOut: {
+      required: ["key", "label", "type", "value_type", "kind", "distinct"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system", "attribute", "eval", "annotation"],
+        },
+        value_type: {
+          title: "Value type",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["enum", "topN", "buckets"],
+        },
+        distinct: {
+          title: "Distinct",
+          type: "integer",
+        },
+      },
+    },
+    SplitRow: {
+      required: [
+        "topic_id",
+        "sessions",
+        "value",
+        "gap",
+        "gap_label",
+        "quiet",
+        "cells",
+      ],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        gap: {
+          title: "Gap",
+          type: "number",
+          "x-nullable": true,
+        },
+        gap_label: {
+          title: "Gap label",
+          type: "string",
+        },
+        quiet: {
+          title: "Quiet",
+          type: "boolean",
+        },
+        cells: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SplitCell",
+          },
+        },
+      },
+    },
+    SplitValue: {
+      required: ["v", "label", "sessions", "is_other", "is_unset", "cut"],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        is_other: {
+          title: "Is other",
+          type: "boolean",
+        },
+        is_unset: {
+          title: "Is unset",
+          type: "boolean",
+        },
+        cut: {
+          $ref: "#/definitions/SplitCut",
+        },
+      },
+    },
+    TopicTrackExisting: {
+      required: ["topic_id", "name", "lens", "sessions_week", "reason"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        sessions_week: {
+          title: "Sessions week",
+          type: "integer",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["same_source", "matches", "same_name"],
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTrackNearDuplicate: {
+      required: ["topic_id", "name"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTrackedItem: {
+      required: [
+        "category_id",
+        "topic_id",
+        "lens",
+        "name",
+        "status",
+        "sorting",
+      ],
+      type: "object",
+      properties: {
+        category_id: {
+          title: "Category id",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["active", "candidate", "hidden", "merged"],
+        },
+        sorting: {
+          title: "Sorting",
+          type: "boolean",
+        },
+      },
+    },
+    SessionsTopicUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicExampleChip: {
+      required: ["key", "label", "value"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicTranscriptLinks: {
+      required: ["session_url", "trace_url"],
+      type: "object",
+      properties: {
+        session_url: {
+          title: "Session url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trace_url: {
+          title: "Trace url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicTranscriptTimeline: {
+      required: ["turn", "role", "status"],
+      type: "object",
+      properties: {
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "agent", "tool"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["ok", "error", "broke"],
+        },
+      },
+    },
+    TopicTranscriptTopic: {
+      required: ["id", "name", "lens"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTranscriptTurn: {
+      required: ["index", "role", "text", "tool", "broke"],
+      type: "object",
+      properties: {
+        index: {
+          title: "Index",
+          type: "integer",
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "agent", "tool"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        tool: {
+          $ref: "#/definitions/TopicTranscriptTool",
+        },
+        broke: {
+          title: "Broke",
+          type: "boolean",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        omitted_before: {
+          title: "Omitted before",
+          type: "integer",
+        },
+      },
+    },
+    TopicsOrgFilterField: {
+      required: ["column_id", "label", "type", "projects", "values"],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["string", "number"],
+        },
+        projects: {
+          title: "Projects",
+          type: "integer",
+        },
+        values: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicsOrgFilterValue",
+          },
+        },
+      },
+    },
+    OrgMover: {
+      required: [
+        "project_id",
+        "project_name",
+        "topic_id",
+        "lens",
+        "lens_name",
+        "name",
+        "sessions",
+        "unit_label",
+        "measure_label",
+        "to",
+        "delta",
+        "improved",
+        "sparkline",
+        "from",
+      ],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        project_name: {
+          title: "Project name",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        lens_name: {
+          title: "Lens name",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        unit_label: {
+          $ref: "#/definitions/OrgUnitLabel",
+        },
+        measure_label: {
+          title: "Measure label",
+          type: "string",
+          minLength: 1,
+        },
+        to: {
+          title: "To",
+          type: "number",
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+        },
+        improved: {
+          title: "Improved",
+          type: "boolean",
+        },
+        sparkline: {
+          type: "array",
+          items: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+        from: {
+          title: "From",
+          type: "number",
+        },
+      },
+    },
+    OrgProjectRow: {
+      required: [
+        "project_id",
+        "name",
+        "source",
+        "unit_label",
+        "status",
+        "topics_live",
+        "paused",
+        "matched",
+        "sessions",
+        "sessions_all",
+        "previous_sessions",
+        "daily",
+        "outcomes",
+        "measure",
+        "worth_a_look",
+        "new_topics",
+        "suggested",
+        "sorting_pct",
+      ],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+        unit_label: {
+          $ref: "#/definitions/OrgUnitLabel",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "previewing", "backfilling", "live", "paused_credits"],
+        },
+        topics_live: {
+          title: "Topics live",
+          type: "boolean",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        matched: {
+          title: "Matched",
+          type: "boolean",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sessions_all: {
+          title: "Sessions all",
+          type: "integer",
+          "x-nullable": true,
+        },
+        previous_sessions: {
+          title: "Previous sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+        daily: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+          "x-nullable": true,
+        },
+        outcomes: {
+          $ref: "#/definitions/OrgOutcomes",
+        },
+        measure: {
+          $ref: "#/definitions/OrgMeasure",
+        },
+        worth_a_look: {
+          $ref: "#/definitions/OrgWorth",
+        },
+        new_topics: {
+          title: "New topics",
+          type: "integer",
+          "x-nullable": true,
+        },
+        suggested: {
+          title: "Suggested",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sorting_pct: {
+          title: "Sorting pct",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    OrgSharedTopic: {
+      required: ["name", "description", "per_project"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        per_project: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgSharedPart",
+          },
+        },
+      },
+    },
+    OrgTotal: {
+      required: ["sessions", "matched_sessions"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        matched_sessions: {
+          title: "Matched sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicsCap: {
+      required: ["credits", "used", "paused"],
+      type: "object",
+      properties: {
+        credits: {
+          title: "Credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        used: {
+          title: "Used",
+          type: "number",
+          "x-nullable": true,
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+      },
+    },
+    TopicsPerThousand: {
+      required: ["topics", "ask", "reports"],
+      type: "object",
+      properties: {
+        topics: {
+          $ref: "#/definitions/TopicsReadingPrices",
+        },
+        ask: {
+          title: "Ask",
+          type: "number",
+          "x-nullable": true,
+        },
+        reports: {
+          title: "Reports",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicsWeekEstimate: {
+      required: ["sessions", "credits"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+        credits: {
+          title: "Credits",
+          type: "number",
           "x-nullable": true,
         },
       },
@@ -219252,6 +232224,123 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBehaviourRow: {
+      required: ["key", "label", "a", "b", "unit", "change"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        a: {
+          title: "A",
+          type: "number",
+          "x-nullable": true,
+        },
+        b: {
+          title: "B",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        change: {
+          title: "Change",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyBehaviourSide: {
+      required: ["label"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    WhyBehaviourTraces: {
+      required: ["a", "b"],
+      type: "object",
+      properties: {
+        a: {
+          title: "A",
+          type: "integer",
+          minimum: 0,
+        },
+        b: {
+          title: "B",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyExamplePair: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          $ref: "#/definitions/WhyExampleSide",
+        },
+        after: {
+          $ref: "#/definitions/WhyExampleSide",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyFlips: {
+      required: ["worse", "better", "same", "matched_on"],
+      type: "object",
+      properties: {
+        worse: {
+          title: "Worse",
+          type: "integer",
+          minimum: 0,
+        },
+        better: {
+          title: "Better",
+          type: "integer",
+          minimum: 0,
+        },
+        same: {
+          title: "Same",
+          type: "integer",
+          minimum: 0,
+        },
+        matched_on: {
+          title: "Matched on",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyPath: {
+      required: ["a", "b"],
+      type: "object",
+      properties: {
+        a: {
+          $ref: "#/definitions/WhyPathSide",
+        },
+        b: {
+          $ref: "#/definitions/WhyPathSide",
+        },
+      },
+      "x-nullable": true,
+    },
     WhyBand: {
       required: ["lo", "hi", "method"],
       type: "object",
@@ -219323,6 +232412,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ci_hi: {
           title: "Ci hi",
           type: "number",
+        },
+      },
+    },
+    WhyChangeEvent: {
+      required: [
+        "id",
+        "kind",
+        "label",
+        "at",
+        "origin",
+        "moved",
+        "explanation_id",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "prompt",
+            "model",
+            "agent",
+            "tool",
+            "kb",
+            "gateway",
+            "eval",
+            "traffic",
+          ],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+        },
+        moved: {
+          title: "Moved",
+          type: "boolean",
+        },
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -219399,6 +232544,167 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    WhyInteractionGrid: {
+      required: ["by", "columns"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyGridColumn",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    WhySides: {
+      required: ["by", "with_dist", "without_dist"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["prompt", "model"],
+        },
+        with_dist: {
+          title: "With dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        without_dist: {
+          title: "Without dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyCostFactors: {
+      required: ["tokens_per_trace", "cost_per_token"],
+      type: "object",
+      properties: {
+        tokens_per_trace: {
+          $ref: "#/definitions/WhyCostFactor",
+        },
+        cost_per_token: {
+          $ref: "#/definitions/WhyCostFactor",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyDecomposeSegment: {
+      required: [
+        "key",
+        "kind",
+        "n0",
+        "n1",
+        "w0",
+        "w1",
+        "r0",
+        "r1",
+        "change",
+        "range",
+        "mix",
+        "behaviour",
+        "contribution",
+        "contribution_display",
+        "worst",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 256,
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["value", "not_set", "other"],
+        },
+        n0: {
+          title: "N0",
+          type: "integer",
+        },
+        n1: {
+          title: "N1",
+          type: "integer",
+        },
+        w0: {
+          title: "W0",
+          type: "number",
+        },
+        w1: {
+          title: "W1",
+          type: "number",
+        },
+        r0: {
+          title: "R0",
+          type: "number",
+          "x-nullable": true,
+        },
+        r1: {
+          title: "R1",
+          type: "number",
+          "x-nullable": true,
+        },
+        change: {
+          title: "Change",
+          type: "number",
+          "x-nullable": true,
+        },
+        range: {
+          title: "Range",
+          type: "number",
+          "x-nullable": true,
+        },
+        mix: {
+          title: "Mix",
+          type: "number",
+        },
+        behaviour: {
+          title: "Behaviour",
+          type: "number",
+        },
+        contribution: {
+          title: "Contribution",
+          type: "number",
+        },
+        contribution_display: {
+          title: "Contribution display",
+          type: "number",
+        },
+        worst: {
+          title: "Worst",
+          type: "boolean",
+        },
+      },
+    },
+    WhyDecomposeTraces: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          title: "Before",
+          type: "integer",
+        },
+        after: {
+          title: "After",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
     },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
@@ -219482,6 +232788,241 @@ export const OPENAPI_CONTRACT = Object.freeze({
         origin: {
           title: "Origin",
           type: "string",
+        },
+      },
+    },
+    WhyPromptRestore: {
+      required: ["template_id", "template_name", "cause", "restore"],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        template_name: {
+          title: "Template name",
+          type: "string",
+        },
+        cause: {
+          $ref: "#/definitions/WhyPromptVersionRef",
+        },
+        restore: {
+          $ref: "#/definitions/WhyPromptVersionRef",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyExplanationSummary: {
+      required: [
+        "id",
+        "project_id",
+        "status",
+        "stage",
+        "metric",
+        "label",
+        "window",
+        "headline",
+        "family",
+        "confidence",
+        "truth_status",
+        "truth_checked_at",
+        "recovered_at",
+        "snapshot_at",
+        "saved_at",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+        },
+        metric: {
+          title: "Metric",
+          type: "object",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        window: {
+          title: "Window",
+          type: "object",
+        },
+        headline: {
+          title: "Headline",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        truth_status: {
+          title: "Truth status",
+          type: "string",
+          enum: ["still_true", "recovered", "unknown"],
+        },
+        truth_checked_at: {
+          title: "Truth checked at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        recovered_at: {
+          title: "Recovered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        snapshot_at: {
+          title: "Snapshot at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        saved_at: {
+          title: "Saved at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    WhyScopeFilter: {
+      required: ["key", "op", "value"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["eq"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 1000,
+          minLength: 1,
+        },
+      },
+    },
+    WhyEntryMetric: {
+      required: ["type", "id"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["topic_measure", "system_metric", "eval_metric"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    WhyRef: {
+      required: [
+        "explanation_id",
+        "cause",
+        "confidence",
+        "direction",
+        "clickable",
+        "create",
+        "fits",
+      ],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        cause: {
+          title: "Cause",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          enum: ["very_likely", "likely", "timing_only", "cant_separate"],
+          "x-nullable": true,
+        },
+        direction: {
+          title: "Direction",
+          type: "string",
+          enum: ["up", "down"],
+          "x-nullable": true,
+        },
+        clickable: {
+          title: "Clickable",
+          type: "boolean",
+        },
+        create: {
+          title: "Create",
+          type: "object",
+          "x-nullable": true,
+        },
+        fits: {
+          title: "Fits",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyReplayEstimate: {
+      required: ["minutes", "credits"],
+      type: "object",
+      properties: {
+        minutes: {
+          title: "Minutes",
+          type: "integer",
+          minimum: 1,
+        },
+        credits: {
+          title: "Credits",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -222488,6 +236029,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InsightRunEvalDay: {
+      required: ["day", "value", "units"],
+      type: "object",
+      properties: {
+        day: {
+          title: "Day",
+          type: "string",
+          format: "date",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+      },
+    },
+    InsightRunEvalSession: {
+      required: ["unit_id", "value", "units"],
+      type: "object",
+      properties: {
+        unit_id: {
+          title: "Unit id",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        units: {
+          title: "Units",
+          type: "integer",
+        },
+      },
+    },
     JudgeAgreementSlice: {
       required: ["key", "n", "accuracy", "cohens_kappa"],
       type: "object",
@@ -224901,6 +238482,1463 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TopicOutcomeCounts: {
+      required: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+    },
+    ToolsTopicRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicAlertSendTo: {
+      required: ["slack", "emails"],
+      type: "object",
+      properties: {
+        slack: {
+          title: "Slack",
+          type: "boolean",
+        },
+        emails: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    OverviewTopicMarker: {
+      required: ["id", "name", "at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+      },
+      "x-nullable": true,
+    },
+    OverviewTopicWhyRef: {
+      required: ["explanation_id", "cause", "confidence", "clickable"],
+      type: "object",
+      properties: {
+        explanation_id: {
+          title: "Explanation id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        cause: {
+          title: "Cause",
+          type: "string",
+          "x-nullable": true,
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        clickable: {
+          title: "Clickable",
+          type: "boolean",
+        },
+        create: {
+          title: "Create",
+          type: "object",
+          "x-nullable": true,
+          additionalProperties: true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicCardAction: {
+      required: ["id", "label"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          enum: [
+            "open_topic",
+            "simulate_fix",
+            "fix_plan",
+            "copy_request",
+            "ask",
+          ],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicCardPoint: {
+      required: ["date", "value", "sessions"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicCardValue: {
+      required: ["now", "before", "unit", "delta"],
+      type: "object",
+      properties: {
+        now: {
+          title: "Now",
+          type: "number",
+          "x-nullable": true,
+        },
+        before: {
+          title: "Before",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["pct", "usd", "ms", "score", "count"],
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    ConcentrationProperty: {
+      required: ["key", "label", "type", "value_type"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        value_type: {
+          title: "Value type",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConcentrationValue: {
+      required: [
+        "v",
+        "label",
+        "sessions",
+        "value",
+        "worse",
+        "rest",
+        "all",
+        "is_other",
+        "is_unset",
+        "cut",
+      ],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        worse: {
+          title: "Worse",
+          type: "boolean",
+        },
+        rest: {
+          title: "Rest",
+          type: "number",
+          "x-nullable": true,
+        },
+        all: {
+          title: "All",
+          type: "integer",
+          "x-nullable": true,
+        },
+        is_other: {
+          title: "Is other",
+          type: "boolean",
+        },
+        is_unset: {
+          title: "Is unset",
+          type: "boolean",
+        },
+        cut: {
+          $ref: "#/definitions/ConcentrationCut",
+        },
+      },
+    },
+    ConcentrationWorst: {
+      required: ["label", "value", "rest", "sessions"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        rest: {
+          title: "Rest",
+          type: "number",
+          "x-nullable": true,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    SetupTopicSorting: {
+      required: ["done", "total", "pct"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+        pct: {
+          title: "Pct",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicCrossExampleChip: {
+      required: ["key", "label", "value"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+        },
+      },
+    },
+    TopicMeasureValue: {
+      required: ["value", "delta"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        q: {
+          title: "Q",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTopicCost: {
+      required: ["total_usd", "per_session_usd"],
+      type: "object",
+      properties: {
+        total_usd: {
+          title: "Total usd",
+          type: "number",
+          "x-nullable": true,
+        },
+        per_session_usd: {
+          title: "Per session usd",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTopicOutcomes: {
+      required: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+    },
+    TopicTopicRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTopicSorting: {
+      required: ["done", "total", "pct"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        pct: {
+          title: "Pct",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicSubtopicMeasure: {
+      required: ["value", "delta"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicActor: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicGridBucket: {
+      required: ["v", "label", "is_other", "is_unset", "cut", "sessions"],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        is_other: {
+          title: "Is other",
+          type: "boolean",
+        },
+        is_unset: {
+          title: "Is unset",
+          type: "boolean",
+        },
+        cut: {
+          $ref: "#/definitions/TopicGridCut",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicGridMargin: {
+      required: ["v", "sessions", "value"],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicGridMarginAll: {
+      required: ["sessions", "value"],
+      type: "object",
+      properties: {
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    MapMergeTarget: {
+      required: ["cluster_id", "topic_id", "name", "sessions", "suggested"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        suggested: {
+          title: "Suggested",
+          type: "boolean",
+        },
+      },
+    },
+    MapSplitPart: {
+      required: ["name", "unit_ids", "sessions"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        unit_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    MapTopicRoute: {
+      required: ["lens", "topic_id"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    MapWhyQuery: {
+      required: ["metric", "topic_id", "lens"],
+      type: "object",
+      properties: {
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    MapClusterRef: {
+      required: ["cluster_id", "name"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    MapDiff: {
+      required: ["label", "here", "there"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        here: {
+          title: "Here",
+          type: "string",
+          minLength: 1,
+        },
+        there: {
+          title: "There",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicMapEmerging: {
+      required: ["review_id", "first_seen", "sessions", "daily", "merge_into"],
+      type: "object",
+      properties: {
+        review_id: {
+          title: "Review id",
+          type: "string",
+          minLength: 1,
+        },
+        first_seen: {
+          title: "First seen",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        daily: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        merge_into: {
+          $ref: "#/definitions/TopicMapMergeInto",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapLink: {
+      required: ["lens", "cluster_id", "name", "share"],
+      type: "object",
+      properties: {
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+    },
+    TopicMapLobe: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        centroid: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+        radius: {
+          title: "Radius",
+          type: "number",
+        },
+        size: {
+          title: "Size",
+          type: "integer",
+        },
+        dots: {
+          title: "Dots",
+          type: "integer",
+        },
+        outcome_mix: {
+          title: "Outcome mix",
+          type: "object",
+        },
+        top_attrs: {
+          title: "Top attrs",
+          type: "object",
+        },
+        since_day: {
+          title: "Since day",
+          type: "integer",
+          "x-nullable": true,
+        },
+        why: {
+          title: "Why",
+          type: "string",
+          "x-nullable": true,
+        },
+        whole: {
+          title: "Whole",
+          type: "boolean",
+        },
+        whole_share: {
+          title: "Whole share",
+          type: "number",
+          "x-nullable": true,
+        },
+        scattered: {
+          title: "Scattered",
+          type: "boolean",
+        },
+        rule: {
+          title: "Rule",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicMapPart: {
+      required: [
+        "id",
+        "topic_id",
+        "name",
+        "centroid",
+        "radius",
+        "dots",
+        "share",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        centroid: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+        radius: {
+          title: "Radius",
+          type: "number",
+        },
+        dots: {
+          title: "Dots",
+          type: "integer",
+        },
+        share: {
+          title: "Share",
+          type: "number",
+        },
+      },
+    },
+    TopicMapSubtopic: {
+      required: ["id", "name", "sessions"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+      },
+    },
+    TopicMapAnswer: {
+      required: ["text"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        bad: {
+          title: "Bad",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapHighlight: {
+      required: ["id", "kind", "label"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        lobe_id: {
+          title: "Lobe id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+      },
+    },
+    TopicMapRelease: {
+      required: ["id", "name", "at", "day"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          minLength: 1,
+        },
+        day: {
+          title: "Day",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicMapUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TopicMapWindow: {
+      required: ["this", "last"],
+      type: "object",
+      properties: {
+        this: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        last: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+      },
+    },
+    TopicMeasureItem: {
+      required: ["id", "label", "unit", "higher_is_better", "hint", "default"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["pct", "usd", "ms", "score", "count"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        hint: {
+          title: "Hint",
+          type: "string",
+          "x-nullable": true,
+        },
+        default: {
+          title: "Default",
+          type: "boolean",
+        },
+      },
+    },
+    OverviewTopicCost: {
+      required: ["total_usd", "per_session_usd"],
+      type: "object",
+      properties: {
+        total_usd: {
+          title: "Total usd",
+          type: "number",
+        },
+        per_session_usd: {
+          title: "Per session usd",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    OverviewTopicOutcomes: {
+      required: ["resolved", "partial", "escalated", "unresolved"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicRowMeasure: {
+      required: ["value", "previous", "delta", "q", "significant"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        q: {
+          title: "Q",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+        },
+      },
+    },
+    TopicSparkPoint: {
+      required: ["date", "value"],
+      type: "object",
+      properties: {
+        date: {
+          title: "Date",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicTotalsMeasure: {
+      required: ["value", "previous", "delta"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TopicMergeSuggestion: {
+      required: ["topic_id", "name"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicQuote: {
+      required: ["quote", "session_id"],
+      type: "object",
+      properties: {
+        quote: {
+          title: "Quote",
+          type: "string",
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+        },
+      },
+    },
+    SplitSuggestionRef: {
+      required: ["key", "label"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    SplitCell: {
+      required: ["v", "sessions", "value", "worse", "better", "too_few"],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        worse: {
+          title: "Worse",
+          type: "boolean",
+        },
+        better: {
+          title: "Better",
+          type: "boolean",
+        },
+        too_few: {
+          title: "Too few",
+          type: "boolean",
+        },
+      },
+    },
+    SplitCut: {
+      required: ["lo", "hi"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicTranscriptTool: {
+      required: ["name", "status"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["ok", "error"],
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicsOrgFilterValue: {
+      required: ["v", "count"],
+      type: "object",
+      properties: {
+        v: {
+          title: "V",
+          type: "string",
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
+    OrgUnitLabel: {
+      required: ["one", "many"],
+      type: "object",
+      properties: {
+        one: {
+          title: "One",
+          type: "string",
+          minLength: 1,
+        },
+        many: {
+          title: "Many",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    OrgMeasure: {
+      required: ["id", "label", "value", "previous", "delta", "significant"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    OrgOutcomes: {
+      required: ["resolved", "partial", "escalated", "unresolved", "unclear"],
+      type: "object",
+      properties: {
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        partial: {
+          title: "Partial",
+          type: "integer",
+        },
+        escalated: {
+          title: "Escalated",
+          type: "integer",
+        },
+        unresolved: {
+          title: "Unresolved",
+          type: "integer",
+        },
+        unclear: {
+          title: "Unclear",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    OrgWorth: {
+      required: ["text", "topic_id", "lens", "kind", "tooltip", "delta"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+        },
+        tooltip: {
+          title: "Tooltip",
+          type: "string",
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    OrgSharedPart: {
+      required: [
+        "project_id",
+        "project_name",
+        "topic_id",
+        "lens",
+        "name",
+        "sessions",
+        "outcomes",
+        "resolved_rate",
+        "unit_label",
+      ],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        project_name: {
+          title: "Project name",
+          type: "string",
+          minLength: 1,
+        },
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          format: "uuid",
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        outcomes: {
+          $ref: "#/definitions/OrgOutcomes",
+        },
+        resolved_rate: {
+          title: "Resolved rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit_label: {
+          $ref: "#/definitions/OrgUnitLabel",
+        },
+      },
+    },
+    TopicsReadingPrices: {
+      required: ["fast", "balanced", "thorough"],
+      type: "object",
+      properties: {
+        fast: {
+          title: "Fast",
+          type: "number",
+          "x-nullable": true,
+        },
+        balanced: {
+          title: "Balanced",
+          type: "number",
+          "x-nullable": true,
+        },
+        thorough: {
+          title: "Thorough",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     EvalRollup: {
       required: ["scope", "evals"],
       type: "object",
@@ -225054,6 +240092,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    WhyExampleSide: {
+      required: ["label", "trace_id", "turns"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        turns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyTurn",
+          },
+        },
+      },
+    },
+    WhyPathSide: {
+      required: ["share", "truncated", "steps"],
+      type: "object",
+      properties: {
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPathStep",
+          },
+        },
+      },
+    },
     WhyBalanceDimension: {
       required: ["name", "with_dist", "without_dist", "smd"],
       type: "object",
@@ -225083,6 +240165,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyGridColumn: {
+      required: ["level", "without", "with"],
+      type: "object",
+      properties: {
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        without: {
+          $ref: "#/definitions/WhyGridCell",
+        },
+        with: {
+          $ref: "#/definitions/WhyGridCell",
+        },
+      },
+    },
+    WhyCostFactor: {
+      required: ["before", "after", "change"],
+      type: "object",
+      properties: {
+        before: {
+          title: "Before",
+          type: "number",
+        },
+        after: {
+          title: "After",
+          type: "number",
+        },
+        change: {
+          title: "Change",
+          type: "number",
+        },
+      },
+    },
     WhyRampPoint: {
       required: ["t", "share"],
       type: "object",
@@ -225098,6 +240215,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    WhyPromptVersionRef: {
+      required: ["id", "version", "is_default"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        is_default: {
+          title: "Is default",
+          type: "boolean",
+        },
+      },
     },
     PromptSettingMessage: {
       required: ["role", "content"],
@@ -226054,6 +241191,123 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    ConcentrationCut: {
+      required: ["lo", "hi"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicGridCut: {
+      required: ["lo", "hi"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    TopicMapMergeInto: {
+      required: ["topic_id", "name"],
+      type: "object",
+      properties: {
+        topic_id: {
+          title: "Topic id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    WhyTurn: {
+      required: ["role", "text", "differs"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "assistant", "tool"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        differs: {
+          title: "Differs",
+          type: "boolean",
+        },
+      },
+    },
+    WhyPathStep: {
+      required: ["name", "ghost"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        ghost: {
+          title: "Ghost",
+          type: "boolean",
+        },
+        ms: {
+          title: "Ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyGridCell: {
+      required: ["value", "n", "items", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          title: "Items",
+          type: "integer",
+          minimum: 0,
+        },
+        ci: {
+          title: "Ci",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

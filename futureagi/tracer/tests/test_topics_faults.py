@@ -110,9 +110,7 @@ def test_it_opens_only_with_every_lock_open(switch_open, monkeypatch):
 
 
 # ─── Arming and reading ──────────────────────────────────────────────────────
-def test_a_shut_switch_ignores_a_stray_key_without_reading_the_cache(
-    shut, monkeypatch
-):
+def test_a_shut_switch_ignores_a_stray_key_without_reading_the_cache(shut, monkeypatch):
     plant("overview")
     plant("explore", view="spend")
     assert faults.armed("overview", PROJECT) is False

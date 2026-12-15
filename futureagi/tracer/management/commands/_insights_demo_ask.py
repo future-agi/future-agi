@@ -86,8 +86,7 @@ HANDOFF_REASON = "The user asked for a person and was handed over to one."
 NO_REASONS = {
     "release": "The agent said it was done while the tool result said pending.",
     "escalated": (
-        "Handed over to a person the user had not asked for, with the issue "
-        "still open."
+        "Handed over to a person the user had not asked for, with the issue still open."
     ),
     "partially_resolved": "The conversation ended with the question still open.",
     "unresolved": "The user asked again after the answer.",
@@ -290,9 +289,7 @@ def seed_asks(plans: list[Plan], timeline: seed.Timeline, user) -> list[str]:
         return []
     try:
         with transaction.atomic():
-            return [
-                _seed_run(plan, question, timeline, user) for question in QUESTIONS
-            ]
+            return [_seed_run(plan, question, timeline, user) for question in QUESTIONS]
     except CommandError as exc:
         raise CommandError(
             FAILED.format(reason=str(exc), end=timeline.end.isoformat())

@@ -363,8 +363,7 @@ def quotas(
         [week[key] - least for key, least in zip(keys, floors, strict=True)],
     )
     return {
-        key: least + extra
-        for key, least, extra in zip(keys, floors, more, strict=True)
+        key: least + extra for key, least, extra in zip(keys, floors, more, strict=True)
     }
 
 

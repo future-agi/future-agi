@@ -248,9 +248,7 @@ def sampler(clickhouse):
         patch(
             "tracer.services.instant_eval_rows.pick_rows", side_effect=pick_rows
         ) as picked,
-        patch(
-            "tracer.services.instant_eval_rows.read_facets", side_effect=read_facets
-        ),
+        patch("tracer.services.instant_eval_rows.read_facets", side_effect=read_facets),
     ):
         yield picked
 

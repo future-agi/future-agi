@@ -146,7 +146,7 @@ class ProjectListItemSerializer(serializers.Serializer):
     tags = serializers.ListField(child=serializers.CharField())
     linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
     # "simulator" marks a voice project.
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source, as Field's own
         choices=[choice.value for choice in ProjectSourceChoices], required=False
     )
     # Chat, agent or voice, as the Insights hub tags a project; null where

@@ -907,8 +907,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             kind_map: dict[str, ProjectKind | None] = {}
             try:
                 kind_map = project_kinds(projects_data, using=DATABASE_FOR_PROJECT_LIST)
-            except Exception as e:
-                logger.warning(f"Project kind read failed: {e}")
+            except Exception:  # noqa: BLE001 - the list stands without kinds
+                logger.warning("project_kind_read_failed", exc_info=True)
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}

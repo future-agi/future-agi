@@ -1054,8 +1054,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             population, ids, topic = _resolve_scope(
                 request, data, project, topic_ids=False
             )
-        except TopicScopeError as refused:
-            return _topic_refusal(self._gm, refused)
+        except TopicScopeError as scope_error:
+            return _topic_refusal(self._gm, scope_error)
         except rows_service.PopulationUnavailable as exc:
             return self._gm.custom_error_response(
                 422, str(exc), code="population_unavailable"
@@ -1180,8 +1180,8 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
         try:
             # Every user the view lists is counted before a run starts.
             population, ids, topic = _resolve_scope(request, data, project, finish=True)
-        except TopicScopeError as refused:
-            return _topic_refusal(self._gm, refused)
+        except TopicScopeError as scope_error:
+            return _topic_refusal(self._gm, scope_error)
         except users_service.UsersCountIncomplete as exc:
             # What was counted is kept: starting again carries on from there.
             return self._gm.custom_error_response(

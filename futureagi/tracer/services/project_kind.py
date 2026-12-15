@@ -79,7 +79,7 @@ def project_kinds(
     }
     try:
         cached = cache.get_many(list(keys))
-    except Exception:
+    except Exception:  # noqa: BLE001 - any cache outage, whatever the backend
         # A cache that cannot be read leaves these projects without a kind;
         # the kinds the settings gave stand.
         logger.warning("project_kind_cache_unread", projects=len(keys))
