@@ -14,6 +14,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
@@ -38,6 +39,7 @@ from model_hub.views.utils import evals as evals_module
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils import evaluations as sdk_evaluations_module
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.utils import eval as tracer_eval_module
 
@@ -62,6 +64,33 @@ def _make_org_ws_user(prefix: str):
         created_by=user,
     )
     return org, workspace, user
+
+
+def _add_owner_membership(org, workspace, user):
+    """The Owner membership and default-workspace seat the product gives the
+    user who creates an organization, as the root conftest ``user`` fixture
+    does. A view reads the request's workspace scope through them."""
+    from accounts.models.workspace import WorkspaceMembership
+
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
 
 
 def _fail_version_reads():
@@ -1098,14 +1127,14 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
 
 @pytest.mark.django_db(transaction=True)
 def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
-    from rest_framework.test import APIClient
-
+    from conftest import WorkspaceAwareAPIClient
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.models.evals_metric import UserEvalMetric
     from tfc.utils.distributed_state import evaluation_tracker
 
     org, workspace, user = _make_org_ws_user("stop-eval-outage")
+    _add_owner_membership(org, workspace, user)
     dataset = Dataset.objects.create(
         name="stop-eval-outage-ds", organization=org, workspace=workspace
     )
@@ -1174,8 +1203,9 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     )
     monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
 
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
 
     with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
         response = client.post(
@@ -1589,7 +1619,9 @@ def test_prompt_template_run_evaluation_respects_switch_state(monkeypatch, enabl
         "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
     )
     monkeypatch.setattr(
-        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+        instance_module,
+        "_get_credentials_and_model",
+        lambda model, *_a, **_kw: ("sk-test", "openai", model),
     )
     monkeypatch.setattr(
         prompt_template_module, "log_and_deduct_cost_for_api_request", None
@@ -2246,6 +2278,7 @@ def test_preview_run_eval_view_respects_switch_state(
         ds_id,
         model=None,
         runtime_config=None,
+        organization=None,
     ):
         seen_row_calls.append(
             {
@@ -2376,6 +2409,7 @@ def test_compare_preview_run_eval_view_respects_switch_state(
         ds_id,
         model=None,
         runtime_config=None,
+        organization=None,
     ):
         seen_row_calls.append(
             {
@@ -2610,7 +2644,9 @@ def test_external_eval_single_template_respects_switch_state(monkeypatch, enable
         "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
     )
     monkeypatch.setattr(
-        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+        instance_module,
+        "_get_credentials_and_model",
+        lambda model, *_a, **_kw: ("sk-test", "openai", model),
     )
     monkeypatch.setattr(
         "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",
@@ -2635,3 +2671,325 @@ def test_external_eval_single_template_respects_switch_state(monkeypatch, enable
         assert logged[0]["is_futureagi_eval"] is True
         assert not is_template_version_copy(logged[0]["eval_template"])
         assert created[0].kwargs["rule_prompt"] == "ROW {{input}}"
+
+
+# =============================================================================
+# build_eval_instance: built the way run_eval_func builds, without grading
+# =============================================================================
+
+
+class _StopBuild(Exception):
+    """Raised by the spy once it has seen what the evaluator would be built from."""
+
+
+def _spy_build_setup(monkeypatch):
+    """Record what ``_build_eval_setup`` is handed, then stop before any build."""
+    seen = []
+
+    def _spy(config, template, org, model=None, **kwargs):
+        seen.append({"template": template, **kwargs})
+        raise _StopBuild
+
+    monkeypatch.setattr(evals_module, "_build_eval_setup", _spy)
+    return seen
+
+
+def _version_queries(captured) -> list[str]:
+    table = f'"{EvalTemplateVersion._meta.db_table}"'
+    return [q["sql"] for q in captured.captured_queries if table in q["sql"]]
+
+
+def _write_queries(captured) -> list[str]:
+    return [
+        q["sql"]
+        for q in captured.captured_queries
+        if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+
+
+def _diverged_template(prefix: str):
+    """A template whose row is an unsaved draft of another evaluator class, model
+    and prompt than its saved default version."""
+    org, workspace, user = _make_org_ws_user(prefix)
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"{prefix}-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "DeterministicEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["draft_key"],
+            "rule_prompt": "DRAFT {{draft_key}}",
+            "model": "turing_small",
+        },
+        criteria="DRAFT {{draft_key}}",
+        model="turing_small",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["v1_key"],
+            "rule_prompt": "V1 {{v1_key}}",
+            "model": "turing_large",
+        },
+        criteria="V1 {{v1_key}}",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    template.refresh_from_db()
+    return org, workspace, user, template, v1
+
+
+def _new_default_version(template, user, org, workspace, *, prompt: str):
+    return EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["v1_key"],
+            "rule_prompt": prompt,
+            "model": "turing_large",
+        },
+        criteria=prompt,
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_build_eval_instance_builds_from_the_default_version_only_when_the_switch_is_on(
+    monkeypatch, enabled
+):
+    org, workspace, _, template, v1 = _diverged_template("build-default")
+    seen = _spy_build_setup(monkeypatch)
+
+    with (
+        override_settings(**{SETTING_NAME: enabled}),
+        CaptureQueriesContext(connection) as captured,
+        pytest.raises(_StopBuild),
+    ):
+        evals_module.build_eval_instance(
+            {"config": {}}, template, org, workspace=workspace
+        )
+
+    built = seen[0]["template"]
+    if enabled:
+        assert is_template_version_copy(built)
+        assert built.config["eval_type_id"] == "CustomPromptEvaluator"
+        assert built.config["rule_prompt"] == "V1 {{v1_key}}"
+        assert built.model == "turing_large"
+        assert seen[0].get("resolved_version") == v1
+        assert len(_version_queries(captured)) == 1
+    else:
+        assert built is template
+        assert built.config["eval_type_id"] == "DeterministicEvaluator"
+        assert seen[0].get("resolved_version") is None
+        assert _version_queries(captured) == []
+    assert _write_queries(captured) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_build_eval_instance_takes_a_pinned_version_and_refuses_another_templates(
+    monkeypatch, enabled
+):
+    org, workspace, user, template, v1 = _diverged_template("build-pin")
+    v2 = _new_default_version(template, user, org, workspace, prompt="V2 {{v1_key}}")
+    _, _, other_user, other, foreign = _diverged_template("build-foreign")
+    seen = _spy_build_setup(monkeypatch)
+    from model_hub.services.eval_template_as_of import ForeignTemplatePinError
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        with CaptureQueriesContext(connection) as captured, pytest.raises(_StopBuild):
+            evals_module.build_eval_instance(
+                {"config": {}}, template, org, workspace=workspace, resolved_version=v1
+            )
+        assert _version_queries(captured) == []
+        pinned = seen[-1]
+        if enabled:
+            assert is_template_version_copy(pinned["template"])
+            assert pinned["template"].config["rule_prompt"] == "V1 {{v1_key}}"
+            assert pinned["resolved_version"] == v1
+        else:
+            assert pinned["template"] is template
+            assert pinned["resolved_version"] is None
+
+        for deleted in (False, True):
+            foreign.deleted = deleted
+            foreign.save(update_fields=["deleted"])
+            if enabled:
+                with pytest.raises(ForeignTemplatePinError):
+                    evals_module.build_eval_instance(
+                        {"config": {}},
+                        template,
+                        org,
+                        workspace=workspace,
+                        resolved_version=foreign,
+                    )
+            else:
+                with pytest.raises(_StopBuild):
+                    evals_module.build_eval_instance(
+                        {"config": {}},
+                        template,
+                        org,
+                        workspace=workspace,
+                        resolved_version=foreign,
+                    )
+                assert seen[-1]["template"] is template
+                assert seen[-1]["resolved_version"] is None
+
+        if enabled:
+            # An own pin since soft-deleted falls back to the default version.
+            v1.deleted = True
+            v1.save(update_fields=["deleted"])
+            with pytest.raises(_StopBuild):
+                evals_module.build_eval_instance(
+                    {"config": {}},
+                    template,
+                    org,
+                    workspace=workspace,
+                    resolved_version=v1,
+                )
+            assert seen[-1]["resolved_version"] == v2
+            assert seen[-1]["template"].config["rule_prompt"] == "V2 {{v1_key}}"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_build_eval_instance_working_copy_reads_the_row_and_excludes_a_pin(
+    monkeypatch, enabled
+):
+    org, workspace, _, template, v1 = _diverged_template("build-working")
+    seen = _spy_build_setup(monkeypatch)
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        with CaptureQueriesContext(connection) as captured, pytest.raises(_StopBuild):
+            evals_module.build_eval_instance(
+                {"config": {}},
+                template,
+                org,
+                workspace=workspace,
+                use_working_copy=True,
+            )
+        assert seen[-1]["template"] is template
+        assert seen[-1]["use_working_copy"] is True
+        assert seen[-1]["resolved_version"] is None
+        assert _version_queries(captured) == []
+
+        with pytest.raises(ValueError):
+            evals_module.build_eval_instance(
+                {"config": {}},
+                template,
+                org,
+                workspace=workspace,
+                use_working_copy=True,
+                resolved_version=v1,
+            )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_build_eval_instance_versionless_template_and_a_version_outage(
+    monkeypatch, enabled
+):
+    org, workspace, _, template, _ = _diverged_template("build-outage")
+    versionless = EvalTemplate.no_workspace_objects.create(
+        name=f"build-versionless-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["row_key"],
+            "rule_prompt": "ROW {{row_key}}",
+        },
+        criteria="ROW {{row_key}}",
+        model="turing_large",
+        visible_ui=True,
+    )
+    seen = _spy_build_setup(monkeypatch)
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        with CaptureQueriesContext(connection) as captured, pytest.raises(_StopBuild):
+            evals_module.build_eval_instance(
+                {"config": {}}, versionless, org, workspace=workspace
+            )
+        assert _write_queries(captured) == []
+        assert seen[-1]["template"].config["rule_prompt"] == "ROW {{row_key}}"
+        assert seen[-1]["resolved_version"] is None
+
+        with _fail_version_reads():
+            if enabled:
+                # Never falls back to the row: the outage is loud.
+                with pytest.raises(OperationalError):
+                    evals_module.build_eval_instance(
+                        {"config": {}}, template, org, workspace=workspace
+                    )
+            else:
+                with pytest.raises(_StopBuild):
+                    evals_module.build_eval_instance(
+                        {"config": {}}, template, org, workspace=workspace
+                    )
+                assert seen[-1]["template"] is template
+
+
+def _setup_args(seen_entry) -> dict:
+    template = seen_entry["template"]
+    version = seen_entry.get("resolved_version")
+    return {
+        "copy": is_template_version_copy(template),
+        "config": dict(template.config or {}),
+        "model": template.model,
+        "resolved_version": None if version is None else version.id,
+        "use_working_copy": seen_entry.get("use_working_copy", False),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("call", ["plain", "working_copy", "pinned"])
+def test_build_eval_instance_matches_run_eval_func(monkeypatch, enabled, call):
+    org, workspace, user, template, v1 = _diverged_template("build-parity")
+    _new_default_version(template, user, org, workspace, prompt="V2 {{v1_key}}")
+    template.refresh_from_db()
+    _patch_run_eval_func_side_effects(monkeypatch, [])
+    seen = _spy_build_setup(monkeypatch)
+    extra = {
+        "plain": {},
+        "working_copy": {"use_working_copy": True},
+        "pinned": {"resolved_version": v1},
+    }[call]
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        with pytest.raises(_StopBuild):
+            evals_module.build_eval_instance(
+                {"config": {}}, template, org, workspace=workspace, **extra
+            )
+        with pytest.raises(_StopBuild):
+            run_eval_func(
+                {"config": {}},
+                {"v1_key": "alpha"},
+                template,
+                org,
+                model="turing_large",
+                workspace=workspace,
+                source="eval_playground",
+                **extra,
+            )
+
+    built, graded = _setup_args(seen[0]), _setup_args(seen[1])
+    assert built == graded

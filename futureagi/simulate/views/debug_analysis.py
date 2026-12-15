@@ -18,6 +18,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
+    SimulationInvestigationUsageDenied,
     debug_analysis_state,
     ensure_simulation_investigation,
 )
@@ -73,6 +74,15 @@ class TestExecutionDebugAnalysisView(APIView):
         execution = self._execution(request, test_execution_id)
         try:
             ensure_simulation_investigation(execution)
+        except SimulationInvestigationUsageDenied as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=exc.status_code,
+                    code=exc.code,
+                ),
+                status=exc.status_code,
+            )
         except SimulationInvestigationConflict as exc:
             return Response(
                 build_error_envelope(

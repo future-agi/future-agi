@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -18,15 +18,23 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import { cancelHarnessJob } from "src/api/harness/harness";
 import { continueHarnessCustomization } from "src/api/harness/releases";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import {
   errorMessage,
   terminalStages,
 } from "src/pages/dashboard/harness/harnessShared";
+import {
+  APPLYING_SOURCES_STAGE,
+  SOURCE_REVIEW_STAGES,
+} from "../../myEnvironments.constants";
 import ChatSplitPane from "../../components/ChatSplitPane";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { designApproved } from "../../design/designQuestion";
 import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
+import { resolveSourceReviewState } from "../designReview/designReview.utils";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import SourceReviewDesign from "../../design/SourceReviewDesign";
 import SourceReviewPanel from "../sources/SourceReviewPanel";
@@ -82,6 +90,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
   const finished = terminalStages.has(state);
   // Paused on a question nobody answered: the design waits, kept, for Continue.
   const parked = state === "parked";
+  const approved = designApproved(job?.conversation);
   const canRecover =
     state === "failed" && metadata.customization_can_continue === true;
   const validation = designValidationProgress(job?.conversation);
@@ -91,24 +100,64 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
     validation?.total > 0
       ? Math.min(validation.total, Math.max(0, validation.completed || 0))
       : 0;
+  const sourceTitle = titleOf(source.environment_name);
+  const sourceReviewId =
+    metadata.source_review?.id || metadata.source_review_id;
+  const reviewingSources =
+    Boolean(sourceReviewId) && SOURCE_REVIEW_STAGES.includes(status.stage);
+  const sourceReviewQuery = useEnvironmentSourceReview(
+    reviewingSources ? sourceReviewId : null,
+  );
+  const [sourcePanelState, setSourcePanelState] = useState(null);
+  const onSourcePanelState = useCallback(
+    (next) => setSourcePanelState(next),
+    [],
+  );
+  const prevSourceState = useRef(sourceReviewQuery.data?.state);
+  useEffect(() => {
+    const next = sourceReviewQuery.data?.state;
+    const prev = prevSourceState.current;
+    prevSourceState.current = next;
+    if (
+      reviewingSources &&
+      prev &&
+      next &&
+      next !== prev &&
+      (["reading", "accepting"].includes(prev) ||
+        ["cancelled", "expired"].includes(next))
+    ) {
+      queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    }
+  }, [reviewingSources, sourceReviewQuery.data?.state, queryClient, jobId]);
+  const sourceReviewState = reviewingSources
+    ? resolveSourceReviewState({
+        sourceReview: sourceReviewQuery.data,
+        sourceLoadFailed: sourceReviewQuery.isError,
+        jobSourceReview: metadata.source_review,
+        jobStage: status.stage,
+        panelState:
+          sourcePanelState?.reviewId === sourceReviewId
+            ? sourcePanelState
+            : null,
+      })
+    : null;
   // The job stays "provisioning" while the builder designs, which reads as nothing
   // happening: show the conversation's state until the job ends.
   const shownState =
     finished || parked
       ? state
-      : chat?.waiting
-        ? "needs_input"
-        : chat?.running || chat?.inFlight
-          ? "in_progress"
-          : state;
-  const sourceTitle = titleOf(source.environment_name);
-  const sourceReviewId =
-    metadata.source_review?.id || metadata.source_review_id;
-  const reviewingSources =
-    sourceReviewId &&
-    ["awaiting_source_review", "source_review_dispatch_pending"].includes(
-      status.stage,
-    );
+      : sourceReviewState
+        ? sourceReviewState.headerStatus
+        : chat?.waiting
+          ? "needs_input"
+          : chat?.running || chat?.inFlight
+            ? "in_progress"
+            : state;
+  const shownLabel =
+    !finished && !parked && sourceReviewState?.headerLabel
+      ? sourceReviewState.headerLabel
+      : undefined;
   const cancel = useMutation({
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -152,7 +201,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
         <Typography noWrap sx={{ typography: "m1", minWidth: 0 }}>
           {`${sourceTitle || "Ready environment"} · copy`}
         </Typography>
-        <StatusBadge status={shownState} />
+        <StatusBadge status={shownState} label={shownLabel} />
         <Box flex={1} />
         {/* A finished copy has nothing left to stop. */}
         {!finished && (
@@ -202,11 +251,24 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 ownerId={jobId}
                 canEdit={canEdit && !finished}
                 acceptLabel="Approve sources and customize copy"
+                onApprovalStateChange={onSourcePanelState}
+                serverApplying={Boolean(
+                  metadata.source_review?.applying ||
+                    status.stage === APPLYING_SOURCES_STAGE,
+                )}
                 onAccepted={() =>
                   queryClient.invalidateQueries({
                     queryKey: ["harness-job", jobId],
                   })
                 }
+                onCancelled={() => {
+                  queryClient.invalidateQueries({
+                    queryKey: ["harness-job", jobId],
+                  });
+                  queryClient.invalidateQueries({
+                    queryKey: myEnvironmentsListKey(),
+                  });
+                }}
                 onDismiss={() =>
                   navigate(paths.dashboard.simulate.environments.root)
                 }
@@ -246,7 +308,10 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 </Typography>
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
                   The builder starts from the ready world and adds your change.
-                  Nothing is saved until you approve it in the chat.
+                  {!finished &&
+                    (approved
+                      ? " Approved. The copy is building from this design."
+                      : " Nothing is saved until you approve it in the chat.")}
                 </Typography>
               </Box>
               <Box

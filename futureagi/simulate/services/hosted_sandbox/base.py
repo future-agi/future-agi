@@ -23,10 +23,12 @@ class SandboxLaunchSpec:
 @dataclass(frozen=True)
 class SandboxCommandStep:
     """One step of a session command. A harness step is an agent-learning-kit entrypoint that
-    runs each customer process as its own OS user; only a harness step may hold the means."""
+    runs each customer process as its own OS user; only a harness step may hold the means.
+    ``env`` sets step-scoped environment variables without granting ambient capabilities."""
 
     command: str
     harness: bool = False
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,9 +81,53 @@ class SandboxPreview:
 
 
 class SandboxProviderError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.unverified_sandbox_id = unverified_sandbox_id
+
+
+class SandboxProviderRetryableError(SandboxProviderError):
+    """Transient provider capacity/rate-limit (429) or 5xx error safe to retry."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status_code,
+            unverified_sandbox_id=unverified_sandbox_id,
+        )
+        self.retry_after = retry_after
+
+
+class SandboxCapacityError(SandboxProviderRetryableError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = 429,
+        retry_after_seconds: float | None = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status_code,
+            retry_after=retry_after_seconds,
+            unverified_sandbox_id=unverified_sandbox_id,
+        )
+        self.retry_after_seconds = retry_after_seconds
 
 
 class SandboxNotFoundError(SandboxProviderError):
@@ -135,6 +181,8 @@ class SandboxRuntimeProvider(ABC):
     create_timeout_seconds = 300
     supports_adjustments = False
     supports_public_ingress = False
+    # False when renew_ttl cannot extend a sandbox that already exists.
+    supports_lease_renewal = True
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.
@@ -146,12 +194,23 @@ class SandboxRuntimeProvider(ABC):
 
         return None
 
+    def release_slot(self, sandbox_id: str) -> None:
+        """Release any platform-wide admission slot held for ``sandbox_id``."""
+        del sandbox_id
+        return None
+
     @abstractmethod
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> Any:
         raise NotImplementedError
 
     @abstractmethod
-    def get(self, sandbox_id: str, *, request_timeout: int | None = None) -> Any:
+    def get(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> Any:
         raise NotImplementedError
 
     @abstractmethod

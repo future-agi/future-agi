@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "medium"
+version: "1.0.0"
+name: "Medium"
+description: "Online editorial publishing platform for cross-posting Markdown articles and managing publications."
+vendor:
+  name: "A Medium Corporation"
+  domains:
+    - "medium.com"
+    - "github.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "blogging"
+  - "publishing"
+  - "editorial"
+tags:
+  - "articles"
+  - "publications"
+  - "markdown"
+  - "blogging"
+docsUrl: "https://github.com/Medium/medium-api-docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/Medium/medium-api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -822,3 +822,177 @@ def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
     # Stopped at the deadline (2 s, counted in whole seconds), well before the
     # stub would have finished on its own (15 s).
     assert 1 <= elapsed < 8
+
+
+def _collect_static_source() -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("collect_static() {")
+    end = source.index("# Function to validate Django settings", start)
+    return source[start:end]
+
+
+def _run_collect_static(
+    *,
+    marker: Path,
+    static_dir: Path,
+    python_exit: int = 0,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            f'STATIC_COLLECTED_MARKER="{marker}"\n'
+            f'STATIC_ROOT_DIR="{static_dir}"\n'
+            f'python() {{ echo "CALL:python $*"; return {python_exit}; }}\n'
+            f"{_collect_static_source()}\n"
+            "collect_static\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_collect_static_skips_when_marker_and_nonempty_static_dir_exist(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "admin.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "skipping collectstatic" in completed.stdout
+    assert "CALL:python" not in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_empty_despite_marker(tmp_path):
+    # Fail-safe for an empty volume or bind mount placed over STATIC_ROOT.
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_missing_despite_marker(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "missing-static"
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_marker_is_missing_even_if_static_dir_populated(
+    tmp_path,
+):
+    marker = tmp_path / "missing-marker"
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "stale.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
+    dockerfile = (ENTRYPOINT.parent / "Dockerfile.oss").read_text()
+
+    assert 'if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then' in dockerfile
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in dockerfile
+    assert "python manage.py collectstatic --noinput --clear -v 0" in dockerfile
+    assert "touch /etc/futureagi/static-collected" in dockerfile
+    assert "find tfc/logs logs -mindepth 1 -delete" in dockerfile
+    assert "chown -R appuser:appuser static" in dockerfile
+
+
+def _run_temporal_worker_branch(
+    tmp_path: Path,
+    *,
+    env_type: str = "local",
+    reload: str | None = None,
+    all_queues: str = "false",
+    task_queue: str = "default",
+) -> subprocess.CompletedProcess[str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    worker_stub = bin_dir / "temporal-worker"
+    worker_stub.write_text('#!/bin/bash\necho "CALL:temporal-worker $*"\n')
+    worker_stub.chmod(0o755)
+    watch_stub = tmp_path / "watchfiles"
+    watch_stub.write_text('#!/bin/bash\necho "CALL:watchfiles $*"\n')
+    watch_stub.chmod(0o755)
+    (tmp_path / "tfc").mkdir(exist_ok=True)
+
+    source = ENTRYPOINT.read_text()
+    defaults = source[
+        source.index("GRANIAN_RELOAD=") : source.index("DB_WAIT_TIMEOUT=")
+    ]
+    tail = source[source.index("should_register_temporal_schedules()") :]
+    script = tmp_path / "run.sh"
+    reload_line = "" if reload is None else f'TEMPORAL_WORKER_RELOAD="{reload}"\n'
+    script.write_text(
+        "set -e\n"
+        f'ENV_TYPE="{env_type}"\n'
+        'SERVICE_TYPE="temporal-worker"\n'
+        'NO_STARTUP_DB_MUTATIONS="true"\n'
+        f'TEMPORAL_ALL_QUEUES="{all_queues}"\n'
+        f'TEMPORAL_TASK_QUEUE="{task_queue}"\n'
+        f"{reload_line}"
+        f"{defaults}\n"
+        f"{tail}\n"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    for key in (
+        "TEMPORAL_WORKER_RELOAD",
+        "TEMPORAL_TARGET_MEMORY_USAGE",
+        "TEMPORAL_EXCLUDED_QUEUES",
+    ):
+        env.pop(key, None)
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_entrypoint_temporal_worker_reload_false_bypasses_watchfiles(tmp_path):
+    all_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="true", task_queue="default"
+    )
+    assert all_q.returncode == 0, all_q.stderr
+    assert "CALL:temporal-worker --task-queue default --all-queues" in all_q.stdout
+    assert "CALL:watchfiles" not in all_q.stdout
+
+    single_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="false", task_queue="simulation_runner"
+    )
+    assert single_q.returncode == 0, single_q.stderr
+    assert "CALL:temporal-worker --task-queue simulation_runner" in single_q.stdout
+    assert "--all-queues" not in single_q.stdout
+    assert "CALL:watchfiles" not in single_q.stdout
+
+
+def test_entrypoint_temporal_worker_reload_defaults_to_watchfiles_in_dev(tmp_path):
+    completed = _run_temporal_worker_branch(
+        tmp_path, env_type="local", reload=None, all_queues="true"
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:watchfiles --filter python" in completed.stdout
+    assert "--all-queues" in completed.stdout
+    assert "CALL:temporal-worker" not in completed.stdout

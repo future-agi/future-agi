@@ -309,8 +309,10 @@ def user_has_annotation_queue_admin_access(queue, user):
         return False
 
     from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
-    from tfc.constants.levels import Level
+    from accounts.models.workspace import (
+        WorkspaceMembership,
+        seat_admits_workspace_admin,
+    )
 
     # A workspace row counts only alongside an active membership of the
     # workspace's organization, as in the central RBAC helpers.
@@ -329,7 +331,7 @@ def user_has_annotation_queue_admin_access(queue, user):
         .order_by("-updated_at")
         .first()
     )
-    return bool(membership and membership.level_or_legacy >= Level.WORKSPACE_ADMIN)
+    return seat_admits_workspace_admin(membership)
 
 
 def annotation_queue_scope_users(queue):

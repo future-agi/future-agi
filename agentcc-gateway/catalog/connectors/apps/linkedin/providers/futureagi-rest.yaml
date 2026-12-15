@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "linkedin"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/linkedin/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a LinkedIn OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://www.linkedin.com/oauth/v2/authorization"
+    tokenUrl: "https://www.linkedin.com/oauth/v2/accessToken"
+    scopes:
+      - "openid"
+      - "profile"
+      - "w_member_social"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "get_userinfo"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    format: "openapi-3"
+    sha256: "d4c9756c24980b100f0ac38d616858e624e266271cf8a6e361861ef40d086cd7"
+    licence: "Vendor API specification at linkedin.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

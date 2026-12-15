@@ -387,6 +387,13 @@ test(
   **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
   page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
   fixture it uses now.
+- **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
+  with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
+  so the test image allows Instant eval, Insights and the Turing models for its organization
+  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
+  Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
+  `harness/licensed-page-sign-in.spec.ts` pins it.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the
@@ -684,8 +691,14 @@ passing the live-LLM filter on the command line would silently un-quarantine eve
 ## CI
 
 `.github/workflows/e2e-ci.yml` runs on PRs to and pushes on `dev`/`main`, plus merge queue entries.
-The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). Each shard builds the images
-from the PR's code (tagged `:e2e-ci`) with the registry layer cache, boots its own stack with
+The suite runs as several Distributed and Standalone shards (counts in [Shards](#shards) below). On a pull
+request each shard builds the images from the PR's code (tagged `:e2e-ci`) with the registry layer cache.
+On merge groups, pushes, the nightly run and dispatches, the `e2e-images` jobs build each image once
+and every shard loads it from the run's artifacts (`.github/scripts/e2e_images.py`); a shard that
+cannot load one builds its images itself and says so in one log line. `e2e-images` builds the images
+every shard runs (the services and the backends); `e2e-images-frontend` builds the single shared
+frontend image (runtime container env configures `VITE_*` flags), so backend-only legs like
+`error-feed-db-control` do not wait for it. Each shard then boots its own stack with
 `bin/e2e up` and runs its share of the spec files with `bin/e2e test`; on failure it dumps
 `bin/e2e ps` and the last 200 log lines and uploads its own Playwright report. A `report` job then
 merges every shard's results into the one Playwright HTML report (7-day retention) and proves that
@@ -772,8 +785,9 @@ Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a bu
 hosted.
 
 Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
-code never receives paid runners): the registered Skills journeys worker keeps its existing
-`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+code never receives paid runners): the registered Skills journeys worker runs on hosted `ubuntu-24.04`
+by default; only a `SKILLS_JOURNEY_RUNNER` variable equal to `blacksmith` (any case) moves it to
+`blacksmith-8vcpu-ubuntu-2404`, in every merge group, whatever `BACKEND_QUEUE_RUNNER` says.
 
 These stay on their hosted labels:
 
@@ -790,7 +804,7 @@ not move already queued jobs; do not cancel `merge_group` runs by hand.
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
-leg (`E2E_SHARDS` in the workflow, currently 8 for Distributed; `E2E_STANDALONE_SHARDS`, currently 6
+leg (`E2E_SHARDS` in the workflow, currently 14 for Distributed; `E2E_STANDALONE_SHARDS`, currently 10
 for Standalone); it works locally too:
 
 ```bash
@@ -824,6 +838,11 @@ runners in November 2026:
   the durations file was 2,400 s short of the measured suite. With refreshed durations the plan puts
   about 1,380 test-seconds on each of eight Distributed shards. Standalone legs finished 5 to 10
   minutes before Distributed, so Standalone stays at six.
+- On 14 December the counts went from eight Distributed and six Standalone to 14 and 10 (#10251).
+  Over three queue runs each way, the slowest Distributed leg fell from 1,160-1,184 s to 906-936 s
+  and the slowest Standalone leg from 1,087-1,142 s to 736-766 s, about four and six minutes off.
+  Every leg of a run started within two minutes, so the extra legs did not wait for runners; each
+  still pays the fixed cost, about ten more legs per run.
 
 **Parity is a gate, not an assumption.** The `report` job lists the suite without `E2E_SHARD` and
 compares that with the merged results (`scripts/shard-report.mjs parity`). It fails when a listed
@@ -1293,15 +1312,31 @@ interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend
 with no topology declared is checked against its own targets API.
 
-### Registered Skills journeys on Blacksmith runners
+### Registered Skills journeys on hosted runners (Blacksmith override)
 
 `e2e-ci.yml` calls `skills-e2e-journeys.yml` **in the same Actions run**, after
 both package producers succeed. Each of the seven cases runs on its own
-ephemeral `blacksmith-8vcpu-ubuntu-2404` runner (8 vCPU, 32 GB, 160 GB disk), all
-seven in parallel. On a pull request, only the journeys the change can affect
+ephemeral runner, all seven in parallel:
+
+| Runner | When | Resources |
+| --- | --- | --- |
+| GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` | 8 vCPU, 32 GB RAM, 160 GB disk |
+
+The override is for occasional, explicitly chosen runs only. If hosted runners
+stop being free or stop fitting, the next tier is the GCP test project, not
+Blacksmith. While set, the override applies to every journey of every run and
+nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
+$10 per day. Actions expression comparison ignores case, so `Blacksmith`
+also selects it. Both runners share the same 185-minute job limit (170 minutes
+for the case), which keeps the journeys inside the merge queue's 240-minute check
+timeout; the hosted runner builds the images cold on half the CPUs, so a case
+takes longer there.
+
+On a pull request, only the journeys the change can affect
 run (`journeys` in the `changes` job of `e2e-ci.yml`): a change to shared Skills
 code, the stack or these workflows runs all seven, a journey-only change runs
-that journey, and an unrelated change runs none. Fork PRs run none (no paid runners for untrusted code); the dev push after merge runs all seven. Pushes to dev and main, merge
+that journey, and an unrelated change runs none. Fork PRs run none (untrusted code never gets a journey runner); the dev push after merge runs all seven. Pushes to dev and main, merge
 groups and nightly runs always run all seven. The runner verifies the pair against the producer digest and
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
@@ -1318,5 +1353,5 @@ How it is kept safe and private:
 
 1. The jobs hold only `contents: read`. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
 2. The job log is public, so the worker sends all build, stack and Playwright output to a private file on the runner, which is discarded with it. Only fixed stage names, UTC timestamps, failure locations and the validated result JSON are uploaded as the seven `skills-journey-*` artifacts.
-3. Each result is provenance `environment: blacksmith` with the runner label and this Actions run ID. `skills-coverage.py reconcile --run-id` accepts only this run's results, so an earlier run, another commit or a differently labelled result does not count.
-4. The Blacksmith GitHub app must have access to this repository. Set the required branch/merge-queue check to **E2E Tests Pass**.
+3. Each result carries the job's own runner identity and this Actions run ID: `environment: github` with runner `ubuntu-24.04`, or `environment: blacksmith` with runner `blacksmith-8vcpu-ubuntu-2404`. Both values come from the job's `runs-on` condition and env, never from pull request input, and on the hosted runner the worker also requires GitHub's `RUNNER_ENVIRONMENT=github-hosted`. `skills-coverage.py reconcile --run-id` accepts only these two exact pairs, with every record matching its file, and only this run's results, so an earlier run, another commit, an unknown runner or a crossed environment/label does not count.
+4. The Blacksmith GitHub app must have access to this repository for the override to work. Set the required branch/merge-queue check to **E2E Tests Pass**.

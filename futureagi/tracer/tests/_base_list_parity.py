@@ -157,15 +157,22 @@ def assert_sql_and_parameters_equal(actual, expected):
     Its lexer preserves exact token values; this is not split/join, SQL rendering,
     alias folding or an optimizer. Parameter type/value equality remains exact.
     """
+    _assert_parameters_equal(actual[1], expected[1])
+    actual_tokens = _significant_tokens(actual[0])
+    assert actual_tokens == _significant_tokens(expected[0]), "SQL token drift"
+
+
+def _significant_tokens(sql):
     from sqlparse import lexer, tokens
 
-    def significant(sql):
-        return tuple(
-            (kind, value)
-            for kind, value in lexer.tokenize(sql)
-            if kind not in tokens.Whitespace
-        )
+    return tuple(
+        (kind, value)
+        for kind, value in lexer.tokenize(sql)
+        if kind not in tokens.Whitespace
+    )
 
+
+def _assert_parameters_equal(actual, expected):
     def parameter_types(value):
         if isinstance(value, dict):
             return (
@@ -176,10 +183,58 @@ def assert_sql_and_parameters_equal(actual, expected):
             return (type(value), tuple(parameter_types(item) for item in value))
         return type(value)
 
-    assert actual[1] == expected[1] and parameter_types(actual[1]) == parameter_types(
-        expected[1]
-    ), "SQL parameter drift"
-    assert significant(actual[0]) == significant(expected[0]), "SQL token drift"
+    if actual != expected or parameter_types(actual) != parameter_types(expected):
+        raise AssertionError("SQL parameter drift")
+
+
+def _session_resource_mark_fragments():
+    """The five token runs the session resource-mark flag adds to the hydration.
+
+    They are the flag's own aggregate, its projection, its clause in the
+    has-attributes test, its per-session array and that array's outer column.
+    Each is an ``(anchor, run)`` pair: ``run`` is removed only where it follows
+    ``anchor`` directly. The four column runs only add a column, so they need
+    no anchor; the clause decides which rows hydrate, so it is anchored to the
+    end of the has-attributes test, where it must stay.
+    """
+    from tracer.services.simulation_recordings import recording_resource_path_sql
+
+    array = "groupArrayIf(session_resource_mark, has_span_attributes)"
+    return (
+        ("", f"max({recording_resource_path_sql()}) AS root_resource_mark,"),
+        ("", "root_resource_mark AS session_resource_mark,"),
+        ("OR length(mapKeys(latest_attrs_bool)) > 0", "OR root_resource_mark != 0"),
+        ("", f", {array} AS session_resource_mark_list"),
+        ("", ", root_page.session_resource_mark_list AS session_resource_mark_list"),
+    )
+
+
+def assert_sql_equal_without_session_resource_mark(actual, expected):
+    """Compare current page hydration SQL to a baseline that has no flag.
+
+    The session page hydration gained one flag per root (the resource-mark
+    columns). The baseline predates it, so exactly the five token runs of
+    ``_session_resource_mark_fragments`` are removed from ``actual``, each of
+    which must be present exactly once, after its anchor where it has one;
+    everything else, including every parameter and every anchor, is compared
+    exactly as ``assert_sql_and_parameters_equal`` does. ``expected`` is never
+    edited, so a flag-free baseline stays flag-free.
+    """
+    _assert_parameters_equal(actual[1], expected[1])
+    remaining = _significant_tokens(actual[0])
+    for anchor, fragment in _session_resource_mark_fragments():
+        lead = _significant_tokens(anchor)
+        run = _significant_tokens(fragment)
+        whole = lead + run
+        starts = [
+            index
+            for index in range(len(remaining) - len(whole) + 1)
+            if remaining[index : index + len(whole)] == whole
+        ]
+        assert len(starts) == 1, f"flag fragment not found exactly once: {fragment}"
+        cut = starts[0] + len(lead)
+        remaining = remaining[:cut] + remaining[cut + len(run) :]
+    assert remaining == _significant_tokens(expected[0]), "SQL token drift"
 
 
 def baseline_statements(builder_type):
@@ -319,6 +374,7 @@ def native_source_schema(client):
         completion_tokens Int32 DEFAULT 0, attrs_string Map(String,String),
         attrs_number Map(String,Float64), attrs_bool Map(String,UInt8),
         attributes_extra String DEFAULT '{}',
+        resource_attrs JSON(max_dynamic_paths=512),
         created_at DateTime64(6,'UTC'), updated_at DateTime64(6,'UTC'),
         _version UInt64, is_deleted UInt8 DEFAULT 0,
         model String DEFAULT '', provider String DEFAULT '', status String DEFAULT '', latency_ms Int32 DEFAULT 0

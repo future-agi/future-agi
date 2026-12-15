@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
@@ -54,6 +54,7 @@ LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit serv
 LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
 LIVEKIT_KEYS_REJECTED_MESSAGE = "LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET"
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
+SCOPE_BODY_BYTES = 4096
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
@@ -108,6 +109,9 @@ class ProviderProbe:
     # The URL is on the agent's own server (its host checked as the URL is built):
     # the request goes to the address checked as it connects, with no proxy.
     own_server: bool = False
+    # Lower-case text in a refusal's body that means the key is valid but lacks a
+    # permission or scope this check's endpoint needs, not that the key is wrong.
+    scope_limited_markers: tuple[str, ...] = ()
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -153,6 +157,15 @@ class ProbeResult:
 
 def _is_transient_status(status: int) -> bool:
     return status >= 500 or status in TRANSIENT_HTTP_STATUSES
+
+
+def _scope_limited(response: Any, markers: tuple[str, ...]) -> bool:
+    """Whether a refusal's body says the key lacks a permission the check needs."""
+    content = getattr(response, "content", b"")
+    if not markers or not isinstance(content, bytes):
+        return False
+    text = content[:SCOPE_BODY_BYTES].decode("utf-8", "replace").lower()
+    return any(marker in text for marker in markers)
 
 
 def configured_base(
@@ -434,6 +447,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             },
         ),
         fallback_rejected_statuses=frozenset({401, 403}),
+        # A restricted key without "List models" read access.
+        scope_limited_markers=("missing scopes",),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -479,6 +494,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped Deepgram keys (e.g. usage:write) get 403 on /v1/projects; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key whose role cannot read projects.
+        scope_limited_markers=("insufficient permissions",),
     ),
     "cartesia": ProviderProbe(
         "Cartesia",
@@ -498,6 +515,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped ElevenLabs keys without user_read get 403 on /v1/user; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key limited to some endpoints, without user_read.
+        scope_limited_markers=("missing_permissions",),
     ),
     "agentcc": ProviderProbe(
         "Agent Command Center",
@@ -513,6 +532,97 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         base_aliases=AGENTCC_BASE_ALIASES,
     ),
 }
+
+_ADD_IT = "is missing. Add it to connect and build."
+_ADD_THEM = "are missing. Add them to connect and build."
+_LLM_KEY = ("{} key for the agent's LLM", _ADD_IT)
+_TTS_KEY = ("{} key for text-to-speech", _ADD_IT)
+_TARGET_CREDENTIALS = ("{} credentials to reach the agent", _ADD_THEM)
+_PROBE_PURPOSES = {
+    "livekit": _TARGET_CREDENTIALS,
+    "vapi": _TARGET_CREDENTIALS,
+    "retell": _TARGET_CREDENTIALS,
+    "openai": _LLM_KEY,
+    "anthropic": _LLM_KEY,
+    "gemini": _LLM_KEY,
+    "agentcc": _LLM_KEY,
+    "deepgram": ("{} key for speech-to-text", _ADD_IT),
+    "cartesia": _TTS_KEY,
+    "elevenlabs": _TTS_KEY,
+}
+_ALTERNATE_KEY_NAMES = {"ELEVEN_API_KEY": "elevenlabs"}
+_KEY_PROBES = {
+    **{alias: name for name, spec in PROVIDER_PROBES.items() for alias in spec.aliases},
+    **_ALTERNATE_KEY_NAMES,
+}
+
+
+def probed_names(provider: str) -> tuple[str, ...]:
+    """Every name a provider's probe reads: its keys, its base URLs and the
+    alternate names its key goes by."""
+    spec = PROVIDER_PROBES[provider]
+    return (
+        *spec.aliases,
+        *spec.base_aliases,
+        *(alt for alt, name in _ALTERNATE_KEY_NAMES.items() if name == provider),
+    )
+
+
+def _credential_purpose(name: str) -> tuple[str, str, str]:
+    label = PROVIDER_PROBES[name].label
+    purpose, missing = _PROBE_PURPOSES[name]
+    return label, purpose.format(label), f"{purpose.format(label)} {missing}"
+
+
+_EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
+    "AZURE_OPENAI_API_KEY": (
+        "Azure OpenAI",
+        "Azure OpenAI key for the agent's LLM",
+        f"Azure OpenAI key for the agent's LLM {_ADD_IT}",
+    ),
+    "CO_API_KEY": (
+        "Cohere",
+        "Cohere key for the agent's LLM",
+        f"Cohere key for the agent's LLM {_ADD_IT}",
+    ),
+    "GOOGLE_API_KEY": (
+        "Google",
+        "Google key for the agent's LLM",
+        f"Google key for the agent's LLM {_ADD_IT}",
+    ),
+    "GROQ_API_KEY": (
+        "Groq",
+        "Groq key for the agent's LLM",
+        f"Groq key for the agent's LLM {_ADD_IT}",
+    ),
+    "MISTRAL_API_KEY": (
+        "Mistral",
+        "Mistral key for the agent's LLM",
+        f"Mistral key for the agent's LLM {_ADD_IT}",
+    ),
+}
+
+CREDENTIAL_PURPOSES: dict[str, tuple[str, str, str]] = {
+    **{
+        alias: _credential_purpose(name)
+        for alias, name in _KEY_PROBES.items()
+        if name in _PROBE_PURPOSES
+    },
+    **_EXTRA_MODEL_PURPOSES,
+}
+VALIDATED_API_KEYS = frozenset(
+    alias for alias in _KEY_PROBES if alias.endswith("_API_KEY")
+)
+
+LLM_API_KEYS: frozenset[str] = frozenset(
+    alias
+    for alias, name in _KEY_PROBES.items()
+    if name in ("openai", "anthropic", "gemini", "agentcc")
+)
+
+MODEL_PROVIDER_API_KEYS: frozenset[str] = LLM_API_KEYS | frozenset(
+    _EXTRA_MODEL_PURPOSES
+)
 
 
 def _request(
@@ -663,6 +773,18 @@ def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) 
     )
 
 
+def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) -> bool:
+    """Whether ``url``, built under a configured base, is the very URL the probe builds
+    with no base set: the provider's own address."""
+    unset = {
+        name: value for name, value in values.items() if name not in spec.base_aliases
+    }
+    try:
+        return spec.build(unset).url == url
+    except (KeyError, ValueError):
+        return False
+
+
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     """Exercise one provider's credentials. Callers pass only providers that ``applies``."""
     spec = PROVIDER_PROBES[provider]
@@ -699,12 +821,17 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             reason_code=reason_code,
         )
 
+    sent_base = base_name
     try:
         request = spec.build(values)
+        if base_name and _builds_unset_url(spec, values, request.url):
+            # The provider's own address, as an unset base builds it: sent the same
+            # way, so the provider's answer reads the same.
+            sent_base = ""
         response = _request(
             request.method,
             request.url,
-            base_name=base_name,
+            base_name=sent_base,
             own_server=spec.own_server,
             headers=dict(request.headers),
             json={} if request.method == "POST" else None,
@@ -752,7 +879,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     fallback_failed: str | None = None
     first_status = response.status_code
     if (
-        base_name
+        sent_base
         and spec.compatible_fallback is not None
         and response.status_code >= 400
         and not _key_refused(spec, response)
@@ -770,6 +897,22 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
                 error=type(exc).__name__,
             )
             fallback_failed = type(exc).__name__
+    elif response.status_code in {401, 403} and _scope_limited(
+        response, spec.scope_limited_markers
+    ):
+        logger.info(
+            "credential_probe_scope_limited",
+            provider=provider,
+            status=response.status_code,
+        )
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} recognised {named}, but the key lacks permission "
+            f"for this check (HTTP {response.status_code}); treated as valid",
+        )
     if 300 <= response.status_code < 400:
         return failed(
             base_fault,
@@ -855,9 +998,45 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     return ProbeResult(provider, spec.label, base_fault, False, message, retryable=True)
 
 
+def _under_alternate_names(
+    values: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The values with a key given only under its alternate name (ELEVEN_API_KEY) set
+    under the name its probe reads, and which names were moved that way."""
+    moved: dict[str, str] = {}
+    values = dict(values)
+    for alternate, name in _ALTERNATE_KEY_NAMES.items():
+        aliases = PROVIDER_PROBES[name].aliases
+        if len(aliases) != 1 or str(values.get(aliases[0]) or "").strip():
+            continue
+        if str(values.get(alternate) or "").strip():
+            values[aliases[0]] = values[alternate]
+            moved[aliases[0]] = alternate
+    return values, moved
+
+
+def _named_as_given(result: ProbeResult, moved: Mapping[str, str]) -> ProbeResult:
+    if not moved.keys() & set(result.aliases):
+        return result
+    message = result.message
+    for name, alternate in moved.items():
+        message = message.replace(name, alternate)
+    return replace(
+        result,
+        aliases=tuple(moved.get(alias, alias) for alias in result.aliases),
+        message=message,
+    )
+
+
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
     """Probe every provider whose full alias set is present, concurrently within a
-    bounded wall-clock budget. Order follows the registry."""
+    bounded wall-clock budget. Order follows the registry. A key given under an
+    alternate name is probed as its provider's and reported under the name given."""
+    values, moved = _under_alternate_names(values)
+    return [_named_as_given(result, moved) for result in _probe_all(values)]
+
+
+def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
     applicable = [
         name for name, spec in PROVIDER_PROBES.items() if spec.applies(values)
     ]

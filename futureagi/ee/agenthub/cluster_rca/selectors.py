@@ -166,19 +166,56 @@ def current_finding_ids_by_trace(
     return result
 
 
+def list_omega_attributions_for_cluster(
+    cluster_uuid: str, limit: int = 8
+) -> list[dict[str, object]]:
+    """[transitive] Preload Omega v20.9 grounded origin -> symptom span attributions
+    for a tenant-validated cluster so the EE cluster-RCA agent starts from verified
+    causal chains instead of re-scanning raw spans from scratch.
+    """
+    findings = list(
+        _current_findings(cluster_uuid)
+        .select_related("report")
+        .prefetch_related("attributions")
+        .order_by("-report__recorded_at", "ordinal")[:limit]
+    )
+    out: list[dict[str, object]] = []
+    for f in findings:
+        roles: dict[str, dict[str, object]] = {}
+        for attr in f.attributions.all():
+            roles[attr.role] = {
+                "status": attr.status,
+                "span_id": attr.span_id,
+                "explanation": (attr.explanation or "")[:240],
+            }
+        out.append(
+            {
+                "trace_id": str(f.report.trace_id) if f.report.trace_id else None,
+                "finding_id": f.finding_id,
+                "kind": f.category or f.kind,
+                "fix_layer": f.fix_layer,
+                "statement": (f.statement or "")[:320],
+                "origin": roles.get("origin"),
+                "symptom": roles.get("symptom"),
+            }
+        )
+    return out
+
+
 # ── TraceErrorGroup (the cluster) ────────────────────────────────────────────
 
 
 def resolve_cluster_context(cluster_ref: str, project_id: str) -> dict | None:
     """[explicit] Resolve a cluster ref (UUID or CharField label) to
-    ``{uuid, label, project_id}`` or ``None``. ``project_id`` is REQUIRED and
-    enforced on BOTH branches (by id and by label), so a foreign-tenant cluster
-    can't resolve and have the agent adopt that project."""
+    ``{uuid, label, project_id, source, eval_config_id}`` or ``None``.
+    ``project_id`` is REQUIRED and enforced on BOTH branches (by id and by
+    label), so a foreign-tenant cluster can't resolve and have the agent adopt
+    that project."""
     ref = str(cluster_ref)
     qs = (
         _visible_clusters()
         .filter(project_id=project_id)
-        .only("id", "cluster_id", "project_id")
+        .only("id", "cluster_id", "project_id", "source", "eval_config_id")
     )
     try:
         uuid.UUID(ref)
@@ -191,6 +228,8 @@ def resolve_cluster_context(cluster_ref: str, project_id: str) -> dict | None:
         "uuid": str(row.id),
         "label": row.cluster_id,
         "project_id": str(row.project_id),
+        "source": row.source,
+        "eval_config_id": str(row.eval_config_id) if row.eval_config_id else None,
     }
 
 
@@ -482,7 +521,8 @@ def trace_eval_results(project_id: str, trace_uuid: str) -> list[EvalLogger]:
 
 def get_eval_result_for_read(scope_q: Q, eval_uuid: str) -> EvalLogger | None:
     """[transitive] One eval row for ``read(eval_result)`` — the ``scope_q`` is the
-    project guard (membership in this cluster's evidence). ``None`` if absent.
+    project guard (membership in this cluster's evidence on this project's spans,
+    see the agent's _project_eval_scope_q). ``None`` if absent.
     select_related('custom_eval_config')."""
     return (
         EvalLogger.objects.filter(scope_q)

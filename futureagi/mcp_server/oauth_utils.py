@@ -4,8 +4,9 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
@@ -87,10 +88,23 @@ def generate_authorization_code() -> str:
 
 
 def generate_oauth_token(
-    user_id, org_id, workspace_id, client_id, scope, expires_in=3600
+    user_id,
+    org_id,
+    workspace_id,
+    client_id,
+    scope,
+    expires_in=3600,
+    *,
+    session_hash: str | None = None,
+    grant_id: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    cache_backed=False,
+    db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+    expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
     payload = {
         "type": "mcp_oauth",
         "user_id": str(user_id),
@@ -100,6 +114,20 @@ def generate_oauth_token(
         "scope": scope,
         "expires_at": expires_at.isoformat(),
     }
+    if session_hash:
+        payload["session_hash"] = session_hash
+    if grant_id:
+        payload["grant_id"] = grant_id
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
+    if cache_backed:
+        payload["cache_backed"] = True
+    if db_backed:
+        payload["db_backed"] = True
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
@@ -108,21 +136,55 @@ def generate_oauth_token(
 # Workers that accept "mcp_refresh" ignore the scope claim. A distinct wire
 # type makes those workers reject a scoped grant during a rollout or rollback.
 SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
+REFRESH_TOKEN_EXPIRY_SECONDS = 30 * 24 * 3600
 
 
-def generate_refresh_token(user_id, org_id, client_id, scope):
+def generate_refresh_token(
+    user_id,
+    org_id,
+    client_id,
+    scope,
+    *,
+    session_hash: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    expires_in: int = REFRESH_TOKEN_EXPIRY_SECONDS,
+):
     """Generate an encrypted refresh token bound to the original grant."""
+    now = datetime.now(UTC)
     payload = {
         "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
         "scope": scope,
-        "issued_at": datetime.now(timezone.utc).isoformat(),
+        "issued_at": now.isoformat(),
+        "expires_at": (now + timedelta(seconds=expires_in)).isoformat(),
     }
+    if session_hash:
+        payload["session_hash"] = session_hash
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
+
+
+def session_hash_matches(user, token_session_hash: object) -> bool:
+    """Whether a token's bound session auth hash still matches ``user``.
+
+    A password change or reset rotates ``user.get_session_auth_hash()``, so any
+    grant carrying a pre-reset hash stops matching.
+    """
+    if not isinstance(token_session_hash, str) or not token_session_hash:
+        return False
+    current = user.get_session_auth_hash()
+    return bool(current) and hmac.compare_digest(current, token_session_hash)
 
 
 def decrypt_oauth_token(token):
@@ -135,10 +197,17 @@ def decrypt_oauth_token(token):
         if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
 
-        # Check expiry for access tokens
+        # Check expiry for access tokens and refresh tokens carrying expires_at
         if payload.get("type") == "mcp_oauth":
             expires_at = datetime.fromisoformat(payload["expires_at"])
-            if datetime.now(timezone.utc) > expires_at:
+            if datetime.now(UTC) > expires_at:
+                return None
+        elif (
+            payload.get("type") == SCOPED_REFRESH_TOKEN_TYPE
+            and payload.get("expires_at") is not None
+        ):
+            expires_at = datetime.fromisoformat(payload["expires_at"])
+            if datetime.now(UTC) > expires_at:
                 return None
 
         return payload
@@ -146,7 +215,9 @@ def decrypt_oauth_token(token):
         return None
 
 
-_LEGACY_SHA256_HEX_LENGTH = 64  # bare unsalted SHA-256 hex digest (pre-salting format)
+_LEGACY_SHA256_HEX_RE = re.compile(
+    r"[0-9a-f]{64}"
+)  # bare unsalted SHA-256 hex digest (pre-salting format)
 
 
 def hash_client_secret(secret):
@@ -165,9 +236,21 @@ def verify_client_secret(secret, stored_hash):
     Hashes stored before salting was introduced (bare unsalted SHA-256 hex)
     are still accepted so existing clients keep working; newly stored hashes
     always use the salted format.
+
+    Returns False, never raises, for a non-string secret, a secret that
+    cannot be encoded as UTF-8, or a stored hash that names a known hasher
+    but has a malformed body.
     """
-    if stored_hash and len(stored_hash) == _LEGACY_SHA256_HEX_LENGTH:
-        return hmac.compare_digest(
-            hashlib.sha256(secret.encode()).hexdigest(), stored_hash
-        )
-    return check_password(secret, stored_hash)
+    if not isinstance(secret, str):
+        return False
+    try:
+        if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(
+            stored_hash
+        ):
+            return hmac.compare_digest(
+                hashlib.sha256(secret.encode()).hexdigest(), stored_hash
+            )
+        return check_password(secret, stored_hash)
+    except (ValueError, TypeError, IndexError, OverflowError):
+        # UnicodeEncodeError (a lone surrogate) is a ValueError.
+        return False

@@ -8,13 +8,17 @@
  * This file lives outside src/generated/ because codegen replaces that tree.
  */
 import { describe, it, expect } from "vitest";
-import {
-  ApiDeploymentInfoListResponse,
-} from "src/generated/api-contracts/api.zod";
+import { ApiDeploymentInfoListResponse } from "src/generated/api-contracts/api.zod";
 
 const response = (sdkUrls) => ({
   status: true,
-  result: { mode: "oss", host_update_status: false, sdk_urls: sdkUrls },
+  result: {
+    mode: "oss",
+    total_spend_budgets_enforced: false,
+    budget_notices_delivered: false,
+    host_update_status: false,
+    sdk_urls: sdkUrls,
+  },
 });
 
 describe("generated deployment info response", () => {
@@ -27,6 +31,15 @@ describe("generated deployment info response", () => {
     const urls = {
       api_url: "https://fi.acme.test",
       traces_url: "https://otlp.acme.test",
+    };
+    const parsed = ApiDeploymentInfoListResponse.parse(response(urls));
+    expect(parsed.result.sdk_urls).toEqual(urls);
+  });
+
+  it("accepts non-prod Cloud URLs with blank traces_url", () => {
+    const urls = {
+      api_url: "https://dev.api.futureagi.com",
+      traces_url: "",
     };
     const parsed = ApiDeploymentInfoListResponse.parse(response(urls));
     expect(parsed.result.sdk_urls).toEqual(urls);

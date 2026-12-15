@@ -1,3 +1,4 @@
+import math
 from collections import defaultdict
 from typing import cast
 
@@ -6,7 +7,7 @@ from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import (
     Avg,
     Count,
-    DecimalField,
+    F,
     FloatField,
     Max,
     Min,
@@ -15,12 +16,16 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import QueryDict, StreamingHttpResponse
+from django.http import QueryDict
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
@@ -36,6 +41,12 @@ from agentcc.serializers.request_queries import (
     GatewayRequestLogQuerySerializer,
     GatewayRequestLogStatusQuerySerializer,
 )
+from agentcc.services.cost_pricing import (
+    COST_SOURCE_UNPRICED,
+    PRICED_LOG_Q,
+    UNPRICED_LOG_Q,
+    effective_cost_expression,
+)
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -49,7 +60,8 @@ def _parse_bool(value):
     """Parse a string boolean query param."""
     if value is None:
         return None
-    return value.lower() in ("true", "1")
+    # Same spellings the query serializer's BooleanField accepts as true.
+    return str(value).strip().lower() in ("true", "t", "1", "yes", "y", "on")
 
 
 def _parse_int(value, default=None):
@@ -169,6 +181,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
+        account_pool_ids = _parse_csv(params.get("account_pool_id"))
+        if account_pool_ids:
+            queryset = queryset.filter(
+                _metadata_matches_any("account_pool_id", account_pool_ids)
+            )
+
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
 
@@ -184,6 +202,19 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         is_error = params.get("is_error")
         if is_error not in (None, ""):
             queryset = queryset.filter(is_error=_parse_bool(is_error))
+
+        metadata_error = params.get("metadata_error")
+        if metadata_error not in (None, ""):
+            has_error = (
+                Q(metadata__has_key="metadata_error")
+                & ~Q(metadata__metadata_error="")
+                & ~Q(metadata__metadata_error=None)
+            )
+            queryset = (
+                queryset.filter(has_error)
+                if _parse_bool(metadata_error)
+                else queryset.exclude(has_error)
+            )
 
         cache_hit = params.get("cache_hit")
         if cache_hit not in (None, ""):
@@ -202,6 +233,34 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         is_stream = params.get("is_stream")
         if is_stream not in (None, ""):
             queryset = queryset.filter(is_stream=_parse_bool(is_stream))
+
+        account_pool_raw = params.get("account_pool_id")
+        if account_pool_raw:
+            account_pool_ids = [
+                part.strip()
+                for part in str(account_pool_raw).split(",")
+                if part.strip()
+            ]
+            if account_pool_ids:
+                queryset = queryset.filter(
+                    metadata__account_pool_id__in=account_pool_ids
+                )
+
+        is_unpriced = params.get("is_unpriced")
+        if is_unpriced not in (None, ""):
+            queryset = queryset.filter(
+                UNPRICED_LOG_Q if _parse_bool(is_unpriced) else PRICED_LOG_Q
+            )
+
+        cost_sources = _parse_csv(params.get("cost_source"))
+        if cost_sources:
+            cost_source_match = Q()
+            for source in cost_sources:
+                if source == COST_SOURCE_UNPRICED:
+                    cost_source_match |= UNPRICED_LOG_Q
+                else:
+                    cost_source_match |= Q(metadata__contains={"cost_source": source})
+            queryset = queryset.filter(cost_source_match)
 
         # Date range filters
         started_after = params.get("started_after")
@@ -225,19 +284,29 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         if max_latency is not None:
             queryset = queryset.filter(latency_ms__lte=max_latency)
 
+        has_cost_range = False
         min_cost = params.get("min_cost")
         if min_cost is not None:
             try:
-                queryset = queryset.filter(cost__gte=float(min_cost))
+                parsed_min = float(min_cost)
+                if math.isfinite(parsed_min):
+                    queryset = queryset.filter(cost__gte=parsed_min)
+                    has_cost_range = True
             except (ValueError, TypeError):
                 pass
 
         max_cost = params.get("max_cost")
         if max_cost is not None:
             try:
-                queryset = queryset.filter(cost__lte=float(max_cost))
+                parsed_max = float(max_cost)
+                if math.isfinite(parsed_max):
+                    queryset = queryset.filter(cost__lte=parsed_max)
+                    has_cost_range = True
             except (ValueError, TypeError):
                 pass
+
+        if has_cost_range:
+            queryset = queryset.filter(PRICED_LOG_Q)
 
         min_tokens = _parse_int(params.get("min_tokens"))
         if min_tokens is not None:
@@ -266,7 +335,18 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 "-status_code",
             }
             if ordering in allowed:
-                queryset = queryset.order_by(ordering)
+                if ordering == "cost":
+                    queryset = queryset.annotate(
+                        _effective_cost=effective_cost_expression()
+                    ).order_by(F("_effective_cost").asc(nulls_last=True), "-started_at")
+                elif ordering == "-cost":
+                    queryset = queryset.annotate(
+                        _effective_cost=effective_cost_expression()
+                    ).order_by(
+                        F("_effective_cost").desc(nulls_last=True), "-started_at"
+                    )
+                else:
+                    queryset = queryset.order_by(ordering)
 
         return queryset
 
@@ -374,25 +454,31 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             if ordering not in allowed_ordering:
                 ordering = "-last_request_at"
 
-            sessions = (
-                queryset.values("session_id")
-                .annotate(
-                    request_count=Count("id"),
-                    total_cost=Coalesce(
-                        Sum("cost"), Value(0), output_field=DecimalField()
-                    ),
-                    total_tokens=Coalesce(Sum("total_tokens"), Value(0)),
-                    avg_latency=Coalesce(
-                        Avg("latency_ms"), Value(0), output_field=FloatField()
-                    ),
-                    first_request_at=Min("started_at"),
-                    last_request_at=Max("started_at"),
-                    error_count=Count("id", filter=Q(is_error=True)),
-                    models=ArrayAgg("model", distinct=True),
-                    providers=ArrayAgg("provider", distinct=True),
-                )
-                .order_by(ordering)
+            sessions_qs = queryset.values("session_id").annotate(
+                request_count=Count("id"),
+                priced_request_count=Count("id", filter=PRICED_LOG_Q),
+                unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+                total_cost=Sum("cost", filter=PRICED_LOG_Q),
+                total_tokens=Coalesce(Sum("total_tokens"), Value(0)),
+                avg_latency=Coalesce(
+                    Avg("latency_ms"), Value(0), output_field=FloatField()
+                ),
+                first_request_at=Min("started_at"),
+                last_request_at=Max("started_at"),
+                error_count=Count("id", filter=Q(is_error=True)),
+                models=ArrayAgg("model", distinct=True),
+                providers=ArrayAgg("provider", distinct=True),
             )
+            if ordering == "total_cost":
+                sessions = sessions_qs.order_by(
+                    F("total_cost").asc(nulls_last=True), "-last_request_at"
+                )
+            elif ordering == "-total_cost":
+                sessions = sessions_qs.order_by(
+                    F("total_cost").desc(nulls_last=True), "-last_request_at"
+                )
+            else:
+                sessions = sessions_qs.order_by(ordering)
 
             page = self.paginate_queryset(list(sessions))
             if page is not None:
@@ -447,18 +533,20 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 )
 
             fmt = request.query_params.get("export_format", "csv").lower()
+            # The export stops once the requester leaves the organization.
+            organization = get_request_organization(request)
 
             if fmt == "json":
-                response = StreamingHttpResponse(
-                    export_json(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_json(queryset), request, organization),
                     content_type="application/x-ndjson",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
                 )
             else:
-                response = StreamingHttpResponse(
-                    export_csv(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_csv(queryset), request, organization),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = (

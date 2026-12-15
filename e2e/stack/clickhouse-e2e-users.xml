@@ -1,0 +1,10 @@
+<!-- E2E-only override on top of deploy/standalone/clickhouse/users.d/zz-small-host.xml. -->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>4</max_threads>
+            <input_format_parallel_parsing>1</input_format_parallel_parsing>
+            <output_format_parallel_formatting>1</output_format_parallel_formatting>
+        </default>
+    </profiles>
+</clickhouse>

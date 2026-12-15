@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "loadninja"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/loadninja/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "SmartBear LoadNinja API key"
+      help: "API credential from your SmartBear LoadNinja developer settings."
+      helpUrl: "https://support.smartbear.com/loadninja/docs/api/index.html"
+  verify:
+    tool: "list_ln_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.smartbear.com/loadninja/docs/api/index.html"
+    format: "openapi-3"
+    sha256: "3c0f1c4ca7de8e73360da9ca268a7167cf8e369432395de42c4107d6b8e36a6c"
+    licence: "Vendor API specification at loadninja.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.smartbear.com/loadninja/docs/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

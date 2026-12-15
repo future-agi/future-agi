@@ -5,7 +5,7 @@ records what it did on the version's side row and can run again."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +20,7 @@ from simulate.services.agent_contracts import (
     store_version_contract,
     stored_read_contract,
 )
+from simulate.services.agent_reading import MODEL_ERROR, gateway_failure_kind
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
 from simulate.services.connected_agent_config import CONNECTION_ERRORS
@@ -35,6 +36,7 @@ logger = structlog.get_logger(__name__)
 
 Status = HarnessAgentVersionRuntime.PreflightStatus
 SourceKind = HarnessAgentVersionRuntime.SourceKind
+Trigger = HarnessAgentVersionRuntime.Trigger
 CODE_KINDS = (SourceKind.GITHUB, SourceKind.ARCHIVE)
 
 STEP_SNAPSHOT = "snapshot"
@@ -44,6 +46,7 @@ STEP_DONE = "done"
 # A reading that cannot be had after its retries; the version can be retried by hand.
 UNAVAILABLE = "agent_reading_unavailable"
 SUPERSEDED = "superseded"
+NO_PRIOR_READING = "no_prior_reading"
 
 
 @dataclass(frozen=True)
@@ -60,12 +63,14 @@ def reading_enabled() -> bool:
 
 def workflow_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
     """Whether a version goes through the workflow: a code version of an Agents-page
-    agent while readings are on. Every other version keeps the plain check."""
+    agent while readings are on, unless a credentials-only change has no parent
+    reading to reuse. Every other version keeps the plain check."""
     return (
         reading_enabled()
         and runtime is not None
         and runtime.source_kind in CODE_KINDS
         and (runtime.agent_payload or {}).get("definition_owner") == CONNECTED_OWNER
+        and not _skips_unread_credentials_reading(runtime)
     )
 
 
@@ -75,14 +80,16 @@ def workflow_applies_to(version_id: Any) -> bool:
 
 def document_reading_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
     """Whether a version is read only for its document: a later code version of an
-    agent made with its environment, while readings are on. Its first version takes
-    the document its environment's build writes."""
+    agent made with its environment, while readings are on, unless a credentials-only
+    change has no parent reading to reuse. Its first version takes the document its
+    environment's build writes."""
     return (
         reading_enabled()
         and runtime is not None
         and runtime.parent_id is not None
         and runtime.source_kind in CODE_KINDS
         and (runtime.agent_payload or {}).get("definition_owner") != CONNECTED_OWNER
+        and not _skips_unread_credentials_reading(runtime)
     )
 
 
@@ -147,6 +154,9 @@ def supersede(version_id: Any) -> list[str]:
                 preflight_report=report,
                 updated_at=timezone.now(),
             )
+            from simulate.services.harness_held_builds import release_on_commit
+
+            release_on_commit(older_id)
         superseded.append(str(older_id))
         logger.info(
             "agent_version_superseded",
@@ -232,15 +242,40 @@ def _same_code(
     )
 
 
+def _same_source(
+    runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
+) -> bool:
+    if _same_code(runtime, parent):
+        return True
+    if (
+        runtime.source_kind != SourceKind.GITHUB
+        or parent.source_kind != SourceKind.GITHUB
+    ):
+        return False
+    mine, theirs = runtime.source or {}, parent.source or {}
+    if mine.get("commit_sha") or theirs.get("commit_sha"):
+        return False
+    return (
+        bool(mine.get("repository"))
+        and mine.get("repository") == theirs.get("repository")
+        and (mine.get("ref") or "") == (theirs.get("ref") or "")
+        and (mine.get("subfolder") or "") == (theirs.get("subfolder") or "")
+    )
+
+
 def _reuse_parent_reading(
     runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
 ) -> bool:
     """A version on the same code as its parent takes the parent's document and
-    contract; no reading runs."""
+    contract; no reading runs. A code version reuses its parent's reading only
+    when the parent also has a stored contract."""
     document = stored_agent(
         parent.agent_version_id, with_raw_setup=True, include_stale=True
     )
     if document is None:
+        return False
+    contract = stored_read_contract(parent.agent_version_id)
+    if runtime.source_kind in CODE_KINDS and contract is None:
         return False
     setup = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=parent.agent_version_id
@@ -260,20 +295,54 @@ def _reuse_parent_reading(
             code=exc.code,
         )
         return False
-    contract = stored_read_contract(parent.agent_version_id)
     if contract:
-        store_version_contract(
+        stored = store_version_contract(
             organization_id=runtime.organization_id,
             agent_version_id=runtime.agent_version_id,
             contract=contract,
         )
+        if runtime.source_kind in CODE_KINDS and not stored:
+            return False
     return True
 
 
-def _has_stored_document(version_id: Any) -> bool:
-    return AgentVersionSetup.no_workspace_objects.filter(
+def _has_stored_document(version_id: Any, *, require_contract: bool = False) -> bool:
+    qs = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=version_id, status=AgentVersionSetup.Status.STORED
-    ).exists()
+    )
+    if require_contract:
+        qs = qs.exclude(contract_object_key="")
+    return qs.exists()
+
+
+def _skips_unread_credentials_reading(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> bool:
+    """Whether a credentials-only change on the same code as a passing parent
+    should skip reading because that parent has no stored reading to reuse."""
+    if (
+        runtime is None
+        or getattr(runtime, "trigger", None) != Trigger.CREDENTIALS
+        or not runtime.parent_id
+        or runtime.source_kind not in CODE_KINDS
+    ):
+        return False
+    parent = (
+        HarnessAgentVersionRuntime.no_workspace_objects.defer("credential_blob")
+        .filter(id=runtime.parent_id)
+        .first()
+    )
+    if (
+        parent is None
+        or parent.preflight_status not in (Status.PASSED, Status.LEGACY)
+        or not _same_source(runtime, parent)
+    ):
+        return False
+    return not _has_stored_document(parent.agent_version_id)
+
+
+def skips_unread_credentials_reading(version_id: Any) -> bool:
+    return _skips_unread_credentials_reading(_side_row(version_id))
 
 
 def reuse_parent_reading(version_id: Any) -> str | None:
@@ -281,7 +350,11 @@ def reuse_parent_reading(version_id: Any) -> str | None:
     the same code; the parent's version id when that happened, else None and the
     version is to be read."""
     runtime = _side_row(version_id)
-    if runtime is None or not runtime.parent_id or _has_stored_document(version_id):
+    if runtime is None or not runtime.parent_id:
+        return None
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         return None
     parent = (
         HarnessAgentVersionRuntime.no_workspace_objects.defer("credential_blob")
@@ -298,16 +371,22 @@ def reuse_parent_reading(version_id: Any) -> str | None:
 
 
 def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
-    """Read the version's agent, unless it already has a document or its parent's
-    reading stands for the same code. A failure the next attempt may outlive is
-    raised; any other is returned. ``check_id`` names the check, the same on every
-    retry of this step; the reading's charge is keyed by it."""
+    """Read the version's agent, unless it already has a document, its parent's
+    reading stands for the same code, or a credentials-only change has no parent
+    reading to reuse. A failure the next attempt may outlive is raised; any other
+    is returned. ``check_id`` names the check, the same on every retry of this
+    step; the reading's charge is keyed by it."""
     runtime = _side_row(version_id)
     if runtime is None or runtime.preflight_status != Status.PENDING:
         return StepOutcome("skipped", code="not_pending")
-    if _has_stored_document(version_id):
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         _note(version_id, reading={"status": "stored"})
         return StepOutcome("skipped", code="already_read")
+    if _skips_unread_credentials_reading(runtime):
+        _note(version_id, reading={"status": "skipped", "code": NO_PRIOR_READING})
+        return StepOutcome("skipped", code=NO_PRIOR_READING)
     _note(version_id, step=STEP_READING)
     reused_from = reuse_parent_reading(version_id)
     if reused_from is not None:
@@ -373,6 +452,9 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
             preflighted_at=now,
             updated_at=now,
         )
+        from simulate.services.harness_held_builds import release_on_commit
+
+        release_on_commit(version_id)
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
@@ -477,6 +559,47 @@ _REPORT_ERROR_MESSAGES: dict[str, str] = {
 }
 
 
+def format_missing_credentials(
+    missing: Iterable[str],
+    credential_choices: Iterable[Mapping[str, Any]] = (),
+) -> list[str]:
+    """Human-readable missing credential clauses: strict names as-is, and each
+    unsatisfied OR choice collapsed to ``one of A or B``."""
+    missing_list = [str(name) for name in missing if name]
+    missing_set = set(missing_list)
+    unsatisfied = [
+        choice
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+        and not choice.get("satisfied")
+        and choice.get("options")
+        and any(
+            str(alias) in missing_set
+            for option in choice.get("options") or []
+            for alias in option
+        )
+    ]
+    if not unsatisfied:
+        return missing_list
+    choice_aliases = {
+        str(alias)
+        for choice in unsatisfied
+        for option in choice.get("options") or []
+        for alias in option
+    }
+    strict = [name for name in missing_list if name not in choice_aliases]
+    choice_clauses = [
+        "one of "
+        + " or ".join(
+            " + ".join(str(alias) for alias in option)
+            for option in choice["options"]
+            if option
+        )
+        for choice in unsatisfied
+    ]
+    return [*strict, *choice_clauses]
+
+
 def preflight_failure_message(
     report: Mapping[str, Any] | None,
     *,
@@ -492,7 +615,10 @@ def preflight_failure_message(
         )
     missing = sorted(str(name) for name in data.get("missing") or [] if name)
     if missing:
-        return "Missing credentials: " + ", ".join(missing)
+        formatted = format_missing_credentials(
+            missing, data.get("credential_choices") or ()
+        )
+        return "Missing credentials: " + ", ".join(formatted)
     failed = failed_check
     if failed is None:
         failed = next(
@@ -557,7 +683,10 @@ def preflight_failure_message(
         )
     if check_id == "credentials_present":
         if check_missing:
-            return "Missing required target credentials: " + ", ".join(check_missing)
+            formatted = format_missing_credentials(
+                check_missing, data.get("credential_choices") or ()
+            )
+            return "Missing required target credentials: " + ", ".join(formatted)
         return "Required target credentials are missing."
     if check_id == "credential_files":
         if check_missing:
@@ -591,6 +720,15 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
         one for one in counted if one[1] is not None and (one[0] or 0) >= one[1]
     ]
     return max(exhausted or counted, key=lambda one: one[0] or 0)
+
+
+def reading_provider_failure(reading: Mapping[str, Any] | None) -> dict[str, str]:
+    if not isinstance(reading, Mapping) or reading.get("code") != MODEL_ERROR:
+        return {}
+    details = reading.get("details")
+    status = details.get("status") if isinstance(details, Mapping) else None
+    kind = gateway_failure_kind(status)
+    return {"provider_failure": kind} if kind else {}
 
 
 def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
@@ -642,6 +780,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
             **reading_call_counts(reading),
+            **reading_provider_failure(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])
@@ -654,9 +793,12 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
         files = [name for name in missing if name in credential_file_names(report)]
+        formatted = format_missing_credentials(
+            missing, report.get("credential_choices") or ()
+        )
         return {
             "code": "credentials_missing",
-            "message": "Missing credentials: " + ", ".join(missing),
+            "message": "Missing credentials: " + ", ".join(formatted),
             "retryable": False,
             "missing": missing,
             **({"invalid": invalid} if invalid else {}),

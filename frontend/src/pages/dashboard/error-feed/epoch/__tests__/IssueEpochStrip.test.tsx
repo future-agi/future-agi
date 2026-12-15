@@ -130,4 +130,20 @@ describe("Issue epoch strip never upsells coding agent on paid Epochs (A14)", ()
       screen.queryByTestId("issue-copy-for-coding-agent"),
     ).not.toBeInTheDocument();
   });
+
+  it("shows queue position in the issue strip badge when queued", () => {
+    issue.epoch = {
+      ...structuredClone(fixtureFixRun("fix-queued")),
+      queue: {
+        position: 2,
+        ahead: 1,
+        reason: "platform_capacity",
+        estimated_wait_seconds: 120,
+      },
+    };
+    renderStrip();
+    const strip = screen.getByTestId("issue-epoch-strip");
+    expect(strip).toHaveTextContent("Queued (#2 in line)");
+    expect(strip).toHaveTextContent("is queued for platform capacity.");
+  });
 });
