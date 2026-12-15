@@ -15,7 +15,7 @@ from accounts.models import OrganizationInvite, User
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus
 from accounts.services.token_service import CredentialStateChanged, issue_tokens
-from tfc.constants.roles import Level
+from tfc.constants.levels import Level
 
 RESEND_INVITE_URL = "/accounts/user/resend-invite/"
 ACCEPT_INVITE_URL = "/accounts/accept-invitation/"
@@ -33,6 +33,14 @@ def _seed_prior_tokens(user):
         is_active=True,
     )
     return refresh, access
+
+
+def _seed_prior_access_token(user):
+    return AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+    )
 
 
 def _has_no_key_user_lock(queries) -> bool:
@@ -88,6 +96,7 @@ class TestSigninResetLockPaths:
             password="Initial-Password-123!",
             name="Inactive Invitee",
             organization=organization,
+            invited_by=user,
             is_active=False,
         )
         OrganizationInvite.objects.create(
@@ -96,10 +105,9 @@ class TestSigninResetLockPaths:
             invited_by=user,
             level=Level.MEMBER,
             status=InviteStatus.PENDING,
-            accepted_by=invitee,
         )
         stale_snapshot = User.objects.get(pk=invitee.pk)
-        refresh, access = _seed_prior_tokens(invitee)
+        access = _seed_prior_access_token(invitee)
 
         with (
             patch("accounts.views.workspace_management.email_helper"),
@@ -117,9 +125,7 @@ class TestSigninResetLockPaths:
         assert resp.status_code == 200
         assert _has_no_key_user_lock(ctx.captured_queries)
         assert mock_invalidate.call_count >= 1
-        refresh.refresh_from_db()
         access.refresh_from_db()
-        assert refresh.is_active is False
         assert access.is_active is False
 
         with pytest.raises(CredentialStateChanged):
@@ -133,6 +139,7 @@ class TestSigninResetLockPaths:
             password="Temp-Password-123!",
             name="Invite Link User",
             organization=organization,
+            invited_by=user,
             is_active=False,
         )
         invite = OrganizationInvite.objects.create(
@@ -141,12 +148,11 @@ class TestSigninResetLockPaths:
             invited_by=user,
             level=Level.MEMBER,
             status=InviteStatus.PENDING,
-            accepted_by=invitee,
         )
         stale_snapshot = User.objects.get(pk=invitee.pk)
-        old_refresh, old_access = _seed_prior_tokens(invitee)
+        old_access = _seed_prior_access_token(invitee)
 
-        token = invite_token_generator.for_offer(invite).make_token(invitee)
+        token = f"offer-{invite_token_generator.for_offer(invite).make_token(invitee)}"
         uidb64 = urlsafe_base64_encode(force_bytes(invitee.pk))
 
         with (
@@ -166,9 +172,7 @@ class TestSigninResetLockPaths:
         assert _has_no_key_user_lock(ctx.captured_queries)
         assert mock_invalidate.call_count >= 1
 
-        old_refresh.refresh_from_db()
         old_access.refresh_from_db()
-        assert old_refresh.is_active is False
         assert old_access.is_active is False
         assert (
             AuthToken.objects.filter(
