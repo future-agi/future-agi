@@ -311,7 +311,9 @@ CALL_EXECUTION_REFERENCE_MODELS = {
 }
 CALLS_PER_EXECUTION = 4
 # Reviewed source inventory: BaseModel fields plus every CallExecution field,
-# including the deprecated vapi_cost_cents that Django still maps.
+# including the deprecated vapi_cost_cents that Django still maps. Only fields
+# the latest stable release already has: surface_measurement_status (simulate
+# 0171) is added by the update under test, so the source does not have it.
 CALL_EXECUTION_FIELDS = [
     "id",
     "created_at",
@@ -324,7 +326,6 @@ CALL_EXECUTION_FIELDS = [
     "phone_number",
     "service_provider_call_id",
     "status",
-    "surface_measurement_status",
     "started_at",
     "completed_at",
     "duration_seconds",
