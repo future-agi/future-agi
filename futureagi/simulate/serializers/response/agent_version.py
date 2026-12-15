@@ -69,8 +69,8 @@ class AgentVersionLibrarySkillSerializer(serializers.Serializer):
 
 
 class AgentVersionReadingEnvironmentSerializer(serializers.Serializer):
-    id = serializers.CharField(read_only=True)
-    name = serializers.CharField(read_only=True)
+    id = serializers.CharField(read_only=True, allow_null=True)
+    name = serializers.CharField(read_only=True, allow_null=True)
 
 
 class VersionCheckFields(serializers.Serializer):

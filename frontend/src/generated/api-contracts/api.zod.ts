@@ -58807,8 +58807,8 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
     .union([
       zod
         .object({
-          id: zod.string().min(1).optional(),
-          name: zod.string().min(1).optional(),
+          id: zod.union([zod.string().min(1), zod.null()]).optional(),
+          name: zod.union([zod.string().min(1), zod.null()]).optional(),
         })
         .describe(
           "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59155,8 +59155,8 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
         .union([
           zod
             .object({
-              id: zod.string().min(1).optional(),
-              name: zod.string().min(1).optional(),
+              id: zod.union([zod.string().min(1), zod.null()]).optional(),
+              name: zod.union([zod.string().min(1), zod.null()]).optional(),
             })
             .describe(
               "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59413,8 +59413,8 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
     .union([
       zod
         .object({
-          id: zod.string().min(1).optional(),
-          name: zod.string().min(1).optional(),
+          id: zod.union([zod.string().min(1), zod.null()]).optional(),
+          name: zod.union([zod.string().min(1), zod.null()]).optional(),
         })
         .describe(
           "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59626,8 +59626,8 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -60747,8 +60747,8 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -60939,8 +60939,8 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
