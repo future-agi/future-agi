@@ -93,6 +93,9 @@ export const toVersion = (v) => ({
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
+  noCodeChangesFrom: Number.isInteger(v.no_code_changes_from)
+    ? v.no_code_changes_from
+    : null,
   readingEnvironment: v.reading_environment
     ? { id: v.reading_environment.id, name: v.reading_environment.name }
     : null,

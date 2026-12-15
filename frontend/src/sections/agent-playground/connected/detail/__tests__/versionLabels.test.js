@@ -5,6 +5,7 @@ import {
   canRetry,
   failureText,
   missingCredentials,
+  noCodeChangesLabel,
 } from "../versionLabels";
 
 describe("failureText", () => {
@@ -157,5 +158,18 @@ describe("missingCredentials", () => {
       missingCredentials({ code: "agent_reading_crashed", message: "x, y" }),
     ).toEqual([]);
     expect(missingCredentials(null)).toEqual([]);
+  });
+});
+
+describe("noCodeChangesLabel", () => {
+  it("names the version the code matches", () => {
+    expect(noCodeChangesLabel(1)).toBe("No code changes from v1");
+    expect(noCodeChangesLabel(12)).toBe("No code changes from v12");
+  });
+
+  it("is empty when the version has no mark", () => {
+    expect(noCodeChangesLabel(null)).toBeNull();
+    expect(noCodeChangesLabel(undefined)).toBeNull();
+    expect(noCodeChangesLabel("1")).toBeNull();
   });
 });

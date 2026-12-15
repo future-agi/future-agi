@@ -112,6 +112,9 @@ export const FAILURE_TEXT = {
     "The reading couldn't start because of a problem on our side.",
 };
 
+export const noCodeChangesLabel = (from) =>
+  Number.isInteger(from) ? `No code changes from v${from}` : null;
+
 export const isReadingFailure = (failure) =>
   Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
 
