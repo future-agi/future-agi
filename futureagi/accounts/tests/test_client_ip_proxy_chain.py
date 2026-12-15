@@ -166,7 +166,7 @@ def test_parsed_networks_reused_and_configuration_changes_take_effect(settings):
 @pytest.mark.parametrize("configured", [7, [None], [["10.0.0.0/24"]], ["bad"]])
 def test_unparseable_configuration_trusts_no_proxy(settings, configured):
     settings.AUTH_TRUSTED_PROXY_CIDRS = configured
-    assert client_ip.trusted_proxies_configured()
+    assert not client_ip.trusted_proxies_configured()
     assert client_ip.trusted_proxy_networks() == ()
     request = _request("10.0.0.1", "198.51.100.10")
     assert client_ip.get_client_ip(request) == ("10.0.0.1", False)
@@ -266,7 +266,7 @@ def unset(settings, monkeypatch):
 @pytest.mark.parametrize("value", [",", " , ", "0"])
 def test_supplied_value_without_a_usable_entry_trusts_no_proxy(settings, value):
     settings.AUTH_TRUSTED_PROXY_CIDRS = value
-    assert client_ip.trusted_proxies_configured()
+    assert not client_ip.trusted_proxies_configured()
     request = _request("10.0.0.1", "198.51.100.10, 10.0.0.2")
     assert client_ip.get_client_ip(request) == ("10.0.0.1", False)
 

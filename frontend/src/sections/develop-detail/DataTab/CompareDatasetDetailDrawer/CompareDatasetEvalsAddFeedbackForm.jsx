@@ -13,7 +13,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";

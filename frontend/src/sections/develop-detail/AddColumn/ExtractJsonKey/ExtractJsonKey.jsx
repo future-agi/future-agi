@@ -284,7 +284,6 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
     enabled: Boolean(editId),
     select: (data) => data?.data?.result?.metadata,
   });
-
   return (
     <SideDrawer
       size="md"
@@ -296,6 +295,8 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

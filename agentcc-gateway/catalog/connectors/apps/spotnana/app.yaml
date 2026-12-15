@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spotnana"
+version: "1.0.0"
+name: "Spotnana"
+description: "Manage corporate travel bookings, policy approvals, traveler profiles, and credits in Spotnana."
+vendor:
+  name: "Spotnana"
+  domains:
+    - "spotnana.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "corporate-travel"
+  - "tmc"
+  - "expenses"
+tags:
+  - "spotnana"
+  - "business-travel"
+  - "policies"
+  - "pnrs"
+docsUrl: "https://developers.spotnana.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.spotnana.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

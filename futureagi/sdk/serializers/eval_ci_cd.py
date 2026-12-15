@@ -1,5 +1,6 @@
 from django.db.models import Q
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -21,6 +22,29 @@ def _request_organization(context):
     if organization is None:
         raise serializers.ValidationError("No organization for this request.")
     return organization
+
+
+def _request_workspace(context):
+    """The authorized workspace for this CI evaluation request.
+
+    Refuses workspace-less sessions rather than relying on the optional
+    workspace manager filter so a member without workspace access cannot read
+    or create runs outside their authorized scope.
+    """
+    request = context.get("request")
+    if request is None or getattr(request, "no_workspace_access", False):
+        raise PermissionDenied("Workspace access is required for CI evaluation runs.")
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        raise PermissionDenied("Workspace access is required for CI evaluation runs.")
+    user = getattr(request, "user", None)
+    if (
+        user is not None
+        and hasattr(user, "can_access_workspace")
+        and not user.can_access_workspace(workspace)
+    ):
+        raise PermissionDenied("Access denied to this workspace.")
+    return workspace
 
 
 class CICDEvaluationItemSerializer(serializers.Serializer):
@@ -137,11 +161,14 @@ class CICDJobSerializer(serializers.Serializer):
         many=True, required=True, allow_empty=False
     )
 
-    def _validate_project(self, project_name, organization):
-        """Validates that the project exists and belongs to the user's organization."""
+    def _validate_project(self, project_name, organization, workspace):
+        """Validates that the project exists and belongs to the authorized org and workspace."""
         try:
             return Project.objects.get(
-                name=project_name, organization=organization, trace_type="observe"
+                name=project_name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
             )
         except Project.DoesNotExist:
             raise serializers.ValidationError(  # noqa: B904
@@ -161,8 +188,9 @@ class CICDJobSerializer(serializers.Serializer):
         project_name = data.get("project_name")
         version = data.get("version")
         organization = _request_organization(self.context)
+        workspace = _request_workspace(self.context)
 
-        project = self._validate_project(project_name, organization)
+        project = self._validate_project(project_name, organization, workspace)
         self._validate_version(project, version)
 
         data["project"] = project
@@ -184,10 +212,23 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
             )
         return versions
 
-    def _validate_evaluation_runs_exist(self, project_name, versions, organization):
+    def _validate_evaluation_runs_exist(
+        self, project_name, versions, organization, workspace
+    ):
         """Validate that evaluation runs exist for all requested versions."""
+        # Resolve the active Observe project as POST does. A deleted project
+        # keeps its runs, and a new project may reuse its name and versions.
+        projects = Project.objects.filter(
+            name=project_name,
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+        )
         evaluation_runs = EvaluationRun.objects.filter(
-            project__name=project_name, version__in=versions, organization=organization
+            project__in=projects,
+            version__in=versions,
+            organization=organization,
+            workspace=workspace,
         ).select_related("project")
 
         # Check if all requested versions exist
@@ -206,11 +247,12 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
         project_name = data.get("project_name")
         versions_param = data.get("versions")
         organization = _request_organization(self.context)
+        workspace = _request_workspace(self.context)
 
         versions = self._parse_versions(versions_param)
 
         evaluation_runs = self._validate_evaluation_runs_exist(
-            project_name, versions, organization
+            project_name, versions, organization, workspace
         )
 
         data["parsed_versions"] = versions

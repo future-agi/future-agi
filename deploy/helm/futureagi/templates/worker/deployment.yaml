@@ -22,6 +22,7 @@ Deployments (worker.allQueues.excludeDedicatedQueues). */ -}}
       "values" dict
       "args" (list "--all-queues")
       "env" (dict
+        "AUTO_START_BILLING_CONSUMER" "true"
         "TEMPORAL_ALL_QUEUES" "true"
         "TEMPORAL_EXCLUDED_QUEUES" ($excluded | uniq | join ",")
         "TEMPORAL_MAX_CONCURRENT_ACTIVITIES" (toString $w.allQueues.maxConcurrentActivities)
@@ -65,6 +66,9 @@ Deployments (worker.allQueues.excludeDedicatedQueues). */ -}}
       "TEMPORAL_TASK_QUEUE" (toString $q.name)
       "TEMPORAL_MAX_CONCURRENT_ACTIVITIES" (toString ($q.maxConcurrentActivities | default 50))
       "TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS" (toString ($q.maxConcurrentWorkflowTasks | default 50)) -}}
+{{- if eq (toString $q.name) "default" -}}
+{{- $_ := set $env "AUTO_START_BILLING_CONSUMER" "true" -}}
+{{- end -}}
 {{- /* A queue's autoscaling fills its gaps from worker.allQueues.autoscaling. */ -}}
 {{- $autoscaling := dict -}}
 {{- if and $q.autoscaling $q.autoscaling.enabled -}}

@@ -3,16 +3,24 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+)
+
+const (
+	batchOwnerOrgA = "11111111-1111-4111-8111-111111111111"
+	batchOwnerOrgB = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 )
 
 type batchRouteCaller struct {
@@ -25,7 +33,7 @@ func newBatchRouteCaller(t *testing.T) batchRouteCaller {
 	return newBatchRouteReplica(t, nil)
 }
 
-func newBatchRouteReplica(t *testing.T, store batch.SharedStore) batchRouteCaller {
+func newBatchRouteReplica(t *testing.T, store batch.ReplicatedStore) batchRouteCaller {
 	t.Helper()
 	s := asyncNetworkTestServer(t, config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}, nil, nil, false)
 	// Hold items in flight so a refused cancel and a successful one can be
@@ -41,13 +49,34 @@ func newBatchRouteReplica(t *testing.T, store batch.SharedStore) batchRouteCalle
 		}
 	}
 	if store == nil {
-		s.batchProcessor = batch.NewProcessor(handler)
+		s.batchProcessor = batch.NewProcessor(handler, batch.WithKeyStore(s.keyStore, true))
 	} else {
-		s.batchProcessor = batch.NewSharedProcessor(handler, store)
+		s.batchProcessor = batch.NewSharedProcessor(handler, store, batch.WithKeyStore(s.keyStore, true))
 	}
+	if len(s.cfg.Admin.Token) < 32 {
+		s.cfg.Admin.Token = delegated733Secret
+	}
+	s.delegated = auth.NewEnvelopeVerifier(s.cfg.Admin.Token, time.Now().Add(-time.Minute))
+	s.keyStore.SyncDelegations(&auth.DelegationSnapshot{Complete: true, Members: []auth.DelegatedMember{
+		{Org: batchOwnerOrgA, User: delegated733User, Workspace: "-"},
+		{Org: batchOwnerOrgB, User: delegated733User, Workspace: "-"},
+	}}, time.Now())
 	t.Cleanup(s.batchProcessor.Stop)
 	t.Cleanup(func() { close(release) })
 	return batchRouteCaller{s: s, token: s.cfg.Admin.Token, addr: "192.0.2.10:1234"}
+}
+
+func signBatchForOrg(s *Server, r *http.Request, org, body string) {
+	if org == "" {
+		org = batchOwnerOrgA
+	}
+	at := time.Now().Unix()
+	id := nonce733()
+	grant := wire733([]string{"fe1", "grant", "k1", "fa", "fa-eval-grant", "-", "-", fmt.Sprint(at), fmt.Sprint(at + 600), id, "batch", org, "-", delegated733User, "person", "batch:33333333-3333-4333-8333-333333333333", "eval", "-", "-"}, "test-only-fa-secret-unavailable-to-gateway")
+	fields := []string{"fe1", "request", "k1", "fa", "gw-delegated", r.Method, r.URL.Path, fmt.Sprint(at), fmt.Sprint(at + 60), nonce733(), "-", org, "-", delegated733User, "grant:" + id, "-", "batch", digest733(body), digest733(grant)}
+	r.Header.Del("Authorization")
+	r.Header.Set(auth.EnvelopeHeader, wire733(fields, s.cfg.Admin.Token))
+	r.Header.Set(auth.GrantHeader, grant)
 }
 
 func (c batchRouteCaller) call(method, path, key string) *httptest.ResponseRecorder {
@@ -55,12 +84,17 @@ func (c batchRouteCaller) call(method, path, key string) *httptest.ResponseRecor
 	if path == "/-/batches" && method == http.MethodPost {
 		body = `{"requests":[{"model":"no-such-model"}]}`
 	}
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	target := path
+	if path != "/-/batches" && c.owner != "" {
+		target = path + "?org_id=" + c.owner
+	}
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	r.RemoteAddr = c.addr
-	r.Header.Set("Authorization", "Bearer "+c.token)
 	r.Header.Set("Content-Type", "application/json")
-	if c.owner != "" {
-		r.Header.Set(batchOwnerHeader, c.owner)
+	if path == "/-/batches" && method == http.MethodPost {
+		signBatchForOrg(c.s, r, c.owner, body)
+	} else {
+		r.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	if key != "" {
 		r.Header.Set(batchIdempotencyKeyHeader, key)
@@ -110,7 +144,7 @@ func (c batchRouteCaller) checkAccess(t *testing.T, id string, want int) {
 func TestBatchRoutesCheckTheOwner(t *testing.T) {
 	admin := newBatchRouteCaller(t)
 	a, b := admin, admin
-	a.owner, b.owner = "org-a", "org-b"
+	a.owner, b.owner = batchOwnerOrgA, batchOwnerOrgB
 	id := a.submit(t, "")
 	b.checkAccess(t, id, http.StatusNotFound)
 	admin.checkAccess(t, id, http.StatusNotFound)
@@ -119,37 +153,25 @@ func TestBatchRoutesCheckTheOwner(t *testing.T) {
 
 func TestBatchRoutesDefaultToTheAuthenticatedCredential(t *testing.T) {
 	a := newBatchRouteCaller(t)
+	a.owner = batchOwnerOrgA
 	id := a.submit(t, "")
 	stored, ok := a.s.batchProcessor.Get(id)
-	if !ok || stored.Owner == "" || strings.Contains(stored.Owner, a.token) {
-		t.Fatal("a headerless submit must record an owner, not the bearer itself")
+	if !ok || stored.OrgID != batchOwnerOrgA || strings.Contains(stored.OrgID, a.token) {
+		t.Fatal("a delegated submit must record the verified org, not the bearer itself")
 	}
 	if again := a.submit(t, ""); again == id {
 		t.Fatal("two submits without an Idempotency-Key must create two batches")
 	}
 	keyed := a.submit(t, "order-1")
 	if again := a.submit(t, "order-1"); again != keyed {
-		t.Fatal("a headerless caller's keyed retry must return its first batch")
+		t.Fatal("the same org's keyed retry must return its first batch")
 	}
-	// Even an explicit header naming the printable fingerprint is not the
-	// credential principal, for either access or keyed submissions.
-	explicit := a
-	explicit.owner = strings.TrimPrefix(stored.Owner, "\x00")
-	explicit.checkAccess(t, id, http.StatusNotFound)
-	if explicit.submit(t, "order-1") == keyed {
-		t.Fatal("an explicit owner must not alias the credential's key scope")
-	}
-
-	// These routes admit only one admin bearer at a time. Rotate it against the
-	// same store: B must be authenticated, not merely rejected with a 401.
 	b := a
-	b.token = "synthetic-second-admin"
-	a.s.cfg.Admin.Token = b.token
+	b.owner = batchOwnerOrgB
 	b.checkAccess(t, id, http.StatusNotFound)
 	if b.submit(t, "order-1") == keyed {
-		t.Fatal("the same key under another credential must name a different batch")
+		t.Fatal("the same key under another org must name a different batch")
 	}
-	a.s.cfg.Admin.Token = a.token
 	a.checkAccess(t, id, http.StatusOK)
 }
 
@@ -161,33 +183,27 @@ func TestHeaderlessBatchAccessAcrossReplicas(t *testing.T) {
 	client, prefix := batchtest.RedisNamespace(t, addr)
 	a := newBatchRouteReplica(t, batch.NewRedisStore(client, prefix))
 	b := newBatchRouteReplica(t, batch.NewRedisStore(client, prefix))
+	a.owner = batchOwnerOrgA
+	b.owner = batchOwnerOrgA
 	id := a.submit(t, "")
 
-	// Authenticate a different administrator on B; a 401 wouldn't test ownership.
 	other := b
-	other.token = "synthetic-other-admin"
-	b.s.cfg.Admin.Token = other.token
+	other.owner = batchOwnerOrgB
 	other.checkAccess(t, id, http.StatusNotFound)
-	b.s.cfg.Admin.Token = b.token
-	// The foreign cancel left the batch processing. The original bearer can
-	// both read and cancel it through B without sending an owner header.
 	b.checkAccess(t, id, http.StatusOK)
 }
 
 func TestLegacyBatchRoutesKeepAdminAndNetworkAdmission(t *testing.T) {
 	admin := newBatchRouteCaller(t)
-	for _, owner := range []string{"", "org-a"} { // the old gateway ignored this header
-		// Seed the old in-memory Submit path, which never recorded an owner.
-		legacy := admin.s.batchProcessor.Submit([]*models.ChatCompletionRequest{{Model: "no-such-model"}}, 1)
-		if legacy.Owner != "" {
-			t.Fatal("fixture must have no recorded owner")
-		}
-		admin.owner = owner
-		key, deniedIP := admin, admin
-		key.token = asyncNetworkKey
-		deniedIP.addr = "192.0.2.11:1234"
-		key.checkAccess(t, legacy.ID, http.StatusUnauthorized)
-		deniedIP.checkAccess(t, legacy.ID, http.StatusForbidden)
-		admin.checkAccess(t, legacy.ID, http.StatusOK)
+	// Seed the old in-memory Submit path, which never recorded an org/owner.
+	legacy := admin.s.batchProcessor.Submit([]*models.ChatCompletionRequest{{Model: "no-such-model"}}, 1)
+	if legacy.Owner != "" {
+		t.Fatal("fixture must have no recorded owner")
 	}
+	key, deniedIP := admin, admin
+	key.token = asyncNetworkKey
+	deniedIP.addr = "192.0.2.11:1234"
+	key.checkAccess(t, legacy.ID, http.StatusUnauthorized)
+	deniedIP.checkAccess(t, legacy.ID, http.StatusForbidden)
+	admin.checkAccess(t, legacy.ID, http.StatusOK)
 }

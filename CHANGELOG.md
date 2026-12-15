@@ -32,6 +32,15 @@
 - **falcon:** Revoking an API key through Falcon no longer brings back a key that was deleted while the revoke was in progress. Falcon now reports the key as not found, and the deleted key stays out of the API keys list.
 - **integrations:** Creating an integration connection now takes its organization only from the request's validated organization and workspace, never from the user's profile organization, and refuses a workspace outside that organization. Under normal sign-in the request organization is already set, so connections are created as before.
 - **annotations:** Listing an organization's members, and choosing or acting as an annotation queue member or workspace admin, now require an active membership of that organization. A workspace membership on its own is no longer enough, so people whose organization membership is inactive, removed or missing can no longer list its members or be added to its queues, and the annotator picker no longer offers them.
+- **mcp:** Changing or resetting a password now ends every MCP OAuth connection of that account. Its access tokens, refresh tokens and authorization codes issued before the change are refused, and each MCP client has to authorize again. See "MCP clients authorize again after upgrading" below.
+
+### MCP clients authorize again after upgrading
+
+MCP OAuth grants are now tied to the account's password, so that changing or resetting it ends them ([#10115](https://github.com/future-agi/future-agi/pull/10115)). A grant issued before this release carries no such tie and is refused, by design: letting old grants through would also let a stolen pre-upgrade token outlive a password reset.
+
+After upgrading, every MCP client connected through OAuth (the MCP SDK flow and the older consent flow alike) is refused, with its access token, its refresh token and any authorization code not yet exchanged. Each client must authorize once more; after that it works as before. This applies to the cloud service and to self-hosted installs (Docker Compose and Helm). MCP clients that use an API key instead of OAuth are not affected.
+
+Two later events also end every MCP OAuth grant, and each client then authorizes again: changing `SECRET_KEY`, and a Django upgrade that raises the password hashing work factor, which rehashes a user's password at their next web sign-in.
 
 ### Epoch result labels during a rolling update
 

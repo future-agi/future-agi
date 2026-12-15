@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -899,6 +899,51 @@ describe("VoiceAudioBridge — transcript seeks", () => {
 
     expect(remountedSeek).toHaveBeenCalledTimes(1);
     expect(remountedSeek).toHaveBeenCalledWith(ROW_TIME);
+    expect(loadingSeek).not.toHaveBeenCalled();
+  });
+
+  it("drops a seek queued while a call loads when the drawer closes and reopens on the same call", async () => {
+    const user = userEvent.setup();
+    const DrawerHost = () => {
+      const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+      useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
+      return (
+        <>
+          <VoiceAudioBridge
+            data={{
+              id: CALL_A.id,
+              status: "completed",
+              recordings: { customer: CALL_A.url },
+            }}
+          />
+          <TranscriptRow />
+        </>
+      );
+    };
+
+    const { rerender } = render(
+      <VoiceAudioScope>
+        <DrawerHost />
+      </VoiceAudioScope>,
+    );
+    const loading = latest();
+    const loadingSeek = vi.spyOn(loading, "setTime");
+    await clickRow(user);
+
+    // Close the drawer (unmounts host and bridge), then reopen on the same call.
+    rerender(<VoiceAudioScope />);
+    rerender(
+      <VoiceAudioScope>
+        <DrawerHost />
+      </VoiceAudioScope>,
+    );
+
+    const reopened = latest();
+    expect(reopened).not.toBe(loading);
+    const reopenedSeek = vi.spyOn(reopened, "setTime");
+    act(() => reopened.succeed());
+
+    expect(reopenedSeek).not.toHaveBeenCalled();
     expect(loadingSeek).not.toHaveBeenCalled();
   });
 

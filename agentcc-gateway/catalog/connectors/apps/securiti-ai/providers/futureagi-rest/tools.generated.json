@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.securiti.ai/",
+    "sha256": "c0f4cb8d8269d59e353eb4915f98bd703c4d13bbc961a719e5da5232a486e1e2"
+  },
+  "tools": [
+    {
+      "name": "list_sec_dsr_tickets",
+      "title": "List Securiti Data Command sec dsr tickets",
+      "description": "Retrieve a paginated list of sec dsr tickets from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/dsr/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/VERIFIED/FULFILLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sec dsr tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sec_dsr_ticket",
+      "title": "Get Securiti Data Command sec dsr ticket",
+      "description": "Fetch full details for one Securiti Data Command sec dsr ticket by sec_dsr_ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/dsr/tickets/{sec_dsr_ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/VERIFIED/FULFILLED"
+          },
+          "sec_dsr_ticket_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec dsr ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_dsr_ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sec_dsr_ticket",
+      "title": "Create Securiti Data Command sec dsr ticket",
+      "description": "Create a new sec dsr ticket record in Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/dsr/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/VERIFIED/FULFILLED"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "DELETE/ACCESS/OPT_OUT"
+          },
+          "subject_email": {
+            "type": "string",
+            "description": "Data subject email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "request_type",
+          "subject_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sec_dsr_ticket",
+      "title": "Update Securiti Data Command sec dsr ticket",
+      "description": "Update fields on an existing Securiti Data Command sec dsr ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/privaci/v1/dsr/tickets/{sec_dsr_ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/VERIFIED/FULFILLED"
+          },
+          "sec_dsr_ticket_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec dsr ticket identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "DELETE/ACCESS/OPT_OUT"
+          },
+          "subject_email": {
+            "type": "string",
+            "description": "Data subject email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_dsr_ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sec_ai_models",
+      "title": "List Securiti Data Command sec ai models",
+      "description": "Retrieve a paginated list of sec ai models from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/ai-governance/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eu_ai_act_status": {
+            "type": "string",
+            "description": "COMPLIANT/REVIEW_NEEDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sec ai models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sec_ai_model",
+      "title": "Get Securiti Data Command sec ai model",
+      "description": "Fetch full details for one Securiti Data Command sec ai model by sec_ai_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/ai-governance/models/{sec_ai_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eu_ai_act_status": {
+            "type": "string",
+            "description": "COMPLIANT/REVIEW_NEEDED"
+          },
+          "sec_ai_model_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec ai model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_ai_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sec_ai_model",
+      "title": "Create Securiti Data Command sec ai model",
+      "description": "Create a new sec ai model record in Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/ai-governance/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eu_ai_act_status": {
+            "type": "string",
+            "description": "COMPLIANT/REVIEW_NEEDED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Registered AI system name"
+          },
+          "risk_tier": {
+            "type": "string",
+            "description": "HIGH/LIMITED/MINIMAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "name",
+          "risk_tier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sec_ai_model",
+      "title": "Delete Securiti Data Command sec ai model",
+      "description": "Permanently delete a sec ai model from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/privaci/v1/ai-governance/models/{sec_ai_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eu_ai_act_status": {
+            "type": "string",
+            "description": "COMPLIANT/REVIEW_NEEDED"
+          },
+          "sec_ai_model_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec ai model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_ai_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sec_data_systems",
+      "title": "List Securiti Data Command sec data systems",
+      "description": "Retrieve a paginated list of sec data systems from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/data-systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED/ERROR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sec data systems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sec_data_system",
+      "title": "Get Securiti Data Command sec data system",
+      "description": "Fetch full details for one Securiti Data Command sec data system by sec_data_system_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/data-systems/{sec_data_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED/ERROR"
+          },
+          "sec_data_system_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec data system identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_data_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sec_data_system",
+      "title": "Create Securiti Data Command sec data system",
+      "description": "Create a new sec data system record in Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/data-systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED/ERROR"
+          },
+          "name": {
+            "type": "string",
+            "description": "System label"
+          },
+          "system_type": {
+            "type": "string",
+            "description": "Cloud/Database/SaaS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "name",
+          "system_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sec_data_system",
+      "title": "Delete Securiti Data Command sec data system",
+      "description": "Permanently delete a sec data system from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/privaci/v1/data-systems/{sec_data_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CONNECTED/ERROR"
+          },
+          "sec_data_system_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec data system identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_data_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sec_breach_cases",
+      "title": "List Securiti Data Command sec breach cases",
+      "description": "Retrieve a paginated list of sec breach cases from Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/breach/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ASSESSING/NOTIFYING/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sec breach cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sec_breach_case",
+      "title": "Get Securiti Data Command sec breach case",
+      "description": "Fetch full details for one Securiti Data Command sec breach case by sec_breach_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/privaci/v1/breach/incidents/{sec_breach_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ASSESSING/NOTIFYING/CLOSED"
+          },
+          "sec_breach_case_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec breach case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_breach_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sec_breach_case",
+      "title": "Create Securiti Data Command sec breach case",
+      "description": "Create a new sec breach case record in Securiti Data Command.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/breach/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ASSESSING/NOTIFYING/CLOSED"
+          },
+          "title": {
+            "type": "string",
+            "description": "Security breach case title"
+          },
+          "discovered_at": {
+            "type": "string",
+            "description": "ISO timestamp"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Impacted jurisdictions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "title",
+          "discovered_at",
+          "jurisdictions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sec_breach_case",
+      "title": "Update Securiti Data Command sec breach case",
+      "description": "Update fields on an existing Securiti Data Command sec breach case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/privaci/v1/breach/incidents/{sec_breach_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ASSESSING/NOTIFYING/CLOSED"
+          },
+          "sec_breach_case_id": {
+            "type": "string",
+            "description": "Securiti Data Command sec breach case identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Security breach case title"
+          },
+          "discovered_at": {
+            "type": "string",
+            "description": "ISO timestamp"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Impacted jurisdictions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "sec_breach_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assess_sec_breach_sla",
+      "title": "Calculate Breach Notification Deadlines",
+      "description": "Compute statutory GDPR 72-hour and US state breach notification deadlines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/breach/incidents/{incident_id}/deadlines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Breach case UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_sec_ai_guardrail",
+      "title": "Evaluate Securiti AI Data Policy",
+      "description": "Check whether a dataset is authorized for LLM training or RAG ingestion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/privaci/v1/ai-governance/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "AI model UUID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Catalog dataset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.securiti.ai",
+        "required": [
+          "model_id",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

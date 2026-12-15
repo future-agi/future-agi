@@ -129,13 +129,27 @@ func (h *Handlers) scheduledGroupsFor(logical string) scheduledGroupCheck {
 
 type scheduledTargetGroupKey struct{}
 
+type scheduledTargetGroupContext struct {
+	requestedDenies scheduledGroupCheck
+	fallbackModel   string
+	fallbackDenies  scheduledGroupCheck
+}
+
 // Routing targets serve the same logical request. Carry its pre-complexity
-// model check into target admission, but read the key anew for each target.
+// model check (and any bound resolution-time fallback check) into target
+// admission, reading the key anew for each target.
 func (h *Handlers) withScheduledTargetGroups(ctx context.Context, rc *models.RequestContext) context.Context {
 	if auth.ScheduledKey(ctx) == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, scheduledTargetGroupKey{}, h.scheduledGroupsFor(scheduledAccessGroupModel(rc)))
+	g := scheduledTargetGroupContext{
+		requestedDenies: h.scheduledGroupsFor(scheduledAccessGroupModel(rc)),
+	}
+	if fb := rc.Flags.FallbackAccessGroupModel; fb != "" {
+		g.fallbackModel = fb
+		g.fallbackDenies = h.scheduledGroupsFor(fb)
+	}
+	return context.WithValue(ctx, scheduledTargetGroupKey{}, g)
 }
 
 // scheduledDispatchRefusal is checked before every provider call of a
@@ -175,15 +189,35 @@ func scheduledUpstreamError(ctx context.Context, err error) error {
 	return &marked
 }
 
+// scheduledRequestedModelRefusal checks the submitting key, read anew, against
+// the requested model and its access groups. If the key is gone, inactive, or
+// no longer grants the requested model, neither the requested model nor any
+// fallback candidate can serve the job, so the run ends as not authorized.
+func (h *Handlers) scheduledRequestedModelRefusal(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	k, refusal := scheduledCurrentKey(ctx)
+	if refusal != nil {
+		return refusal
+	}
+	if k == nil {
+		return nil
+	}
+	if !k.CanAccessModel(rc.Model) || h.scheduledGroupDenies(k, scheduledAccessGroupModel(rc)) {
+		return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
+	return nil
+}
+
 // scheduledCandidateRefusal checks a resolved model-fallback candidate before
-// selection or dispatch. The current key must grant the provider and either
-// the logical or upstream model name, and its groups must grant the logical
-// model. It is nil for a granted candidate or an ordinary request.
+// selection or dispatch. The current key must still grant the requested model
+// (its model list and access groups) as well as the candidate's provider,
+// logical or upstream model name, and access group. It is nil for a granted
+// candidate or an ordinary request.
 //
 // A refused candidate is skipped, not the job, unless the second result (stop)
-// is true: then the key itself is gone, changed or inactive, no candidate may
-// be sent, and the caller ends the run with the refusal.
-func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider string, groupDenies scheduledGroupCheck) (*models.APIError, bool) {
+// is true: then the key itself is gone, changed, inactive, or no longer grants
+// the requested model, so no candidate may be sent and the caller ends the run
+// with the refusal.
+func (h *Handlers) scheduledCandidateRefusal(ctx context.Context, rc *models.RequestContext, logical, sent, provider string) (*models.APIError, bool) {
 	k, refusal := scheduledCurrentKey(ctx)
 	if refusal != nil {
 		return refusal, true
@@ -191,7 +225,10 @@ func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider stri
 	if k == nil {
 		return nil, false
 	}
-	if groupDenies != nil && !groupDenies(k) && (k.CanAccessModel(logical) || k.CanAccessModel(sent)) && k.CanAccessProvider(provider) {
+	if !k.CanAccessModel(rc.Model) || h.scheduledGroupDenies(k, scheduledAccessGroupModel(rc)) {
+		return models.ErrForbidden(scheduled.ErrNotAuthorized.Error()), true
+	}
+	if !h.scheduledGroupDenies(k, logical) && (k.CanAccessModel(logical) || k.CanAccessModel(sent)) && k.CanAccessProvider(provider) {
 		return nil, false
 	}
 	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error()), false
@@ -199,8 +236,11 @@ func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider stri
 
 // scheduledTargetAdmission rejects the request if its key is no longer valid
 // or its groups deny the requested model: switching providers cannot restore
-// that grant. A target outside the key's model or provider list is skipped.
-func scheduledTargetAdmission(ctx context.Context, model, id string) error {
+// that grant. A target outside the key's model or provider list, or one
+// without a model override that would inherit a bound fallback whose grant is
+// gone, is skipped so an authorized target of the requested model can still
+// serve.
+func scheduledTargetAdmission(ctx context.Context, model, id, modelOverride string) error {
 	k, refusal := scheduledCurrentKey(ctx)
 	if refusal != nil {
 		return routing.RejectDispatch(refusal)
@@ -208,11 +248,15 @@ func scheduledTargetAdmission(ctx context.Context, model, id string) error {
 	if k == nil {
 		return nil
 	}
-	groupDenies, _ := ctx.Value(scheduledTargetGroupKey{}).(scheduledGroupCheck)
-	if groupDenies == nil || groupDenies(k) {
+	groups, ok := ctx.Value(scheduledTargetGroupKey{}).(scheduledTargetGroupContext)
+	if !ok || groups.requestedDenies == nil || groups.requestedDenies(k) || !k.CanAccessModel(model) {
 		return routing.RejectDispatch(models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
 	}
-	if !k.CanAccessModel(model) || !k.CanAccessProvider(id) {
+	if !k.CanAccessProvider(id) {
+		return routing.ExcludeTarget(routing.RejectDispatch(models.ErrForbidden(scheduled.ErrNotAuthorized.Error())))
+	}
+	if modelOverride == "" && groups.fallbackModel != "" &&
+		((groups.fallbackDenies != nil && groups.fallbackDenies(k)) || !k.CanAccessModel(groups.fallbackModel)) {
 		return routing.ExcludeTarget(routing.RejectDispatch(models.ErrForbidden(scheduled.ErrNotAuthorized.Error())))
 	}
 	return nil
@@ -230,7 +274,7 @@ func scheduledExcludedTargets(ctx context.Context, registry *providers.Registry,
 		return nil, nil
 	}
 	return registry.ExcludeTargets(model, func(id string) error {
-		return scheduledTargetAdmission(ctx, model, id)
+		return scheduledTargetAdmission(ctx, model, id, "")
 	})
 }
 
@@ -471,6 +515,15 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		}
 		return nil, errors.New("invalid scheduled response")
 	default:
+		if us := w.Header().Get("x-agentcc-upstream-status"); us == "401" || us == "403" {
+			return nil, scheduledRefusal(w)
+		}
+		if w.Code == http.StatusBadGateway {
+			var errBody models.ErrorResponse
+			if json.Unmarshal(w.Body.Bytes(), &errBody) == nil && (errBody.Error.Code == "provider_auth_failed" || errBody.Error.Code == "provider_401" || errBody.Error.Code == "provider_403") {
+				return nil, scheduled.ErrRefusedByPolicy
+			}
+		}
 		// Never copy a provider's free-form error into the job or scheduler log.
 		return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
 	}

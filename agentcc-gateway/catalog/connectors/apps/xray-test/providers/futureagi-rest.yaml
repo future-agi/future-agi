@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "xray-test"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/xray-test/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Xray Test Management API key"
+      help: "API credential from your Xray Test Management developer settings."
+      helpUrl: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
+  verify:
+    tool: "list_xray_test_execs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
+    format: "openapi-3"
+    sha256: "f099756257712858fc614f2f6e6535e6b9cb66e68538c2f684414535acda8a80"
+    licence: "Vendor API specification at getxray.app"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

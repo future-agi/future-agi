@@ -1,14 +1,19 @@
 import copy
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import structlog
 from django.db import transaction
 from django.utils import timezone
 
-from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+from simulate.constants.hosted_harness import (
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
+    TRIAL_STATE_KEY,
+)
 from simulate.models import CallExecution
+from simulate.models.call_log_entry import CallLogEntry
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.eval_result_store import ClearedVerdicts, Replacement
@@ -46,6 +51,11 @@ _ATTEMPT_LIVE_KEYS = (
     TRIAL_STATE_KEY,
     WORLD_ACTIONS_KEY,
     "hosted_harness_receipt",
+    "provider_end_reason",
+    "ttfw_ms",
+    "media_connected_offset_ms",
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
 )
 # A record past this is not kept (its attempt then reads `not_kept`): the call row is read on every list and detail.
 MAX_KEPT_ATTEMPT_BYTES = 64 * 1024
@@ -502,6 +512,15 @@ def cleared_on_eval_rerun(eval_outputs: Mapping[str, Any] | None) -> dict[str, A
     }
 
 
+def hide_earlier_call_logs(call_ids: Iterable[Any]) -> int:
+    """Hide the stored log entries of calls being reset for a rerun, of every source: marked deleted at one time, not
+    removed. Entries already hidden keep their mark. Call inside the reset's transaction."""
+    now = timezone.now()
+    return CallLogEntry.no_workspace_objects.filter(
+        call_execution_id__in=list(call_ids)
+    ).update(deleted=True, deleted_at=now, updated_at=now)
+
+
 def clear_call_for_rerun(
     call_execution: CallExecution,
     *,
@@ -524,6 +543,7 @@ def clear_call_for_rerun(
         snapshot = call_snapshot(call_execution)
         snapshot.save()
         call_execution.transcripts.all().delete()
+        hide_earlier_call_logs([call_execution.id])
         call_execution.reset_to_default(save=False)
         call_execution.call_metadata = closed_attempt_metadata(
             locked.call_metadata,

@@ -95,6 +95,7 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_traces_v3 import CallUsage
+from simulate.tests._git_helpers import run_git
 from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_agent_fix_services import (
     BASE_AGENT,
@@ -227,9 +228,7 @@ def _out_of_credits():
 
 
 def _git(cwd, *args):
-    return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    return run_git(args, cwd, text=True).stdout.strip()
 
 
 def _reply(status, body, headers=None):
@@ -264,18 +263,7 @@ class _GitData:
         return getattr(self, f"_{kind}")(body)
 
     def _run(self, *args, env=None, data=None):
-        return (
-            subprocess.run(
-                ["git", *args],
-                cwd=self.bare,
-                env=env,
-                input=data,
-                check=True,
-                capture_output=True,
-            )
-            .stdout.decode()
-            .strip()
-        )
+        return run_git(args, self.bare, env=env, data=data).stdout.decode().strip()
 
     def _head(self, ref):
         found = subprocess.run(
@@ -1124,6 +1112,35 @@ class TestEngineModelCalls:
             "fix_model_stream_unsupported",
         )
         gateway.assert_not_called()
+
+    def test_a_deleted_environment_s_fix_makes_no_billed_model_call(
+        self,
+        api_client,
+        source_run,
+        gateway,
+        billed,
+        temporal,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _armed(_fix_run(source_run))
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        response = self._complete(api_client, fix_run)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "fix_run_not_running",
+        )
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.STOPPING
+        gateway.assert_not_called()
+        assert billed == []
 
     def test_an_unreachable_gateway_is_retryable(self, api_client, source_run, gateway):
         fix_run = _armed(_fix_run(source_run))
@@ -3675,12 +3692,7 @@ class TestUserApi:
         assert response.status_code == 200, response.content
         branch = f"futureagi/fix-{str(fix_run.id)[:8]}-1"
         shipped = {
-            path: subprocess.run(
-                ["git", "show", f"{branch}:{path}"],
-                cwd=github.bare,
-                check=True,
-                capture_output=True,
-            ).stdout
+            path: run_git(["show", f"{branch}:{path}"], github.bare).stdout
             for path in _git(
                 github.bare, "ls-tree", "-r", "--name-only", branch
             ).splitlines()

@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://materialize.com/docs/manage/api/",
+    "sha256": "675146aee4cd728cc2d42d7505630b02bbbc5fb754c56b84400d9033be2bf7c9"
+  },
+  "tools": [
+    {
+      "name": "list_mz_regions",
+      "title": "List Materialize mz regions",
+      "description": "Retrieve a paginated list of mz regions from Materialize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mz regions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mz_region",
+      "title": "Get Materialize mz region",
+      "description": "Fetch full details for one Materialize mz region by region_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize mz region identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mz_region",
+      "title": "Create Materialize mz region",
+      "description": "Create a new mz region record in Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/regions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudProviderRegion": {
+            "type": "string",
+            "description": "aws/us-east-1 or aws/eu-west-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "cloudProviderRegion"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mz_app_passwords",
+      "title": "List Materialize mz app passwords",
+      "description": "Retrieve a paginated list of mz app passwords from Materialize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/app-passwords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mz app passwords per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mz_app_password",
+      "title": "Get Materialize mz app password",
+      "description": "Fetch full details for one Materialize mz app password by password_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/app-passwords/{password_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "password_id": {
+            "type": "string",
+            "description": "Materialize mz app password identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "password_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mz_app_password",
+      "title": "Create Materialize mz app password",
+      "description": "Create a new mz app password record in Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/app-passwords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service account password label"
+          },
+          "type": {
+            "type": "string",
+            "description": "user or service"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Admin or Member roles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mz_app_password",
+      "title": "Delete Materialize mz app password",
+      "description": "Permanently delete a mz app password from Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/app-passwords/{password_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "password_id": {
+            "type": "string",
+            "description": "Materialize mz app password identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "password_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mz_clusters",
+      "title": "List Materialize mz clusters",
+      "description": "Retrieve a paginated list of mz clusters from Materialize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions/{region_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mz clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mz_cluster",
+      "title": "Get Materialize mz cluster",
+      "description": "Fetch full details for one Materialize mz cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions/{region_id}/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Materialize mz cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mz_cluster",
+      "title": "Create Materialize mz cluster",
+      "description": "Create a new mz cluster record in Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/regions/{region_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Compute cluster name"
+          },
+          "size": {
+            "type": "string",
+            "description": "25cc, 50cc, or 100cc"
+          },
+          "replication_factor": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "name",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mz_cluster",
+      "title": "Update Materialize mz cluster",
+      "description": "Update fields on an existing Materialize mz cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/regions/{region_id}/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Materialize mz cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Compute cluster name"
+          },
+          "size": {
+            "type": "string",
+            "description": "25cc, 50cc, or 100cc"
+          },
+          "replication_factor": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mz_cluster",
+      "title": "Delete Materialize mz cluster",
+      "description": "Permanently delete a mz cluster from Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/regions/{region_id}/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Materialize mz cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mz_privatelinks",
+      "title": "List Materialize mz privatelinks",
+      "description": "Retrieve a paginated list of mz privatelinks from Materialize.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions/{region_id}/privatelink-endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mz privatelinks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mz_privatelink",
+      "title": "Get Materialize mz privatelink",
+      "description": "Fetch full details for one Materialize mz privatelink by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/regions/{region_id}/privatelink-endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "description": "Materialize mz privatelink identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mz_privatelink",
+      "title": "Create Materialize mz privatelink",
+      "description": "Create a new mz privatelink record in Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/regions/{region_id}/privatelink-endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "AWS PrivateLink service name"
+          },
+          "availability_zones": {
+            "type": "array",
+            "description": "AZ list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "service_name",
+          "availability_zones"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mz_privatelink",
+      "title": "Delete Materialize mz privatelink",
+      "description": "Permanently delete a mz privatelink from Materialize.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/regions/{region_id}/privatelink-endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Materialize region ID"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "description": "Materialize mz privatelink identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_mz_sql",
+      "title": "Run Materialize SQL query",
+      "description": "Query live incrementally maintained materialized views over HTTP SQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/regions/{region_id}/sql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Region ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Serving cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resize_mz_cluster",
+      "title": "Resize Materialize compute cluster",
+      "description": "Adjust credit size of a Materialize streaming cluster without downtime.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/regions/{region_id}/clusters/{cluster_name}/resize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "size": {
+            "type": "string",
+            "description": "Target credit size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.materialize.com",
+        "required": [
+          "region_id",
+          "cluster_name",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

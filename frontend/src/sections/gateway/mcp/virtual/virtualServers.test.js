@@ -7,6 +7,7 @@ import {
   connectorServerIds,
   parseMember,
   toolCandidates,
+  trustedServerIds,
   formFromEntry,
   globMatch,
   mcpEndpoint,
@@ -310,5 +311,43 @@ describe("connector servers", () => {
     for (const id of ["acme-docs", "acme-docs@", "@work"]) {
       expect(parseMember(id)).toEqual({ id, server: id, account: "" });
     }
+  });
+});
+
+describe("trustedServerIds", () => {
+  it("reads trusted_annotations under the first spelling present; unset or null is not trusted", () => {
+    expect(
+      trustedServerIds({
+        servers: {
+          plain: {},
+          snake: { trusted_annotations: true },
+          camel: { trustedAnnotations: true },
+          off: { trusted_annotations: false, trustedAnnotations: true },
+          nulled: { trusted_annotations: null, trustedAnnotations: true },
+          text: { trusted_annotations: "true" },
+          broken: null,
+        },
+      }),
+    ).toEqual(["camel", "snake"]);
+    expect(trustedServerIds(undefined)).toEqual([]);
+  });
+});
+
+describe("toolCandidates approval inputs", () => {
+  it("carries each tool's hints and the names an approval pattern matches", () => {
+    const [candidate] = toolCandidates({ members: ["docs@work"] }, [
+      {
+        name: "docs__search",
+        server_id: "docs",
+        upstream_name: "search",
+        annotations: { readOnlyHint: true },
+      },
+    ]);
+    expect(candidate.annotations).toEqual({ readOnlyHint: true });
+    expect(candidate.approvalNames).toEqual([
+      "docs@work/search",
+      "docs/search",
+      "docs__search",
+    ]);
   });
 });

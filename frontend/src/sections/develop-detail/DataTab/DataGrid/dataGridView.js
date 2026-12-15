@@ -691,21 +691,21 @@ export function statusBarText({ shown, total, selected, version, added = 0 }) {
 
 // --------------------------------------------------------- provenance (§8.3)
 const SOURCE_ICON = {
-  trace: "mdi:transit-connection-variant",
-  upload: "mdi:file-upload-outline",
-  manual: "mdi:pencil-outline",
-  sdk: "mdi:code-braces",
-  copy: "mdi:content-copy",
-  experiment: "mdi:flask-outline",
-  synthetic: "mdi:creation-outline",
-  huggingface: "mdi:emoticon-happy-outline",
+  trace: "solar:share-circle-linear",
+  upload: "solar:upload-linear",
+  manual: "solar:pen-linear",
+  sdk: "solar:code-linear",
+  copy: "solar:copy-linear",
+  experiment: "solar:test-tube-linear",
+  synthetic: "solar:stars-linear",
+  huggingface: "solar:smile-circle-linear",
 };
 
 /** `{label, icon, kind}` for row_meta.source. */
 export function sourceLabel(source) {
   if (!source) return { label: "—", icon: null, kind: null };
   const kind = source.type ?? null;
-  const icon = SOURCE_ICON[kind] ?? "mdi:circle-small";
+  const icon = SOURCE_ICON[kind] ?? "solar:record-circle-linear";
   switch (kind) {
     case "trace":
       return { label: "Trace", icon, kind };

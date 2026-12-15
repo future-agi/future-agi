@@ -7,11 +7,12 @@ import math
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Q, Sum
@@ -20,10 +21,12 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    EVIDENCE_ARTIFACT_KINDS,
     HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
+    protected_evidence_bytes,
 )
 from simulate.models import (
     AgentDefinition,
@@ -63,6 +66,7 @@ from simulate.services.public_benchmark_runtime.grading import (
     _sanitize_verdict_value,
     sanitize_benchmark_verdict_payload,
 )
+from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -292,6 +296,8 @@ def _normalized_artifact_content_type(
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
         return "audio/wav"
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "audio/opus"
     if header.startswith(b"\x1a\x45\xdf\xa3"):
         return "video/webm" if kind == "recording_video" else "audio/webm"
     if len(header) >= 12 and header[4:8] == b"ftyp":
@@ -384,6 +390,34 @@ def ingest_event_batch(
         }
 
 
+def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> bool:
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    return bool(
+        call.simulation_call_type != _resolve_scenario_modality(allocation.job, body)
+    )
+
+
+def _receipt_needs_recovered_media(
+    allocation: Any, recovered_artifact_ids: list[str] | None
+) -> bool:
+    """Offline replay recovered files this call's projection has not linked yet."""
+    if not recovered_artifact_ids:
+        return False
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    recorded = (call.call_metadata or {}).get(
+        "hosted_harness_recovered_artifact_ids"
+    ) or []
+    recorded_ids = {str(item).removeprefix("sha256:") for item in recorded}
+    return any(
+        str(item).removeprefix("sha256:") not in recorded_ids
+        for item in recovered_artifact_ids
+    )
+
+
 def ingest_result_receipt(
     attempt: HostedHarnessAttempt,
     body: dict[str, Any],
@@ -391,6 +425,7 @@ def ingest_result_receipt(
     digest_body: dict[str, Any] | None = None,
     recovered_artifact_ids: list[str] | None = None,
     replay_usage: bool = True,
+    repair_existing: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
     from simulate.services.harness_usage import replay_harness_usage
 
@@ -464,15 +499,21 @@ def ingest_result_receipt(
         )
         if existing:
             if existing.digest == supplied_digest:
-                # Receipt delivery is idempotent, but the platform projection may
-                # have been created before a late authoring output (notably the
-                # contract modality) was synchronized.  Re-applying the same
-                # sealed receipt is safe and repairs that derived state without
-                # requiring another customer call.
-                _apply_receipt_to_call(
-                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
-                )
-                update_execution_counts(attempt.job)
+                # Same-digest receipt delivery is a cheap no-op unless repair is
+                # requested, a late authoring output changed the resolved
+                # contract modality after the initial projection was stored, or
+                # offline replay recovered media the call has not linked yet.
+                if (
+                    repair_existing
+                    or _receipt_needs_modality_repair(allocation, body)
+                    or _receipt_needs_recovered_media(
+                        allocation, recovered_artifact_ids
+                    )
+                ):
+                    _apply_receipt_to_call(
+                        allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                    )
+                    update_execution_counts(attempt.job)
                 if replay_usage:
                     transaction.on_commit(lambda: replay_harness_usage(attempt))
                 return existing, False
@@ -540,9 +581,23 @@ def ingest_result_receipt(
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
-    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not metadata.get("policy_routed_seen"):
+        from simulate.models.hosted_harness import TaskSplit
+        from simulate.services.rl_runs import (
+            fail_fast_if_policy_not_routed,
+            mark_policy_routed_seen,
+            receipt_shows_policy_routed,
+        )
 
-    fail_fast_if_policy_not_routed(job)
+        if (
+            job.split == TaskSplit.TRAIN
+            and "policy_endpoint" in metadata
+            and receipt_shows_policy_routed(body)
+        ):
+            mark_policy_routed_seen(job)
+        else:
+            fail_fast_if_policy_not_routed(job, remember_routed=True)
     return receipt, True
 
 
@@ -554,6 +609,23 @@ def _artifact_object_exists(object_key: str) -> bool:
             return False
         raise
     return True
+
+
+def _check_artifact_budget(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    kind: str,
+    size: int,
+) -> None:
+    cap = job.max_artifact_bytes
+    if kind not in EVIDENCE_ARTIFACT_KINDS:
+        cap -= protected_evidence_bytes(cap)
+    if attempt.uploaded_artifact_bytes + size > int(cap * 1.1):
+        raise HostedHarnessError(
+            "artifact_budget_exceeded",
+            "artifact exceeds the remaining attempt upload budget",
+            status_code=413,
+        )
 
 
 def ingest_artifact(
@@ -579,15 +651,15 @@ def ingest_artifact(
         )
     stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=attempt.job_id
+        )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -606,13 +678,7 @@ def ingest_artifact(
                 )
             stored = existing
         else:
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            _check_artifact_budget(attempt, job, kind, size)
 
     # Checked outside the transaction so row locks are not held over storage I/O.
     if stored is not None and _artifact_object_exists(stored.object_key):
@@ -654,30 +720,52 @@ def ingest_artifact(
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
     if stored is not None:
-        # Restoring a missing object: keep the row's own key and type, and leave the job's
-        # byte accounting alone because the row was already counted when it was created.
+        # Restoring a missing object: keep the row's own key and type, and leave the attempt
+        # and job byte accounting alone because the row was already counted when it was created.
         object_key = stored.object_key
         content_type = stored.content_type
+        try:
+            get_storage_client().put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=cast(BinaryIO, temporary),
+                length=size,
+                content_type=content_type,
+            )
+        finally:
+            temporary.close()
+        return stored, False
+
+    # Stage under a publication-private key so refused or superseded uploads
+    # never write to (or delete) the shared content-addressed key.
+    staging_key = (
+        f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/"
+        f".staging/{attempt.id}/{uuid4().hex}"
+    )
+    storage_client = get_storage_client()
+    staged = False
     try:
-        get_storage_client().put_object(
+        storage_client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
-            data=temporary,
+            object_name=staging_key,
+            data=cast(BinaryIO, temporary),
             length=size,
             content_type=content_type,
         )
-    finally:
-        # Every scenario can upload artifacts concurrently; do not retain a spooled file when
-        # storage is unavailable or rejects the object.
-        temporary.close()
-    if stored is not None:
-        return stored, False
+        staged = True
 
-    try:
+        # Keep the DB transaction strictly free of storage network I/O and
+        # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
         with transaction.atomic():
             job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=attempt.job_id
             )
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
+            )
+            _assert_current_attempt(locked)
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -693,33 +781,71 @@ def ingest_artifact(
                 artifact = HostedHarnessArtifact.no_workspace_objects.get(
                     job=job, sha256=digest
                 )
+                _attach_late_media_artifact(locked, job, artifact)
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
-            # holding the job row lock immediately before accounting bytes. Raise inside the atomic
-            # block so the artifact row is rolled back and never left dangling on budget overflow.
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            # holding the job and attempt row locks immediately before accounting bytes. Raise
+            # inside the atomic block so the artifact row is rolled back and never left dangling
+            # on budget overflow.
+            _check_artifact_budget(locked, job, kind, size)
+            locked.uploaded_artifact_bytes += size
+            locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            return artifact, True
-    except HostedHarnessError as exc:
-        if exc.code == "artifact_budget_exceeded":
-            # The object was uploaded before the final accounting lock. Remove a rejected unique
-            # object so a losing concurrent upload does not leave untracked storage behind.
-            # Cleanup is best effort because the budget rejection itself must remain authoritative.
+            _attach_late_media_artifact(locked, job, artifact)
+
+        # Promote outside the DB transaction so no row locks are held across
+        # object-storage network I/O. Compensate the DB row/counters if the
+        # final write fails.
+        try:
+            temporary.seek(0)
+            storage_client.put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=cast(BinaryIO, temporary),
+                length=size,
+                content_type=content_type,
+            )
+        except Exception:
+            with transaction.atomic():
+                comp_job = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                        id=attempt.job_id
+                    )
+                )
+                comp_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                        id=attempt.id
+                    )
+                )
+                deleted_count, _ = HostedHarnessArtifact.no_workspace_objects.filter(
+                    id=artifact.id
+                ).delete()
+                if deleted_count:
+                    comp_attempt.uploaded_artifact_bytes = max(
+                        0, comp_attempt.uploaded_artifact_bytes - size
+                    )
+                    comp_attempt.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+                    comp_job.uploaded_artifact_bytes = max(
+                        0, comp_job.uploaded_artifact_bytes - size
+                    )
+                    comp_job.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+            raise
+        return artifact, True
+    finally:
+        temporary.close()
+        if staged:
             try:
-                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+                storage_client.remove_object(UPLOAD_BUCKET_NAME, staging_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
-                    "failed to remove over-budget harness artifact", exc_info=True
+                    "failed to remove staged harness artifact", exc_info=True
                 )
-        raise
 
 
 def ingest_manifest(
@@ -763,15 +889,25 @@ def ingest_manifest(
         ).first()
         if existing:
             return existing, False
-        for entry in body["entries"]:
+        entries = body["entries"]
+        unique_sha256s = list(
+            dict.fromkeys(
+                entry["artifact_id"].removeprefix("sha256:") for entry in entries
+            )
+        )
+        known_artifacts: set[tuple[str, int, str]] = set()
+        chunk_size = 500
+        for start in range(0, len(unique_sha256s), chunk_size):
+            chunk = unique_sha256s[start : start + chunk_size]
+            known_artifacts.update(
+                HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=attempt.job,
+                    sha256__in=chunk,
+                ).values_list("sha256", "size", "kind")
+            )
+        for entry in entries:
             artifact_id = entry["artifact_id"].removeprefix("sha256:")
-            artifact = HostedHarnessArtifact.no_workspace_objects.filter(
-                job=attempt.job,
-                sha256=artifact_id,
-                size=entry["size"],
-                kind=entry["kind"],
-            ).first()
-            if artifact is None:
+            if (artifact_id, entry["size"], entry["kind"]) not in known_artifacts:
                 raise HostedHarnessError(
                     "artifact_unknown",
                     f"manifest artifact is not acknowledged: {entry['artifact_id']}",
@@ -1207,6 +1343,70 @@ def _assert_receipt_artifacts(job: HostedHarnessJob, body: dict[str, Any]) -> No
         )
 
 
+_LATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {
+        "transcript",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+)
+
+
+def _attach_late_media_artifact(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    artifact: HostedHarnessArtifact,
+) -> None:
+    """Attach a media artifact acknowledged after its scenario's receipt was projected."""
+    if artifact.kind not in _LATE_MEDIA_ARTIFACT_KINDS or not artifact.scenario_key:
+        return
+    scenario_key = artifact.scenario_key
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job=job, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        allocation: Any = execution
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job=job, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return
+        allocation = registration
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, scenario=registration, execution__isnull=True, attempt=attempt
+        ).first()
+    if receipt is None or allocation.call_execution is None:
+        return
+    artifact_id = f"sha256:{artifact.sha256}"
+    existing_ids = list(
+        (allocation.call_execution.call_metadata or {}).get(
+            "hosted_harness_recovered_artifact_ids"
+        )
+        or []
+    )
+    merged_ids = (
+        existing_ids if artifact_id in existing_ids else [*existing_ids, artifact_id]
+    )
+    if _receipt_needs_recovered_media(allocation, merged_ids):
+        _apply_receipt_to_call(
+            allocation, receipt.body, recovered_artifact_ids=merged_ids
+        )
+
+
 def _merge_recovered_call_artifacts(artifacts, recovered):
     """Fill missing media kinds only when the attempt spool is unambiguous."""
     result = list(artifacts)
@@ -1303,6 +1503,8 @@ def _apply_receipt_to_call(
                     max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
+    metadata.pop("media_connected_offset_ms", None)
+    metadata.pop("ttfw_ms", None)
     record_harness_target(metadata, call, job=job)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
@@ -1364,6 +1566,8 @@ def _apply_receipt_to_call(
         "error_message",
         "updated_at",
     ]
+    tool_calls_projected = False
+    tool_trace_lookup = _ToolTraceLookup()
     if call_data:
         artifact_ids = list(call_data.get("recording_artifacts") or [])
         transcript_id = call_data.get("transcript_artifact")
@@ -1389,19 +1593,6 @@ def _apply_receipt_to_call(
                 )
             )
             artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
-        tool_trace = (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
-            .order_by("created_at")
-            .last()
-        )
-        if tool_trace is not None and all(
-            artifact.id != tool_trace.id for artifact in artifacts
-        ):
-            artifacts.append(tool_trace)
         visual_rows = list(
             HostedHarnessArtifact.no_workspace_objects.filter(
                 job=job,
@@ -1479,19 +1670,38 @@ def _apply_receipt_to_call(
         )
         base_time = None
         if transcript is not None:
-            base_time = _ingest_hosted_transcript(call, transcript, metadata)
+            base_time = _ingest_hosted_transcript(
+                call,
+                transcript,
+                metadata,
+            )
             chat_stored = (
                 call.simulation_call_type == CallExecution.SimulationCallType.TEXT
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
-        if tool_trace is not None:
+        tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
+            job,
+            scenario_key,
+            base_time,
+            str(call.id),
+            attempt_id=body.get("attempt_id"),
+            lookup=tool_trace_lookup,
+        )
+        if tool_trace is not None and tool_calls is not None:
+            if all(artifact.id != tool_trace.id for artifact in artifacts):
+                artifacts.append(tool_trace)
+            metadata["hosted_harness_artifacts"][tool_trace.kind] = _artifact_entry(
+                tool_trace
+            )
+        if tool_calls is not None:
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
-            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
+            livekit_data["tool_calls"] = tool_calls
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
+            tool_calls_projected = True
         _ingest_hosted_visual_artifacts(artifacts, metadata)
         record_harness_target(metadata, call, job=job)
         if (
@@ -1514,6 +1724,27 @@ def _apply_receipt_to_call(
                     "receipt_status": body.get("status"),
                 },
             )
+    stored_provider_data = getattr(call, "provider_call_data", None)
+    if (
+        not tool_calls_projected
+        # A trace that could not be read, or older siblings left unscanned, is
+        # not a receipt without tool calls: keep what is stored.
+        and tool_trace_lookup.conclusive
+        and isinstance(stored_provider_data, dict)
+        and isinstance(stored_provider_data.get("livekit"), dict)
+        and "tool_calls" in stored_provider_data["livekit"]
+    ):
+        # The receipt is the only source of tool calls: a redelivery without a
+        # trace must not keep ones projected from an earlier attempt.
+        provider_data = dict(stored_provider_data)
+        livekit_data = dict(provider_data["livekit"])
+        del livekit_data["tool_calls"]
+        if livekit_data:
+            provider_data["livekit"] = livekit_data
+        else:
+            del provider_data["livekit"]
+        call.provider_call_data = provider_data
+        update_fields.append("provider_call_data")
     call.call_metadata = metadata
     call.surface_measurement_status = extract_surface_measurement_status(metadata)
     update_fields.append("surface_measurement_status")
@@ -2180,7 +2411,7 @@ def _timing_number(value: Any, *, field: str, scale: float = 1.0) -> float | Non
     timestamp (or too large for a float) is refused instead of overflowing the
     offset arithmetic or the stored offset column.
     """
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         number = float(value)
@@ -2706,21 +2937,17 @@ def _ingest_hosted_visual_artifacts(
         visual["surface_measurement_status"] = measurement_status
 
 
-def _read_hosted_tool_trace(
-    artifact: HostedHarnessArtifact, base_time: float | None
+def parse_hosted_tool_trace_rows(
+    artifact: HostedHarnessArtifact,
 ) -> list[dict[str, Any]]:
-    """Read the sealed JSONL tool trace into the authorized call detail payload.
-
-    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
-    sits at its turn in the transcript and playback reaches it.
-    """
+    """Read raw JSONL dict rows from a sealed tool_trace artifact."""
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
-        calls: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
                 continue
@@ -2729,15 +2956,180 @@ def _read_hosted_tool_trace(
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict):
-                calls.append(_rebased(value, base_time, field="tool trace artifact"))
-        # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above; text Postgres cannot store is stored cleaned, as for the transcript,
-        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
-        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+                rows.append(value)
+        return rows
     finally:
         if response is not None:
             response.close()
             response.release_conn()
+
+
+MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS = 16
+
+
+@dataclass
+class _ToolTraceLookup:
+    """Whether a tool-trace lookup that found no trace read every candidate."""
+
+    conclusive: bool = True
+
+
+def manifest_tool_trace_artifact(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    *,
+    attempt_id: object = None,
+) -> tuple[HostedHarnessArtifact | None, bool]:
+    """Resolve a scenario's tool_trace from the latest upload manifest in scope."""
+    queryset = HostedHarnessManifest.no_workspace_objects.filter(attempt__job=job)
+    if attempt_id is not None:
+        try:
+            parsed_attempt_id = UUID(str(attempt_id))
+        except ValueError:
+            return None, False
+        queryset = queryset.filter(attempt_id=parsed_attempt_id)
+    latest_body = (
+        queryset.order_by("-attempt__attempt_number", "-created_at", "-id")
+        .values_list("body", flat=True)
+        .first()
+    )
+    if latest_body is None:
+        return None, False
+    if not isinstance(latest_body, dict):
+        return None, True
+    matched_digest: str | None = None
+    for entry in latest_body.get("entries") or []:
+        if (
+            isinstance(entry, dict)
+            and entry.get("kind") == "tool_trace"
+            and entry.get("scenario_key") == scenario_key
+        ):
+            digest = str(entry.get("artifact_id") or "").removeprefix("sha256:").strip()
+            if digest:
+                matched_digest = digest
+    if not matched_digest:
+        return None, True
+    artifact = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, sha256=matched_digest, kind="tool_trace"
+    ).first()
+    return artifact, True
+
+
+def _rerun_started_at(job: HostedHarnessJob, attempt_id: object) -> datetime | None:
+    if attempt_id is None:
+        return None
+    try:
+        parsed_attempt_id = UUID(str(attempt_id))
+    except ValueError:
+        return None
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=parsed_attempt_id, job=job, attempt_number__gt=1
+        )
+        .only("created_at")
+        .first()
+    )
+    return attempt.created_at if attempt else None
+
+
+def _select_and_read_hosted_tool_trace(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    base_time: float | None,
+    call_execution_id: str,
+    *,
+    attempt_id: object = None,
+    lookup: _ToolTraceLookup | None = None,
+) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
+    manifest_present = False
+    if attempt_id is not None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key, attempt_id=attempt_id
+        )
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_execution_id=call_execution_id,
+            )
+
+    artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, kind="tool_trace"
+    )
+    rerun_start = _rerun_started_at(job, attempt_id)
+    if rerun_start is not None:
+        artifacts = artifacts.filter(created_at__gte=rerun_start)
+    latest_artifact = (
+        artifacts.filter(scenario_key=scenario_key).order_by("created_at", "id").last()
+    )
+    if latest_artifact is not None:
+        # The scenario's newest trace is authoritative; never fall back to older attempts or scan siblings.
+        return latest_artifact, _read_hosted_tool_trace(
+            latest_artifact,
+            base_time,
+            call_execution_id=call_execution_id,
+        )
+
+    if not manifest_present and attempt_id is None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key
+        )
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_execution_id=call_execution_id,
+            )
+
+    if manifest_present:
+        return None, [] if rerun_start is not None else None
+
+    scanned = 0
+    for artifact in artifacts.filter(size__gt=0).order_by("-created_at", "-id")[
+        :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+    ]:
+        scanned += 1
+        try:
+            rows = parse_hosted_tool_trace_rows(artifact)
+        except (HostedHarnessError, S3Error):
+            if lookup is not None:
+                lookup.conclusive = False
+            continue
+        filtered = filter_tool_calls_for_call(
+            rows, call_execution_id, require_identified=True
+        )
+        if filtered:
+            calls = [
+                _rebased(value, base_time, field="tool trace artifact")
+                for value in filtered
+            ]
+            return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+
+    if lookup is not None and scanned >= MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS:
+        # Older sibling traces were never read; one of them may hold this call.
+        lookup.conclusive = False
+    return None, [] if rerun_start is not None else None
+
+
+def _read_hosted_tool_trace(
+    artifact: HostedHarnessArtifact,
+    base_time: float | None,
+    *,
+    call_execution_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read the sealed JSONL tool trace into the authorized call detail payload.
+
+    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
+    sits at its turn in the transcript and playback reaches it.
+    """
+    rows = parse_hosted_tool_trace_rows(artifact)
+    if call_execution_id is not None:
+        rows = filter_tool_calls_for_call(rows, call_execution_id)
+    calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
+    # These calls are stored in provider_call_data. Malformed lines are skipped
+    # above; text Postgres cannot store is stored cleaned, as for the transcript,
+    # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+    return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
 
 _TARGET_TOKEN_FIELDS = {
@@ -2770,6 +3162,13 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
         if usage.get(source) is not None:
             metrics[field] = usage[source]
     call.conversation_metrics_data = metrics
+    metadata = dict(getattr(call, "call_metadata", None) or {})
+    provider_end_reason = target.get("provider_end_reason")
+    if isinstance(provider_end_reason, str) and provider_end_reason.strip():
+        metadata["provider_end_reason"] = provider_end_reason.strip()
+    else:
+        metadata.pop("provider_end_reason", None)
+    call.call_metadata = metadata
 
 
 _CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
@@ -2990,6 +3389,7 @@ def _ingest_hosted_transcript(
         # sealed artifact and the signed receipt stay as they were verified.
         payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
+        call_execution_id = str(call.id)
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
             record = _call_actor_record(
@@ -3002,7 +3402,7 @@ def _ingest_hosted_transcript(
             # World actors' actions are theirs, never the agent's tool calls; placed on the clock once it is known.
             world = payload.get("world_actors") if isinstance(payload, dict) else None
             actions = world.get("actions") if isinstance(world, dict) else None
-            actions = _entries(actions)
+            actions = filter_tool_calls_for_call(_entries(actions), call_execution_id)
             if actions:
                 metadata[WORLD_ACTIONS_KEY] = actions
             else:
@@ -3021,6 +3421,10 @@ def _ingest_hosted_transcript(
                 )
                 if isinstance(world, dict) and isinstance(world.get(key), list)
             }
+            if "state_changes" in trial:
+                trial["state_changes"] = filter_tool_calls_for_call(
+                    trial["state_changes"], call_execution_id
+                )
             # Whether the harness cut the list of shared records, as it sealed it beside the list.
             if isinstance(world, dict) and isinstance(
                 world.get("shared_records_truncated"), bool
@@ -3122,8 +3526,15 @@ def _ingest_hosted_transcript(
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
-                if message.get("tool_calls"):
-                    segment["tool_calls"] = message["tool_calls"]
+                raw_tool_calls = message.get("tool_calls")
+                if isinstance(raw_tool_calls, list) and raw_tool_calls:
+                    kept_tool_calls = filter_tool_calls_for_call(
+                        raw_tool_calls, call_execution_id
+                    )
+                    if kept_tool_calls:
+                        segment["tool_calls"] = kept_tool_calls
+                elif raw_tool_calls:
+                    segment["tool_calls"] = raw_tool_calls
                 if segment["speaker_role"] == CallTranscript.SpeakerRole.ACTOR:
                     segment["actor"] = str(message.get("actor") or "")
                     segment["name"] = str(message.get("name") or "")
@@ -3157,7 +3568,21 @@ def _ingest_hosted_transcript(
                     metadata[STARTED_BY_KEY] = STARTED_BY_TASK
                 else:
                     metadata.pop(STARTED_BY_KEY, None)
+                metadata.pop("media_connected_offset_ms", None)
+                metadata.pop("ttfw_ms", None)
             return _placed_world_actions(metadata, base_time)
+        media_connected_offset_ms = _timing_number(
+            payload.get("media_connected_offset_ms")
+            if isinstance(payload, dict)
+            else None,
+            field="transcript artifact",
+            scale=1000,
+        )
+        ttfw_ms = _timing_number(
+            payload.get("ttfw_ms") if isinstance(payload, dict) else None,
+            field="transcript artifact",
+            scale=1000,
+        )
         rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
@@ -3272,6 +3697,17 @@ def _ingest_hosted_transcript(
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
             store_transcript(rows)
+        if metadata is not None:
+            if media_connected_offset_ms is not None:
+                metadata["media_connected_offset_ms"] = max(
+                    0, int(round(media_connected_offset_ms))
+                )
+            else:
+                metadata.pop("media_connected_offset_ms", None)
+            if ttfw_ms is not None and ttfw_ms >= 0:
+                metadata["ttfw_ms"] = int(round(ttfw_ms))
+            else:
+                metadata.pop("ttfw_ms", None)
         return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:

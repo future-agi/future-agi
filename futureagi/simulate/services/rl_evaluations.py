@@ -41,6 +41,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -391,6 +392,9 @@ def start_evaluation(
             404,
         )
     rl_sessions.require_rl_usage(target.lock, target.organization.id)
+    platform_base_url: str | None = None
+    if hosted_lock is not None:
+        platform_base_url = public_base_url(request, error_status=503)
 
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
@@ -468,7 +472,12 @@ def start_evaluation(
 
             begin(evaluation, target.test_keys, target.unserved)
     if hosted_lock is not None:
-        _launch_hosted(request, evaluation, hosted_lock)
+        _launch_hosted(
+            request,
+            evaluation,
+            hosted_lock,
+            endpoint_base_url=platform_base_url,
+        )
     return evaluation, True
 
 
@@ -490,7 +499,11 @@ def _fail_launch(evaluation: RlEvaluation) -> None:
 
 
 def _launch_hosted(
-    request, evaluation: RlEvaluation, lock: HarnessLockedVersion
+    request,
+    evaluation: RlEvaluation,
+    lock: HarnessLockedVersion,
+    *,
+    endpoint_base_url: str | None = None,
 ) -> None:
     """Start one hosted run of the lock's whole test split whose agent calls the checkpoint.
     Any refusal fails the evaluation, deletes its key and reaches the caller as it came."""
@@ -508,6 +521,11 @@ def _launch_hosted(
     )
     run = None
     try:
+        base_url = (
+            endpoint_base_url
+            if endpoint_base_url is not None
+            else public_base_url(request, error_status=503)
+        )
         run, _ = create_selected_harness_run(
             lock.environment,
             # Empty with a split: every scenario of the split the run can play.
@@ -531,20 +549,10 @@ def _launch_hosted(
             apply_policy=True,
         )
         retry = run.payload["retry"]
-        public_base = getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-        if not public_base:
-            if request is None or not hasattr(request, "build_absolute_uri"):
-                fail_unscheduled_run(run)
-                raise _refuse(
-                    "scheduler_unavailable",
-                    "HARNESS_PUBLIC_BASE_URL is not configured.",
-                    503,
-                )
-            public_base = request.build_absolute_uri("/")
         try:
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                public_base.rstrip("/"),
+                base_url,
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

@@ -5,15 +5,14 @@ import {
   Button,
   Chip,
   Collapse,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Link,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import NotInReleaseButton from "src/components/NotInRelease/NotInReleaseButton";
 import ExpressionInput from "./ExpressionInput";
@@ -136,7 +135,7 @@ const ExpressionFilterDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       PaperProps={{ sx: { width: 640, maxWidth: "calc(100vw - 32px)" } }}
@@ -144,7 +143,7 @@ const ExpressionFilterDialog = ({
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Stack direction="row" alignItems="center" gap={1}>
-          <Iconify icon="mdi:code-parentheses" width={20} />
+          <Iconify icon="solar:code-linear" width={20} />
           <Typography
             typography="m3"
             fontWeight="fontWeightSemiBold"
@@ -152,9 +151,6 @@ const ExpressionFilterDialog = ({
           >
             {title}
           </Typography>
-          <IconButton aria-label="Close" size="small" onClick={onClose}>
-            <Iconify icon="mdi:close" width={18} />
-          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent sx={{ pt: "4px !important" }}>
@@ -316,7 +312,7 @@ const ExpressionFilterDialog = ({
           {applyLabel}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

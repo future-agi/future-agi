@@ -121,7 +121,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 			return expression.New(name, c)
 		}
 		if webhook.IsWebhookConfig(c) {
-			return webhook.New(name, c)
+			return webhook.NewConfigFileRule(name, c)
 		}
 		return nil
 	}
@@ -235,6 +235,11 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 								t.Fatal(err)
 							}
 							blocked := path == "native" && key == "a" && mode == "enforce" && action == "block"
+							// A key policy's Enforce rewrite reaches the prompt the
+							// provider gets, as an org check's does.
+							if path == "native" && (source != "key" || (key == "a" && mode == "enforce")) {
+								req.Prompt = json.RawMessage(`"contact [REDACTED:email]"`)
+							}
 							status, expectedPath, expectedBody := 200, "/v1/completions", routeR2JSON(t, &req)
 							if path != "native" {
 								chat := req.ToChatRequest()
@@ -326,7 +331,7 @@ func TestGuardrailRoutesR2EmbeddingTokenInputAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", input, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "pii-detection", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"text-embedding-3-small","input":` + input + `,"encoding_format":"float","dimensions":2,"user":"synthetic-user"}`
 						status, expected := 200, body
@@ -404,7 +409,7 @@ func TestGuardrailRoutesR2HTTPSpeechPostAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", path, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"tts-1","input":"clean synthesis","voice":"alloy","response_format":"mp3","speed":1.25}`
 						status, expected := 200, body
@@ -520,6 +525,27 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 	}
 }
 
+// An Enforce redact key policy never forwards raw PII on /v1/responses.
+func TestGuardrailRoutesR2ResponsesKeyRedactNeverForwardsRaw(t *testing.T) {
+	redact := &tenant.GuardrailCheck{Enabled: true, Action: "log", ConfidenceThreshold: .8, Config: map[string]interface{}{"remediation": "redact"}}
+	for _, stream := range []bool{false, true} {
+		for _, mode := range []string{"enforce", "monitor"} {
+			t.Run(fmt.Sprintf("%s/stream=%v", mode, stream), func(t *testing.T) {
+				srv, wire, audit := routeR2Server(t, routeR2Options{org: routeR2Org(&tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "redact", Mode: mode, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})})
+				body := fmt.Sprintf(`{"model":"gpt-5.5","stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":"SSN 078-05-1120, jane.roe@example.com"}]}]}`, stream)
+				w := routeR2Send(srv, "/v1/responses", body, "a")
+				if mode == "monitor" {
+					routeR2AssertWire(t, wire, 200, w, "/v1/responses", body)
+					return
+				}
+				redacted := fmt.Sprintf(`{"model":"gpt-5.5","stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":"SSN [REDACTED:ssn], [REDACTED:email]"}]}]}`, stream)
+				routeR2AssertWire(t, wire, 200, w, "/v1/responses", redacted)
+				routeR2AssertOutcome(t, audit, "pii-detection", "enforce", "redacted")
+			})
+		}
+	}
+}
+
 // is_active is not a gateway wire field: inactive policies are omitted by the
 // control plane. The no-policy case tests that representation, not an invented flag.
 func TestGuardrailRoutesR2SelectionControls(t *testing.T) {
@@ -570,7 +596,7 @@ func TestGuardrailRoutesR2EmbeddingOutputAdmission(t *testing.T) {
 			for _, key := range []string{"a", "b"} {
 				t.Run(fmt.Sprintf("%s/open=%v/key=%s", mode, open, key), func(t *testing.T) {
 					org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-					org.FailOpen = open
+					org.FailOpen = boolPtr(open)
 					srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 					body := `{"model":"text-embedding-3-small","input":"clean text"}`
 					status, expected := 200, body
@@ -681,7 +707,7 @@ func TestGuardrailRoutesR2NativeCompletionTokensAndSuffix(t *testing.T) {
 		for _, key := range []string{"a", "b"} {
 			t.Run(tc.name+"/key="+key, func(t *testing.T) {
 				org := routeR2Org(routeR2Policy("enforce", "block", "pii-detection", nil))
-				org.FailOpen = true
+				org.FailOpen = boolPtr(true)
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 				body := `{"model":"gpt-3.5-turbo-instruct","prompt":` + tc.prompt + `,"suffix":` + tc.suffix + `}`
 				status, expected := 200, body
@@ -697,6 +723,55 @@ func TestGuardrailRoutesR2NativeCompletionTokensAndSuffix(t *testing.T) {
 					routeR2AssertOutcome(t, audit, "pii-detection", "enforce", "blocked")
 				}
 			})
+		}
+	}
+}
+
+// A native /v1/completions request's suffix reaches the provider, so a
+// redaction, by an org check or by a key policy in Enforce, is written into
+// the suffix sent as well as into the prompt: PII only in the suffix is
+// never forwarded raw. A key the policy does not select, or a policy in
+// Monitor, forwards the request as the client sent it.
+func TestGuardrailRoutesR2NativeCompletionSuffixRedaction(t *testing.T) {
+	for _, source := range []string{"org", "key"} {
+		for _, mode := range []string{"enforce", "monitor"} {
+			for _, key := range []string{"a", "b"} {
+				for _, tc := range []struct{ name, prompt, suffix string }{
+					{"suffix-only", "clean prompt", "mail alice@example.com"},
+					{"prompt-and-suffix", "contact bob@example.com", "mail alice@example.com"},
+				} {
+					if source == "org" && mode == "monitor" {
+						continue // org checks have no Monitor mode
+					}
+					t.Run(source+"/"+mode+"/key="+key+"/"+tc.name, func(t *testing.T) {
+						redact := &tenant.GuardrailCheck{Enabled: true, Action: "log", ConfidenceThreshold: .8, Config: map[string]interface{}{"remediation": "redact"}}
+						org := routeR2Org()
+						if source == "org" {
+							org.Checks = map[string]*tenant.GuardrailCheck{"pii-detection": redact}
+						} else {
+							org.KeyPolicies = []*tenant.KeyGuardrailPolicy{{ID: "r2-redact", Name: "R2 redact", Mode: mode, Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}}}
+						}
+						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
+						body := fmt.Sprintf(`{"model":"gpt-5.5","prompt":%q,"suffix":%q}`, tc.prompt, tc.suffix)
+						req := models.CompletionRequest{Model: "gpt-5.5", Prompt: json.RawMessage(fmt.Sprintf("%q", tc.prompt)), Suffix: tc.suffix}
+						if source == "org" || (key == "a" && mode == "enforce") {
+							req.Suffix = "mail [REDACTED:email]"
+							if strings.Contains(tc.prompt, "@") {
+								req.Prompt = json.RawMessage(`"contact [REDACTED:email]"`)
+							}
+						}
+						w := routeR2Send(srv, "/v1/completions", body, key)
+						routeR2AssertWire(t, wire, 200, w, "/v1/completions", routeR2JSON(t, &req))
+						// The log says a key policy's rewrite reached the provider.
+						if source == "key" && key == "a" && mode == "enforce" {
+							results, _ := audit.snapshot()
+							if len(results) != 1 || results[0].PolicyID != "r2-redact" || results[0].Outcome != "redacted" || strings.Contains(results[0].Message, "forwarded unchanged") {
+								t.Fatalf("attribution %s, want one redacted r2-redact result", routeR2JSON(t, results))
+							}
+						}
+					})
+				}
+			}
 		}
 	}
 }

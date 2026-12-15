@@ -37,8 +37,7 @@ func TestCreditStore_NilClient(t *testing.T) {
 }
 
 func TestCreditStore_UnavailableClient(t *testing.T) {
-	client := &Client{breaker: newCircuitBreaker(1, 10*time.Second)}
-	client.breaker.recordFailure()
+	client := openBreakerClient(t)
 
 	cs := NewCreditStore(client, "test:credits:")
 	if cs.Available() {
@@ -144,14 +143,17 @@ func TestCreditStore_Redis_DeductBelowZero(t *testing.T) {
 	// Set $1 balance.
 	cs.SetBalance(keyID, 1_000_000)
 
-	// Deduct $2 — the Lua script checks balance > 0, should still deduct
-	// (returns negative balance via DECRBY).
+	// Deduct $2 — the Lua script checks balance >= amount, so over-deduct is
+	// refused with -1 and balance stays intact.
 	newBal, ok := cs.DeductMicros(keyID, 2_000_000)
 	if !ok {
 		t.Fatal("expected DeductMicros to succeed")
 	}
-	if newBal != -1_000_000 {
-		t.Errorf("balance after over-deduct = %d, want -1000000", newBal)
+	if newBal != -1 {
+		t.Errorf("balance after over-deduct = %d, want -1 (insufficient funds)", newBal)
+	}
+	if bal, ok := cs.GetBalance(keyID); !ok || bal != 1_000_000 {
+		t.Errorf("balance after rejected over-deduct = (%d, %v), want (1000000, true)", bal, ok)
 	}
 }
 
@@ -301,31 +303,6 @@ func TestCreditStore_NilClient_SeedBalance(t *testing.T) {
 	ok := cs.SeedBalance("key1", 100)
 	if ok {
 		t.Fatal("SeedBalance should return false with nil client")
-	}
-}
-
-func TestCreditStore_NilClient_HasBalance(t *testing.T) {
-	cs := NewCreditStore(nil, "test:credits:")
-	if exists, ok := cs.HasBalance("key1"); exists || ok {
-		t.Errorf("HasBalance = (%v, %v), want (false, false)", exists, ok)
-	}
-}
-
-// HasBalance tells a stored zero balance from no balance, which GetBalance
-// cannot.
-func TestCreditStore_Redis_HasBalance(t *testing.T) {
-	client := skipIfNoRedis(t)
-	defer client.Close()
-
-	ts := time.Now().Format("150405.000")
-	cs := NewCreditStore(client, "test:credits:has:"+ts+":")
-
-	if exists, ok := cs.HasBalance("missing-" + ts); exists || !ok {
-		t.Errorf("HasBalance(missing) = (%v, %v), want (false, true)", exists, ok)
-	}
-	cs.SetBalance("zero-"+ts, 0)
-	if exists, ok := cs.HasBalance("zero-" + ts); !exists || !ok {
-		t.Errorf("HasBalance(zero) = (%v, %v), want (true, true)", exists, ok)
 	}
 }
 

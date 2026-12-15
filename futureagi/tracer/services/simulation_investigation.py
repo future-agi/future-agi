@@ -52,6 +52,46 @@ class SimulationInvestigationConflict(Exception):
         self.code = code
 
 
+class SimulationInvestigationUsageDenied(Exception):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 402,
+        code: str = "usage_limit_exceeded",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+def _check_simulation_investigation_usage(organization_id, call_count: int) -> None:
+    """Enforce org AI credits and pause budgets before queueing paid reads."""
+    if not organization_id or call_count <= 0:
+        return
+    from tracer.ee_boundary import check_usage
+
+    result = check_usage(
+        str(organization_id), "trace_error_analysis", amount=float(call_count)
+    )
+    if getattr(result, "allowed", True):
+        return
+    reason = getattr(result, "reason", None) or "Usage limit exceeded"
+    reason_lower = str(reason).lower()
+    is_rate_or_paused = (
+        getattr(result, "http_status", None) == 429
+        or "rate" in reason_lower
+        or "pause" in reason_lower
+    )
+    status_code = 429 if is_rate_or_paused else 402
+    code = getattr(result, "code", None) or (
+        "budget_paused" if "pause" in reason_lower else "usage_limit_exceeded"
+    )
+    raise SimulationInvestigationUsageDenied(
+        str(reason), status_code=status_code, code=str(code)
+    )
+
+
 # Fewer connected calls than this and a diagnosis has too little to read. The
 # frontend's debugFailuresRule.ts holds the same number and words.
 MIN_CONNECTED_CALLS = 15
@@ -205,11 +245,21 @@ def ensure_simulation_investigation(
                 return list(existing.values())
             raise SimulationInvestigationConflict(PROJECT_DELETED)
         readable = _readable_calls_queryset(execution)
+        call_ids = list(
+            readable.order_by("created_at", "id").values_list("id", flat=True)
+        )
+        pending_count = sum(
+            1
+            for call_id in call_ids
+            if call_id not in existing or _unread(existing[call_id])
+        )
+        if pending_count > 0:
+            _check_simulation_investigation_usage(
+                execution.run_test.organization_id, pending_count
+            )
         now = timezone.now()
         jobs = []
-        for call_id in readable.order_by("created_at", "id").values_list(
-            "id", flat=True
-        ):
+        for call_id in call_ids:
             job = existing.get(call_id)
             if job is None:
                 job = TraceInvestigationJob.objects.create(

@@ -17,7 +17,6 @@ from datetime import timedelta
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
@@ -215,7 +214,7 @@ FAILURE_SOURCE = "validation"
 # A move whose validation ended before a check did is validated this many times more.
 MOVE_RESTARTS = 1
 # What a settled validation did with its move, kept apart from its outcome: a move not
-# made yet (the worker stopped, or making it raised) is made by the next settle.
+# made yet is tried again by the next settle.
 MOVE_RESULT = "validation_move_result"
 MOVE_TRIES_KEY = "validation_move_tries"
 # Making a move that raises is recorded as failed at once, as an activation's failure is,
@@ -435,13 +434,16 @@ def live_check(bundle_id: Any, *, reading: bool = True) -> HostedHarnessJob | No
 
 
 def validating(environment_id: Any, agent_version_id: Any) -> bool:
-    """Whether a move of ``environment``'s default to this agent version is validating."""
-    return HostedHarnessJob.no_workspace_objects.filter(
-        validation_jobs(),
+    """Whether a move of ``environment``'s default to this agent version is validating,
+    or validated and still to be made."""
+    moves = HostedHarnessJob.no_workspace_objects.filter(
         environment_id=environment_id,
-        state__in=_LIVE_STATES,
         payload__metadata__validation_move__agent_version_id=str(agent_version_id),
-    ).exists()
+    )
+    return (
+        moves.filter(validation_jobs(), state__in=_LIVE_STATES).exists()
+        or _unmade(moves).exists()
+    )
 
 
 def agent_move(
@@ -789,8 +791,9 @@ def drop_waiting_moves(
             agent_version_id=dropped["agent_version_id"],
             by_agent_version_id=str(agent_version_id),
         )
-    # A settled validation's move still to be tried again is replaced by this one. One
-    # being made right now is skipped: it rechecks the default under this lock.
+    # A settled validation's move still to be tried again is replaced by this one. Its
+    # move is made under this lock, taken before the job's, so it waits for this one
+    # and reads the replacement. A job row held by any other writer is passed over.
     unmade = (
         _unmade(HostedHarnessJob.no_workspace_objects.filter(environment_id=locked.id))
         .select_for_update(skip_locked=True)
@@ -933,6 +936,7 @@ def _create_job(
 
 def _dispatch(job_id: Any) -> None:
     """Start the job's workflow; if it cannot start, the validation ends at once."""
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
@@ -940,7 +944,7 @@ def _dispatch(job_id: Any) -> None:
     try:
         start_hosted_harness_gateway_workflow(
             str(job.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -974,6 +978,7 @@ def overdue(job: HostedHarnessJob) -> bool:
     return (
         certify_only(job)
         and job.state in _LIVE_STATES
+        and job.state != HostedHarnessJob.State.WAITING_FOR_CAPACITY
         and check_deadline(job) <= timezone.now()
         and (job.cancel_requested_at is None or job.cancel_reason == CHECK_TIMED_OUT)
     )
@@ -1007,6 +1012,16 @@ def finish_validation(job_id: Any) -> str | None:
     or ``None`` when the job is not terminal, or was settled before with its move, if it
     carries one, made. A settled job whose move was not made yet makes it now.
     """
+    seen = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    known = (seen.payload or {}).get("metadata") or {}
+    if seen.state not in _LIVE_STATES and known.get("validation_outcome") is not None:
+        # Settled before, so only its move can be left. The job's row is not locked
+        # here: making the move locks the environment first, as a keep does.
+        if not _move_pending(known):
+            return None
+        _finish_move(job_id)
+        outcome = known["validation_outcome"]
+        return str(outcome) if outcome is not None else None
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         metadata = dict((job.payload or {}).get("metadata") or {})
@@ -1034,7 +1049,7 @@ def finish_validation(job_id: Any) -> str | None:
             ),
         )
     _finish_move(job_id)
-    return outcome
+    return str(outcome) if outcome is not None else None
 
 
 def _move_pending(metadata: dict[str, Any]) -> bool:
@@ -1043,8 +1058,22 @@ def _move_pending(metadata: dict[str, Any]) -> bool:
 
 def _finish_move(job_id: Any) -> None:
     """Make a settled validation's move, once: the move and the record that it was made
-    commit together, so a worker stopped in between leaves it for the next settle."""
+    commit together, so a worker stopped in between leaves it for the next settle. The
+    environment is locked before the job, as a newer choice locks them, so a choice
+    that replaced this move meanwhile is read here rather than passed over."""
+    from simulate.services.harness_versioning.versions import lock_environment
+
     with transaction.atomic():
+        seen = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+        if not _move_pending((seen.payload or {}).get("metadata") or {}):
+            return
+        environment = (
+            HostedHarnessJob.no_workspace_objects.filter(id=seen.environment_id).first()
+            if seen.environment_id is not None
+            else None
+        )
+        if environment is not None:
+            lock_environment(environment)
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         metadata = dict((job.payload or {}).get("metadata") or {})
         if not _move_pending(metadata):
@@ -1056,7 +1085,9 @@ def _finish_move(job_id: Any) -> None:
             metadata["validation_outcome"],
             tries=tries,
         )
-        metadata[MOVE_TRIES_KEY] = tries
+        # Waiting for the environment advances the tick's clock, not the retry count.
+        if not (again and result == "environment_busy"):
+            metadata[MOVE_TRIES_KEY] = tries
         if not again:
             metadata[MOVE_RESULT] = result
         job.payload = {**(job.payload or {}), "metadata": metadata}
@@ -1185,15 +1216,20 @@ def _settle_bundle(job: HostedHarnessJob) -> str:
     return "retry"
 
 
+def _hand_pick(move: AgentMove) -> bool:
+    return move["caller"] == "hand" or move["explicit"]
+
+
 def _after_move_validated(
     job: HostedHarnessJob, move: AgentMove, outcome: str, *, tries: int = 1
 ) -> tuple[str, bool]:
     """Act on a settled validation's move: its result, and whether it is to be tried
-    again (making it raised, with tries left). A failure is recorded as the move's
-    activation at once; a later try records only a move that lands, so it never
-    overwrites what a newer move recorded."""
+    again (a hand pick is waiting, or making the move raised with tries left). A
+    failure is recorded as the move's activation at once; a later try records only
+    a move that lands, so it never overwrites what a newer move recorded."""
     from simulate.services.harness_agent_versions import _record_activation
 
+    by_hand = _hand_pick(move)
     again = False
 
     environment = (
@@ -1224,7 +1260,7 @@ def _after_move_validated(
         result = _restart(environment, job, move)
     else:
         result = "pair_failed" if outcome == "failed" else "validation_retry"
-        if not (move["caller"] == "hand" or move["explicit"]):
+        if not by_hand:
             # Production may be offered below, under the environment's lock: taken
             # before any version's row, in the order a hand pick takes them.
             HostedHarnessJob.no_workspace_objects.select_for_update().filter(
@@ -1232,10 +1268,13 @@ def _after_move_validated(
             ).first()
         if move["caller"] == "land":
             _put_back_landing(environment, job, move)
-    if result != "activated" and (tries == 1 or result == "failed"):
+    if by_hand and result == "environment_busy":
+        # Only the validation keeps the picker, original default and checked pair.
+        # Recording a busy activation would also queue a background move without them.
+        again = True
+    elif result != "activated" and (tries == 1 or result == "failed"):
         # A move's own replayed steps record its activation.
         _record_activation(move["agent_version_id"], {str(job.environment_id): result})
-    by_hand = move["caller"] == "hand" or move["explicit"]
     if environment and not by_hand and result in ("pair_failed", "validation_retry"):
         _offer_production(environment, job.agent_version)
     logger.info(
@@ -1387,6 +1426,7 @@ def complete_move(
         schedule_reconcile,
     )
     from simulate.services.harness_versioning.versions import (
+        UNREADY_STATES,
         lock_environment,
         move_agent,
     )
@@ -1404,6 +1444,8 @@ def complete_move(
         if not agent_version_pickable(locked, version.id):
             return "discarded"
         if _busy(locked):
+            if _hand_pick(move) and locked.state in UNREADY_STATES:
+                return "environment_not_ready"
             return "environment_busy"
         current = str(locked.agent_version_id) if locked.agent_version_id else None
         landing = move["caller"] in ("land", "no_change")
@@ -1446,7 +1488,7 @@ def complete_move(
                 return "not_requested"
             return result
         outgoing = locked.agent_version_id
-        hand = move["caller"] in ("hand", "no_change") or move["explicit"]
+        hand = move["caller"] == "no_change" or _hand_pick(move)
         try:
             with transaction.atomic():
                 move_agent(

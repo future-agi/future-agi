@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cesium-ion-mcp"
+version: "1.0.0"
+name: "Cesium ion 3D Geospatial MCP"
+description: "Tile massive 3D geospatial point clouds, photogrammetry, and terrain datasets via Cesium ion MCP."
+vendor:
+  name: "Bentley Cesium"
+  domains:
+    - "cesium.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "geospatial"
+  - "tiles-3d"
+  - "digital-twins"
+tags:
+  - "cesium"
+  - "tiles-3d"
+  - "terrain"
+  - "mcp"
+docsUrl: "https://cesium.com/learn/ion/rest-api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cesium.com/learn/ion/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

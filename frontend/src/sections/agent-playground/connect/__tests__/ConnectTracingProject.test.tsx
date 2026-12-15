@@ -156,6 +156,101 @@ describe("ConnectTracingProjectLine", () => {
     expect(line).toHaveTextContent("existing-free");
     expect(line).toHaveTextContent("pre-selected for this connection");
   });
+
+  it("explains tracing accurately when code already uses traceAI or OpenTelemetry", () => {
+    const onChange = vi.fn();
+    const view = withQuery(
+      <ConnectTracingProjectLine
+        agentName="Recruiting Screener"
+        agentKind="code"
+        instrumentation="traceai"
+        value={{ mode: "create", projectName: "" }}
+        onChange={onChange}
+      />,
+    );
+
+    const line = screen.getByTestId("connect-tracing-project-line");
+    expect(line).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new one, recruiting-screener.",
+    );
+    expect(line).not.toHaveTextContent("Traces go to a new project");
+    expect(line).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="code"
+          instrumentation="opentelemetry"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code uses OpenTelemetry. To see its traces here, send them to recruiting-screener, or pick an existing project.",
+    );
+    expect(line).not.toHaveTextContent("Traces go to a new project");
+    expect(line).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName=""
+          agentKind="code"
+          instrumentation="traceai"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new project named after the agent.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName=""
+          agentKind="code"
+          instrumentation="opentelemetry"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code uses OpenTelemetry. To see its traces here, send them to a new project named after the agent, or pick an existing project.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="livekit"
+          instrumentation="traceai"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Traces go to a new project, recruiting-screener, or pick an existing project.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="code"
+          instrumentation="none"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent("Its code doesn't send traces yet");
+  });
 });
 
 describe("HostedObservabilityRow & PlatformConnectFlow", () => {
