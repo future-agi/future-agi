@@ -2258,8 +2258,9 @@ class CallExecutionAPIView(APIView):
                     test_execution_id=test_execution_id
                 )
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination
             paginator = ExtendedPageNumberPagination()
@@ -3378,8 +3379,9 @@ class TestExecutionDetailView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
-            # Order by updated date (newest/most recently rerun first) - only for non-grouped results
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination to call executions
             paginator = ExtendedPageNumberPagination()
@@ -6752,8 +6754,9 @@ class CSVExportView(APIView):
             if status_filter:
                 call_executions = call_executions.filter(status=status_filter)
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
