@@ -127,8 +127,7 @@ def _protect_runtime_verdict(value, response, eval_template):
     metadata = response.get("metadata")
     failure = response.get("failure")
     is_protect = (
-        isinstance(metadata, dict)
-        and metadata.get("call_type") in _PROTECT_CALL_TYPES
+        isinstance(metadata, dict) and metadata.get("call_type") in _PROTECT_CALL_TYPES
     )
     if isinstance(value, str) and value.strip().lower() in _PROTECT_VERDICTS:
         # A Protect pass counts only when the reply carried a readable

@@ -282,7 +282,7 @@ class StandaloneEvalView(APIView):
                     f"Too many eval_ids in config: {len(config)}. "
                     f"At most {MAX_STANDALONE_EVALS_PER_REQUEST} are allowed."
                 )
-            requested_evals = []
+            requested_evals: list[tuple[int, Any]] = []
             for key, value in config.items():
                 try:
                     eval_id = int(key)
