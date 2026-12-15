@@ -340,6 +340,25 @@ never flushed unchecked. These boundaries add latency: incremental transcripts a
 unapproved synthesis text are not streamed through. Checks are per completed unit,
 not across separate utterances/contexts, and do not claim to classify raw audio.
 
+
+### Redis state-store durability
+
+When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, rate-limit, run-charge, and batch stores (plus video jobs when enabled) share one Redis client. Configure that Redis instance for durable state:
+
+- `maxmemory-policy noeviction`
+- `appendonly yes`
+- `appendfsync everysec`
+
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+
+- `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
+- `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
+- `unsafe_eviction`: any evicting `maxmemory-policy` (warns).
+- `no_persistence`: `noeviction` with both AOF and RDB persistence off or failing (warns).
+- `unknown`: eviction policy or persistence state could not be read (warns).
+
+Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
+
 ### 🎬 Video generation
 
 Video generation is a durable, Redis-backed job lifecycle behind `/v1/videos`.
@@ -925,6 +944,36 @@ The gateway's own routing is set in its config file (`routing`). For an organiza
 | **Retry**            | `routing.retry` (`retry.go`)                                           | Retries on the same provider with exponential backoff and jitter                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Health monitor**   | (`healthmonitor.go`)                                                   | Tracks each provider's successes and errors (`/-/health/providers`)                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+### Provider locks and request metadata
+
+Provider locking is off by default. Enable `routing.provider_lock.enabled`
+in the gateway configuration. Organization routing settings cannot enable
+provider locking when it is disabled globally. For chat completions
+and decisions routed through the registry or an organization's providers,
+select a provider ID with the `x-agentcc-provider-lock` header or the
+`provider_lock` metadata field. The dedicated header takes precedence.
+When locking is disabled, a lock request returns HTTP 400 with code
+`provider_lock_disabled` before contacting a provider. Without a requested
+lock, normal routing applies.
+
+A nonempty organization `allowed_providers` list narrows the global
+provider-lock allow list for that organization (targets must satisfy both the
+global allow list, when configured, and any nonempty organization allow list).
+Organization `allowed_providers` and `deny_providers` apply only when the
+organization's `provider_lock.enabled` is true.
+Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
+An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
+
+Send custom request dimensions in the `x-agentcc-metadata` JSON header or
+the chat request's `metadata` object. The header wins for duplicate keys.
+The gateway reserves names beginning with `license_`, `inspection_` and
+`edge_cache`, case-insensitively. It ignores caller dimensions with those
+prefixes, including `license_tier` and `edge_cache_opt_in`.
+
+With `require_opt_in` enabled, public edge caching and conditional edge
+cache responses (HTTP 304) are disabled. The gateway currently supplies
+no server-side opt-in.
+
 ### 🔄 Format translation — cross-provider round-trip
 
 Call the gateway in one format, route to a different upstream. Translator packages live under [`internal/translation/`](./internal/translation/):
@@ -934,7 +983,9 @@ Call the gateway in one format, route to a different upstream. Translator packag
 | `translation/anthropic` | OpenAI ↔ Anthropic — `cache_control` blocks, tool_use / tool_result blocks, `finish_reason` mapping |
 | `translation/gemini`    | OpenAI ↔ Gemini — multi-part content, `finish_reason` mapping                                       |
 
-Azure OpenAI, Bedrock, Cohere, and Vertex AI are handled as **native provider packages** (not translators) — the gateway speaks each one directly via its package under [`internal/providers/`](./internal/providers/), preserving SigV4 signing, Azure deployment-name routing, and similar provider-specifics.
+Azure OpenAI, Bedrock, Cohere, TwelveLabs, and Vertex AI are handled as **native provider packages** (not translators) — the gateway speaks each one directly via its package under [`internal/providers/`](./internal/providers/), preserving SigV4 signing, Azure deployment-name routing, TwelveLabs video-understanding/embedding calls, and similar provider-specifics.
+
+The TwelveLabs package (`api_format: "twelvelabs"`) is opt-in and brings **video models** under the same OpenAI-compatible surfaces: **Pegasus** answers questions about a video (passed as a public URL or asset id) through `/v1/chat/completions`, and **Marengo** serves 512-dim embeddings for text input through `/v1/embeddings`, in the same space as Marengo's video embeddings. See [`config.example.yaml`](./config.example.yaml) for setup; API keys come from [twelvelabs.io](https://twelvelabs.io).
 
 ### 🔒 Secrets resolution
 
@@ -1071,6 +1122,14 @@ providers:
     api_key: "${OPENAI_API_KEY}"
     api_format: "openai"
     models: [gpt-4o, gpt-4o-mini, o1]
+
+  vllm:
+    # A trailing /v1 is optional; both URL styles are accepted.
+    base_url: "http://localhost:8000/v1"
+    type: "vllm"
+    api_format: "openai"
+    api_key: "${VLLM_API_KEY}"  # when vLLM is started with --api-key
+    # Models are discovered automatically from the authenticated /v1/models endpoint.
 
   anthropic:
     base_url: "https://api.anthropic.com"

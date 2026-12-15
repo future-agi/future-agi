@@ -10,13 +10,15 @@ import { AllEnterpriseModule } from "ag-grid-enterprise";
 // dataset-detail endpoint: `server.isDone(request, kind)` decides whether the
 // upload has finished processing when each request is served, and
 // `server.delayMs(request, kind)` how long its response takes.
-const { getMock, gridState, server, Null, Passthrough } = vi.hoisted(() => ({
-  getMock: vi.fn(),
-  gridState: { api: null },
-  server: { isDone: () => false, delayMs: () => 0, requests: [] },
-  Null: () => null,
-  Passthrough: ({ children }) => children,
-}));
+const { getMock, useEvalsListMock, gridState, server, Null, Passthrough } =
+  vi.hoisted(() => ({
+    getMock: vi.fn(),
+    useEvalsListMock: vi.fn(() => ({ data: undefined })),
+    gridState: { api: null },
+    server: { isDone: () => false, delayMs: () => 0, requests: [] },
+    Null: () => null,
+    Passthrough: ({ children }) => children,
+  }));
 
 vi.mock("src/utils/axios", () => ({
   default: {
@@ -48,7 +50,7 @@ vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
   useDevelopDatasetList: () => ({ data: [] }),
 }));
 vi.mock("src/sections/common/EvaluationDrawer/getEvalsList", () => ({
-  useEvalsList: () => ({ data: undefined }),
+  useEvalsList: useEvalsListMock,
 }));
 vi.mock("src/utils/Mixpanel", () => ({
   Events: {},
@@ -277,5 +279,38 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     await advance(30000);
 
     expect(gridRowIds()).toEqual(ROW_IDS);
+  });
+});
+
+describe("DevelopDataV2 saved-evals warm-up", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gridState.api = null;
+    server.requests = [];
+    server.isDone = () => true;
+    server.delayMs = () => 0;
+    getMock.mockReset();
+    getMock.mockImplementation(detailResponse);
+    useEvalsListMock.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("passes the warm-up options to the saved-evals list hook", async () => {
+    renderGrid();
+    await advance(250);
+
+    expect(useEvalsListMock).toHaveBeenCalledWith(
+      "dataset-1",
+      { eval_type: "user" },
+      "dataset",
+      undefined,
+      expect.objectContaining({
+        refetchInterval: false,
+        notifyOnChangeProps: [],
+      }),
+    );
   });
 });

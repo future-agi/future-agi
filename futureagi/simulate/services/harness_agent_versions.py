@@ -47,6 +47,7 @@ from simulate.serializers.harness_job import (
     CONNECTOR_ALIASES,
     SETTLED_PROVIDER_CONNECTORS,
     present_provider_aliases,
+    settled_provider_connector,
     source_entry,
 )
 from simulate.services.connected_agent_config import (
@@ -151,6 +152,13 @@ _TRIGGER_LABELS = {
     Trigger.SYNC: "Synced",
     Trigger.SKILLS: "Skills changed",
 }
+_TRIGGER_LABELS_BY_NAME: dict[str, str] = {
+    str(trigger): label for trigger, label in _TRIGGER_LABELS.items()
+}
+
+
+def trigger_label(trigger: str) -> str:
+    return _TRIGGER_LABELS_BY_NAME.get(trigger, trigger)
 
 
 @dataclass(frozen=True)
@@ -547,6 +555,14 @@ _RUN_SOURCE_KINDS = (
 )
 
 
+# The clone's own webhook wiring; a connected version never stores these.
+_PROVIDER_IMPORT_CONFIG = (
+    "tool_path",
+    "event_path",
+    "public_capability",
+    "lifecycle_manifest",
+)
+
 _REDACTED = "[redacted]"
 _ABSENT = object()
 
@@ -656,16 +672,29 @@ def apply_agent_version(
         requested_connector=requested_connector,
     )
     metadata = payload.get("metadata") or {}
-    # A ready-world binding imports a provider copy so its tools reach the world.
-    # Keep that execution mode while taking the connected version's own settings.
+    # A ready-world binding, or a repo-backed clone of a connected agent, imports a
+    # provider copy so its tools reach the world. Keep that execution mode (and the
+    # clone's webhook settings) while taking the connected version's own settings.
+    source_kind = (payload.get("source") or {}).get("kind")
+    # A repo build on a connected provider agent, not on a code version.
+    repo_backed = (
+        source_kind in {"github", "archive"}
+        and runtime.source_kind not in _RUN_SOURCE_KINDS
+    )
     keep_provider_import = (
-        bool(metadata.get("adaptation") or metadata.get("release_composition"))
-        and agent.get("mode") == "provider_import"
+        agent.get("mode") == "provider_import"
         and stored.get("mode") == "connect_only"
         and connector == requested_connector
-        and (connector, "provider_import") in COMPOSABLE
+        and (
+            repo_backed
+            or (
+                bool(metadata.get("adaptation") or metadata.get("release_composition"))
+                and (connector, "provider_import") in COMPOSABLE
+            )
+        )
     )
     own_config = agent.get("config") or {}
+    own_refs = agent.get("secret_refs") or {}
     for name in _RUN_AGENT_FIELDS:
         if name in stored or name in agent:
             agent[name] = copy.deepcopy(stored.get(name))
@@ -674,6 +703,14 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    if keep_provider_import:
+        agent["config"].update(
+            {
+                name: copy.deepcopy(own_config[name])
+                for name in _PROVIDER_IMPORT_CONFIG
+                if name in own_config
+            }
+        )
     from simulate.services.harness_credentials import infer_credential_purpose
 
     agent["secret_refs"] = {
@@ -682,6 +719,10 @@ def apply_agent_version(
         )
         for name in version_credential_names(runtime)
     }
+    if keep_provider_import and repo_backed:
+        # The repo's own keys (its tool server's), as the build restores them.
+        for name, ref in own_refs.items():
+            agent["secret_refs"].setdefault(name, copy.deepcopy(ref))
     payload["agent"] = runtime_connection(runtime, agent)
     if runtime.source_kind not in _RUN_SOURCE_KINDS:
         return
@@ -1546,6 +1587,7 @@ def create_agent_version(
             parent_runtime = legacy_side_row(env, parent)
         parent_facts = effective_runtime(env, parent_runtime)
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
+        base.pop("no_code_changes_from", None)
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         connector = str(payload.get("connector") or "")
         if env is not None and not scope_matches(
@@ -2615,6 +2657,95 @@ def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     )
 
 
+def _finish_settled_preflight(
+    runtime: HarnessAgentVersionRuntime,
+    settled: str,
+    report: dict[str, Any],
+    now: Any,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """Persist a passing check while settling an ``auto`` connector under lock.
+
+    Locks the agent row before the runtime row (rising lock order), flips an
+    unfixed ``TEXT`` agent to ``VOICE`` with the settled provider, and recomputes
+    the runtime hash while keeping the stored hash if another live row already
+    holds the recomputed one.
+    """
+    Types = AgentDefinition.AgentTypeChoices
+    provider = connector_provider(settled)
+    with transaction.atomic():
+        definition = (
+            AgentDefinition._base_manager.select_for_update()
+            .filter(id=runtime.agent_definition_id)
+            .only("id", "agent_type", "provider", "deleted")
+            .first()
+        )
+        locked = (
+            HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+            .defer("credential_blob")
+            .filter(id=runtime.id)
+            .first()
+        )
+        if locked is None or locked.preflight_status != Status.PENDING:
+            return 0, report, dict(runtime.agent_payload or {})
+        kept = {
+            name: value
+            for name, value in (locked.preflight_report or {}).items()
+            if name in _KEPT_REPORT_KEYS
+        }
+        merged_report = {**kept, **report}
+        locked_payload = dict(locked.agent_payload or {})
+        current_connector = (
+            str(locked_payload.get("connector") or "auto").strip().lower()
+        )
+        fields: dict[str, Any] = {
+            "preflight_status": Status.PASSED,
+            "preflight_report": merged_report,
+            "preflighted_at": now,
+            "updated_at": now,
+        }
+        rehashed: str | None = None
+        if (
+            current_connector == "auto"
+            and definition is not None
+            and not definition.deleted
+            and (not definition.provider or definition.provider == provider)
+            and (
+                definition.agent_type == Types.VOICE
+                or (
+                    definition.agent_type == Types.TEXT
+                    and not agent_type_fixed(definition.id, Types.VOICE)
+                )
+            )
+        ):
+            locked_payload["connector"] = settled
+            locked.agent_payload = locked_payload
+            rehashed = _runtime_hash(locked)
+            fields["agent_payload"] = locked_payload
+            set_agent_type(definition.id, Types.VOICE)
+            if not definition.provider:
+                _set_agent_provider(definition.id, provider)
+        if rehashed is not None and rehashed != locked.hash:
+            try:
+                with transaction.atomic():
+                    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                        id=locked.id, preflight_status=Status.PENDING
+                    ).update(**fields, hash=rehashed)
+            except IntegrityError:
+                logger.warning(
+                    "harness_agent_version_hash_conflict version=%s connector=%s",
+                    locked.agent_version_id,
+                    settled,
+                )
+                updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    id=locked.id, preflight_status=Status.PENDING
+                ).update(**fields)
+        else:
+            updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                id=locked.id, preflight_status=Status.PENDING
+            ).update(**fields)
+        return updated, merged_report, locked_payload
+
+
 def preflight_agent_version(
     version: AgentVersion, *, activate: bool = True
 ) -> PreflightResult:
@@ -2643,6 +2774,7 @@ def preflight_agent_version(
             runtime.preflight_status,
             public_preflight_report(runtime.preflight_report),
         )
+    secret_payload: dict[str, Any] | None = None
     try:
         secret_set = credential_set(runtime)
         provider_secrets = _row_values(_own_provider_row(version.id))
@@ -2652,9 +2784,10 @@ def preflight_agent_version(
         passed, report = False, _report([], [], [], "credential_unavailable")
     else:
         try:
+            secret_payload = _preflight_payload(runtime, secret_set, provider_secrets)
             passed, report = _run_preflight(
                 runtime.organization,
-                _preflight_payload(runtime, secret_set, provider_secrets),
+                secret_payload,
                 _parent_scan(runtime),
                 workspace_id=runtime.workspace_id,
             )
@@ -2669,22 +2802,35 @@ def preflight_agent_version(
             passed, report = False, _report([], [], [], "preflight_error")
     status = Status.PASSED if passed else Status.FAILED
     now = timezone.now()
-    # What the version's reading left on the report stays beside the check's own.
-    kept = {
-        name: value
-        for name, value in (runtime.preflight_report or {}).items()
-        if name in _KEPT_REPORT_KEYS
-    }
-    report = {**kept, **report}
-    # A version discarded while it was checked stays discarded.
-    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        id=runtime.id, preflight_status=Status.PENDING
-    ).update(
-        preflight_status=status,
-        preflight_report=report,
-        preflighted_at=now,
-        updated_at=now,
-    )
+    settled: str | None = None
+    if passed and secret_payload is not None:
+        scan = report.get("source_scan")
+        detected = (
+            scan.get("detected_connectors") or () if isinstance(scan, Mapping) else ()
+        )
+        settled = settled_provider_connector(secret_payload["agent"], detected)
+    if settled is not None:
+        updated, report, payload = _finish_settled_preflight(
+            runtime, settled, report, now
+        )
+    else:
+        # What the version's reading left on the report stays beside the check's own.
+        kept = {
+            name: value
+            for name, value in (runtime.preflight_report or {}).items()
+            if name in _KEPT_REPORT_KEYS
+        }
+        report = {**kept, **report}
+        # A version discarded while it was checked stays discarded.
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id, preflight_status=Status.PENDING
+        ).update(
+            preflight_status=status,
+            preflight_report=report,
+            preflighted_at=now,
+            updated_at=now,
+        )
+        payload = runtime.agent_payload or {}
     if not updated:
         current = _side_row(version.id)
         if activate and getattr(current, "preflight_status", None) == Status.PASSED:
@@ -2701,7 +2847,6 @@ def preflight_agent_version(
     from simulate.services.harness_held_builds import release_on_commit
 
     release_on_commit(version.id)
-    payload = runtime.agent_payload or {}
     if passed and activate:
         activate_agent_version(version)
         report = _side_row(version.id).preflight_report
@@ -3771,7 +3916,6 @@ class CreationCheck:
 
 def environment_owned(definition_id: Any) -> bool:
     """Whether an agent was made by and for environments, rather than connected."""
-    # TODO: refuse Agents-page and MCP edits with managed_by_environment (step 11).
     return HarnessAgentVersionRuntime._base_manager.filter(
         agent_definition_id=definition_id,
         agent_payload__definition_owner="environment",
@@ -4810,14 +4954,20 @@ def _require_ready(
     reader = reading_environment(
         runtime.agent_version_id,
         organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
         exclude_job_id=job_id,
     )
     if reader is not None:
+        where = (
+            f'the environment "{reader["name"]}"'
+            if reader["name"]
+            else "another environment in your organization"
+        )
         raise HostedHarnessError(
             "version_not_ready",
-            f"{_runtime_label(runtime)} is still being read for the environment"
-            f' "{reader["name"]}", so nothing was built. Build again once the read'
-            " finishes; it usually takes a few minutes.",
+            f"{_runtime_label(runtime)} is still being read for {where}, so nothing"
+            " was built. Build again once the read finishes; it usually takes a few"
+            " minutes.",
             status_code=409,
             details={
                 "preflight_status": runtime.preflight_status,
@@ -5119,12 +5269,67 @@ def _bind_connected_version(
 
 
 def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
-    """Whether a build's agent is its repository's own code (connector ``auto``), so
-    it shares the repository's connected agent. A build that reaches its agent
-    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
-    own, typed for that connector. Reuse and binding both decide with this."""
+    """Whether a build's agent is its repository's own code (connector ``auto``, or a
+    settled voice provider connector with no assistant id), so it shares the
+    repository's connected agent. A build that reaches its agent through a connector
+    (LiveKit, a phone line, an assistant) keeps an agent of its own, typed for that
+    connector. Reuse and binding both decide with this."""
     agent = payload.get("agent") or {}
-    return str(agent.get("connector") or "auto").strip().lower() == "auto"
+    connector = str(agent.get("connector") or "auto").strip().lower()
+    return connector == "auto" or (
+        connector in SETTLED_PROVIDER_CONNECTORS and _shared_key(payload) is None
+    )
+
+
+def _repository_agent_compatible(
+    definition: AgentDefinition,
+    connector: str,
+) -> bool:
+    """Whether an existing repository connected agent is compatible with a build's
+    connector.
+
+    For ``auto``, any repository connected agent is compatible. For a settled or
+    explicit voice provider connector (``vapi`` or ``retell``), the agent's
+    production version must already carry that connector — or the agent must be
+    ``VOICE`` with matching or unset provider — and that version must hold the
+    connector's required provider key. Otherwise reuse and source binding fall
+    back to the own-agent path so an incompatible repository agent does not
+    overwrite the submitted connector or drop its credentials.
+    """
+    normalized = str(connector or "auto").strip().lower()
+    if normalized not in SETTLED_PROVIDER_CONNECTORS:
+        return True
+    version = _production_version(definition.id)
+    if version is None:
+        return False
+    runtime = _side_row(version.id)
+    if runtime is None:
+        return False
+    runtime_connector = (
+        str((runtime.agent_payload or {}).get("connector") or "auto").strip().lower()
+    )
+    provider = connector_provider(normalized)
+    connector_matches = runtime_connector == normalized or (
+        definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        and (not definition.provider or definition.provider == provider)
+    )
+    if not connector_matches:
+        return False
+    required_aliases = CONNECTOR_ALIASES.get(normalized, ())
+    if not required_aliases:
+        return True
+    present = set(_row_values(_own_provider_row(version.id)))
+    if runtime.credential_blob:
+        try:
+            present.update(
+                alias for alias, value in _decoded_set(runtime).env.items() if value
+            )
+        except Exception:  # noqa: BLE001 - unreadable credentials fail closed
+            logger.warning(
+                "harness_repository_agent_credentials_unreadable version=%s",
+                version.id,
+            )
+    return all(alias in present for alias in required_aliases)
 
 
 def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
@@ -5169,6 +5374,28 @@ def set_agent_type(
             "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
             " '{agent_type}', %s::jsonb)",
             (json.dumps(str(agent_type)),),
+            output_field=JSONField(),
+        )
+    )
+
+
+def _set_agent_provider(definition_id: Any, provider: str) -> None:
+    """Give an agent with no provider ``provider``, and mirror it on snapshots that
+    have none. Only the provider key of a snapshot is written."""
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).filter(
+        Q(provider__isnull=True) | Q(provider="")
+    ).update(provider=provider, updated_at=timezone.now())
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    versions.filter(
+        Q(configuration_snapshot__provider__isnull=True)
+        | Q(configuration_snapshot__provider="")
+    ).update(
+        configuration_snapshot=RawSQL(
+            "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
+            " '{provider}', %s::jsonb)",
+            (json.dumps(str(provider)),),
             output_field=JSONField(),
         )
     )
@@ -5290,6 +5517,11 @@ def reuse_candidate(
     if found_pair is None:
         return None
     definition = found_pair[0]
+    connector = (
+        str((payload.get("agent") or {}).get("connector") or "auto").strip().lower()
+    )
+    if not _repository_agent_compatible(definition, connector):
+        return None
     return definition, AdmittedMatch(
         kind=MATCH_REPOSITORY,
         definition_id=definition.id,
@@ -5491,6 +5723,28 @@ def _bind_source_agent(
         return None
     if not uses_repository_agent(payload):
         return None
+    connector = (
+        str((payload.get("agent") or {}).get("connector") or "auto").strip().lower()
+    )
+    if connector in SETTLED_PROVIDER_CONNECTORS:
+        from simulate.services.agent_connect import (
+            _warm_default_branch,
+            existing_connected_agent,
+        )
+
+        default_branch = _warm_default_branch(
+            job.organization_id, job.workspace_id, source
+        )
+        existing = existing_connected_agent(
+            job.organization_id,
+            job.workspace_id,
+            source,
+            default_branch=default_branch,
+        )
+        if existing is not None and not _repository_agent_compatible(
+            existing[0], connector
+        ):
+            return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
     connected = connect_checked_source(
@@ -5506,6 +5760,7 @@ def _bind_source_agent(
         # version passes on the build's credential check without running the
         # standalone reading workflow, so it must not wait on found_check.
         found_checked=True,
+        connector=connector,
     )
     if connected.created:
         if check.required_variable_names is None:
@@ -5515,6 +5770,8 @@ def _bind_source_agent(
                 status_code=409,
             )
         _pass_from_creation(connected.version, check)
+    elif not _repository_agent_compatible(connected.definition, connector):
+        return None
     # A found agent's entry row may have been claimed in this transaction just now:
     # holding that row, the bind never waits on a second one. With no claim, the
     # bound version's row is locked, as every other bind locks it.
@@ -5847,7 +6104,29 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if not environment_owned(found.id):
+            has_any_version = AgentVersion._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            has_any_runtime = HarnessAgentVersionRuntime._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            source = (job.payload or {}).get("source") or {}
+            agent_cfg = (job.payload or {}).get("agent") or {}
+            has_repo_source = bool(
+                isinstance(source, dict)
+                and source.get("kind")
+                not in (None, "", "none", "external", "connect_only")
+                and not (
+                    isinstance(agent_cfg, dict)
+                    and agent_cfg.get("mode") == "connect_only"
+                )
+            )
+            if connected_agent(found.id) or (
+                not environment_owned(found.id)
+                and (
+                    not has_any_version or (not has_any_runtime and not has_repo_source)
+                )
+            ):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
@@ -5858,7 +6137,7 @@ def ensure_environment_agent(
                 return _bind_connected_agent(
                     job, found, metadata, version_id=version_id
                 )
-            if metadata.get("agent_version_id"):
+            if environment_owned(found.id) and metadata.get("agent_version_id"):
                 return _bind_environment_agent(job, found, metadata)
             elif key is not None and key == _definition_key(found):
                 definition = found
@@ -5889,7 +6168,7 @@ def ensure_environment_agent(
             requested_id = str(raw_id)
     if definition is None and key is not None:
         definition = _shared_definition(job, key)
-        if definition is not None and not environment_owned(definition.id):
+        if definition is not None and connected_agent(definition.id):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
         bound = _bind_source_agent(

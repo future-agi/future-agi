@@ -246,7 +246,7 @@ def remove_media_objects_after_commit(keys) -> None:
                 ).exists():
                     continue
                 delete_media_object(key)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - best-effort post-commit storage delete; fall back to sweep
                 logger.warning("media_delete_failed", error_class=type(exc).__name__)
                 prefix = _prefix_of_key(key)
                 if prefix:
@@ -274,7 +274,7 @@ def _enqueue_prefix_sweep(prefix: str) -> None:
         from tracer.tasks.media_purge import sweep_observe_media_prefix
 
         sweep_observe_media_prefix.delay(prefix)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort sweep enqueue; never fail caller
         logger.warning("media_sweep_enqueue_failed", error_class=type(exc).__name__)
 
 
@@ -427,7 +427,7 @@ def _store(project, data: bytes, mime_type: str):
         )
         try:
             delete_media_object(key)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort rollback before raising PII error; fall back to sweep
             logger.warning("media_delete_failed", error_class=type(exc).__name__)
             _enqueue_prefix_sweep(
                 f"{KEY_PREFIX}/{project.organization_id}/{project.id}/"
@@ -488,7 +488,7 @@ def _replace_in_string(text: str, project, min_bytes: int, budget: list) -> str:
         budget[0] -= 1
         try:
             return make_media_ref(_store(project, data, mime_type))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - offload boundary; keep media inline if storage or DB fails
             # The error class only: provider messages can carry keys or URLs.
             logger.warning("media_offload_failed", error_class=type(exc).__name__)
             return match.group(0)
@@ -585,7 +585,7 @@ def purge_project_media(
             try:
                 delete_media_object(key)
                 removed.append(media_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - isolate per-object storage delete failure during batch purge
                 failed_ids.append(media_id)
                 logger.warning("media_delete_failed", error_class=type(exc).__name__)
         if removed:
@@ -676,7 +676,7 @@ def resolve_media(
                 for media in rows
                 if not project_redacts_pii(media.project)
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - resolve_media never raises; fall back to unavailable on DB error
             logger.warning("media_resolve_failed", error_class=type(exc).__name__)
             media_by_id = {}
     # media id -> (text, decoded bytes it inlines). Every inlined copy is charged
@@ -699,7 +699,7 @@ def resolve_media(
                         f"data:{media.mime_type};base64,{encoded}",
                         len(data),
                     )
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - resolve_media never raises; return MEDIA_UNAVAILABLE on read error
                     # The error class only: provider messages can carry keys or URLs.
                     logger.warning(
                         "media_resolve_failed", error_class=type(exc).__name__

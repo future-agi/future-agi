@@ -12,7 +12,7 @@ import {
   Typography,
   Box,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import Iconify from "src/components/iconify";

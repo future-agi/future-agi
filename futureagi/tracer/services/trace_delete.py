@@ -162,7 +162,7 @@ def _still_live(project, ch_ids) -> set[str]:
                 project.id, ch_ids, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - treat ClickHouse recount failure as still live
         logger.warning(
             "public_trace_delete_recount_failed",
             project_id=str(project.id),
@@ -245,7 +245,7 @@ def _retire_ch_only_dependents_logged(
     DELETE no longer finds the ids and would never run it again."""
     try:
         _retire_ch_only_dependents(project, ch_ids, cutoff=cutoff, span_ids=span_ids)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - post-delete cascade is best-effort; log and queue durable retry
         logger.error(
             "public_trace_delete_ch_cascade_failed",
             project_id=str(project.id),
@@ -270,7 +270,7 @@ def _queue_cascade_retry(
     def queue() -> None:
         try:
             retire_ch_only_dependents_task.delay(str(project.id), ids, **extra)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort cascade retry enqueue on commit
             logger.error(
                 "public_trace_delete_ch_cascade_retry_not_queued",
                 project_id=str(project.id),
@@ -391,7 +391,7 @@ def delete_traces(
                 api_key=api_key,
                 action=AuditAction.TRACES_DELETE_FAILED,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort failure audit; preserve DeleteUnavailable 503
             # The caller still gets the 503, never a 500.
             logger.error(
                 "trace_delete_failed_audit_not_written",

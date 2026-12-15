@@ -156,7 +156,9 @@ def require_hub_part(part: str, request=None) -> None:
 
     if readiness.part_ready(part):
         return
-    log_refusal(p.HUB, p.REASON_NOT_ADMITTED, reason=f"not_ready:{part}", request=request)
+    log_refusal(
+        p.HUB, p.REASON_NOT_ADMITTED, reason=f"not_ready:{part}", request=request
+    )
     raise not_admitted(p.HUB)
 
 

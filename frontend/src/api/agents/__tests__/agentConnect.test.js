@@ -62,6 +62,24 @@ describe("mapScan", () => {
     expect(scan.agents[0].requiredEnvChoices).toEqual([]);
   });
 
+  it("maps agent instrumentation and defaults missing values to none", () => {
+    const scan = mapScan({
+      id: "scan-1",
+      status: "found",
+      agents: [
+        agentRow({ instrumentation: "traceai" }),
+        agentRow({ name: "otel", instrumentation: "opentelemetry" }),
+        agentRow({ name: "legacy" }),
+      ],
+    });
+
+    expect(scan.agents.map((a) => a.instrumentation)).toEqual([
+      "traceai",
+      "opentelemetry",
+      "none",
+    ]);
+  });
+
   it("reads the entry files a found agent offers", () => {
     const options = [
       { path: "desk.py", reason: "picked" },

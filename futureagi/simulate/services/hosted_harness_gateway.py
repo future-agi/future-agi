@@ -6,6 +6,7 @@ import bisect
 import copy
 import gzip
 import hashlib
+import inspect
 import io
 import ipaddress
 import itertools
@@ -13,6 +14,8 @@ import json
 import logging
 import os
 import posixpath
+import queue
+import random
 import re
 import secrets
 import shlex
@@ -33,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 from urllib.parse import quote, unquote, urlparse
 from xml.etree.ElementTree import ParseError
 
@@ -51,7 +54,9 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.constants.hosted_harness import protected_evidence_bytes
 from simulate.constants.remote_browser import remote_browser_egress_domains
+from simulate.credential_validation import is_sensitive_environment_name
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -62,12 +67,14 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
     HostedHarnessSecret,
+    SandboxSlot,
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
+    CONTRACT_MAX_BYTES,
     approved_design_ignored,
     store_build_contract,
 )
@@ -105,6 +112,7 @@ from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
+    AlreadyLaunched,
     HostedHarnessError,
     LaunchStopped,
     NothingToLaunch,
@@ -124,6 +132,7 @@ from simulate.services.hosted_harness import (
     keep_delivered_attempt,
     launched_attempt,
     platform_set_failure,
+    prepare_launch_before_sandbox,
     record_cleanup,
     register_attempt,
     request_cancellation,
@@ -143,19 +152,23 @@ from simulate.services.hosted_harness_conversation import (
     settle_interrupted_turn,
 )
 from simulate.services.hosted_harness_diagnostics import (
+    _ENTRYPOINT_COMMAND_ID_FILE,
     SandboxDiagnostics,
     cache_attempt_redaction_values,
     cached_attempt_redaction_values,
+    entrypoint_command_id,
     forget_attempt_redaction_values,
     poll_sandbox_diagnostics,
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
     SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxCapacityError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxFileTooLargeError,
     SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
@@ -163,6 +176,35 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     get_sandbox_provider,
+    read_event_window,
+    read_file_head,
+)
+from simulate.services.hosted_sandbox.guest_files import (
+    AUTHORING_ARCHIVE_MAX_BYTES,
+    capped_file_head,
+    file_probe,
+    probe_reports_absence,
+    read_archive_bytes,
+)
+from simulate.services.sandbox_admission import (
+    ACQUIRING_LEASE_SECONDS,
+    SandboxCapacityDeferred,
+    acquire_platform_slot,
+    activate_slot,
+    defer_slot_for_rate_limit,
+    delete_provider_sandbox_confirm_gone,
+    get_slot_wait_metadata,
+    get_waiting_slot_enqueued_at,
+    is_slot_superseded,
+    refresh_acquiring_lease,
+    release_slot,
+    release_slot_by_provider_ref,
+    renew_slot_lease,
+    set_provider_cooldown,
+    slot_lease_heartbeat,
+    touch_active_slot_heartbeat_by_provider_ref,
+    try_acquire_hosted_job_slot,
+    upsert_waiting_slot,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -217,7 +259,6 @@ HOSTED_RUNTIME_CATALOG = {
     "binaries": ["git", "ffmpeg"],
 }
 _ENTRYPOINT_SESSION = "alk-harness"
-_ENTRYPOINT_COMMAND_ID_FILE = "/run/futureagi/entrypoint-command-id"
 _CHAT_SESSION = "alk-chat"
 _CHAT_CAPABILITIES_PATH = "/run/futureagi/conversation.json"
 _CHAT_COMMAND_ID_FILE = "/run/futureagi/chat-command-id"
@@ -349,6 +390,21 @@ _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 10
 _SIM_DIAGNOSTICS_POLL_INTERVAL_SECONDS = 300
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+# The guest can write the files the poller reads, so each read stops at a size that
+# comfortably holds what the file is for; a larger file is read as unreadable.
+# Spend ledgers and failure records: a few stage totals or one failure.
+_GUEST_RECORD_MAX_BYTES = 1024 * 1024
+# The usage journal: up to 10,000 call records of a few hundred bytes each.
+_USAGE_JOURNAL_MAX_BYTES = 16 * 1024 * 1024
+# Authoring documents: the limit a sealed authoring archive applies to each of them.
+_AUTHORING_DOCUMENT_MAX_BYTES = 8 * 1024 * 1024
+# The scenario index alone grows with the suite, up to 5,000 scenarios.
+_SCENARIO_INDEX_MAX_BYTES = 64 * 1024 * 1024
+_HARNESS_EVENTS_PATH = "/work/authoring/harness-events.jsonl"
+# Only the latest events are shown, so only the file's end is read.
+_HARNESS_EVENTS_TAIL_BYTES = 256 * 1024
+# The one stage-started event looked up in the whole file.
+_HARNESS_EVENT_MAX_BYTES = 64 * 1024
 
 
 class _LaunchCancelled(Exception):
@@ -380,13 +436,7 @@ def _entrypoint_command_id(attempt: HostedHarnessAttempt, sandbox: Any) -> str:
     cached = (attempt.sandbox_runtime or {}).get("entrypoint_command_id")
     if isinstance(cached, str) and cached.strip():
         return cached.strip()
-    return str(
-        sandbox.fs.download_file(
-            _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
-        )
-        .decode()
-        .strip()
-    )
+    return entrypoint_command_id(sandbox, _PROVIDER_POLL_TIMEOUT_SECONDS)
 
 
 def is_fast_simulation_poll_job(job: HostedHarnessJob | None) -> bool:
@@ -443,11 +493,13 @@ _ATTEMPT_ENDING_FIELDS = (
     "incident_ref",
     "state",
 )
-# The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
+# The seal is one step of the cancel activity (6-minute start_to_close_timeout, up to
 # 3 attempts). The activity's bounded steps, in order:
-# - guest signal exec, 10 s; the seal, up to 45 s. For a completed guest the seal
-#   includes the spool recovery, whose lookup, tar and download each get at most
-#   what is left of the window;
+# - guest signal exec, 10 s; then the guest's shutdown window, 120 s from the first
+#   SIGTERM: the seal (up to 45 s of it) and then the wait for the guest to exit, each
+#   provider call of which gets at most what is left of the window. For a completed
+#   guest the seal includes the spool recovery, whose lookup, tar and download each
+#   get at most what is left of the seal's part;
 # - the delete: sandbox lookup 15 s; the final diagnostics, only when not already
 #   final (command-id download, command status, command logs and two execs, up to
 #   30 s each: at most 150 s; some failures skip later calls); usage read 5 s;
@@ -462,16 +514,29 @@ _ATTEMPT_ENDING_FIELDS = (
 # storage write. Not bounded: a spool entry whose replay started before the seal
 # ended (an artifact can be up to the job's byte budget) and the reading of the
 # archive's file list.
-# Worst case of the bounded steps: 210 s with neither diagnostics, a chat lease nor
-# phone telephony (30 s spare for everything else); phone telephony alone adds at
-# least 40 s, and diagnostics or a chat lease add 150 s each, so any of them takes
-# the activity past the 4-minute timeout.
-# A timed-out activity is retried; the retry returns at the seal's cache check and
-# skips the spool recovery and the wait: a result kept only in the spool is then
-# lost, and the Run ends canceled.
+# Worst case of the bounded steps: 285 s with neither diagnostics, a chat lease nor
+# phone telephony (75 s spare for everything else); phone telephony alone adds at
+# least 40 s and still fits, while diagnostics or a chat lease add 150 s each, so
+# either takes the activity past the 6-minute timeout.
+# A timed-out activity is retried. The retry signals the guest again but keeps the
+# first SIGTERM's time, so it waits only for what is left of that window (nothing
+# once it has ended) and then deletes; a spool recovery with under a second of the
+# seal's part left is skipped, and a result kept only in the spool is then lost, and
+# the Run ends canceled.
 _CANCEL_SEAL_CAP_SECONDS = 45
 _CANCEL_SEAL_POLL_SECONDS = 2
 _CANCEL_SIGNAL_TIMEOUT_SECONDS = 10
+# The guest's flush window after SIGTERM: the gateway must not delete the sandbox
+# before the guest exits or this window ends (api_contracts/harness/
+# hosted-execution-seams.md, cancel step 7). The guest starts the same window when it
+# sees the signal, and deletes the provider clones it made (Vapi, Retell) in it.
+_GUEST_SHUTDOWN_WINDOW_SECONDS = 120
+
+
+def _wall_clock() -> float:
+    """Seconds since the epoch: the time a stop signaled its guest is kept by this, so
+    a retried activity on another worker reads the same window."""
+    return time.time()
 
 
 def _cancel_seal_seconds() -> float:
@@ -481,11 +546,69 @@ def _cancel_seal_seconds() -> float:
     )
 
 
+def _chunks_until(chunks: Iterator[bytes], stop_at: float) -> Iterator[bytes]:
+    """Yield ``chunks``, raising ``TimeoutError`` if one is not ready by ``stop_at``.
+
+    The provider's read timeout is fixed when the stream opens, so a stall between
+    chunks could outlast the deadline. A worker thread owns the stream (a generator
+    cannot be closed from another thread while it runs) and hands chunks over one at
+    a time; an abandoned worker ends when the provider's own read gives up.
+    """
+    items: queue.Queue = queue.Queue(maxsize=1)
+    abandoned = threading.Event()
+
+    def hand_over(item: tuple[bytes | None, Exception | None]) -> bool:
+        while not abandoned.is_set():
+            try:
+                items.put(item, timeout=1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def pull() -> None:
+        try:
+            for chunk in chunks:
+                if not hand_over((chunk, None)):
+                    return
+            hand_over((None, None))
+        except Exception as exc:  # noqa: BLE001 - re-raised on the reading thread
+            hand_over((None, exc))
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
+
+    threading.Thread(target=pull, daemon=True).start()
+    try:
+        while True:
+            try:
+                chunk, error = items.get(timeout=max(0.0, stop_at - time.monotonic()))
+            except queue.Empty:
+                raise TimeoutError("offline delivery recovery window ended") from None
+            if error is not None:
+                raise error
+            if chunk is None:
+                return
+            yield chunk
+    finally:
+        abandoned.set()
+
+
 def _empty_workspace_archive() -> bytes:
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz"):
         pass
     return stream.getvalue()
+
+
+_AUTHORING_DURATION_EXPORT = "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"
+
+
+def _authoring_duration_export() -> str:
+    # The setting holds the duration derived to fit the provider's lifetime limit; the
+    # copied operator variable can be raw or absent.
+    return str(int(getattr(settings, _AUTHORING_DURATION_EXPORT, 3600)))
 
 
 def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
@@ -697,9 +820,6 @@ _SEED_CANCELED = "canceled"
 # A wait that could not tell whether a file is there: it decides nothing, and the
 # dispatch keeps waiting for the next poll.
 _SEED_UNKNOWN = "unknown"
-# What the existence probe prints for a path that is not there, so that an exit code
-# alone is never taken for absence.
-_PROBE_ABSENT = "futureagi-path-absent"
 # How E2B reports a command that ended without writing its exit code.
 _COMMAND_DISAPPEARED = "disappeared without an exit marker"
 
@@ -1100,89 +1220,19 @@ def _time_left(deadline: float, cap: int) -> int:
     return max(0, min(cap, int(deadline - time.monotonic())))
 
 
-def _file_probe(path: str) -> str:
-    """A shell test that passes when ``path`` is a regular file. Otherwise it prints
-    the absence word and exits 1 only when nothing is at ``path``, the nearest
-    directory above it that is there can be searched, and looking the path up fails
-    with "No such file or directory" (ENOENT, in the C locale's words), so nothing can
-    be at the path; anything else at the path, a directory above it that cannot be
-    searched, or a lookup that fails for another reason (an I/O error or a stale
-    handle) exits 2: not known. Nothing of any file is read."""
-    quoted = shlex.quote(path)
-    parent = shlex.quote(posixpath.dirname(path) or ".")
-    return (
-        f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
-        f"d={parent}; "
-        'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
-        'test -d "$d" && test -x "$d" && { '
-        f"e=$(LC_ALL=C ls -d -- {quoted} 2>&1 >/dev/null); "
-        "case \"$e\" in *': No such file or directory') "
-        f"echo {_PROBE_ABSENT}; exit 1;; esac; }}; "
-        "}; exit 2; }"
-    )
-
-
-def _sandbox_file_head(
-    sandbox: Any, path: str, timeout: int, limit: int
-) -> bytes | None:
-    """The first ``limit`` bytes of ``path``, or None when the file is longer, read with
-    head in the sandbox on every provider, so no more than ``limit`` and one byte is
-    taken. The sandbox prints the byte count of that cut on the first line, then the
-    cut in base64: the length is told by the count, and the bytes by the decoded text,
-    whose line breaks a provider may rewrite without changing what it decodes to. Raises
-    FileNotFoundError when the probe reports the file absent, and SandboxProviderError
-    for any other exit (a sandbox without base64 among them), a first line that is not
-    a count, more text than a cut within the cap can be printed as, or text that does
-    not decode to as many bytes as counted, so a read that
-    failed is never taken for a missing file or for what the file holds; raises as exec
-    does otherwise. Only the command's standard output is taken; its result is used
-    only when the provider's answer has no stdout field."""
-    # One cut into a file in the sandbox, counted and printed from that same file, so
-    # a receipt still being written is never counted at one length, printed at another.
-    read = sandbox.process.exec(
-        f"{_file_probe(path)}; t=$(mktemp); "
-        f'head -c {limit + 1} {shlex.quote(path)} >"$t" 2>/dev/null; s=$?; '
-        f'wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; '
-        'test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
-        timeout=timeout,
-    )
-    stdout = getattr(read, "stdout", None)
-    output = str((read.result if stdout is None else stdout) or "")
-    if read.exit_code == 1 and output.split() == [_PROBE_ABSENT]:
-        raise FileNotFoundError(path)
-    if read.exit_code != 0:
-        raise SandboxProviderError(f"reading {path} exited {read.exit_code}")
-    count, _newline, encoded = output.partition("\n")
-    if not re.fullmatch(r"[0-9]+", count.strip()):
-        raise SandboxProviderError(f"reading {path} printed no byte count")
-    if int(count.strip()) > limit:
-        return None
-    # Twice the text base64 makes of the cap, room for any line breaks a provider
-    # writes: longer text is not decoded, or even split.
-    if len(encoded) > 8 * (limit // 3 + 1):
-        raise SandboxProviderError(f"reading {path} printed too much text")
-    try:
-        body = base64.b64decode("".join(encoded.split()), validate=True)
-    except ValueError as exc:
-        raise SandboxProviderError(f"reading {path} printed no base64 cut") from exc
-    if len(body) != int(count.strip()):
-        raise SandboxProviderError(f"reading {path} printed a cut of another length")
-    return body
-
-
 def _sandbox_has_file(sandbox: Any, path: str, timeout: int) -> bool | None:
     """Whether ``path`` is a file in the sandbox, asked of its metadata only: nothing
     of the file is read. True when a regular file is there, False when the probe
     reports nothing there, and None when that is not known: something other than a
     regular file is there, the probe failed, ran out of time, or did not report
-    absence plainly (see _file_probe). None is never taken for absent. Never raises."""
+    absence plainly (see file_probe). None is never taken for absent. Never raises."""
     try:
-        probe = sandbox.process.exec(_file_probe(path), timeout=timeout)
+        probe = sandbox.process.exec(file_probe(path), timeout=timeout)
     except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
         return None
     if probe.exit_code == 0:
         return True
-    if probe.exit_code == 1 and _PROBE_ABSENT in str(probe.result or "").split():
+    if probe_reports_absence(probe):
         return False
     return None
 
@@ -1218,7 +1268,7 @@ def _seed_receipt_read(
     its timeout's details. It is known, though, so the wait still times out at its
     bound (see _await_seed_accepted)."""
     try:
-        body = _sandbox_file_head(
+        body = capped_file_head(
             sandbox, _SEED_RESULT_PATH, timeout, _SEED_RESULT_MAX_BYTES
         )
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
@@ -1437,7 +1487,7 @@ def _seed_receipt(sandbox: Any) -> dict[str, Any]:
     sandbox. Never raises. A missing file reads as missing; a read that fails for
     another reason reads as unreadable."""
     try:
-        body = _sandbox_file_head(
+        body = capped_file_head(
             sandbox,
             _SEED_RESULT_PATH,
             _PROGRESS_FILE_TIMEOUT_SECONDS,
@@ -1569,6 +1619,70 @@ def _ask_harness_to_design(
 
 
 # The sealed documents of an adaptation are far smaller: more is not its output.
+_OFFLINE_SPOOL_CURSOR_KEY = "offline_spool_cursor"
+_OFFLINE_RECOVERY_CHUNK_ENTRIES = 1000
+_OFFLINE_CURSOR_FLUSH_INTERVAL = 25
+
+
+class _OfflineRecoveryDeferred(Exception):
+    """Signals a poll to hand offline spool replay off to the heartbeating activity."""
+
+
+def _load_offline_spool_cursor(attempt: HostedHarnessAttempt) -> dict[str, Any]:
+    runtime = getattr(attempt, "sandbox_runtime", None)
+    raw = runtime.get(_OFFLINE_SPOOL_CURSOR_KEY) if isinstance(runtime, dict) else None
+    if not isinstance(raw, dict):
+        return {
+            "last_artifact": None,
+            "events_offset": 0,
+            "last_receipt": None,
+            "completed": False,
+        }
+    last_artifact = raw.get("last_artifact")
+    last_receipt = raw.get("last_receipt")
+    try:
+        events_offset = max(0, int(raw.get("events_offset") or 0))
+    except (TypeError, ValueError):
+        events_offset = 0
+    return {
+        "last_artifact": last_artifact if isinstance(last_artifact, str) else None,
+        "events_offset": events_offset,
+        "last_receipt": last_receipt if isinstance(last_receipt, str) else None,
+        "completed": bool(raw.get("completed", False)),
+    }
+
+
+def _cursor_has_progress(cursor: Mapping[str, Any]) -> bool:
+    return bool(
+        cursor.get("last_artifact")
+        or int(cursor.get("events_offset") or 0) > 0
+        or cursor.get("last_receipt")
+    )
+
+
+def _save_offline_spool_cursor(
+    attempt: HostedHarnessAttempt, cursor: Mapping[str, Any]
+) -> None:
+    snapshot = {
+        "last_artifact": cursor.get("last_artifact"),
+        "events_offset": max(0, int(cursor.get("events_offset") or 0)),
+        "last_receipt": cursor.get("last_receipt"),
+        "completed": bool(cursor.get("completed", False)),
+    }
+    if isinstance(attempt, HostedHarnessAttempt) and getattr(attempt, "pk", None):
+        with transaction.atomic():
+            current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                id=attempt.id
+            )
+            runtime = dict(current.sandbox_runtime or {})
+            runtime[_OFFLINE_SPOOL_CURSOR_KEY] = snapshot
+            current.sandbox_runtime = runtime
+            current.save(update_fields=["sandbox_runtime", "updated_at"])
+        attempt.sandbox_runtime = runtime
+    elif isinstance(getattr(attempt, "sandbox_runtime", None), dict):
+        attempt.sandbox_runtime[_OFFLINE_SPOOL_CURSOR_KEY] = snapshot
+
+
 _ADAPTATION_MAX_BYTES = 64 * 1024 * 1024
 _ADAPTATION_TOO_LARGE_EXIT = 90
 
@@ -1592,15 +1706,36 @@ def _extract_adaptation(
     return True
 
 
+def _read_packed_archive(
+    attempt: HostedHarnessAttempt, sandbox: Any, path: str, limit: int
+) -> bytes | None:
+    """The archive packed at `path`, or None when it streams past `limit` bytes.
+
+    The guest writes what is packed, so the archive can be larger than any size checked
+    when it was packed. Reading it again stops at the same limit, so each caller ends as
+    it does for an archive too large to use."""
+    try:
+        return read_archive_bytes(sandbox, path, limit, timeout=300)
+    except SandboxFileTooLargeError:
+        logger.warning(
+            "hosted archive over its read limit attempt=%s path=%s limit=%s",
+            attempt.id,
+            path,
+            limit,
+        )
+        return None
+
+
 def _read_verified(sandbox: Any, path: str) -> dict[str, Any] | None:
     """The adaptation control process's record at `path`, or None when it left none (a failed
     adaptation, or an image that does not write one): the platform then accepts no binding from
     that sandbox. A read the provider failed is raised, to be tried again: it says nothing of
     what was verified."""
     try:
-        document = json.loads(
-            sandbox.fs.download_file(path, _PROVIDER_POLL_TIMEOUT_SECONDS)
+        body = capped_file_head(
+            sandbox, path, _PROVIDER_POLL_TIMEOUT_SECONDS, _GUEST_RECORD_MAX_BYTES
         )
+        document = json.loads(body) if body is not None else None
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
         return None
     except (TypeError, ValueError):
@@ -1684,15 +1819,18 @@ def _noise_catalogue_setting() -> str:
 
 def _sandbox_collector_url() -> str:
     """The collector address a sandbox can reach, as configured; empty when none is."""
-    return str(
-        os.environ.get("ALK_HOSTED_FI_BASE_URL")
-        # The harness callback URL is already required to be sandbox-reachable. It is a
-        # safer fallback than FI_BASE_URL, which commonly names an internal Compose/K8s
-        # service (for example ``http://backend:80``) that cannot resolve from E2B.
-        or os.environ.get("HARNESS_PUBLIC_BASE_URL")
-        or os.environ.get("FI_BASE_URL")
-        or ""
-    ).strip()
+    explicit = str(os.environ.get("ALK_HOSTED_FI_BASE_URL") or "").strip()
+    if explicit:
+        return explicit
+    # The harness callback URL is already required to be sandbox-reachable. It is a
+    # safer fallback than FI_BASE_URL, which commonly names an internal Compose/K8s
+    # service (for example ``http://backend:80``) that cannot resolve from E2B.
+    raw_public = str(os.environ.get("HARNESS_PUBLIC_BASE_URL") or "").strip()
+    if raw_public:
+        from simulate.services.hosted_harness_ingress import public_base_url
+
+        return public_base_url(raw=raw_public)
+    return str(os.environ.get("FI_BASE_URL") or "").strip()
 
 
 def _harness_observability_url() -> str:
@@ -1789,16 +1927,16 @@ ALK_GUEST_SETTINGS = (
 )
 
 
-def _with_ephemeral_sandbox_key(
+def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-) -> dict[str, str]:
-    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+) -> tuple[dict[str, str], str | None]:
+    """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
-        return simulator_env
+        return simulator_env, None
     from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
 
     fallback_models = [
@@ -1821,10 +1959,27 @@ def _with_ephemeral_sandbox_key(
         ttl_seconds=ttl_seconds,
     )
     if ephemeral is None:
-        return simulator_env
+        return simulator_env, None
     updated = dict(simulator_env)
     updated["AGENTCC_API_KEY"] = ephemeral.api_key
     updated["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return updated, ephemeral.key_id
+
+
+def _with_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
+    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+    updated, _key_id = _mint_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=run_id,
+        ttl_seconds=ttl_seconds,
+        extra_models=extra_models,
+    )
     return updated
 
 
@@ -2467,6 +2622,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3092,8 +3261,33 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_sample_folder(name: str) -> bool:
+    name = name.lower()
+    return name in _KEY_READ_SKIP_DIRS or "example" in name
+
+
+def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder and entry and not entry.startswith(f"{folder}/"):
+        entry = f"{folder}/{entry}"
+    home = entry.rsplit("/", 1)[0] if "/" in entry else folder
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if home and not path.startswith(f"{home}/"):
+        if not parent or home.startswith(f"{parent}/"):
+            return not (
+                path.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _is_sample_folder(parent.rsplit("/", 1)[-1])
+            )
+        if folder and not path.startswith(f"{folder}/"):
+            return False
+        below = path[len(folder) + 1 :] if folder else path
+    else:
+        below = path[len(home) + 1 :] if home else path
+    return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
-    archive: bytes, *, subfolder: str | None = None
+    archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
     Python nullable lookups or JS fallback reads, and required ones read only via
@@ -3104,10 +3298,14 @@ def detect_source_api_key_reads(
     implied: set[str] = set()
     implied_optional: set[str] = set()
     vertex_mode = False
+    entry_path = _relative_source_path(entry or "")
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder, entry_path):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True
@@ -3171,6 +3369,34 @@ _GUEST_INNER_EXCEPTION = re.compile(
 # The labels of a guest's typed failures; the stored message adds the cause it printed.
 RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
+BUNDLE_SOURCE_MISMATCH = "bundle_source_mismatch"
+BUNDLE_SOURCE_STALE = (
+    "This environment's cached build came from older agent source, so the run was "
+    "tried again. If it still fails, rebuild the environment."
+)
+
+
+def _bundle_source_mismatch(attempt: HostedHarnessAttempt, guest_logs: str) -> bool:
+    """Whether a run that replayed a cached bundle stopped at its source check."""
+    assembly = ((attempt.job.payload or {}).get("metadata") or {}).get("assembly") or {}
+    replayed_hit = (
+        assembly.get("outcome") == "hit"
+        or (attempt.terminal_failure or {}).get("code") == BUNDLE_SOURCE_MISMATCH
+    )
+    return replayed_hit and (
+        f"{BUNDLE_SOURCE_MISMATCH}: " in (guest_logs or "").replace("\x01", "")
+    )
+
+
+def _source_mismatch_retried(attempt: HostedHarnessAttempt) -> bool:
+    """Whether an earlier attempt of the job already stopped at the source check."""
+    return (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id=attempt.job_id, terminal_failure__code=BUNDLE_SOURCE_MISMATCH
+        )
+        .exclude(id=attempt.id)
+        .exists()
+    )
 
 
 class FailureCause(StrEnum):
@@ -3219,6 +3445,7 @@ def _apply_failure_attribution(
     preflight_reason: str | None = None,
 ):
     from simulate.services.harness_failure_attribution import (
+        AUTHORING_VALIDATION_FAILED,
         Attribution,
         attribute,
         attribution_enabled,
@@ -3229,11 +3456,17 @@ def _apply_failure_attribution(
     if not attribution_enabled() or not isinstance(attempt.terminal_failure, dict):
         return None, []
 
+    failure = attempt.terminal_failure
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
         guest=_coerce_guest_record(guest),
         preflight_reason=preflight_reason,
+        message=(
+            str(failure.get("message") or "")
+            if failure.get("code") == AUTHORING_VALIDATION_FAILED
+            else None
+        ),
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature
@@ -3967,6 +4200,11 @@ _EXPORT_SECRET_PURPOSE = "observability_export"
 _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
+# Customer Future AGI URLs or credentials conflict with traceAI export because
+# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+_TRACEAI_CUSTOMER_FI_EXACT = frozenset(
+    {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
+)
 # The names the sandbox key ships under; no instrumenter reads them, so they never clash
 # with a name the customer's own code or its libraries look up.
 _INGEST_ALIAS_PREFIX = "FI_SIMULATION_INGEST_"
@@ -4021,6 +4259,18 @@ class _ExportPlan:
     secrets: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     egress_domains: frozenset[str] | None = None
     redaction_values: tuple[str, ...] = field(default=(), repr=False)
+
+
+def _declares_customer_fi_for_traceai(declared: set[str]) -> bool:
+    """Whether target_provider aliases declare Future AGI URLs or credentials that collide with traceAI export."""
+    if declared & _TRACEAI_CUSTOMER_FI_EXACT:
+        return True
+    return any(
+        alias.startswith("FI_")
+        and not alias.startswith(_INGEST_ALIAS_PREFIX)
+        and is_sensitive_environment_name(alias)
+        for alias in declared
+    )
 
 
 def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
@@ -4131,7 +4381,7 @@ def _decide_observability_export(
         if declared & _OTEL_EXPORT_NAMES:
             raise _ExportRefused("customer_configuration")
     elif instrumentation == "traceai":
-        if declared & (_OTEL_EXPORT_NAMES | {"FI_BASE_URL"}):
+        if declared & _OTEL_EXPORT_NAMES or _declares_customer_fi_for_traceai(declared):
             raise _ExportRefused("customer_configuration")
     elif instrumentation != "none":
         raise _ExportRefused("not_instrumented")
@@ -4983,18 +5233,17 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     if str(values.get("FI_API_KEY") or "").strip():
         _fi_base_name, fi_base = configured_base(values, ("FI_BASE_URL",))
         if fi_base:
-            if fi_base.lower().startswith("https://"):
-                base_host = _base_url_host(values, ("FI_BASE_URL",))
-                if base_host:
-                    try:
-                        ipaddress.ip_address(base_host)
-                    except ValueError:
-                        domains.add(base_host)
+            base_host = _public_https_domain_host(values, "FI_BASE_URL")
+            if base_host:
+                domains.add(base_host)
         else:
             domains.add("api.futureagi.com")
+        traces_host = _public_https_domain_host(values, "FI_TRACES_URL")
+        if traces_host:
+            domains.add(traces_host)
     # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
     # public https host named by a domain opens. The names above keep their own rules, and bare
-    # FI_BASE_URL stays closed without FI_API_KEY.
+    # FI_BASE_URL / FI_TRACES_URL stay closed without FI_API_KEY.
     owned = {
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
@@ -5017,6 +5266,21 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         except ValueError:
             domains.add(host)
     return domains
+
+
+def _public_https_domain_host(values: Mapping[str, Any], name: str) -> str | None:
+    """Public HTTPS domain host configured under ``name``, failing closed on HTTP, IPs, or private hosts."""
+    _matched, raw = configured_base(values, (name,))
+    if not raw or not raw.lower().startswith("https://"):
+        return None
+    host = _base_url_host(values, (name,))
+    if not host:
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return None
 
 
 def _base_url_host(values: Mapping[str, Any], names: tuple[str, ...]) -> str | None:
@@ -5422,23 +5686,33 @@ def _persist_bundle_stage_outputs(
     if "scenarios" not in existing:
         scenario_docs = _load_bundle_scenarios(manifest, job)
         if scenario_docs:
-            scenario_data = [
-                {
-                    **doc,
-                    "name": doc.get("name") or doc.get("scenario_key"),
-                    "use_case": doc.get("use_case") or doc.get("tests") or "",
-                }
-                for doc in scenario_docs
-            ]
-            outputs.append(
-                HostedHarnessStageOutput(
-                    job=job,
-                    title="Scenarios",
-                    summary=f"{len(scenario_data)} pre-authored scenarios",
-                    kind="scenarios",
-                    data=scenario_data,
+            from simulate.services.harness_scenarios import index_scenarios
+
+            indexed_bundle_scenarios = False
+            try:
+                with transaction.atomic():
+                    index_scenarios(job, scenario_docs)
+                indexed_bundle_scenarios = True
+            except Exception:  # noqa: BLE001 - indexing must not block a run
+                logger.exception("could not index bundle scenarios job=%s", job.id)
+            if indexed_bundle_scenarios:
+                scenario_data = [
+                    {
+                        **doc,
+                        "name": doc.get("name") or doc.get("scenario_key"),
+                        "use_case": doc.get("use_case") or doc.get("tests") or "",
+                    }
+                    for doc in scenario_docs
+                ]
+                outputs.append(
+                    HostedHarnessStageOutput(
+                        job=job,
+                        title="Scenarios",
+                        summary=f"{len(scenario_data)} pre-authored scenarios",
+                        kind="scenarios",
+                        data=scenario_data,
+                    )
                 )
-            )
     if "sub_goals" not in existing:
         catalogue = _load_bundle_file(manifest, "sub_goals.json", job)
         if isinstance(catalogue, dict):
@@ -5855,7 +6129,7 @@ class HostedHarnessGateway:
                     status_code=502,
                     retryable=True,
                 )
-            return sandbox.fs.download_file("/tmp/authoring.tar.gz", 300)
+            return read_archive_bytes(sandbox, "/tmp/authoring.tar.gz", timeout=300)
         finally:
             if sandbox is not None:
                 try:
@@ -5868,34 +6142,317 @@ class HostedHarnessGateway:
 
             revoke_ephemeral_sandbox_key(authoring_key_run_id)
 
+    def _raise_for_aborted_launch(
+        self,
+        job_id: Any,
+        *,
+        supports_capacity_deferral: bool,
+    ) -> NoReturn:
+        live = (
+            HostedHarnessJob._base_manager.filter(id=job_id)
+            .values("deleted", "state", "cancel_requested_at")
+            .first()
+        )
+        if (
+            live is None
+            or live["deleted"]
+            or live["state"] in _ENDED_JOB_STATES
+            or live["state"] == HostedHarnessJob.State.CLEANING_UP
+            or live["cancel_requested_at"] is not None
+        ):
+            raise LaunchStopped()
+        if supports_capacity_deferral:
+            raise SandboxCapacityDeferred(
+                "sandbox acquiring lease lost before create completed",
+                retry_after_seconds=5.0,
+            )
+        raise HostedHarnessError(
+            "sandbox_acquiring_lease_lost",
+            "sandbox acquiring lease expired before launch completed",
+            status_code=503,
+            retryable=True,
+        )
+
+    @staticmethod
+    def _owns_launch_slot(
+        slot_id: str | None, abort_event: threading.Event | None
+    ) -> bool:
+        if abort_event is not None and abort_event.is_set():
+            return False
+        if slot_id and is_slot_superseded(slot_id):
+            return False
+        return True
+
+    @staticmethod
+    def _owns_certify_release(
+        slot_id: str | None, abort_event: threading.Event | None
+    ) -> bool:
+        if abort_event is not None and abort_event.is_set():
+            return False
+        if slot_id:
+            row = (
+                SandboxSlot._base_manager.filter(id=slot_id)
+                .values("state", "release_reason", "kind", "owner_id", "created_at")
+                .first()
+            )
+            if row is not None and row["state"] == SandboxSlot.State.RELEASED:
+                if row["release_reason"] in (
+                    "pre_attempt_retry",
+                    "canceled",
+                    "terminal",
+                    "launch_failed",
+                    "launch_aborted",
+                    "superseded",
+                ):
+                    return False
+                if row["release_reason"] == "lease_expired" and is_slot_superseded(
+                    slot_id, prior=row
+                ):
+                    return False
+        return True
+
     def launch(
         self,
         job: HostedHarnessJob,
         *,
         endpoint_base_url: str,
+        slot_id: str | None = None,
+        supports_capacity_deferral: bool = False,
+        abort_event: threading.Event | None = None,
         cancel_event: threading.Event | None = None,
     ) -> HostedHarnessAttempt:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
-        try:
-            return self._launch(
-                job,
-                endpoint_base_url=endpoint_base_url,
-                cancel_event=cancel_event,
+        effective_abort = abort_event if abort_event is not None else threading.Event()
+        slot_state: dict[str, Any] = {
+            "slot_id": slot_id,
+            "handled": False,
+            "transitioning": False,
+            "live_sandbox_unconfirmed": False,
+        }
+        if slot_id and (
+            effective_abort.is_set()
+            or not refresh_acquiring_lease(slot_id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+        ):
+            slot_state["handled"] = True
+            self._raise_for_aborted_launch(
+                job.id, supports_capacity_deferral=supports_capacity_deferral
             )
-        except (bundle_cache.CertifyWaitRequired, _LaunchCancelled):
+        try:
+            with slot_lease_heartbeat(
+                lambda: (
+                    slot_state["slot_id"]
+                    if not (slot_state["handled"] or slot_state["transitioning"])
+                    else None
+                ),
+                acquiring=True,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                on_lost=effective_abort.set,
+            ):
+                attempt, handled = self._launch_with_slot(
+                    job,
+                    endpoint_base_url=endpoint_base_url,
+                    slot_id=slot_id,
+                    supports_capacity_deferral=supports_capacity_deferral,
+                    slot_state=slot_state,
+                    abort_event=effective_abort,
+                    cancel_event=cancel_event,
+                )
+            if handled:
+                slot_state["handled"] = True
+            return attempt
+        except bundle_cache.CertifyWaitRequired:
+            active_slot_id = slot_state["slot_id"]
+            if (
+                active_slot_id
+                and not slot_state["handled"]
+                and not slot_state["live_sandbox_unconfirmed"]
+            ):
+                release_slot(active_slot_id, reason="certify_wait", allow_active=False)
+                slot_state["handled"] = True
+            raise
+        except _LaunchCancelled:
             raise
         except Exception:
-            bundle_cache.release_certify_claim_best_effort(job)
+            if self._owns_certify_release(slot_state["slot_id"], effective_abort):
+                bundle_cache.release_certify_claim_best_effort(job)
             raise
+        finally:
+            active_slot_id = slot_state["slot_id"]
+            if (
+                active_slot_id
+                and not slot_state["handled"]
+                and not slot_state["live_sandbox_unconfirmed"]
+            ):
+                release_slot(
+                    active_slot_id, reason="phase_a_exited", allow_active=False
+                )
 
-    def _launch(
+    def _acquire_slot_inline_for_launch(
+        self,
+        job: HostedHarnessJob,
+        *,
+        supports_capacity_deferral: bool,
+    ) -> str:
+        attempts = 1 if supports_capacity_deferral else 4
+        for attempt_idx in range(attempts):
+            decision = try_acquire_hosted_job_slot(
+                job.id, create_timeout_seconds=self.client.create_timeout_seconds
+            )
+            if decision.canceled:
+                raise LaunchStopped()
+            if decision.settled and decision.attempt_id:
+                settled = HostedHarnessAttempt.no_workspace_objects.select_related(
+                    "job"
+                ).get(id=decision.attempt_id)
+                raise AlreadyLaunched(settled)
+            if decision.admitted and decision.slot_id:
+                return decision.slot_id
+            if supports_capacity_deferral:
+                raise SandboxCapacityDeferred(
+                    "sandbox capacity temporarily full",
+                    retry_after_seconds=decision.retry_after_seconds or 5.0,
+                )
+            if attempt_idx + 1 < attempts:
+                floor = max(5.0, min(15.0, decision.retry_after_seconds or 5.0))
+                time.sleep(random.uniform(floor * 0.5, floor))
+        raise HostedHarnessError(
+            "sandbox_capacity_full",
+            "Hosted sandbox capacity is temporarily full; retry shortly.",
+            status_code=429,
+            retryable=True,
+        )
+
+    def _record_launch_failure(
+        self,
+        attempt: HostedHarnessAttempt,
+        exc: Exception,
+        *,
+        sandbox: Any = None,
+        unverified_sandbox_id: str | None = None,
+    ) -> HostedHarnessAttempt:
+        provider_status_code = getattr(exc, "status_code", None)
+        provider_reason = None
+        provider_message = str(exc).lower()
+        if (
+            "organization is suspended" in provider_message
+            and "depleted credits" in provider_message
+        ):
+            provider_reason = "organization_suspended_depleted_credits"
+        details: dict[str, Any] = {
+            "provider": self.client.name,
+            "exception_type": type(exc).__name__,
+        }
+        if isinstance(provider_status_code, int):
+            details["provider_status_code"] = provider_status_code
+        if provider_reason:
+            details["provider_reason"] = provider_reason
+        attempt.terminal_stage = "failed"
+        if isinstance(exc, HostedHarnessError):
+            attempt.terminal_failure = {
+                "domain": "environment",
+                "stage": (
+                    "validating_environment"
+                    if exc.code in _BUNDLE_CACHE_FAILURES
+                    else "acquiring_source"
+                ),
+                "code": exc.code,
+                "message": exc.message,
+                "details": details,
+            }
+        else:
+            attempt.terminal_failure = {
+                "domain": "infrastructure",
+                "stage": "queued",
+                "code": "sandbox_launch_failed",
+                "message": "sandbox failed before the guest entrypoint started",
+                "details": details,
+            }
+        attempt.state = HostedHarnessAttempt.State.FAILED
+        verdict, attr_fields = _apply_failure_attribution(
+            attempt,
+            exit_code=None,
+            platform_cause=str((attempt.terminal_failure or {}).get("code") or "")
+            or None,
+        )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "state",
+                "updated_at",
+                *attr_fields,
+            ]
+        )
+        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
+        provider_rejects_retry = _refuses_retry(provider_status_code)
+        retry_pending = (
+            not provider_rejects_retry
+            and (not isinstance(exc, HostedHarnessError) or exc.retryable)
+            and self._should_retry(attempt, "infrastructure")
+        )
+        if sandbox is None and not unverified_sandbox_id:
+            from simulate.services.sandbox_ephemeral_key import (
+                revoke_ephemeral_sandbox_key,
+            )
+
+            revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
+            job = record_cleanup(
+                attempt.id,
+                provider_ref="",
+                verified_absent=True,
+                retry_pending=retry_pending,
+                details={"provider": self.client.name, "sandbox_created": False},
+            )
+            if job.state in _ENDED_JOB_STATES or retry_pending:
+                _release_remote_browser_semaphore_best_effort(job)
+        else:
+            try:
+                job = self._delete_and_record(attempt, retry_pending=retry_pending)
+            except Exception:  # noqa: BLE001 - the delete is asked once more below
+                logger.exception(
+                    "hosted failed launch could not delete sandbox "
+                    "attempt=%s provider_ref=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                )
+                job = self._delete_and_record(attempt, retry_pending=retry_pending)
+        forget_attempt_redaction_values(attempt.id)
+        attempt.job = job
+        return attempt
+
+    def _delete_superseded_attempts_by_ids(self, attempt_ids: list[uuid.UUID]) -> None:
+        if not attempt_ids:
+            return
+        stale = HostedHarnessAttempt.no_workspace_objects.filter(
+            id__in=attempt_ids,
+            provider_ref__isnull=False,
+            cleanup_verified_at__isnull=True,
+        ).exclude(provider_ref="")
+        for attempt in stale:
+            try:
+                self._delete_and_record(attempt)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "superseded sandbox cleanup failed attempt=%s provider_ref=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                )
+
+    def _launch_with_slot(
         self,
         job: HostedHarnessJob,
         *,
         endpoint_base_url: str,
+        slot_id: str | None = None,
+        supports_capacity_deferral: bool = False,
+        slot_state: dict[str, Any] | None = None,
+        abort_event: threading.Event | None = None,
         cancel_event: threading.Event | None = None,
-    ) -> HostedHarnessAttempt:
+    ) -> tuple[HostedHarnessAttempt, bool]:
+        if slot_state is None:
+            slot_state = {"slot_id": slot_id, "handled": False}
+        effective_abort = abort_event if abort_event is not None else threading.Event()
         from simulate.services.harness_versioning import assembly as bundle_cache
         from simulate.services.harness_versioning.validation import (
             certify_only,
@@ -5911,17 +6468,22 @@ class HostedHarnessGateway:
         # it acquires source, stamps a commit or touches the job.
         launched = launched_attempt(job.id)
         if launched is not None:
-            return launched
+            return launched, False
         refused = self._finish_refused_cleanup(job)
         if refused is not None:
-            return refused
+            return refused, False
         provided_bundle = bool(
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
         from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
             refuse_while_platform_telephony_paused,
         )
 
+        # Re-check the saved PSTN destination against current dial policy before any
+        # attempt or sandbox is created, whether or not the pause is on (a permanently
+        # disallowed destination gets a permanent 422 rather than a transient 503 pause).
+        refuse_disallowed_destination(job.payload)
         # A run or rerun that would call over the platform LiveKit project stops while
         # it is paused, before source, attempt or sandbox. Its credential names resolve
         # `auto` as the egress policy does; resolve_authored_connector below only ever
@@ -5940,7 +6502,10 @@ class HostedHarnessGateway:
             and bundle_cache.assembled_bundle_ready(job)
         ):
             # Certified meanwhile, by a run or another validation: nothing to launch.
-            return self._complete_without_sandbox(job, endpoint_base_url)
+            if slot_id:
+                release_slot(slot_id, reason="no_sandbox_needed")
+                slot_state["handled"] = True
+            return self._complete_without_sandbox(job, endpoint_base_url), True
         reviewed = reviewed_builds.launch_material(job)
         _raise_if_cancelled(cancel_event)
         if not provided_bundle and not reviewed:
@@ -5967,7 +6532,10 @@ class HostedHarnessGateway:
             and bundle_cache.assembled_bundle_ready(job)
         ):
             # Certified while waiting or racing: complete without starting a sandbox.
-            return self._complete_without_sandbox(job, endpoint_base_url)
+            if slot_id:
+                release_slot(slot_id, reason="no_sandbox_needed")
+                slot_state["handled"] = True
+            return self._complete_without_sandbox(job, endpoint_base_url), True
         if (
             validation
             and not provided_bundle
@@ -6066,12 +6634,7 @@ class HostedHarnessGateway:
             if (payload.get("agent") or {}).get("connector") == "hosted_agent"
             else ""
         )
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=f"job-{job.id}",
-            ttl_seconds=_execution_ttl_seconds(payload["runtime"], self.client.name),
-            extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-        )
+        simulator_env = _platform_simulator_material()
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
             apply_frozen_simulator(simulator_env, release.simulator)
@@ -6131,7 +6694,8 @@ class HostedHarnessGateway:
         stamp_built_commit(job, commit_sha)
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
-        secrets_map = PlatformSecretResolver().resolve(job)
+        customer_secrets = PlatformSecretResolver().resolve(job)
+        secrets_map = dict(customer_secrets)
         from simulate.services.rl_runs import (
             POLICY_SECRET_ALIAS,
             policy_launch,
@@ -6370,6 +6934,9 @@ class HostedHarnessGateway:
             browser_provider_secrets=browser_provider_secrets,
             job=job,
         )
+        ephemeral_key_run_id = f"job-{job.id}"
+        minted_key_id: str | None = None
+        key_handed_off = False
         try:
             dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
             if harness_build_questions.enabled(job):
@@ -6415,99 +6982,114 @@ class HostedHarnessGateway:
                     "configured resource profile does not match the selected sandbox runtime",
                     status_code=503,
                 )
+            # Phase A: Handle pre-sandbox refusal errors before creating any provider sandbox.
+            certify_egress_error: HostedHarnessError | None = None
+            if certify and not (
+                connector_error or assembly_error or seed_error or install_egress_error
+            ):
+                try:
+                    allowed_domains = _with_certify_egress(
+                        allowed_domains,
+                        simulator_env,
+                        max_domains=self.client.max_egress_domains,
+                    )
+                except HostedHarnessError as exc:
+                    certify_egress_error = exc
+            prelaunch_error = (
+                connector_error
+                or assembly_error
+                or seed_error
+                or install_egress_error
+                or certify_egress_error
+            )
+            if prelaunch_error is not None:
+                if slot_id:
+                    release_slot(slot_id, reason="prelaunch_error")
+                    slot_state["handled"] = True
+                bundle_cache.release_certify_claim_best_effort(job)
+                try:
+                    prelaunch_capability = register_attempt(
+                        job.id,
+                        endpoint_base_url=endpoint_base_url,
+                        snapshot_name=selected_snapshot,
+                        snapshot_digest=registered_snapshot_digest,
+                        resume_launched=True,
+                    )
+                except NothingToLaunch as settled:
+                    if settled.attempt is None:
+                        raise
+                    if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                        _release_remote_browser_semaphore_best_effort(
+                            settled.attempt.job
+                        )
+                    return settled.attempt, True
+                attempt = prelaunch_capability.attempt
+                if commit_sha:
+                    attempt.source_digest = (
+                        f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
+                    )
+                attempt.save(
+                    update_fields=["source_digest", "bundle_digest", "updated_at"]
+                )
+                return self._record_launch_failure(attempt, prelaunch_error), True
+
             try:
-                capability = register_attempt(
-                    job.id,
-                    endpoint_base_url=endpoint_base_url,
-                    snapshot_name=selected_snapshot,
-                    snapshot_digest=registered_snapshot_digest,
-                    resume_launched=True,
+                prepared_job, admitted_parallelism, stale_ids = (
+                    prepare_launch_before_sandbox(
+                        job.id,
+                        snapshot_digest=registered_snapshot_digest,
+                    )
                 )
             except NothingToLaunch as settled:
-                # Every call this retry was for delivered its result after cleanup, or an
-                # earlier launch of this step already settled the job or started its guest:
-                # nothing is launched, and the workflow polls the attempt handed back. A
-                # stopped job with no attempt has none to hand back: the launch fails
-                # (non-retryable) and the workflow's recovery finishes the stop.
                 if settled.attempt is None:
                     raise
                 if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
                     _release_remote_browser_semaphore_best_effort(settled.attempt.job)
-                return settled.attempt
-        except BaseException:
-            _release_remote_browser_semaphore_best_effort(job)
-            raise
-        attempt = capability.attempt
-        if checkpoint_fallback_from is not None:
-            record_checkpoint_fallback_event(
-                attempt, requested_stage=checkpoint_fallback_from
-            )
-        # The document was built before registration, which may have dropped calls whose
-        # results landed after cleanup: the guest is sent only what is left.
-        dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
-        if policy is not None:
-            rl_attempt = int(attempt.attempt_number or 1)
-            metadata = dict(dispatch_payload.get("metadata") or {})
-            policy_endpoint = dict(metadata.get("policy_endpoint") or {})
-            policy_endpoint["rl_attempt"] = rl_attempt
-            metadata["policy_endpoint"] = policy_endpoint
-            metadata["rl_attempt"] = rl_attempt
-            dispatch_payload["metadata"] = metadata
-        if design is not None:
-            dispatch_payload["metadata"] = design.guest_metadata(
-                dispatch_payload["metadata"], attempt.id
-            )
-        elif customization is not None:
-            # A copy runs the same design control process, which needs its attempt too.
-            dispatch_payload["metadata"] = with_design_attempt(
-                dispatch_payload["metadata"], attempt.id
-            )
-        if features := alk_features(job):
-            dispatch_payload["metadata"] = {
-                **dispatch_payload["metadata"],
-                "alk_features": features,
-            }
-        self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
-        dispatch_runtime = dict(dispatch_payload["runtime"])
-        dispatch_runtime["parallelism"] = capability.admitted_parallelism
-        dispatch_runtime["cpu_units"] = capacity.cpu_units
-        dispatch_runtime["memory_mb"] = capacity.memory_mb
-        if "disk_gb" in dispatch_runtime:
-            dispatch_runtime["disk_gb"] = capacity.disk_gb
-        dispatch_payload["runtime"] = dispatch_runtime
-        cache_attempt_redaction_values(
-            attempt.id,
-            redaction_values(
-                {**secrets_map, **simulator_env},
-                extra=export_plan.redaction_values,
-            ),
-        )
-        # Record provenance digests on the attempt.
-        if commit_sha:
-            attempt.source_digest = (
-                f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
-            )
-        attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
-        ttl_seconds = _execution_ttl_seconds(
-            attempt.job.payload["runtime"], self.client.name
-        )
-        allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
-        sandbox = None
-        try:
-            if connector_error is not None:
-                raise connector_error
-            if assembly_error is not None:
-                raise assembly_error
-            if seed_error is not None:
-                raise seed_error
-            if install_egress_error is not None:
-                raise install_egress_error
-            if certify:
-                allowed_domains = _with_certify_egress(
-                    allowed_domains,
-                    simulator_env,
-                    max_domains=self.client.max_egress_domains,
+                return settled.attempt, False
+
+            job = prepared_job
+            self._delete_superseded_attempts_by_ids(stale_ids)
+
+            dispatch_payload = scope_dispatch_to_registered(dispatch_payload, job)
+            pending_attempt_id = uuid.uuid4()
+            next_attempt_number = int(job.current_attempt_number or 0) + 1
+            if policy is not None:
+                metadata = dict(dispatch_payload.get("metadata") or {})
+                policy_endpoint = dict(metadata.get("policy_endpoint") or {})
+                policy_endpoint["rl_attempt"] = next_attempt_number
+                metadata["policy_endpoint"] = policy_endpoint
+                metadata["rl_attempt"] = next_attempt_number
+                dispatch_payload["metadata"] = metadata
+            if design is not None:
+                dispatch_payload["metadata"] = design.guest_metadata(
+                    dispatch_payload["metadata"], pending_attempt_id
                 )
+            elif customization is not None:
+                dispatch_payload["metadata"] = with_design_attempt(
+                    dispatch_payload["metadata"], pending_attempt_id
+                )
+            if features := alk_features(job):
+                dispatch_payload["metadata"] = {
+                    **dispatch_payload["metadata"],
+                    "alk_features": features,
+                }
+
+            dispatch_runtime = dict(dispatch_payload["runtime"])
+            dispatch_runtime["parallelism"] = admitted_parallelism
+            dispatch_runtime["cpu_units"] = capacity.cpu_units
+            dispatch_runtime["memory_mb"] = capacity.memory_mb
+            if "disk_gb" in dispatch_runtime:
+                dispatch_runtime["disk_gb"] = capacity.disk_gb
+            dispatch_payload["runtime"] = dispatch_runtime
+
+            ttl_seconds = _execution_ttl_seconds(
+                job.payload["runtime"], self.client.name
+            )
+            unrestricted = bool(
+                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+            )
+            allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
+
             if not unrestricted:
                 agent_allowed_domains = allowed_domains - simulator_only_hosts
                 provider_hosts = _remote_browser_provider_hosts(
@@ -6525,7 +7107,7 @@ class HostedHarnessGateway:
                 os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
                 labels={
                     "futureagi.job": str(job.id),
-                    "futureagi.attempt": str(attempt.id),
+                    "futureagi.attempt": str(pending_attempt_id),
                     **_surface_launch_labels(
                         dispatch_payload, contract=authored_contract_data(job)
                     ),
@@ -6535,19 +7117,523 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
+            # Acquire or refresh the ACQUIRING slot immediately before provider.create().
             _raise_if_cancelled(cancel_event)
-            sandbox = self.client.create(
-                launch_spec, timeout=self.client.create_timeout_seconds
+            if not slot_id:
+                try:
+                    slot_id = self._acquire_slot_inline_for_launch(
+                        job, supports_capacity_deferral=supports_capacity_deferral
+                    )
+                except NothingToLaunch as settled:
+                    if settled.attempt is None:
+                        raise
+                    if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                        _release_remote_browser_semaphore_best_effort(
+                            settled.attempt.job
+                        )
+                    return settled.attempt, False
+                slot_state["slot_id"] = slot_id
+                slot_state["handled"] = False
+            if effective_abort.is_set() or not refresh_acquiring_lease(
+                slot_id, ttl_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                slot_state["handled"] = True
+                self._raise_for_aborted_launch(
+                    job.id, supports_capacity_deferral=supports_capacity_deferral
+                )
+            live_job = (
+                HostedHarnessJob._base_manager.filter(id=job.id)
+                .values("deleted", "cancel_requested_at", "state")
+                .first()
             )
-            _raise_if_cancelled(cancel_event)
-            if not self._record_created_sandbox(attempt, sandbox):
-                # A Stop landed (or the job settled) while the sandbox was created.
+            if (
+                live_job is None
+                or live_job["deleted"]
+                or live_job["cancel_requested_at"] is not None
+                or live_job["state"] in _ENDED_JOB_STATES
+                or live_job["state"] == HostedHarnessJob.State.CLEANING_UP
+            ):
+                raise LaunchStopped()
+
+            # Mint after stale-attempt cleanup and slot/stop checks so deferrals do not
+            # orphan keys and superseded cleanup cannot revoke this attempt's key.
+            simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
+                simulator_env,
+                run_id=ephemeral_key_run_id,
+                ttl_seconds=ttl_seconds,
+                extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+            )
+
+            # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
+            sandbox = None
+            inline_rate_limit_retries = 0 if supports_capacity_deferral else 3
+            while True:
+                try:
+                    _raise_if_cancelled(cancel_event)
+                    sandbox = self.client.create(
+                        launch_spec, timeout=self.client.create_timeout_seconds
+                    )
+                    slot_state["live_sandbox_unconfirmed"] = True
+                    break
+                except _LaunchCancelled:
+                    raise
+                except SandboxCapacityError as exc:
+                    if not self._owns_launch_slot(slot_id, effective_abort):
+                        if exc.unverified_sandbox_id:
+                            try:
+                                delete_provider_sandbox_confirm_gone(
+                                    self.client, str(exc.unverified_sandbox_id)
+                                )
+                            except Exception:
+                                logger.exception(
+                                    "aborted launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                    job.id,
+                                    exc.unverified_sandbox_id,
+                                )
+                        slot_state["handled"] = True
+                        self._raise_for_aborted_launch(
+                            job.id,
+                            supports_capacity_deferral=supports_capacity_deferral,
+                        )
+                    retry_after = float(exc.retry_after_seconds or 5.0)
+                    slot_state["transitioning"] = True
+                    try:
+                        if exc.unverified_sandbox_id:
+                            slot_state["live_sandbox_unconfirmed"] = True
+                            prior_enqueued_at, prior_alerted_at = (
+                                get_slot_wait_metadata(slot_id)
+                            )
+                            activated = activate_slot(
+                                slot_id,
+                                provider_ref=exc.unverified_sandbox_id,
+                                ttl_seconds=ttl_seconds,
+                                kind=SandboxSlot.Kind.HOSTED_JOB,
+                                owner_id=str(job.id),
+                                organization_id=job.organization_id,
+                                is_fix_check_run=bool(job.fix_run_id),
+                            )
+                            slot_state["live_sandbox_unconfirmed"] = False
+                            if not activated:
+                                try:
+                                    delete_provider_sandbox_confirm_gone(
+                                        self.client, str(exc.unverified_sandbox_id)
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                        job.id,
+                                        exc.unverified_sandbox_id,
+                                    )
+                                slot_state["handled"] = True
+                                self._raise_for_aborted_launch(
+                                    job.id,
+                                    supports_capacity_deferral=supports_capacity_deferral,
+                                )
+                            defer_slot_for_rate_limit(
+                                None,
+                                job=job,
+                                retry_after_seconds=retry_after,
+                                preserve_enqueued_at=prior_enqueued_at,
+                                preserve_max_wait_alerted_at=prior_alerted_at,
+                            )
+                            slot_id = None
+                            slot_state["slot_id"] = None
+                            slot_state["handled"] = True
+                        else:
+                            defer_slot_for_rate_limit(
+                                slot_id, job=job, retry_after_seconds=retry_after
+                            )
+                            slot_state["handled"] = True
+                    finally:
+                        slot_state["transitioning"] = False
+                    if not supports_capacity_deferral and inline_rate_limit_retries > 0:
+                        if effective_abort.is_set():
+                            self._raise_for_aborted_launch(
+                                job.id, supports_capacity_deferral=False
+                            )
+                        inline_rate_limit_retries -= 1
+                        floor = max(5.0, min(15.0, retry_after))
+                        time.sleep(random.uniform(floor * 0.5, floor))
+                        try:
+                            slot_id = self._acquire_slot_inline_for_launch(
+                                job, supports_capacity_deferral=False
+                            )
+                        except NothingToLaunch as settled:
+                            if settled.attempt is None:
+                                raise
+                            if (
+                                getattr(settled.attempt.job, "state", None)
+                                in _ENDED_JOB_STATES
+                            ):
+                                _release_remote_browser_semaphore_best_effort(
+                                    settled.attempt.job
+                                )
+                            return settled.attempt, False
+                        slot_state["slot_id"] = slot_id
+                        slot_state["handled"] = False
+                        refresh_acquiring_lease(
+                            slot_id,
+                            ttl_seconds=ACQUIRING_LEASE_SECONDS,
+                        )
+                        continue
+                    raise SandboxCapacityDeferred(
+                        str(exc), retry_after_seconds=retry_after
+                    ) from exc
+                except Exception as exc:
+                    logger.exception(
+                        "hosted_harness_sandbox_create_failed job=%s", job.id
+                    )
+                    unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                    if not self._owns_launch_slot(slot_id, effective_abort):
+                        if unverified_id:
+                            try:
+                                delete_provider_sandbox_confirm_gone(
+                                    self.client, str(unverified_id)
+                                )
+                            except Exception:
+                                logger.exception(
+                                    "aborted launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                    job.id,
+                                    unverified_id,
+                                )
+                        slot_state["handled"] = True
+                        self._raise_for_aborted_launch(
+                            job.id,
+                            supports_capacity_deferral=supports_capacity_deferral,
+                        )
+                    slot_state["transitioning"] = True
+                    try:
+                        if unverified_id:
+                            slot_state["live_sandbox_unconfirmed"] = True
+                            activated = activate_slot(
+                                slot_id,
+                                provider_ref=unverified_id,
+                                ttl_seconds=ttl_seconds,
+                                kind=SandboxSlot.Kind.HOSTED_JOB,
+                                owner_id=str(job.id),
+                                organization_id=job.organization_id,
+                                is_fix_check_run=bool(job.fix_run_id),
+                            )
+                            slot_state["live_sandbox_unconfirmed"] = False
+                            if not activated:
+                                try:
+                                    delete_provider_sandbox_confirm_gone(
+                                        self.client, str(unverified_id)
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "superseded launch unverified sandbox cleanup failed job=%s provider_ref=%s",
+                                        job.id,
+                                        unverified_id,
+                                    )
+                                slot_state["handled"] = True
+                                self._raise_for_aborted_launch(
+                                    job.id,
+                                    supports_capacity_deferral=supports_capacity_deferral,
+                                )
+                        else:
+                            release_slot(slot_id, reason="create_failed")
+                        slot_state["handled"] = True
+                    finally:
+                        slot_state["transitioning"] = False
+                    try:
+                        failed_capability = register_attempt(
+                            job.id,
+                            endpoint_base_url=endpoint_base_url,
+                            provider_ref=unverified_id,
+                            snapshot_name=selected_snapshot,
+                            snapshot_digest=registered_snapshot_digest,
+                            resume_launched=True,
+                            attempt_id=pending_attempt_id,
+                        )
+                    except NothingToLaunch as settled:
+                        if settled.attempt is None:
+                            raise
+                        if (
+                            getattr(settled.attempt.job, "state", None)
+                            in _ENDED_JOB_STATES
+                        ):
+                            _release_remote_browser_semaphore_best_effort(
+                                settled.attempt.job
+                            )
+                        return settled.attempt, True
+                    attempt = failed_capability.attempt
+                    if commit_sha:
+                        attempt.source_digest = (
+                            f"sha256:{commit_sha}"
+                            if len(commit_sha) == 64
+                            else commit_sha
+                        )
+                    attempt.save(
+                        update_fields=["source_digest", "bundle_digest", "updated_at"]
+                    )
+                    failed_attempt = self._record_launch_failure(
+                        attempt,
+                        exc,
+                        sandbox=None,
+                        unverified_sandbox_id=unverified_id,
+                    )
+                    key_handed_off = True
+                    return failed_attempt, True
+
+            # Phase C: Verify ownership, activate slot, and atomically register attempt.
+            if cancel_event is not None and cancel_event.is_set():
+                owns_slot = self._owns_launch_slot(slot_id, effective_abort)
+                gone = False
+                try:
+                    gone = (
+                        self.client.delete(sandbox, timeout=120, wait=True) is not False
+                    )
+                except SandboxNotFoundError:
+                    gone = True
+                except Exception:  # noqa: BLE001 - best-effort cleanup on cancellation
+                    logger.warning(
+                        "could not delete cancelled launch sandbox job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                        exc_info=True,
+                    )
+                slot_state["transitioning"] = True
+                try:
+                    if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
+                        released_now = release_slot(slot_id, reason="launch_cancelled")
+                        if released_now and owns_slot:
+                            _release_remote_browser_semaphore_best_effort(job)
+                    else:
+                        activate_slot(
+                            slot_id,
+                            provider_ref=str(sandbox.id),
+                            ttl_seconds=ttl_seconds,
+                            kind=SandboxSlot.Kind.HOSTED_JOB,
+                            owner_id=str(job.id),
+                            organization_id=job.organization_id,
+                            is_fix_check_run=bool(job.fix_run_id),
+                        )
+                        slot_state["live_sandbox_unconfirmed"] = False
+                    slot_state["handled"] = True
+                finally:
+                    slot_state["transitioning"] = False
+                raise _LaunchCancelled()
+            if effective_abort.is_set():
+                gone = False
+                try:
+                    gone = delete_provider_sandbox_confirm_gone(
+                        self.client, str(sandbox.id)
+                    )
+                except Exception:
+                    logger.exception(
+                        "aborted launch sandbox cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                slot_state["transitioning"] = True
+                try:
+                    if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
+                        release_slot(slot_id, reason="launch_aborted")
+                    else:
+                        activate_slot(
+                            slot_id,
+                            provider_ref=str(sandbox.id),
+                            ttl_seconds=ttl_seconds,
+                            kind=SandboxSlot.Kind.HOSTED_JOB,
+                            owner_id=str(job.id),
+                            organization_id=job.organization_id,
+                            is_fix_check_run=bool(job.fix_run_id),
+                        )
+                        slot_state["live_sandbox_unconfirmed"] = False
+                    slot_state["handled"] = True
+                finally:
+                    slot_state["transitioning"] = False
+                self._raise_for_aborted_launch(
+                    job.id, supports_capacity_deferral=supports_capacity_deferral
+                )
+            slot_state["transitioning"] = True
+            try:
+                try:
+                    activated = activate_slot(
+                        slot_id,
+                        provider_ref=str(sandbox.id),
+                        ttl_seconds=ttl_seconds,
+                        kind=SandboxSlot.Kind.HOSTED_JOB,
+                        owner_id=str(job.id),
+                        organization_id=job.organization_id,
+                        is_fix_check_run=bool(job.fix_run_id),
+                    )
+                except Exception:
+                    gone = False
+                    try:
+                        gone = delete_provider_sandbox_confirm_gone(
+                            self.client, str(sandbox.id)
+                        )
+                    except Exception:
+                        logger.exception(
+                            "activate_slot failure sandbox cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            sandbox.id,
+                        )
+                    if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
+                        try:
+                            release_slot(
+                                slot_id,
+                                reason="activate_slot_failed",
+                                allow_active=False,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "activate_slot failure slot release failed job=%s slot_id=%s",
+                                job.id,
+                                slot_id,
+                            )
+                    slot_state["handled"] = True
+                    raise
+                slot_state["live_sandbox_unconfirmed"] = False
+                slot_state["handled"] = True
+            finally:
+                slot_state["transitioning"] = False
+            if not activated:
+                try:
+                    delete_provider_sandbox_confirm_gone(self.client, str(sandbox.id))
+                except Exception:
+                    logger.exception(
+                        "superseded launch sandbox cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                self._raise_for_aborted_launch(
+                    job.id, supports_capacity_deferral=supports_capacity_deferral
+                )
+            if effective_abort.is_set():
+                try:
+                    if delete_provider_sandbox_confirm_gone(
+                        self.client, str(sandbox.id)
+                    ):
+                        release_slot_by_provider_ref(
+                            str(sandbox.id), reason="launch_aborted"
+                        )
+                except Exception:
+                    logger.exception(
+                        "post-activate aborted launch cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                self._raise_for_aborted_launch(
+                    job.id, supports_capacity_deferral=supports_capacity_deferral
+                )
+            try:
+                live_capability = register_attempt(
+                    job.id,
+                    endpoint_base_url=endpoint_base_url,
+                    provider_ref=str(sandbox.id),
+                    snapshot_name=selected_snapshot,
+                    snapshot_digest=registered_snapshot_digest,
+                    resume_launched=True,
+                    attempt_id=pending_attempt_id,
+                    initial_state=HostedHarnessAttempt.State.PROVISIONING,
+                )
+            except LaunchStopped:
                 bundle_cache.release_certify_claim_best_effort(job)
-                return self._end_stopped_launch(attempt, sandbox)
-            if certify and not provided_bundle:
-                # Refresh the certification lease after sandbox creation so a slow create
-                # cannot let the claim expire before uploads and the first poll complete.
-                bundle_cache.renew_certify_claim(job)
+                refreshed = HostedHarnessJob._base_manager.filter(id=job.id).first()
+                if (
+                    refreshed is not None
+                    and not refreshed.deleted
+                    and refreshed.state not in _ENDED_JOB_STATES
+                ):
+                    from simulate.services.hosted_harness import _register_attempt
+
+                    stopped_cap = _register_attempt(
+                        job.id,
+                        endpoint_base_url=endpoint_base_url,
+                        provider_ref=str(sandbox.id),
+                        snapshot_name=selected_snapshot,
+                        snapshot_digest=registered_snapshot_digest,
+                        attempt_id=pending_attempt_id,
+                    )
+                    stopped_attempt = self._end_stopped_launch(
+                        stopped_cap.attempt,
+                        sandbox,
+                        ephemeral_key_id=minted_key_id,
+                    )
+                    key_handed_off = True
+                    return stopped_attempt, True
+                deleted = self._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+                if not deleted:
+                    deleted = self._delete_stopped_sandbox_ref(
+                        pending_attempt_id, sandbox
+                    )
+                if deleted:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                else:
+                    ref = str(sandbox.id)
+                    try:
+                        stop_detached_sandbox(pending_attempt_id, ref)
+                    except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                        logger.exception(
+                            "stopped launch cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            ref,
+                        )
+                raise
+            except NothingToLaunch as settled:
+                try:
+                    if self.client.delete(sandbox, timeout=120, wait=True):
+                        release_slot_by_provider_ref(
+                            str(sandbox.id), reason="superseded"
+                        )
+                except SandboxNotFoundError:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="superseded")
+                except Exception:
+                    logger.exception(
+                        "unneeded launch sandbox cleanup failed job=%s provider_ref=%s",
+                        job.id,
+                        sandbox.id,
+                    )
+                if settled.attempt is None:
+                    raise
+                if getattr(settled.attempt.job, "state", None) in _ENDED_JOB_STATES:
+                    _release_remote_browser_semaphore_best_effort(settled.attempt.job)
+                return settled.attempt, True
+            capability = live_capability
+            key_handed_off = True
+        except BaseException:
+            if self._owns_launch_slot(slot_state["slot_id"], effective_abort):
+                _release_remote_browser_semaphore_best_effort(job)
+            raise
+        finally:
+            if minted_key_id and not key_handed_off:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
+
+        attempt = capability.attempt
+        if checkpoint_fallback_from is not None:
+            record_checkpoint_fallback_event(
+                attempt, requested_stage=checkpoint_fallback_from
+            )
+        cache_attempt_redaction_values(
+            attempt.id,
+            redaction_values(
+                customer_secrets,
+                secrets_map,
+                simulator_env,
+                extra=export_plan.redaction_values,
+            ),
+        )
+        if commit_sha:
+            attempt.source_digest = (
+                f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
+            )
+        attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
+        if certify and not provided_bundle:
+            # Refresh the certification lease after sandbox creation so a slow create
+            # cannot let the claim expire before uploads and the first poll complete.
+            bundle_cache.renew_certify_claim(job)
+
+        try:
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -6623,14 +7709,15 @@ class HostedHarnessGateway:
             # Provider creation and uploads can consume much of the initial lease. Re-arm
             # providers with mutable leases before exposing a full-duration capability.
             self.client.renew_ttl(sandbox, ttl_seconds)
+            renew_slot_lease(str(sandbox.id), ttl_seconds)
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
             # A Stop that landed during the uploads refuses it (LaunchStopped).
-            capability = activate_attempt_capability(capability)
+            activated_capability = activate_attempt_capability(capability)
             sandbox.fs.upload_file(
                 json.dumps(
-                    capability.document, sort_keys=True, separators=(",", ":")
+                    activated_capability.document, sort_keys=True, separators=(",", ":")
                 ).encode(),
                 "/run/futureagi/capabilities.json",
             )
@@ -6746,11 +7833,7 @@ class HostedHarnessGateway:
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
-            authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
-                int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-            )
+            authoring_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
             if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
@@ -7133,7 +8216,7 @@ class HostedHarnessGateway:
                     attempt_id=str(attempt.id),
                     state=str(attempt.state),
                 )
-                return attempt
+                return attempt, True
             if seeded_build:
                 seed_wait, seed_receipt = _await_seed_accepted(
                     sandbox, str(command.cmd_id), deadline=seed_deadline, job_id=job.id
@@ -7160,7 +8243,7 @@ class HostedHarnessGateway:
                         job_id=str(job.id),
                         exception_type=type(exc).__name__,
                     )
-                    return attempt
+                    return attempt, True
             if harness_builds:
                 # A build from an approved design was asked for above, once decided.
                 if not seeded_build:
@@ -7186,15 +8269,26 @@ class HostedHarnessGateway:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
             if certify and not provided_bundle:
                 bundle_cache.renew_certify_claim(job)
-            return attempt
+            return attempt, True
         except LaunchStopped:
             # A Stop landed (or the job settled) during the uploads, before the guest
             # started: the launch ends as one stopped during creation does.
             bundle_cache.release_certify_claim_best_effort(job)
-            return self._end_stopped_launch(attempt, sandbox)
+            return (
+                self._end_stopped_launch(
+                    attempt, sandbox, ephemeral_key_id=minted_key_id
+                ),
+                True,
+            )
         except _LaunchCancelled:
             # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
             # handle without mutating job or attempt state so retry attempt #2 stays clean.
+            if minted_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
             deleted = False
             if sandbox is not None:
                 try:
@@ -7214,114 +8308,16 @@ class HostedHarnessGateway:
                     id=attempt.id, cleanup_verified_at__isnull=True
                 ).update(cleanup_verified_at=now, updated_at=now)
                 attempt.cleanup_verified_at = now
+                if sandbox is not None:
+                    release_slot_by_provider_ref(
+                        str(sandbox.id), reason="launch_cancelled"
+                    )
             _release_remote_browser_semaphore_best_effort(job)
             forget_attempt_redaction_values(attempt.id)
             raise
         except Exception as exc:
             bundle_cache.release_certify_claim_best_effort(job)
-            provider_status_code = getattr(exc, "status_code", None)
-            provider_reason = None
-            provider_message = str(exc).lower()
-            if (
-                "organization is suspended" in provider_message
-                and "depleted credits" in provider_message
-            ):
-                provider_reason = "organization_suspended_depleted_credits"
-            details = {
-                "provider": self.client.name,
-                "exception_type": type(exc).__name__,
-            }
-            if isinstance(provider_status_code, int):
-                details["provider_status_code"] = provider_status_code
-            if provider_reason:
-                details["provider_reason"] = provider_reason
-            attempt.terminal_stage = "failed"
-            if isinstance(exc, HostedHarnessError):
-                # A platform-side refusal (missing/rejected credentials, bad source) is the
-                # user's environment to fix; keep its typed code instead of blaming the sandbox.
-                attempt.terminal_failure = {
-                    "domain": "environment",
-                    "stage": (
-                        "validating_environment"
-                        if exc.code in _BUNDLE_CACHE_FAILURES
-                        else "acquiring_source"
-                    ),
-                    "code": exc.code,
-                    "message": exc.message,
-                    "details": details,
-                }
-            else:
-                attempt.terminal_failure = {
-                    "domain": "infrastructure",
-                    "stage": "queued",
-                    "code": "sandbox_launch_failed",
-                    "message": "sandbox failed before the guest entrypoint started",
-                    "details": details,
-                }
-            attempt.state = HostedHarnessAttempt.State.FAILED
-            verdict, attr_fields = _apply_failure_attribution(
-                attempt,
-                exit_code=None,
-                platform_cause=str((attempt.terminal_failure or {}).get("code") or "")
-                or None,
-            )
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_failure",
-                    "state",
-                    "updated_at",
-                    *attr_fields,
-                ]
-            )
-            _emit_attribution_side_effects(attempt, verdict, exit_code=None)
-            # A provider 4xx is an account/request policy decision, not transient
-            # infrastructure. Retrying the identical launch only delays the useful diagnosis.
-            # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
-            # for the job's bounded durable retry policy.
-            provider_rejects_retry = _refuses_retry(provider_status_code)
-            retry_pending = (
-                not provider_rejects_retry
-                and (not isinstance(exc, HostedHarnessError) or exc.retryable)
-                and self._should_retry(attempt, "infrastructure")
-            )
-            if sandbox is None:
-                from simulate.services.sandbox_ephemeral_key import (
-                    revoke_ephemeral_sandbox_key,
-                )
-
-                revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
-                job = record_cleanup(
-                    attempt.id,
-                    provider_ref="",
-                    verified_absent=True,
-                    retry_pending=retry_pending,
-                    details={"provider": self.client.name, "sandbox_created": False},
-                )
-                if job.state in _ENDED_JOB_STATES or retry_pending:
-                    _release_remote_browser_semaphore_best_effort(job)
-            else:
-                try:
-                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
-                except Exception:  # noqa: BLE001 - the delete is asked once more below
-                    logger.exception(
-                        "hosted failed launch could not delete sandbox "
-                        "attempt=%s provider_ref=%s",
-                        attempt.id,
-                        attempt.provider_ref,
-                    )
-                    # A failed delete is its own cleanup: asked again here, and past
-                    # that a replayed launch finishes it (see _finish_refused_cleanup)
-                    # instead of starting a new attempt.
-                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
-            forget_attempt_redaction_values(attempt.id)
-            # Launch failures are part of the same durable retry protocol as guest crashes.
-            # Returning the recorded attempt lets the workflow observe RETRY_WAIT and create a
-            # genuinely fresh attempt after its configured backoff.  Raising here delegates to
-            # Temporal's activity retry, which can rerun launch after the first attempt has
-            # already been marked terminal and leave the job in a poisoned state.
-            attempt.job = job
-            return attempt
+            return self._record_launch_failure(attempt, exc, sandbox=sandbox), True
 
     @staticmethod
     def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
@@ -7355,27 +8351,67 @@ class HostedHarnessGateway:
         attempt.job = job
         return proceed
 
-    def _end_stopped_launch(
+    def _delete_stopped_sandbox_ref(self, target_id: Any, sandbox: Any) -> bool:
+        """Delete ``sandbox`` and confirm it is gone; False when cleanup must retry."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return True
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+            return False
+        except SandboxNotFoundError:
+            return True
+        except Exception:  # noqa: BLE001 - logged and handed to retry/reap cleanup
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                target_id,
+                ref,
+            )
+            return False
+
+    def _delete_stopped_sandbox(
         self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> bool:
+        return self._delete_stopped_sandbox_ref(attempt.id, sandbox)
+
+    def _end_stopped_launch(
+        self,
+        attempt: HostedHarnessAttempt,
+        sandbox: Any,
+        *,
+        ephemeral_key_id: str | None = None,
     ) -> HostedHarnessAttempt:
         """End a launch whose job had a Stop requested (or settled) between creating its
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
         deleted here. The attempt is handed back for the workflow's stop to finish.
 
-        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
-        sandbox and deletes it. A Stop whose cleanup already settled the job before the
-        sandbox was recorded (as the direct fallback cancel can) does not run again, and
-        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        If the first delete fails or does not confirm removal, it is retried once here
+        and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
+        even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
-        try:
-            self.client.delete(sandbox, timeout=120, wait=True)
-        except Exception:  # noqa: BLE001 - logged with the sandbox to find
-            logger.exception(
-                "hosted stopped launch could not delete sandbox "
-                "attempt=%s provider_ref=%s",
-                attempt.id,
-                sandbox.id,
-            )
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
+        deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if not deleted:
+            deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if deleted:
+            release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+        else:
+            ref = str(sandbox.id)
+            try:
+                stop_detached_sandbox(attempt.id, ref)
+            except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                logger.exception(
+                    "hosted stopped launch could not schedule sandbox cleanup "
+                    "attempt=%s provider_ref=%s",
+                    attempt.id,
+                    ref,
+                )
         attempt.job.refresh_from_db()
         return attempt
 
@@ -7533,6 +8569,7 @@ class HostedHarnessGateway:
         }
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
         chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+        chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
         command = sandbox.process.execute_session_command(
@@ -7717,6 +8754,13 @@ class HostedHarnessGateway:
                 claim_ref=claim_ref,
                 start_fence=start_fence,
             )
+        except SandboxCapacityDeferred:
+            self._defer_chat_start(
+                conversation.id,
+                fence_hash,
+                organization_id=job.organization_id,
+            )
+            return None
         except Exception as exc:
             code = getattr(exc, "code", None)
             self._fail_chat_start(
@@ -7754,6 +8798,36 @@ class HostedHarnessGateway:
 
     @staticmethod
     @transaction.atomic
+    def _defer_chat_start(
+        conversation_id: Any,
+        fence_hash: str,
+        *,
+        organization_id: Any = None,
+    ) -> None:
+        chat = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .filter(id=conversation_id)
+            .first()
+        )
+        if chat is None:
+            return
+        HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=chat,
+            state=HostedHarnessConversationLease.State.STARTING,
+            fence_hash=fence_hash,
+        ).update(
+            state=HostedHarnessConversationLease.State.EXPIRED,
+            updated_at=timezone.now(),
+        )
+        upsert_waiting_slot(
+            SandboxSlot.Kind.CHAT,
+            str(chat.id),
+            organization_id=organization_id,
+            wait_reason=SandboxSlot.WaitReason.PLATFORM_CAPACITY,
+        )
+
+    @staticmethod
+    @transaction.atomic
     def _fail_chat_start(
         conversation_id: Any, fence_hash: str, *, missing_workspace: bool
     ) -> None:
@@ -7782,8 +8856,12 @@ class HostedHarnessGateway:
         conversation: HostedHarnessConversation,
         claim_ref: str | None,
         provider_ref: str,
+        *,
+        slot_id: Any = None,
+        ephemeral_key_id: str | None = None,
     ) -> None:
         """Hand a late sandbox back to cleanup without changing a newer claim."""
+        db_unavailable = False
         if claim_ref is not None:
             retired = HostedHarnessConversationLease._base_manager.filter(
                 conversation_id=conversation.id,
@@ -7798,54 +8876,123 @@ class HostedHarnessGateway:
                 # The lease may be unavailable; cleanup by provider ID needs no DB.
                 logger.exception("Could not return sandbox to its retired lease")
                 handed_back = 0
+                db_unavailable = True
             if handed_back:
-                if self._delete_chat_sandbox(provider_ref, conversation.id):
+                deleted_now = (
+                    self._delete_chat_sandbox(
+                        provider_ref,
+                        conversation.id,
+                        ephemeral_key_id=ephemeral_key_id,
+                    )
+                    if ephemeral_key_id is not None
+                    else self._delete_chat_sandbox(provider_ref, conversation.id)
+                )
+                if deleted_now:
                     retired.filter(provider_ref=provider_ref).update(provider_ref="")
+                    if slot_id is not None:
+                        try:
+                            release_slot(slot_id, reason="unclaimed_chat_sandbox")
+                        except (DatabaseError, InterfaceError):
+                            structlog_logger.warning(
+                                "unclaimed_chat_slot_release_deferred",
+                                slot_id=str(slot_id),
+                                exc_info=True,
+                            )
                 return  # Otherwise the draft sweep still owns this retired lease.
+        deleted_now = False
+
+        def _delete_now() -> bool:
+            nonlocal deleted_now
+            deleted_now = (
+                self._delete_chat_sandbox(
+                    provider_ref,
+                    conversation.id,
+                    ephemeral_key_id=ephemeral_key_id,
+                )
+                if ephemeral_key_id is not None
+                else self._delete_chat_sandbox(provider_ref, conversation.id)
+            )
+            return deleted_now
+
         stop_detached_sandbox(
             conversation.id,
             provider_ref,
-            delete_now=lambda: self._delete_chat_sandbox(provider_ref, conversation.id),
+            delete_now=_delete_now,
         )
+        if deleted_now and slot_id is not None and not db_unavailable:
+            try:
+                release_slot(slot_id, reason="unclaimed_chat_sandbox")
+            except (DatabaseError, InterfaceError):
+                structlog_logger.warning(
+                    "unclaimed_chat_slot_release_deferred",
+                    slot_id=str(slot_id),
+                    exc_info=True,
+                )
 
-    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
+    def _delete_chat_sandbox(
+        self,
+        provider_ref: str,
+        conversation_id: Any,
+        *,
+        ephemeral_key_id: str | None = None,
+    ) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
-        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}", key_id=ephemeral_key_id)
         try:
-            return self.client.delete(
-                self.client.get(
-                    provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
-                ),
-                timeout=120,
-                wait=True,
+            deleted = bool(
+                self.client.delete(
+                    self.client.get(
+                        provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+                    ),
+                    timeout=120,
+                    wait=True,
+                )
             )
         except SandboxNotFoundError:
-            return True
+            deleted = True
         except Exception:
             logger.exception(
                 "retired conversation sandbox deletion failed conversation=%s",
                 conversation_id,
             )
             return False
+        if deleted:
+            try:
+                release_slot_by_provider_ref(provider_ref, reason="deleted")
+            except (DatabaseError, InterfaceError):
+                structlog_logger.warning(
+                    "conversation_sandbox_slot_release_deferred",
+                    provider_ref=provider_ref,
+                    exc_info=True,
+                )
+        return deleted
 
-    def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
+    def _discard_failed_chat_sandbox(
+        self,
+        sandbox: Any,
+        conversation_id: Any,
+        *,
+        ephemeral_key_id: str | None = None,
+    ) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
-        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}", key_id=ephemeral_key_id)
         ref = str(sandbox.id)
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
+                release_slot_by_provider_ref(ref, reason="failed_chat_setup")
                 return
             # Some providers return no acknowledgement even when deletion worked.
             self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
         except SandboxNotFoundError:
+            release_slot_by_provider_ref(ref, reason="failed_chat_setup")
             return
         except Exception:
             logger.exception(
@@ -7874,6 +9021,7 @@ class HostedHarnessGateway:
                 lease.conversation_id,
             )
             return
+        renew_slot_lease(lease.provider_ref, ttl_seconds)
         HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
             expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
             updated_at=timezone.now(),
@@ -7926,11 +9074,7 @@ class HostedHarnessGateway:
             if url_gym.is_website_job(job)
             else HostedSourceAcquirer().acquire(job)
         )
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=f"chat-{conversation.id}",
-            ttl_seconds=_chat_idle_seconds(),
-        )
+        simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
@@ -7978,13 +9122,87 @@ class HostedHarnessGateway:
             allowed_domains=tuple(sorted(allowed_domains)),
         )
 
-        sandbox = self.client.create(
-            launch_spec,
-            timeout=self.client.create_timeout_seconds,
+        chat_owner = str(conversation.id)
+        caller_enqueued_at = get_waiting_slot_enqueued_at(
+            SandboxSlot.Kind.CHAT, chat_owner
+        ) or getattr(conversation, "created_at", None)
+        chat_slot = acquire_platform_slot(
+            SandboxSlot.Kind.CHAT,
+            chat_owner,
+            organization_id=job.organization_id,
+            lease_seconds=ACQUIRING_LEASE_SECONDS,
+            caller_enqueued_at=caller_enqueued_at,
         )
+        if chat_slot is None:
+            raise SandboxCapacityDeferred("chat sandbox waiting for platform capacity")
+        chat_key_run_id = f"chat-{conversation.id}"
+        minted_chat_key_id: str | None = None
+        try:
+            simulator_env, minted_chat_key_id = _mint_ephemeral_sandbox_key(
+                simulator_env,
+                run_id=chat_key_run_id,
+                ttl_seconds=ttl_seconds,
+            )
+            with slot_lease_heartbeat(
+                chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+            ):
+                sandbox = self.client.create(
+                    launch_spec,
+                    timeout=self.client.create_timeout_seconds,
+                )
+        except SandboxCapacityError as exc:
+            if minted_chat_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
+            if exc.unverified_sandbox_id:
+                activate_slot(
+                    chat_slot.id,
+                    provider_ref=exc.unverified_sandbox_id,
+                    ttl_seconds=ttl_seconds,
+                    kind=SandboxSlot.Kind.CHAT,
+                    owner_id=chat_owner,
+                    organization_id=job.organization_id,
+                )
+            else:
+                release_slot(chat_slot.id, reason="rate_limited")
+            set_provider_cooldown(float(exc.retry_after_seconds or 5.0))
+            raise SandboxCapacityDeferred(
+                str(exc), retry_after_seconds=float(exc.retry_after_seconds or 5.0)
+            ) from exc
+        except BaseException as exc:
+            if minted_chat_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
+            unverified_id = getattr(exc, "unverified_sandbox_id", None)
+            if unverified_id:
+                activate_slot(
+                    chat_slot.id,
+                    provider_ref=unverified_id,
+                    ttl_seconds=ttl_seconds,
+                    kind=SandboxSlot.Kind.CHAT,
+                    owner_id=chat_owner,
+                    organization_id=job.organization_id,
+                )
+            else:
+                release_slot(chat_slot.id, reason="create_failed")
+            raise
         capability = None
         started = False
         try:
+            activate_slot(
+                chat_slot.id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=ttl_seconds,
+                kind=SandboxSlot.Kind.CHAT,
+                owner_id=chat_owner,
+                organization_id=job.organization_id,
+            )
             capability = issue_conversation_capability(
                 conversation,
                 endpoint_base_url=endpoint_base_url,
@@ -8084,6 +9302,7 @@ class HostedHarnessGateway:
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+            chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
             command = sandbox.process.execute_session_command(
@@ -8110,10 +9329,18 @@ class HostedHarnessGateway:
             if not started:
                 if capability is None:
                     self._discard_unclaimed_sandbox(
-                        conversation, claim_ref, str(sandbox.id)
+                        conversation,
+                        claim_ref,
+                        str(sandbox.id),
+                        slot_id=chat_slot.id,
+                        ephemeral_key_id=minted_chat_key_id,
                     )
                 else:
-                    self._discard_failed_chat_sandbox(sandbox, conversation.id)
+                    self._discard_failed_chat_sandbox(
+                        sandbox,
+                        conversation.id,
+                        ephemeral_key_id=minted_chat_key_id,
+                    )
 
     @staticmethod
     def _capture_diagnostics(
@@ -8152,9 +9379,13 @@ class HostedHarnessGateway:
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
                 # A path-B run's trainer key is scrubbed from the sandbox's logs too.
                 policy = policy_launch(attempt.job)
+                policy_secrets: dict[str, str] = {}
                 if policy is not None:
-                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
+                    policy_secrets[POLICY_SECRET_ALIAS] = policy[1]
                 simulator_secrets = resolve_platform_simulator_secrets()
+                from simulate.services.phone_telephony import sandbox_phone_telephony
+
+                telephony_secrets = sandbox_phone_telephony(attempt.job.payload or {})
                 browser_provider_secrets = {
                     provider: value
                     for provider, env_name in (
@@ -8166,11 +9397,11 @@ class HostedHarnessGateway:
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
                     redaction_values(
-                        {
-                            **target_secrets,
-                            **simulator_secrets,
-                            **browser_provider_secrets,
-                        },
+                        target_secrets,
+                        policy_secrets,
+                        simulator_secrets,
+                        telephony_secrets,
+                        browser_provider_secrets,
                         extra=_ingest_key_values(attempt.job.organization_id),
                     ),
                 )
@@ -8429,16 +9660,22 @@ class HostedHarnessGateway:
             response_path = (
                 request_path.removesuffix(".request.json") + ".response.json"
             )
-            try:
-                sandbox.fs.download_file(response_path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+            if (
+                _sandbox_has_file(
+                    sandbox, response_path, _PROGRESS_FILE_TIMEOUT_SECONDS
+                )
+                is not False
+            ):
+                # Process only a known-pending request. Retry an unknown on next poll.
                 continue
-            except Exception:  # noqa: BLE001 - absence means the request is pending
-                pass
             try:
                 request = json.loads(
-                    sandbox.fs.download_file(
-                        request_path, _PROGRESS_FILE_TIMEOUT_SECONDS
-                    ).decode("utf-8")
+                    read_file_head(
+                        sandbox,
+                        request_path,
+                        _AUTHORING_DOCUMENT_MAX_BYTES,
+                        timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                    )
                 )
                 if (
                     str(request.get("job_id")) != str(attempt.job_id)
@@ -8474,10 +9711,16 @@ class HostedHarnessGateway:
                     )
                 response = result
             except HostedHarnessError as exc:
-                response = {
-                    "error": {"code": exc.code, "message": exc.message},
+                error_payload: dict[str, Any] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status_code": exc.status_code,
+                    "retryable": exc.retryable,
                 }
-            except Exception as exc:  # noqa: BLE001 - return a bounded typed response to guest
+                if exc.details:
+                    error_payload["details"] = exc.details
+                response = {"error": error_payload}
+            except Exception:  # noqa: BLE001 - return a bounded error to guest
                 logger.exception(
                     "offline hosted control failed attempt=%s request=%s",
                     attempt.id,
@@ -8486,7 +9729,9 @@ class HostedHarnessGateway:
                 response = {
                     "error": {
                         "code": "offline_control_failed",
-                        "message": str(exc)[:1000],
+                        "message": "platform error",
+                        "status_code": 500,
+                        "retryable": True,
                     }
                 }
             sandbox.fs.upload_file(
@@ -8637,11 +9882,14 @@ class HostedHarnessGateway:
         return locked
 
     @staticmethod
-    def _read_progress_json(sandbox, path: str):
+    def _read_progress_json(
+        sandbox, path: str, max_bytes: int = _AUTHORING_DOCUMENT_MAX_BYTES
+    ):
+        # The guest writes these files, so the read stops at max_bytes.
         try:
-            body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
-            if len(body) > 8 * 1024 * 1024:
-                return None
+            body = read_file_head(
+                sandbox, path, max_bytes, timeout=_PROGRESS_FILE_TIMEOUT_SECONDS
+            )
             return json.loads(body.decode("utf-8"))
         except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
             return None
@@ -8695,7 +9943,7 @@ class HostedHarnessGateway:
         # assembled suite once while this miss is certifying.
         if not HostedHarnessScenario.no_workspace_objects.filter(job=job).exists():
             scenarios = HostedHarnessGateway._read_progress_json(
-                sandbox, bundle_cache.SUITE_INDEX_PATH
+                sandbox, bundle_cache.SUITE_INDEX_PATH, _SCENARIO_INDEX_MAX_BYTES
             )
             if isinstance(scenarios, list) and scenarios:
                 from simulate.services.harness_scenarios import index_scenarios
@@ -8748,20 +9996,34 @@ class HostedHarnessGateway:
                 )
             return changed
 
-        def _json(path: str):
-            return HostedHarnessGateway._read_progress_json(sandbox, path)
+        def _json(path: str, max_bytes: int = _AUTHORING_DOCUMENT_MAX_BYTES):
+            return HostedHarnessGateway._read_progress_json(sandbox, path, max_bytes)
+
+        contract = _json(_AUTHORING_CONTRACT_PATH)
+        if (
+            isinstance(contract, dict)
+            and approved_design_ignored(job, contract)
+            and platform_set_failure(attempt) is None
+        ):
+            # Read now: the sandbox, and what the builder left in it, is deleted next.
+            receipt = _seed_receipt(sandbox)
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
+            )
+            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
+            return True
 
         try:
-            event_lines = (
-                sandbox.fs.download_file(
-                    "/work/authoring/harness-events.jsonl",
-                    _PROGRESS_FILE_TIMEOUT_SECONDS,
-                )
-                .decode("utf-8")
-                .splitlines()
+            stage_line, events_tail = read_event_window(
+                sandbox,
+                _HARNESS_EVENTS_PATH,
+                _HARNESS_EVENTS_TAIL_BYTES,
+                _HARNESS_EVENT_MAX_BYTES,
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             )
-        except Exception:  # noqa: BLE001 - the file appears after the first model event
-            event_lines = []
+            event_lines = events_tail.decode("utf-8").splitlines()
+        except Exception:  # noqa: BLE001 - no readable event window yet
+            stage_line, event_lines = b"", []
 
         def _activity_events() -> list[dict[str, Any]]:
             events: list[dict[str, Any]] = []
@@ -8782,37 +10044,25 @@ class HostedHarnessGateway:
             return events
 
         def _running_authoring_stage() -> str:
-            """The stage the pipeline last started; after a rewind the files alone would say later."""
-            for line in reversed(event_lines):
-                if "harness.stage.started" not in line:
-                    continue
-                try:
-                    item = json.loads(line)
-                except ValueError:
-                    continue
-                return {
-                    "understand": "understanding_agent",
-                    "capturing_site": "capturing_site",
-                    "classifying_site": "classifying_site",
-                    "compiling_replay": "compiling_replay",
-                    "environment": "generating_environment",
-                    "scenarios": "generating_scenarios",
-                }.get(str((item.get("payload") or {}).get("stage") or ""), "")
-            return ""
+            """The stage the pipeline last started; after a rewind the files alone would say later.
 
-        contract = _json("/work/authoring/contract.json")
-        if (
-            isinstance(contract, dict)
-            and approved_design_ignored(job, contract)
-            and platform_set_failure(attempt) is None
-        ):
-            # Read now: the sandbox, and what the builder left in it, is deleted next.
-            receipt = _seed_receipt(sandbox)
-            structlog_logger.warning(
-                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
-            )
-            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
-            return True
+            The whole file is searched, as that event can be older than the tail read
+            above; only its one line comes back."""
+            try:
+                item = json.loads(stage_line) if stage_line else None
+            except ValueError:
+                return ""
+            if not isinstance(item, dict):
+                return ""
+            return {
+                "understand": "understanding_agent",
+                "capturing_site": "capturing_site",
+                "classifying_site": "classifying_site",
+                "compiling_replay": "compiling_replay",
+                "environment": "generating_environment",
+                "scenarios": "generating_scenarios",
+            }.get(str((item.get("payload") or {}).get("stage") or ""), "")
+
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -8834,8 +10084,8 @@ class HostedHarnessGateway:
             "/work/authoring/generic-harness/tool-certification.json"
         )
         # Read on every poll, so a sandbox deleted later still leaves its last known total.
-        cli_spend = _json(_AUTHORING_SPEND_PATH)
-        builder_spend = _json(_BUILDER_SPEND_PATH)
+        cli_spend = _json(_AUTHORING_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
+        builder_spend = _json(_BUILDER_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
         coverage = _json("/work/authoring/coverage.json")
         build_yield = _json("/work/authoring/generic-harness/yield.json")
         invariants = _json("/work/authoring/source-data-invariants.json")
@@ -8862,11 +10112,12 @@ class HostedHarnessGateway:
         )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
-        scenarios = _json(
+        scenario_index = (
             bundle_cache.SUITE_INDEX_PATH
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
+        scenarios = _json(scenario_index, _SCENARIO_INDEX_MAX_BYTES)
         if HostedHarnessGateway._sync_bundle_certify_fill(
             job, attempt, sandbox, bundle=bundle
         ):
@@ -8892,8 +10143,11 @@ class HostedHarnessGateway:
         )
         # Validation writes the source-data invariant review and the certificate after
         # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
-        # a later certify-only check refuses it. Freeze again once they change.
-        evidence = _late_evidence_digest(invariants, certified)
+        # a later certify-only check refuses it. Freeze again once they change. The build
+        # writes rl-serve.json (which scenarios a trainer's sandbox serves) last of all.
+        evidence = _late_evidence_digest(
+            invariants, certified, _json("/work/authoring/rl-serve.json")
+        )
         late_evidence = bool(
             frozen_key
             and job.environment_id is None
@@ -8944,7 +10198,9 @@ class HostedHarnessGateway:
                 )
                 if packed.exit_code:
                     raise RuntimeError(str(packed.result or "authoring pack failed"))
-                body = sandbox.fs.download_file("/tmp/authoring-rerun.tar.gz", 300)
+                body = read_archive_bytes(
+                    sandbox, "/tmp/authoring-rerun.tar.gz", timeout=300
+                )
                 freeze_authoring_archive(
                     job,
                     body,
@@ -8970,27 +10226,34 @@ class HostedHarnessGateway:
                 )
                 _note_freeze_failure(job, attempt_number)
                 job.refresh_from_db()
+        indexed_scenarios: list[dict[str, Any]] | None = (
+            scenarios if isinstance(scenarios, list) and not scenarios else None
+        )
         if isinstance(scenarios, list) and scenarios:
             from simulate.services.harness_scenarios import index_scenarios
 
             try:
-                index_scenarios(
-                    job,
-                    scenarios,
-                    prune=authoring_complete
-                    or isinstance(invariants, dict)
-                    or isinstance(certified, dict),
-                )
+                with transaction.atomic():
+                    index_scenarios(
+                        job,
+                        scenarios,
+                        prune=authoring_complete
+                        or isinstance(invariants, dict)
+                        or isinstance(certified, dict),
+                    )
+                indexed_scenarios = scenarios
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
-        if isinstance(procedural_coverage, Mapping):
+        if isinstance(procedural_coverage, Mapping) and (
+            scenarios is None or indexed_scenarios is not None
+        ):
             procedural_coverage = _archive_unsolvable_scenarios(
-                job, scenarios, procedural_coverage
+                job, indexed_scenarios, procedural_coverage
             )
         outputs = authoring_stage_outputs(
             contract,
             environment,
-            scenarios,
+            indexed_scenarios,
             bundle if isinstance(bundle, dict) else authored_bundle,
             sub_goals=sub_goals,
             build_output=build_output,
@@ -9086,8 +10349,11 @@ class HostedHarnessGateway:
     @staticmethod
     def _sync_adjustment_progress(job: HostedHarnessJob, sandbox) -> bool:
         try:
-            raw = sandbox.fs.download_file(
-                _ADJUSTMENT_STATUS_PATH, _PROGRESS_FILE_TIMEOUT_SECONDS
+            raw = read_file_head(
+                sandbox,
+                _ADJUSTMENT_STATUS_PATH,
+                _AUTHORING_DOCUMENT_MAX_BYTES,
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             ).decode("utf-8")
         except Exception:  # noqa: BLE001 - status file does not exist before first boundary
             return False
@@ -9123,8 +10389,49 @@ class HostedHarnessGateway:
         job.updated_at = locked.updated_at
         return True
 
+    def recover_offline_delivery_chunk(
+        self,
+        attempt: HostedHarnessAttempt,
+        *,
+        heartbeat: Callable[[dict[str, Any]], None] | None = None,
+        max_entries: int | None = _OFFLINE_RECOVERY_CHUNK_ENTRIES,
+        stop_event: threading.Event | None = None,
+    ) -> tuple[bool, bool]:
+        """Replay up to ``max_entries`` remaining entries from the offline spool.
+
+        Returns ``(completed, has_more)`` where ``completed`` means the manifest
+        was acknowledged (or was already acknowledged), and ``has_more`` means a
+        chunk or cancellation boundary paused replay with additional entries left.
+        """
+        attempt.refresh_from_db()
+        if attempt.terminal_event_received and attempt.manifest_acked:
+            return True, False
+        if not attempt.provider_ref:
+            return False, False
+        cursor = _load_offline_spool_cursor(attempt)
+        if cursor.get("completed"):
+            return bool(attempt.manifest_acked), False
+        state: dict[str, Any] = {"truncated": False}
+        finished = self._recover_offline_delivery(
+            attempt,
+            heartbeat=heartbeat,
+            max_entries=max_entries,
+            stop_event=stop_event,
+            replay_state=state,
+        )
+        if finished:
+            return True, False
+        return False, bool(state.get("truncated"))
+
     def _recover_offline_delivery(
-        self, attempt: HostedHarnessAttempt, *, within: float | None = None
+        self,
+        attempt: HostedHarnessAttempt,
+        *,
+        within: float | None = None,
+        heartbeat: Callable[[dict[str, Any]], None] | None = None,
+        max_entries: int | None = None,
+        stop_event: threading.Event | None = None,
+        replay_state: dict[str, Any] | None = None,
     ) -> bool:
         """Replay the guest's durable outbound mirror through normal ingestion.
 
@@ -9137,7 +10444,8 @@ class HostedHarnessGateway:
         ``within`` bounds recovery by that many seconds (a Stop's seal window): the
         sandbox lookup, the tar exec and the download each get a timeout of at most
         what is left, and a provider call or a downloaded chunk with under a second
-        left raises ``TimeoutError``. Replay then stops before the next spool entry
+        left raises ``TimeoutError``. A stall between chunks also ends at the
+        window's end. Replay then stops before the next spool entry
         once the window has passed and returns ``False``; an ingestion already
         started runs to its end.
         """
@@ -9152,13 +10460,34 @@ class HostedHarnessGateway:
                 raise TimeoutError("offline delivery recovery window ended")
             return min(cap, left)
 
+        def stopped() -> bool:
+            return stop_event is not None and stop_event.is_set()
+
+        def beat(phase: str, **details: Any) -> None:
+            if heartbeat is not None:
+                heartbeat({"phase": phase, **details})
+
+        if stopped():
+            if replay_state is not None:
+                replay_state["truncated"] = True
+            return False
+
         sandbox = self.client.get(
             str(attempt.provider_ref),
             request_timeout=bounded(_PROVIDER_POLL_TIMEOUT_SECONDS),
         )
+        beat("pack")
+        prior_cursor = _load_offline_spool_cursor(attempt)
+        pack_command = (
+            "umask 077; test -s /tmp/offline-outbound.tar.gz || "
+            "(test -d /work/outbound-spool && "
+            "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool)"
+            if _cursor_has_progress(prior_cursor)
+            else "umask 077; test -d /work/outbound-spool && "
+            "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool"
+        )
         packed = sandbox.process.exec(
-            "umask 077; test -d /work/outbound-spool && "
-            "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool",
+            pack_command,
             timeout=bounded(120),
         )
         if packed.exit_code:
@@ -9171,13 +10500,23 @@ class HostedHarnessGateway:
             chunks = sandbox.fs.download_file_stream(
                 "/tmp/offline-outbound.tar.gz", bounded(180)
             )
+            if stop_at is not None:
+                chunks = _chunks_until(chunks, stop_at)
             inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
             received = 0
             inflated = 0
+            last_beat_bytes = 0
             try:
                 for chunk in chunks:
+                    if stopped():
+                        if replay_state is not None:
+                            replay_state["truncated"] = True
+                        return False
                     bounded(1)  # A stream still running past the window stops here.
                     received += len(chunk)
+                    if received - last_beat_bytes >= 1024 * 1024:
+                        beat("download", received=received)
+                        last_beat_bytes = received
                     if received > max_bytes:
                         raise HostedHarnessError(
                             "offline_delivery_too_large",
@@ -9212,7 +10551,14 @@ class HostedHarnessGateway:
             tar.seek(0)
             with tarfile.open(fileobj=tar, mode="r:") as archive:
                 return self._replay_offline_spool(
-                    attempt, archive, max_bytes, stop_at=stop_at
+                    attempt,
+                    archive,
+                    max_bytes,
+                    stop_at=stop_at,
+                    heartbeat=heartbeat,
+                    max_entries=max_entries,
+                    stop_event=stop_event,
+                    replay_state=replay_state,
                 )
 
     def _replay_offline_spool(
@@ -9222,12 +10568,18 @@ class HostedHarnessGateway:
         max_bytes: int,
         *,
         stop_at: float | None = None,
+        heartbeat: Callable[[dict[str, Any]], None] | None = None,
+        max_entries: int | None = None,
+        stop_event: threading.Event | None = None,
+        replay_state: dict[str, Any] | None = None,
     ) -> bool:
         """Ingest the spool's artifacts, events, receipts and manifest, in that order.
 
-        With ``stop_at`` (a ``time.monotonic()`` deadline) no further entry starts once
-        it has passed: what was replayed stays, the rest (the manifest included) is
-        left out, and this returns ``False``.
+        Progress is recorded per attempt in ``sandbox_runtime["offline_spool_cursor"]``
+        so retries or chunked invocations skip entries already replayed. With
+        ``stop_at``, ``max_entries`` or ``stop_event``, no further entry starts once
+        the boundary is reached: what was replayed stays persisted and this returns
+        ``False``.
         """
         from simulate.services.hosted_harness_ingestion import (
             ingest_artifact,
@@ -9282,78 +10634,141 @@ class HostedHarnessGateway:
             )
             return True
 
-        artifact_prefix = "outbound-spool/artifacts/"
-        recovered_by_scenario: dict[str, list[str]] = {}
-        for name in sorted(members):
-            if not name.startswith(artifact_prefix) or not name.endswith(".json"):
-                continue
-            if window_ended(name):
-                return False
-            metadata = json_file(name)
-            digest = str(metadata["digest"])
-            ingest_artifact(
-                attempt,
-                digest=digest,
-                kind=str(metadata["kind"]),
-                size=int(metadata["size"]),
-                content_type=str(metadata["content_type"]),
-                scenario_key=metadata.get("scenario_key"),
-                stream=archive.extractfile(members[f"{artifact_prefix}{digest}.bin"]),
-            )
-            recovered_by_scenario.setdefault(metadata.get("scenario_key"), []).append(
-                digest
-            )
+        cursor = _load_offline_spool_cursor(attempt)
+        processed = 0
+        since_flush = 0
+        cursor_dirty = False
 
-        events_name = "outbound-spool/events.spool.jsonl"
-        if events_name in members and window_ended(events_name):
+        def should_pause(entry: str) -> bool:
+            if stop_event is not None and stop_event.is_set():
+                if replay_state is not None:
+                    replay_state["truncated"] = True
+                logger.info(
+                    "hosted offline replay paused on stop request attempt=%s before=%s",
+                    attempt.id,
+                    entry,
+                )
+                return True
+            if window_ended(entry):
+                return True
+            if max_entries is not None and processed >= max_entries:
+                if replay_state is not None:
+                    replay_state["truncated"] = True
+                return True
             return False
-        events_body = read(events_name) if events_name in members else b""
-        events = [
-            json.loads(line)
-            for line in events_body.decode("utf-8").splitlines()
-            if line.strip()
-        ]
-        for offset in range(0, len(events), 100):
-            if window_ended(f"{events_name}@{offset}"):
-                return False
-            ingest_event_batch(attempt, events[offset : offset + 100])
 
-        receipt_prefix = "outbound-spool/receipts/"
-        receipts = [
-            name
-            for name in sorted(members)
-            if name.startswith(receipt_prefix) and name.endswith(".json")
-        ]
-        for name in receipts:
-            if window_ended(name):
+        def mark_progress(phase: str, **details: Any) -> None:
+            nonlocal processed, since_flush, cursor_dirty
+            processed += 1
+            since_flush += 1
+            cursor_dirty = True
+            if heartbeat is not None:
+                heartbeat({"phase": phase, "processed": processed, **details})
+            if since_flush >= _OFFLINE_CURSOR_FLUSH_INTERVAL:
+                _save_offline_spool_cursor(attempt, cursor)
+                since_flush = 0
+                cursor_dirty = False
+
+        try:
+            artifact_prefix = "outbound-spool/artifacts/"
+            recovered_by_scenario: dict[str, list[str]] = {}
+            last_artifact = cursor.get("last_artifact")
+            for name in sorted(members):
+                if not name.startswith(artifact_prefix) or not name.endswith(".json"):
+                    continue
+                metadata = json_file(name)
+                digest = str(metadata["digest"])
+                recovered_by_scenario.setdefault(
+                    metadata.get("scenario_key"), []
+                ).append(digest)
+                if last_artifact is not None and name <= last_artifact:
+                    continue
+                if should_pause(name):
+                    return False
+                ingest_artifact(
+                    attempt,
+                    digest=digest,
+                    kind=str(metadata["kind"]),
+                    size=int(metadata["size"]),
+                    content_type=str(metadata["content_type"]),
+                    scenario_key=metadata.get("scenario_key"),
+                    stream=archive.extractfile(
+                        members[f"{artifact_prefix}{digest}.bin"]
+                    ),
+                )
+                cursor["last_artifact"] = name
+                mark_progress("artifacts", entry=name)
+
+            events_name = "outbound-spool/events.spool.jsonl"
+            events_offset = int(cursor.get("events_offset") or 0)
+            if (
+                events_name in members
+                and events_offset == 0
+                and window_ended(events_name)
+            ):
                 return False
-            receipt = json_file(name)
-            ingest_result_receipt(
-                attempt,
-                receipt,
-                digest_body=receipt,
-                recovered_artifact_ids=recovered_by_scenario.get(
-                    receipt.get("scenario_key"), []
+            events_body = read(events_name) if events_name in members else b""
+            events = [
+                json.loads(line)
+                for line in events_body.decode("utf-8").splitlines()
+                if line.strip()
+            ]
+            for offset in range(events_offset, len(events), 100):
+                if should_pause(f"{events_name}@{offset}"):
+                    return False
+                ingest_event_batch(attempt, events[offset : offset + 100])
+                cursor["events_offset"] = min(offset + 100, len(events))
+                mark_progress("events", offset=cursor["events_offset"])
+
+            receipt_prefix = "outbound-spool/receipts/"
+            receipts = [
+                name
+                for name in sorted(members)
+                if name.startswith(receipt_prefix) and name.endswith(".json")
+            ]
+            last_receipt = cursor.get("last_receipt")
+            for name in receipts:
+                if last_receipt is not None and name <= last_receipt:
+                    continue
+                if should_pause(name):
+                    return False
+                receipt = json_file(name)
+                ingest_result_receipt(
+                    attempt,
+                    receipt,
+                    digest_body=receipt,
+                    recovered_artifact_ids=recovered_by_scenario.get(
+                        receipt.get("scenario_key"), []
+                    ),
+                    replay_usage=False,
+                    repair_existing=False,
+                )
+                cursor["last_receipt"] = name
+                mark_progress("receipts", entry=name)
+
+            manifest_name = "outbound-spool/manifest.json"
+            if manifest_name not in members:
+                return False
+            if should_pause(manifest_name):
+                return False
+            manifest = json_file(manifest_name)
+            ingest_manifest(attempt, manifest, digest_body=manifest)
+            cursor["completed"] = True
+            mark_progress("manifest", entry=manifest_name)
+            logger.info(
+                "recovered offline hosted delivery attempt=%s events=%s receipts=%s artifacts=%s",
+                attempt.id,
+                len(events),
+                len(receipts),
+                sum(
+                    name.startswith(artifact_prefix) and name.endswith(".json")
+                    for name in members
                 ),
-                replay_usage=False,
             )
-
-        manifest_name = "outbound-spool/manifest.json"
-        if manifest_name not in members or window_ended(manifest_name):
-            return False
-        manifest = json_file(manifest_name)
-        ingest_manifest(attempt, manifest, digest_body=manifest)
-        logger.info(
-            "recovered offline hosted delivery attempt=%s events=%s receipts=%s artifacts=%s",
-            attempt.id,
-            len(events),
-            len(receipts),
-            sum(
-                name.startswith(artifact_prefix) and name.endswith(".json")
-                for name in members
-            ),
-        )
-        return True
+            return True
+        finally:
+            if cursor_dirty:
+                _save_offline_spool_cursor(attempt, cursor)
 
     @staticmethod
     def _check_stale_cancel(
@@ -9403,8 +10818,14 @@ class HostedHarnessGateway:
             confirm_cancel(job)
         elif stop_pending(job):
             # The phone rooms may still be open: the stop is not confirmed as ended.
-            # A later Stop whose hang-up succeeds confirms it.
+            # Record CLEANUP_FAILED and queue a background hang-up retry so a Stop
+            # during RETRY_WAIT (or any post-cleanup stop) retries the hang-up.
             record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_phone_hangup_retry,
+            )
+
+            schedule_phone_hangup_retry(str(job.id))
         return job
 
     def _cancel(
@@ -9581,9 +11002,16 @@ class HostedHarnessGateway:
             # contract and must still run when the guest control channel is gone.
             self._mark_attempt_canceled(attempt, reason, clear_failure=True)
 
-        # The guest seals the call in flight with what it kept before its sandbox goes; off the request path only.
+        # Off the request path only: the guest seals the call in flight with what it
+        # kept, then deletes its provider clones and exits, before its sandbox goes.
+        # Both waits share one window from the first SIGTERM, which a retry continues.
         if await_seal:
-            self._await_guest_seal(attempt)
+            signaled = time.monotonic() - self._since_cancel_signal(attempt)
+            window_ends = signaled + _GUEST_SHUTDOWN_WINDOW_SECONDS
+            self._await_guest_seal(
+                attempt, deadline=min(window_ends, signaled + _cancel_seal_seconds())
+            )
+            self._await_guest_exit(attempt, sandbox, window_ends)
         # On user-initiated stop of a first build, capture any completed steps after the
         # guest has been signaled/sealed and before deleting the sandbox so a subsequent
         # retry can resume from where it stopped.
@@ -9641,9 +11069,83 @@ class HostedHarnessGateway:
             fields.append("terminal_failure")
         attempt.save(update_fields=fields)
 
-    def _await_guest_seal(self, attempt: HostedHarnessAttempt) -> None:
+    def _since_cancel_signal(self, attempt: HostedHarnessAttempt) -> float:
+        """Seconds since a stop first signaled this attempt's guest: 0 for the first
+        signal, which is kept, and for any signal when the cache cannot keep it (a
+        retry then gets a whole window again). Never raises."""
+        key = f"hosted-cancel-signaled:{attempt.id}"
+        now = _wall_clock()
+        try:
+            if cache.add(key, now, timeout=3600):
+                return 0.0
+            first = cache.get(key)
+        except Exception:  # noqa: BLE001 - any cache backend's failure; the stop still gets its window
+            logger.warning(
+                "hosted_cancel_signal_time_unavailable attempt=%s", attempt.id
+            )
+            return 0.0
+        try:
+            since = now - float(first)
+        except (TypeError, ValueError):
+            return 0.0
+        return min(max(0.0, since), float(_GUEST_SHUTDOWN_WINDOW_SECONDS))
+
+    def _await_guest_exit(
+        self, attempt: HostedHarnessAttempt, sandbox: Any, deadline: float
+    ) -> None:
+        """Wait until the guest's entrypoint command has exited, or until ``deadline``
+        (time.monotonic()). Never raises.
+
+        No call in flight, a receipt, the canceled event or the "canceled" stage the
+        stop writes itself proves nothing here: the guest deletes its provider clones
+        apart from its calls, and may still be deleting them after its terminal event
+        (also after a completed one), until it exits."""
+        command_id = ""
+
+        def poll_timeout() -> int:
+            # Each provider call gets at most what is left of the window.
+            left = deadline - time.monotonic()
+            return max(1, min(_PROVIDER_POLL_TIMEOUT_SECONDS, int(left)))
+
+        try:
+            while time.monotonic() < deadline:
+                if not command_id:
+                    try:
+                        command_id = entrypoint_command_id(sandbox, poll_timeout())
+                    except SandboxNotFoundError:
+                        raise
+                    except Exception:  # noqa: BLE001 - not known yet: asked again on the next poll
+                        command_id = ""
+                    if (
+                        not command_id
+                        and time.monotonic() < deadline
+                        and _sandbox_has_file(
+                            sandbox, _ENTRYPOINT_COMMAND_ID_FILE, poll_timeout()
+                        )
+                        is False
+                    ):
+                        return  # The guest was never started: nothing to wait for.
+                if (
+                    command_id
+                    and time.monotonic() < deadline
+                    and _command_ended(sandbox, command_id, poll_timeout())
+                ):
+                    return
+                left = deadline - time.monotonic()
+                if left > 0:
+                    time.sleep(min(_CANCEL_SEAL_POLL_SECONDS, left))
+            logger.warning("hosted_cancel_guest_exit_timeout attempt=%s", attempt.id)
+        except SandboxNotFoundError:
+            return  # The sandbox, or the guest's command in it, is already gone.
+        except Exception:
+            logger.exception("hosted cancel exit wait failed attempt=%s", attempt.id)
+
+    def _await_guest_seal(
+        self, attempt: HostedHarnessAttempt, *, deadline: float | None = None
+    ) -> None:
         """Wait, bounded, until every call of this job still in flight has its receipt or the attempt's terminal
-        event arrived. Never raises; a retried cancel never waits twice.
+        event arrived, or until ``deadline`` (time.monotonic(); by default the seal's
+        configured seconds from now). Never raises.
 
         A guest that completed is waited on until every result it sent is in, its
         offline spool replayed first in the same window."""
@@ -9668,22 +11170,19 @@ class HostedHarnessGateway:
         completed = attempt.terminal_stage == "completed"
 
         def results_missing() -> bool:
-            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+            return bool(
+                executions_without_result(
+                    attempt.job,
+                    attempt.attempt_number,
+                    platform_receipts_settle=True,
+                )
+            )
 
         try:
             if not (results_missing() if completed else in_flight()):
                 return
-            key = f"hosted-cancel-seal:{attempt.id}"
-            try:
-                if cache.get(key):
-                    return
-                cache.set(key, True, timeout=3600)
-            except Exception:  # noqa: BLE001 - any cache backend's failure; the seal still gets its wait
-                # Without the cache a retry may wait again.
-                logger.warning(
-                    "hosted_cancel_seal_cache_unavailable attempt=%s", attempt.id
-                )
-            deadline = time.monotonic() + _cancel_seal_seconds()
+            if deadline is None:
+                deadline = time.monotonic() + _cancel_seal_seconds()
             if completed:
                 self._recover_spool_on_stop(attempt, deadline)
             while time.monotonic() < deadline:
@@ -9883,22 +11382,53 @@ class HostedHarnessGateway:
         )
 
     def reconcile_completed(
-        self, attempt: HostedHarnessAttempt
+        self,
+        attempt: HostedHarnessAttempt,
+        *,
+        defer_offline_recovery: bool = False,
+        skip_offline_recovery: bool = False,
     ) -> HostedHarnessJob | None:
         poll_active = [True]
-        result = self._reconcile_completed(attempt, poll_active)
+        result = self._reconcile_completed(
+            attempt,
+            poll_active,
+            defer_offline_recovery=defer_offline_recovery,
+            skip_offline_recovery=skip_offline_recovery,
+        )
         self._last_poll_active = poll_active[0]
         return result
 
     def reconcile_completed_poll(
-        self, attempt: HostedHarnessAttempt
+        self,
+        attempt: HostedHarnessAttempt,
+        *,
+        defer_offline_recovery: bool = False,
+        skip_offline_recovery: bool = False,
     ) -> tuple[HostedHarnessJob | None, bool]:
         self._last_poll_active = True
-        result = self.reconcile_completed(attempt)
+        if defer_offline_recovery or skip_offline_recovery:
+            params = inspect.signature(self.reconcile_completed).parameters
+            if "defer_offline_recovery" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                result = self.reconcile_completed(
+                    attempt,
+                    defer_offline_recovery=defer_offline_recovery,
+                    skip_offline_recovery=skip_offline_recovery,
+                )
+            else:
+                result = self.reconcile_completed(attempt)
+        else:
+            result = self.reconcile_completed(attempt)
         return result, bool(getattr(self, "_last_poll_active", True))
 
     def _reconcile_completed(
-        self, attempt: HostedHarnessAttempt, poll_active: list[bool]
+        self,
+        attempt: HostedHarnessAttempt,
+        poll_active: list[bool],
+        *,
+        defer_offline_recovery: bool = False,
+        skip_offline_recovery: bool = False,
     ) -> HostedHarnessJob | None:
         from simulate.services.harness_versioning.validation import (
             CHECK_TIMED_OUT,
@@ -10084,6 +11614,8 @@ class HostedHarnessGateway:
             now = timezone.now()
             attempt.heartbeat_at = now
             attempt.save(update_fields=["heartbeat_at", "updated_at"])
+            if attempt.provider_ref:
+                touch_active_slot_heartbeat_by_provider_ref(str(attempt.provider_ref))
             deadlines = [
                 d for d in (job.deadline_at, attempt.expires_at) if d is not None
             ]
@@ -10133,8 +11665,15 @@ class HostedHarnessGateway:
                     status_code=503,
                     retryable=True,
                 )
+            # An archive over its read limit fails the build as one too large to publish.
             job = reviewed_builds.complete(
-                attempt, sandbox.fs.download_file("/tmp/reviewed-build.tar.gz", 90)
+                attempt,
+                _read_packed_archive(
+                    attempt,
+                    sandbox,
+                    "/tmp/reviewed-build.tar.gz",
+                    AUTHORING_ARCHIVE_MAX_BYTES,
+                ),
             )
             attempt.terminal_stage = (
                 "completed"
@@ -10210,9 +11749,15 @@ class HostedHarnessGateway:
             parked_job = self._try_park_build_for_input(attempt, exit_code)
             if parked_job is not None:
                 return parked_job
-        if exit_code in {0, 4} and (
-            not attempt.terminal_event_received or not attempt.manifest_acked
+        if (
+            not skip_offline_recovery
+            and exit_code in {0, 4}
+            and (not attempt.terminal_event_received or not attempt.manifest_acked)
         ):
+            if defer_offline_recovery and not _load_offline_spool_cursor(attempt).get(
+                "completed"
+            ):
+                raise _OfflineRecoveryDeferred()
             try:
                 self._recover_offline_delivery(attempt)
             except Exception:  # noqa: BLE001 - preserve the typed delivery failure below
@@ -10331,6 +11876,9 @@ class HostedHarnessGateway:
             retry_pending = self._should_retry(attempt, "infrastructure")
         elif exit_code not in {0, 4} and not attempt.terminal_event_received:
             guest_logs = observation.get("logs", "")
+            source_mismatch = exit_code == 78 and _bundle_source_mismatch(
+                attempt, guest_logs
+            )
             # Older/full-pipeline guests return the stage's status directly. A failed
             # environment-authoring stage therefore exits 1, which used to be reported and
             # retried as an infrastructure crash even when the log explicitly said that no
@@ -10383,7 +11931,19 @@ class HostedHarnessGateway:
                 },
             }
             guest_record = _coerce_guest_record(observation.get("failure_cause"))
-            if exit_code == 78 and held_failure is None:
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure = {
+                    "domain": "environment",
+                    "stage": "validating_environment",
+                    "code": BUNDLE_SOURCE_MISMATCH,
+                    "message": BUNDLE_SOURCE_STALE,
+                    "retryable": True,
+                    "details": {
+                        "guest_log_tail": guest_logs,
+                        "process_logs": observation.get("process_logs", ""),
+                    },
+                }
+            if exit_code == 78 and held_failure is None and not source_mismatch:
                 # The cause belongs to the guest's own failure; one the platform set stays as set.
                 raw_cause_val = (
                     guest_record.cause
@@ -10391,12 +11951,27 @@ class HostedHarnessGateway:
                     else observation.get("failure_cause")
                 )
                 attempt.terminal_failure["cause"] = closed_failure_cause(raw_cause_val)
+            # A failure the platform set is final: the same build would fail again.
+            retry_pending = held_failure is None and (
+                (source_mismatch and not _source_mismatch_retried(attempt))
+                or (
+                    not authoring_invalid
+                    and self._should_retry(attempt, "infrastructure")
+                )
+            )
+            if source_mismatch and held_failure is None:
+                attempt.terminal_failure["retryable"] = retry_pending
             attempt.state = HostedHarnessAttempt.State.FAILED
             # D3: on exit 78 the tested agent runs as the same OS user and could remove or
             # bloat failure-cause.json; treat an absent/invalid exit-78 file as guest evidence
             # so a user agent cannot self-waive its build charge.
             effective_guest = guest_record
-            if exit_code == 78 and held_failure is None and effective_guest is None:
+            if (
+                exit_code == 78
+                and held_failure is None
+                and not source_mismatch
+                and effective_guest is None
+            ):
                 from simulate.services.harness_failure_attribution import (
                     GuestFailureRecord,
                 )
@@ -10422,15 +11997,9 @@ class HostedHarnessGateway:
                 ]
             )
             _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
-            # A failure the platform set is final: the same build would fail again.
-            retry_pending = (
-                held_failure is None
-                and not authoring_invalid
-                and self._should_retry(attempt, "infrastructure")
-            )
-            if (
-                exit_code == 78
-                and observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
+            if exit_code == 78 and (
+                source_mismatch
+                or observation.get("refusal_file") != FAILURE_FILE_UNREADABLE
             ):
                 from simulate.services.harness_versioning import (
                     assembly as bundle_cache,
@@ -10677,8 +12246,10 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/adaptation.tar.gz", 300)
-                if _extract_adaptation(body, directory):
+                body = _read_packed_archive(
+                    attempt, sandbox, "/tmp/adaptation.tar.gz", _ADAPTATION_MAX_BYTES
+                )
+                if body is not None and _extract_adaptation(body, directory):
                     output = Path(directory)
             job = complete_adaptation(attempt.job, output, verified)
         return self._end_adaptation(attempt, job)
@@ -10715,8 +12286,10 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
-                if _extract_adaptation(body, directory):
+                body = _read_packed_archive(
+                    attempt, sandbox, "/tmp/design.tar.gz", _ADAPTATION_MAX_BYTES
+                )
+                if body is not None and _extract_adaptation(body, directory):
                     output = Path(directory)
             if design_waiting(output):
                 # Paused on an unanswered question: keep the workspace so Continue resumes it.
@@ -10729,30 +12302,38 @@ class HostedHarnessGateway:
                     f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
                     timeout=180,
                 )
-                if checkpoint.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
-                    # Packing again would find it as large, and starting over loses the
-                    # pause: the copy ends with the reason.
-                    job = fail_customization(
-                        attempt.job,
-                        "design_checkpoint_too_large",
-                        "the paused design is over "
-                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
-                    )
-                elif checkpoint.exit_code:
+                if (
+                    checkpoint.exit_code
+                    and checkpoint.exit_code != _ADAPTATION_TOO_LARGE_EXIT
+                ):
                     raise HostedHarnessError(
                         "design_checkpoint_failed",
                         str(checkpoint.result or "")[-500:],
                         status_code=502,
                         retryable=True,
                     )
+                kept = (
+                    None
+                    if checkpoint.exit_code
+                    else _read_packed_archive(
+                        attempt,
+                        sandbox,
+                        "/tmp/design-checkpoint.tar.gz",
+                        _ADAPTATION_MAX_BYTES,
+                    )
+                )
+                if kept is None:
+                    # Packing or reading it again would find it as large, and starting
+                    # over loses the pause: the copy ends with the reason.
+                    job = fail_customization(
+                        attempt.job,
+                        "design_checkpoint_too_large",
+                        "the paused design is over "
+                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                    )
                 else:
                     try:
-                        job = park_customization(
-                            attempt.job,
-                            sandbox.fs.download_file(
-                                "/tmp/design-checkpoint.tar.gz", 300
-                            ),
-                        )
+                        job = park_customization(attempt.job, kept)
                     except HostedHarnessError as exc:
                         if exc.retryable:
                             raise
@@ -10791,8 +12372,13 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/benchmark-output.tar.gz", 300)
-                if _extract_adaptation(
+                body = _read_packed_archive(
+                    attempt,
+                    sandbox,
+                    "/tmp/benchmark-output.tar.gz",
+                    BENCHMARK_OUTPUT_MAX_BYTES,
+                )
+                if body is not None and _extract_adaptation(
                     body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
                 ):
                     output = Path(directory)
@@ -10860,11 +12446,18 @@ class HostedHarnessGateway:
                 status_code=502,
                 retryable=True,
             )
-        if packed.exit_code:
-            # Packing again would find it as large: the design ends without an output.
+        body = (
+            None
+            if packed.exit_code
+            else _read_packed_archive(
+                attempt, sandbox, "/tmp/design.tar.gz", DESIGN_OUTPUT_MAX_BYTES
+            )
+        )
+        if body is None:
+            # Packing or reading it again would find it as large: the design ends
+            # without an output.
             job = complete_design(attempt, None)
         else:
-            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
             try:
                 scratch = unpack_output(body)
             except (tarfile.TarError, OSError, EOFError, zlib.error):
@@ -11150,6 +12743,8 @@ class HostedHarnessGateway:
                     )
                     return
         if absent:
+            if provider_ref and not provider_ref.startswith("pending:"):
+                release_slot_by_provider_ref(provider_ref, reason="deleted")
             lease.state = HostedHarnessConversationLease.State.EXPIRED
             lease.save(update_fields=["state", "updated_at"])
 
@@ -11322,6 +12917,9 @@ class HostedHarnessGateway:
     ) -> HostedHarnessJob:
         from simulate.services.harness_versioning import assembly as bundle_cache
 
+        if attempt.provider_ref:
+            touch_active_slot_heartbeat_by_provider_ref(str(attempt.provider_ref))
+
         try:
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -11377,9 +12975,25 @@ class HostedHarnessGateway:
 
 def _refuses_retry(status_code: object) -> bool:
     """A 4xx other than a timeout or rate limit is a decision on the request, not
-    transient infrastructure: the same launch is not retried."""
+    transient infrastructure: the same launch is not retried.
+
+    Verified against the pinned SDK exception hierarchies:
+    - daytona==0.207.0: DaytonaError subclasses accept ``status_code: int | None = None``.
+      HTTP error subclasses carry an integer status when raised from an HTTP response;
+      transport/timeout errors (DaytonaConnectionError, DaytonaTimeoutError,
+      DaytonaConnectionTimeoutError, DaytonaProcessExecutionTimeoutError) default to
+      ``status_code=None`` and must stay retryable.
+    - e2b==2.67.1: SandboxException subclasses (including TimeoutException,
+      SandboxNotRunningException, SandboxUnreachableException) default ``status_code=None``
+      when no HTTP status is present, and RateLimitException / GuestUnresponsiveException /
+      ServiceBusyException define no ``status_code`` parameter at all.
+
+    Any missing or non-integer status (including ``None``) returns ``False`` so
+    status-less transport and timeout errors remain retryable.
+    """
     return (
         isinstance(status_code, int)
+        and not isinstance(status_code, bool)
         and 400 <= status_code < 500
         and status_code not in {408, 429}
     )
@@ -11728,9 +13342,28 @@ def authored_contract(body: bytes) -> dict[str, Any]:
                 ),
                 None,
             )
-            handle = archive.extractfile(member) if member is not None else None
-            contract = json.load(handle) if handle is not None else {}
-    except (tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
+            if member is None:
+                return {}
+            if member.size > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    member.size,
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            handle = archive.extractfile(member)
+            if handle is None:
+                return {}
+            raw = handle.read(CONTRACT_MAX_BYTES + 1)
+            if len(raw) > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    len(raw),
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            contract = json.loads(raw)
+    except (tarfile.TarError, ValueError, OSError, TypeError):
         return {}
     return contract if isinstance(contract, dict) else {}
 
@@ -11962,6 +13595,12 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     from simulate.services.browser_surface import effective_surface_metadata
 
     document = dict(payload)
+    if isinstance(document.get("artifacts"), Mapping):
+        budget = int(document["artifacts"].get("max_artifact_bytes") or 0)
+        document["artifacts"] = {
+            **document["artifacts"],
+            "protected_evidence_bytes": protected_evidence_bytes(budget),
+        }
     if (document.get("source") or {}).get("kind") == "bundle":
         # Bundle provenance stays in the platform; the guest acquires the original archive.
         document["source"] = {
@@ -12186,9 +13825,14 @@ FAILURE_FILE_UNREADABLE = "unreadable"
 
 def read_failure_file(sandbox, path: str = _REFUSAL_FILE) -> Any:
     """The failure the guest wrote before exiting: None when absent, the parsed object,
-    invalid, or unreadable when the read itself failed."""
+    invalid, or unreadable when the read itself failed or the file is too large."""
     try:
-        body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+        )
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - unknown, so never read as "no file"
@@ -12239,11 +13883,15 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
     record_sandbox_runtime(attempt)
 
     try:
-        body = sandbox.fs.download_file(
-            "/work/usage.json", _PROGRESS_FILE_TIMEOUT_SECONDS
+        body = read_file_head(
+            sandbox,
+            "/work/usage.json",
+            _USAGE_JOURNAL_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
         )
     except Exception:
-        # Early failures and older snapshots have no usage journal.
+        # Early failures and older snapshots have no usage journal; an oversized one
+        # is skipped the same way.
         logger.debug("usage journal unavailable attempt=%s", attempt.id, exc_info=True)
         return False
     previous_usage = attempt.usage_report
@@ -12284,7 +13932,12 @@ def _read_ledger(
     with it.
     """
     try:
-        body = sandbox.fs.download_file(path)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+        )
     except (SandboxFileNotFoundError, SandboxNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
@@ -12305,6 +13958,45 @@ def _read_ledger(
         )
         return None
     return ledger
+
+
+def _merge_source_ledgers(
+    completed: list[dict[str, Any]], current: Any
+) -> dict[str, Any] | None:
+    """Sum earlier restarted-process ledgers with the active ledger for one source."""
+    ledgers: list[dict[str, Any]] = [
+        snap for item in completed if (snap := _ledger_snapshot(item)) is not None
+    ]
+    current_snap = _ledger_snapshot(current)
+    if current_snap is not None:
+        ledgers.append(current_snap)
+    if not ledgers:
+        return None
+    if len(ledgers) == 1:
+        return ledgers[0]
+    total_usd = 0.0
+    unpriced_turns = 0
+    stages: list[dict[str, Any]] = []
+    seen_names: set[str | None] = set()
+    for idx, ledger in enumerate(ledgers):
+        total_usd += float(ledger.get("total_usd") or 0.0)
+        unpriced_turns += int(ledger.get("unpriced_turns") or 0)
+        for stage in ledger.get("stages") or []:
+            stage_name = stage.get("stage")
+            if stage_name in seen_names:
+                unique_name = f"{stage_name}#r{idx}"
+                while unique_name in seen_names:
+                    unique_name = f"{unique_name}_"
+                seen_names.add(unique_name)
+                stages.append({**stage, "stage": unique_name})
+            else:
+                seen_names.add(stage_name)
+                stages.append(stage)
+    return {
+        "total_usd": round(total_usd, 6),
+        "unpriced_turns": unpriced_turns,
+        "stages": stages,
+    }
 
 
 def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
@@ -12398,11 +14090,36 @@ def _record_harness_spend(
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
         sources = dict(held) if isinstance(held, dict) else {}
+        raw_completed = mine.get("completed_sources")
+        completed_sources: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(raw_completed, dict):
+            for src_name, items in raw_completed.items():
+                if isinstance(items, list):
+                    valid_items = [
+                        snap
+                        for item in items
+                        if (snap := _ledger_snapshot(item)) is not None
+                    ]
+                    if valid_items:
+                        completed_sources[src_name] = valid_items
         for name, snapshot in fresh.items():
             kept = _ledger_snapshot(sources.get(name))
-            if kept is None or snapshot["total_usd"] >= kept["total_usd"]:
+            if kept is None:
                 sources[name] = snapshot
-        spend = _combined_spend(sources.get("cli"), sources.get("builder"))
+            elif snapshot["total_usd"] < kept["total_usd"]:
+                # A lower total indicates the in-sandbox process restarted with
+                # a fresh ledger; archive the earlier process total so it stays billed.
+                completed_sources.setdefault(name, []).append(kept)
+                sources[name] = snapshot
+            else:
+                sources[name] = snapshot
+        cli_merged = _merge_source_ledgers(
+            completed_sources.get("cli") or [], sources.get("cli")
+        )
+        builder_merged = _merge_source_ledgers(
+            completed_sources.get("builder") or [], sources.get("builder")
+        )
+        spend = _combined_spend(cli_merged, builder_merged)
         if spend is None:
             return False
         total = float(spend.get("total_usd") or 0.0)
@@ -12413,12 +14130,15 @@ def _record_harness_spend(
                     return False
             except (TypeError, ValueError):
                 pass
-        attempts[key] = {
+        attempt_entry: dict[str, Any] = {
             "total_usd": round(total, 6),
             "unpriced_turns": int(spend.get("unpriced_turns") or 0),
             "stages": spend.get("stages") or [],
             "sources": sources,
         }
+        if completed_sources:
+            attempt_entry["completed_sources"] = completed_sources
+        attempts[key] = attempt_entry
         updated_spend = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
@@ -13171,13 +14891,18 @@ def _push_scenarios_to_sandbox(sandbox: Any, suite: list[dict]) -> None:
     )
     present = sorted(name for name in (listed.result or "").split() if name)
     for folder in present:
-        read = sandbox.process.exec(
-            f"cat /work/authoring/scenarios/{shlex.quote(folder)}/scenario.json",
-            timeout=60,
-        )
         try:
-            document = json.loads(read.result or "") if not read.exit_code else None
-        except ValueError:
+            body = read_file_head(
+                sandbox,
+                f"/work/authoring/scenarios/{folder}/scenario.json",
+                _AUTHORING_DOCUMENT_MAX_BYTES,
+                timeout=60,
+            )
+            document = json.loads(body)
+        except SandboxNotFoundError:
+            raise
+        except (SandboxProviderError, ValueError):
+            # Absent, too large or unreadable: the folder is kept and the push goes on.
             document = None
         if not _scenario_folder_kept(folder, document, tokens):
             sandbox.process.exec(
@@ -13615,13 +15340,16 @@ _FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
 _AUTHORING_UNCERTIFIED_KEY = "authoring_uncertified"
 
 
-def _late_evidence_digest(invariants: Any, certification: Any) -> str:
+def _late_evidence_digest(
+    invariants: Any, certification: Any, rl_serve: Any = None
+) -> str:
     """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
     evidence = {
         name: value
         for name, value in (
             ("source-data-invariants.json", invariants),
             ("generic-harness/certification.json", certification),
+            ("rl-serve.json", rl_serve),
         )
         if isinstance(value, dict)
     }
@@ -13727,6 +15455,32 @@ def _note_freeze_failure(job: HostedHarnessJob, attempt_number: int) -> None:
         logger.exception("could not count a freeze failure job=%s", job.id)
 
 
+def _index_stage_output_scenarios(
+    job: HostedHarnessJob,
+    stage_outputs: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Register scenario documents before saving stage outputs, omitting on error."""
+    from simulate.services.harness_scenarios import index_scenarios
+
+    gated: list[dict[str, Any]] = []
+    for item in stage_outputs:
+        if item.get("kind") != "scenarios":
+            gated.append(item)
+            continue
+        docs = item.get("data")
+        if not isinstance(docs, list) or not docs:
+            gated.append(item)
+            continue
+        try:
+            with transaction.atomic():
+                index_scenarios(job, docs)
+        except Exception:  # noqa: BLE001 - indexing must not block archive storage
+            logger.exception("could not index archive scenarios job=%s", job.id)
+            continue
+        gated.append(item)
+    return gated
+
+
 def store_authoring_archive(
     job: HostedHarnessJob, body: bytes, *, advance_lifecycle: bool = True
 ) -> str:
@@ -13770,8 +15524,8 @@ def store_authoring_archive(
         locked.payload = payload
         locked.content_updated_at = timezone.now()
         update_fields = ["payload", "content_updated_at", "updated_at"]
-        if advance_lifecycle:
-            locked.stage_outputs = stage_outputs
+        if advance_lifecycle and stage_outputs is not None:
+            locked.stage_outputs = _index_stage_output_scenarios(locked, stage_outputs)
             locked.current_stage = "validating_scenarios"
             locked.state = HostedHarnessJob.State.ADMITTED
             update_fields.extend(["stage_outputs", "current_stage", "state"])

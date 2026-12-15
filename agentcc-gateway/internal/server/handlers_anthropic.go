@@ -28,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // MappingRestorer is satisfied by translators that can restore truncated tool
@@ -255,15 +256,16 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		w.Write(errBody)
 		return
 	}
+	canonicalReq.TranslatedFrom = "anthropic"
+	canonicalReq.Model = upstreamModel
+	canonicalReq.Stream = isStream
+	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
 		rc.Metadata["translation_drops"] = joined
 		w.Header().Set("x-agentcc-translation-drops", joined)
 	}
-	canonicalReq.TranslatedFrom = "anthropic"
-	canonicalReq.Model = upstreamModel
-	canonicalReq.Stream = isStream
 
 	// Every routed request is judged by the eligibility engine as chat's
 	// route is (resolveRoute), on the translated request, whoever's key it
@@ -764,7 +766,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// Process, and a streamed one that skipped it would be missing from the log
 	// and the trace.
 	if statusCode >= http.StatusMultipleChoices {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		errBody, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			errBody = withheldErrorBody
+		}
 		h.setAgentccHeaders(w, rc)
 		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
 		finalize(false)
@@ -899,6 +905,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if cut != nil {
 				rc.AddError(cut)
 			}
+			markClientCancelled(ctx, rc)
 			finalize(true)
 			if cut != nil {
 				endCutAnthropicStream(w, flusher, held, rc, cut)
@@ -1301,9 +1308,13 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		}
 		upstreamErr = apiErr
 		terminalEvidence = apiErr.BillingEvidence
-		wireErr := *apiErr
-		wireErr.Message = models.RedactCredentials(wireErr.Message)
-		providerErr = &wireErr
+		if redacted := models.RedactCredentials(apiErr.Message); redacted != apiErr.Message {
+			wireErr := *apiErr
+			wireErr.Message = redacted
+			providerErr = &wireErr
+		} else {
+			providerErr = apiErr
+		}
 		streamFailure = providerErr
 	}
 	drainReadyProviderErrors := func() {

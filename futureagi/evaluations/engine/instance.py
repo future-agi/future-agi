@@ -297,7 +297,9 @@ def _get_credentials_and_model(model, organization_id, workspace_id=None):
         credential_provider = "openrouter"
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        raise MissingProviderKeyError(
+            credential_provider or model_manager.credential_provider or ""
+        )
     if not credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
@@ -467,7 +469,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -612,7 +615,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model

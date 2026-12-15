@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/vendors"
 )
@@ -21,13 +22,23 @@ func initMCPVendors(d *wiringDeps, deps *mcp.Deps) error {
 	if !d.cfg.MCP.K2AppsEnabled || !d.cfg.MCP.UpstreamOAuthEnabled {
 		runtime = ""
 	}
-	// One policy for both shared and per-user entries, read from the embedded
-	// catalog as it is at each evaluation.
-	cat, err := connectors.Embedded()
-	if err != nil {
-		return err
+	// When K2 apps are off and connectors_runtime egress is unset, nothing can
+	// admit a K2 server; install ClientAdmission with no catalog (every K2
+	// ref is still refused as runtime_unavailable) and UnavailableRuntime
+	// without decoding the 2,400-app embedded bundle at startup.
+	var cat *connectors.Catalog
+	var records *manifest.Catalog
+	if d.cfg.MCP.K2AppsEnabled || d.cfg.MCP.Egress.ConnectorsRuntime != "" {
+		// One policy for both shared and per-user entries, read from the embedded
+		// catalog as it is at each evaluation.
+		var err error
+		cat, err = connectors.Embedded()
+		if err != nil {
+			return err
+		}
+		records = cat.Records
 	}
-	admission, err := vendors.NewClientAdmission(cat.Records, runtime)
+	admission, err := vendors.NewClientAdmission(records, runtime)
 	if err != nil {
 		return err
 	}

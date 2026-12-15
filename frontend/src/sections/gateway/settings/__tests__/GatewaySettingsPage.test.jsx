@@ -371,11 +371,12 @@ describe("Gateway settings page", () => {
     );
   });
 
-  // Alerts are set on the Alerts page (rules and channels), the one
-  // alerting surface: General has no second, email-only one.
-  it("has no Email alerts section on General", () => {
+  // The gateway still sends email alerts (agentcc/services/log_ingestion.py)
+  // and the Alerts page has no email channel, so General keeps the card that
+  // lists, switches off and deletes them.
+  it("shows the Email alerts section on General", async () => {
     renderPage();
-    expect(screen.queryByText("Email alerts card")).toBeNull();
+    expect(await screen.findByText("Email alerts card")).toBeInTheDocument();
   });
 
   it("masks every stored secret in Full config", () => {

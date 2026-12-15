@@ -41,7 +41,9 @@ class TestOmegaDeploymentObserveOwnership:
         )
         return user
 
-    def _post(self, user, workspace, deployment_id: str, name: str = "demo", headers=None):
+    def _post(
+        self, user, workspace, deployment_id: str, name: str = "demo", headers=None
+    ):
         factory = APIRequestFactory()
         extra = {}
         for k, v in (headers or {}).items():

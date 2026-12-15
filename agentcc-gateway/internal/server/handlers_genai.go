@@ -276,10 +276,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
+		if grErr == nil && grReq != nil {
+			rc.SelectedGuardrailRequest = grReq
+		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"
-		} else if grReq != nil {
-			rc.SelectedGuardrailRequest = grReq
 		}
 		if !rc.Routing.ComputerUse.Required {
 			if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeGenAI); refusal != nil {
@@ -556,7 +557,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// Process, and a streamed one that skipped it would be missing from the log
 	// and the trace.
 	if statusCode >= http.StatusMultipleChoices {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		errBody, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			errBody = withheldErrorBody
+		}
 		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
 		if failure != nil {
 			rc.AddError(failure)
@@ -596,6 +601,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// so the request is logged as the failure it was. Nothing is reported to
 	// a client that left.
 	fail := func(err error) {
+		markClientCancelled(ctx, rc)
 		apiErr := genaiStreamEndError(ctx, streamCallCtx, rc, err)
 		if apiErr != nil {
 			rc.AddError(apiErr)
@@ -941,7 +947,8 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var errCh <-chan error
 	var first *models.StreamChunk
 	var prefixes []models.StreamChunk
-	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	var clientCanceled bool
+	defer cancel()
 	// The request's time to first token: from the upstream call to first,
 	// its first chunk of model output (waitForManagedStreamStart).
 	var ttft ttftClock
@@ -965,8 +972,16 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if startErr == nil {
 			ttft.record(rc)
 		}
-		if errors.Is(startErr, context.DeadlineExceeded) {
-			startErr = models.ErrGatewayTimeout("upstream stream timed out before model output")
+		if startErr != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				clientCanceled = true
+				return nil
+			}
+			if errors.Is(startErr, context.DeadlineExceeded) {
+				startErr = models.ErrGatewayTimeout("upstream stream timed out before model output")
+			} else if errors.Is(startErr, context.Canceled) {
+				startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
+			}
 		}
 		stampProvider(startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
@@ -989,10 +1004,15 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		h.writeGenAIShortCircuit(w, rc)
 		return
 	}
+	if clientCanceled {
+		h.engine.RunPostPlugins(context.Background(), rc)
+		return
+	}
 	if rawChunkCh == nil || first == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
 
 	// Tee for usage from the final chunk. It assembles the text for an output
 	// check that reads the answer.
@@ -1022,7 +1042,15 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// Translate OpenAI chunks into Gemini SSE events.
 	// Gemini's translator uses blocking sends (cap 32); the consumer here drives
 	// the drain so backpressure is handled naturally.
-	eventCh, translatorErrCh := translator.StreamEventsFromCanonical(ctx, chunkCh)
+	var eventCh <-chan []byte
+	var translatorErrCh <-chan error
+	if gemini, ok := translator.(*geminitrans.Translator); ok {
+		// The accumulator needs the provider outcome before it flushes
+		// pending tool arguments. Keep forwarded errors on the provider path.
+		eventCh, errCh = gemini.StreamEventsFromCanonicalWithProviderErrors(ctx, chunkCh, errCh)
+	} else {
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(ctx, chunkCh)
+	}
 
 	if held != nil {
 		w = held
@@ -1062,9 +1090,11 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	// The error chunk the translator sent in the stream, as it came.
 	var sentErr *models.APIError
+	var providerErr error
 	for {
 		select {
 		case <-ctx.Done():
+			markClientCancelled(ctx, rc)
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 
@@ -1115,16 +1145,24 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				// A provider's error is not built by a redacting constructor,
-				// and its code is provider text too: the log records it
-				// through rc.LoggedError, redacting request credentials.
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
-				fail(genaiStreamEndError(ctx, ctx, rc, err), ctx.Err() != nil)
-				return
+				// Save the provider's terminal error and keep draining eventCh
+				// so already-queued chunks are forwarded and accounted for before
+				// the error is emitted in-stream.
+				providerErr = err
+				errCh = nil
+				break
 			}
 		}
 
 		if eventCh == nil && errCh == nil && translatorErrCh == nil {
+			if providerErr != nil {
+				// A provider's error is not built by a redacting constructor,
+				// and its code is provider text too: the log records it
+				// through rc.LoggedError, redacting request credentials.
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(providerErr))
+				fail(genaiStreamEndError(ctx, ctx, rc, providerErr), ctx.Err() != nil)
+				return
+			}
 			// Every channel closed. The deadline closes them too, and the
 			// providers report nothing once it has passed.
 			if apiErr, finished := genaiClosedStreamError(ctx, ctx, rc, nil); !finished {

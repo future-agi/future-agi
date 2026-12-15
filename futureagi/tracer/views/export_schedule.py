@@ -244,7 +244,7 @@ class ExportScheduleConnectionTestView(APIView):
                 {"ok": False, "error": str(exc)},
                 status=status.HTTP_200_OK,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - sanitize vendor/client connection errors for caller
             # Vendor responses and client errors may quote credentials or data.
             logger.warning(
                 "export_connection_test_failed", error_class=type(exc).__name__

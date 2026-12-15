@@ -26,12 +26,6 @@ from functools import wraps
 from typing import Any, cast
 
 import structlog
-from accounts.omega_rate_window import (
-    AtomicRateThrottle,
-    Window,
-    parse_rate,
-    window_key,
-)
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -45,6 +39,12 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.key_scopes import SCOPE_FULL, SCOPE_OBSERVE_READ, RequiresKeyScope
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization import Organization
+from accounts.omega_rate_window import (
+    AtomicRateThrottle,
+    Window,
+    parse_rate,
+    window_key,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods

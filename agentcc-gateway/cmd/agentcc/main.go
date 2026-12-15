@@ -92,6 +92,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -116,7 +117,8 @@ func main() {
 
 	// Resolve provider API keys from secret managers (if any use secret URIs).
 	if err := secretspkg.ResolveProviderSecrets(cfg); err != nil {
-		slog.Error("failed to resolve secrets", "error", models.RedactCredentials(err.Error()))
+		models.AddConfigSecrets(cfg.ProviderCredentials()...)
+		slog.Error("failed to resolve secrets", "error", models.RedactSecrets(err.Error()))
 		os.Exit(1)
 	}
 	// Configured provider credentials are removed from every error text the
@@ -149,22 +151,52 @@ func main() {
 	tenantStore := tenant.NewStore()
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
-	// budgets, credits, cluster). Non-fatal: if Redis is unavailable, the
-	// gateway operates in single-instance mode with in-memory state.
+	// budgets, credits, run charges, batches, cluster) and run one durability
+	// probe naming each dependent store. Defaults to warn-only unless
+	// redis.require_durable / --require-durable-state-store is enabled.
 	var redisClient *redisstate.Client
 	var redisBudgetStore *redisstate.BudgetStore
 	var redisCreditStore *redisstate.CreditStore
+	var redisDurability *redisstate.DurabilityReport
 	redisPrefix := redisKeyPrefix(cfg)
-	if cfg.IsHosted() || !cfg.Redis.Enabled {
-		if rc, err := connectRedisState(cfg, redisstate.NewClient); err != nil {
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	stores := redisstate.DependentStores(cfg.Video.Enabled)
+	if !cfg.Redis.Enabled {
+		if requireDurable {
+			slog.Error("shared redis state initialization failed", "error", fmt.Sprintf("durable Redis state store required for [%s], but redis.enabled is false", joinComma(stores)))
+			os.Exit(1)
+		}
+		_, _ = connectRedisState(cfg, redisstate.NewClient)
+	} else if cfg.IsHosted() {
+		rc, err := connectRedisState(cfg, redisstate.NewClient)
+		if err != nil {
 			slog.Error("hosted shared Redis initialization failed")
 			os.Exit(1)
-		} else if rc != nil {
+		}
+		if rc != nil {
+			report := redisstate.ProbeDurability(context.Background(), rc, stores)
+			redisstate.LogDurability(report)
+			if err := redisstate.EnforceDurability(report, requireDurable); err != nil {
+				_ = rc.Close()
+				slog.Error("shared redis state initialization failed", "error", err)
+				os.Exit(1)
+			}
 			redisClient = rc
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
+			redisDurability = &report
 			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
 		}
+	} else if requireDurable {
+		sharedRedis, err := initSharedRedisState(context.Background(), cfg, true, redisstate.NewClient)
+		if err != nil {
+			slog.Error("shared redis state initialization failed", "error", err)
+			os.Exit(1)
+		}
+		redisClient = sharedRedis.client
+		redisBudgetStore = sharedRedis.budgetStore
+		redisCreditStore = sharedRedis.creditStore
+		redisDurability = sharedRedis.durability
 	} else {
 		rc, connected, err := redisstate.NewResilientClient(redisstate.Config{
 			Address:  cfg.Redis.Address,
@@ -180,6 +212,9 @@ func main() {
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
 			if connected {
+				report := redisstate.ProbeDurability(context.Background(), rc, stores)
+				redisstate.LogDurability(report)
+				redisDurability = &report
 				slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
 			} else {
 				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
@@ -570,6 +605,9 @@ func main() {
 		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
 			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
 		}
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
+		}
 		slog.Info("prometheus metrics enabled")
 	}
 
@@ -596,6 +634,9 @@ func main() {
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
 		// /-/health and the metrics, and the operator's re-seed (OME-1159).

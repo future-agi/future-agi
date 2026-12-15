@@ -324,6 +324,6 @@ def run_export(job_id, *, destination=None, read_page=None):
             complete_scheduled_export(job, location=location, row_count=row_count)
     except ExportConfigurationError as exc:
         fail_export(job_id, str(exc))
-    except Exception:
+    except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
         # Never persist vendor errors, filter values or credentials in status.
         fail_export(job_id)

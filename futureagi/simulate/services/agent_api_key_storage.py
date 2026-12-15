@@ -24,7 +24,7 @@ def require_persistent_key():
             raise ValueError
         # Validates missing/malformed keys without exposing crypto diagnostics.
         CredentialManager._get_fernet()
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed without exposing key or crypto diagnostics
         raise ValueError(KEY_ERROR) from None
 
 
@@ -39,7 +39,7 @@ def encrypt_api_key(value: str | None) -> str | None:
         if decrypt_api_key(encrypted) != value:
             raise ValueError
         return encrypted
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed without exposing plaintext or crypto diagnostics
         # Neither ciphertext, client input nor crypto-library diagnostics escape.
         raise ValueError(ERROR) from None
 
@@ -57,5 +57,5 @@ def decrypt_api_key(value: str | None) -> str:
         if not isinstance(raw, str):
             raise ValueError
         return raw
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed without exposing ciphertext or crypto diagnostics
         raise ValueError(ERROR) from None

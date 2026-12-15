@@ -59,11 +59,20 @@ class ToolContext:
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )
+    # Set when the session's credential is bound to one organization. A plain
+    # id copied from the transport, never the credential itself.
+    scoped_organization_id: UUID | None = field(default=None, kw_only=True)
     # The session is one support started for the user, not the user's own sign-in.
     # None means not known: the member and key tools refuse unless it is False.
     support_session: bool | None = field(default=None, kw_only=True)
     # True only when dispatched from a live interactive Falcon AI WebSocket turn.
     interactive_falcon_socket: bool = field(default=False, kw_only=True)
+    # Server-controlled per-run map {(project_id, trace_id): analysis_id} so
+    # parallel submit_trace_finding calls in one turn share one analysis while
+    # deliberate reruns in a new run still create separate records.
+    trace_analysis_ids: dict[tuple[str, str], UUID] = field(
+        default_factory=dict, kw_only=True, repr=False
+    )
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an
@@ -257,12 +266,13 @@ class BaseTool(ABC):
             ):
                 return self.execute(params, context)
         except Exception as e:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception(f"Tool {self.name} failed: {e}")
+            safe_msg, error_code = public_tool_error(e)
             return ToolResult.error(
-                f"Tool execution failed: {e}",
-                error_code=code_from_exception(e),
+                safe_msg,
+                error_code=error_code,
             )
 
     def _clean_params(self, raw_params: dict) -> dict:

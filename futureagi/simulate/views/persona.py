@@ -21,7 +21,12 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     ApiTextErrorResponseSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixin,
+    no_workspace_q,
+    reads_no_workspace_rows,
+    workspace_read_allowed,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -31,21 +36,19 @@ logger = structlog.get_logger(__name__)
 def accessible_persona_queryset(request):
     """Return personas visible from the active organization/workspace context.
 
-    A request with no workspace for a caller below organization Admin sees
-    none, as the viewset mixin answers.
+    System personas stay readable regardless of workspace state. Workspace
+    personas require an explicit request organization and either a matching
+    resolved request workspace or global workspace access (``no_workspace_q``).
     """
-    if reads_no_workspace_rows(request):
-        return Persona.no_workspace_objects.none()
-
-    user = request.user
-    organization = getattr(request, "organization", None) or user.organization
+    queryset = Persona.no_workspace_objects.all()
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
 
     workspace = getattr(request, "workspace", None)
-    if not workspace and user:
-        workspace = getattr(user, "workspace", None)
-
-    queryset = Persona.no_workspace_objects.all()
-    if workspace and organization:
+    if workspace is not None:
+        if not workspace_read_allowed(request, organization):
+            return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
         return queryset.filter(
             Q(persona_type=Persona.PersonaType.SYSTEM)
             | Q(
@@ -54,15 +57,17 @@ def accessible_persona_queryset(request):
                 workspace=workspace,
             )
         )
-    if organization:
-        return queryset.filter(
-            Q(persona_type=Persona.PersonaType.SYSTEM)
-            | Q(
+
+    return queryset.filter(
+        Q(persona_type=Persona.PersonaType.SYSTEM)
+        | (
+            Q(
                 persona_type=Persona.PersonaType.WORKSPACE,
                 organization=organization,
             )
+            & no_workspace_q(request, organization=organization)
         )
-    return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
+    )
 
 
 class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):

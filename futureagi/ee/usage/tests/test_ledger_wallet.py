@@ -29,16 +29,6 @@ from ee.usage.tests.ledger_support import (
     with_catalog,
 )
 
-AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
-    "agentcc.auto_reload_terms"
-).AUTO_RELOAD_CONSENT_VERSION
-AgentccAutoReloadConsent = pytest.importorskip(
-    "agentcc.models.auto_reload_consent"
-).AgentccAutoReloadConsent
-has_current_auto_reload_consent = pytest.importorskip(
-    "agentcc.services.auto_reload_consent"
-).has_current_auto_reload_consent
-
 Kind = ManagedCreditEntry.Kind
 pytestmark = pytest.mark.integration
 
@@ -698,6 +688,15 @@ class TestAutoTopup:
     def _actor(self, user):
         # Every enabled save is a signed-in user acknowledging the current terms.
         self.actor = user
+        self.auto_reload_consent_version = pytest.importorskip(
+            "agentcc.auto_reload_terms"
+        ).AUTO_RELOAD_CONSENT_VERSION
+        self.agentcc_auto_reload_consent = pytest.importorskip(
+            "agentcc.models.auto_reload_consent"
+        ).AgentccAutoReloadConsent
+        self.has_current_auto_reload_consent = pytest.importorskip(
+            "agentcc.services.auto_reload_consent"
+        ).has_current_auto_reload_consent
 
     def _enable(self, org, **overrides):
         args = {
@@ -707,7 +706,7 @@ class TestAutoTopup:
             "daily_count_cap": 2,
             "daily_amount_cap_micros": 8_000,
             "payment_method_id": "pm_card_visa",
-            "consent_text_version": AUTO_RELOAD_CONSENT_VERSION,
+            "consent_text_version": self.auto_reload_consent_version,
             "actor": self.actor,
         }
         args.update(overrides)
@@ -727,22 +726,24 @@ class TestAutoTopup:
                 consent_text_version="v",
             )
         account = self._enable(organization)
-        assert account.autoreload_consent_version == AUTO_RELOAD_CONSENT_VERSION
+        assert account.autoreload_consent_version == self.auto_reload_consent_version
         assert account.autoreload_consent_at
 
     def test_enabling_records_the_actors_receipt_for_the_saved_settings(
         self, organization
     ):
         account = self._enable(organization)
-        receipt = AgentccAutoReloadConsent.objects.get(organization=organization)
+        receipt = self.agentcc_auto_reload_consent.objects.get(
+            organization=organization
+        )
         assert (receipt.actor_id, receipt.actor_identifier) == (
             self.actor.pk,
             self.actor.pk,
         )
-        assert receipt.consent_version == AUTO_RELOAD_CONSENT_VERSION
+        assert receipt.consent_version == self.auto_reload_consent_version
         assert receipt.accepted_at == account.autoreload_consent_at
         assert (receipt.threshold_micros, receipt.amount_micros) == (1_000, 5_000)
-        assert has_current_auto_reload_consent(_account(organization))
+        assert self.has_current_auto_reload_consent(_account(organization))
 
     @pytest.mark.parametrize(
         "overrides",
@@ -754,7 +755,7 @@ class TestAutoTopup:
     ):
         with pytest.raises(AutoTopupError):
             self._enable(organization, **overrides)
-        assert not AgentccAutoReloadConsent.objects.filter(
+        assert not self.agentcc_auto_reload_consent.objects.filter(
             organization=organization
         ).exists()
         assert not ManagedCreditAccount.objects.filter(
@@ -770,7 +771,7 @@ class TestAutoTopup:
         def refuse(**kwargs):
             raise DatabaseError("synthetic receipt failure")
 
-        monkeypatch.setattr(AgentccAutoReloadConsent.objects, "create", refuse)
+        monkeypatch.setattr(self.agentcc_auto_reload_consent.objects, "create", refuse)
         with pytest.raises(DatabaseError):
             self._enable(organization)
         account = ManagedCreditAccount.objects.filter(organization=organization).first()
@@ -786,7 +787,9 @@ class TestAutoTopup:
         self._enable(organization)
         account = ManagedCreditAccount.objects.filter(organization=organization)
         if tamper == "receipt_deleted":
-            AgentccAutoReloadConsent.objects.filter(organization=organization).delete()
+            self.agentcc_auto_reload_consent.objects.filter(
+                organization=organization
+            ).delete()
         elif tamper == "amount_changed":
             account.update(autoreload_amount_micros=6_000)
         else:

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,16 +23,20 @@ import {
   useRunAsks,
 } from "src/api/simulate-environments/runAsks";
 
+import { noteListed, requestOfAsk, settleListed } from "./askLaunch";
 import { askTitleOf, whenOf } from "./askModel";
 import AskTrialsComposer from "./AskTrialsComposer";
+import { evaluationOfAsk } from "./evalModel";
 import TrialAnswersView from "./TrialAnswersView";
+import UseEvaluationComposer from "./UseEvaluationComposer";
 import useRunCallIndex from "./useRunCallIndex";
 
 /*
   The run's Evaluate tab: saved results on the left, newest first; on the
   right, ask a question about the run's saved trials, or read a result. The
   agent isn't run again, and a result never rewrites the run's own task
-  checks. "Use an evaluation" comes in a later change.
+  checks. Use an evaluation scores the trials with one of the environment's
+  evaluations: its result sits in the same rail and opens the same view.
 */
 const MODES = { ASK: "ask", EVALUATION: "evaluation" };
 
@@ -62,6 +66,7 @@ export default function EvaluateTab({
   const [picked, setPicked] = useState(null);
   const [composing, setComposing] = useState(null);
   const [seed, setSeed] = useState(null);
+  const [mode, setMode] = useState(MODES.ASK);
   const [stopping, setStopping] = useState(false);
   const isComposing = composing ?? !asks.length;
   const openId = isComposing ? null : picked ?? asks[0]?.id ?? null;
@@ -74,29 +79,78 @@ export default function EvaluateTab({
   const letHandOffGo = () => {
     if (askFor) onAskCallsUsed?.();
   };
+  // The latest, for the settle effect below, which runs only when the list
+  // changes.
+  const letHandOffGoRef = useRef(letHandOffGo);
+  letHandOffGoRef.current = letHandOffGo;
+  // A launch from this visit got no answer. Only its settling lets the hand-off
+  // go: one lost on an earlier visit leaves a newer hand-off alone.
+  const lostHere = useRef(false);
   const openAsk = (id) => {
     letHandOffGo();
     setPicked(id);
     setComposing(false);
   };
-  const compose = (from = null) => {
+  // A new composer opens on the mode asked for; asking again from a result
+  // opens the mode that made it.
+  const compose = (from = null, next = MODES.ASK) => {
     if (from) letHandOffGo();
     setSeed(from);
+    setMode(next);
     setComposing(true);
   };
   useEffect(() => {
     if (askFor?.callIds?.length) {
       setSeed(null);
+      // Ticked calls are asked about with a question, not an evaluation.
+      setMode(MODES.ASK);
       setComposing(true);
+      lostHere.current = false;
     }
   }, [askFor]);
   // "Ask again" (a seed) never gets the handed-over calls.
   const selectedIds = seed ? null : askFor?.callIds ?? null;
+  // Cancel lets the hand-off go too, from either composer.
+  const cancelCompose = asks.length
+    ? () => {
+        letHandOffGo();
+        setComposing(false);
+      }
+    : undefined;
   const launched = (id) => {
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
     setSeed(null);
     openAsk(id);
   };
+  // A launch got no answer: it may have started, so the results are read
+  // again. An ask of the same request listed ahead of those listed then is the
+  // one it started, and it opens as an answered launch would: its key is
+  // dropped, so the composer can't stay open saying a press sends the same one
+  // again.
+  const listed = JSON.stringify(asks.map((ask) => [ask.id, requestOfAsk(ask)]));
+  const maybeLaunched = () => {
+    lostHere.current = true;
+    // A list that failed to load says nothing about what was there.
+    if (!error)
+      noteListed(
+        executionId,
+        asks.map((ask) => ask.id),
+      );
+    queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+  };
+  useEffect(() => {
+    if (!executionId) return;
+    const settled = settleListed(executionId, JSON.parse(listed));
+    if (settled) {
+      if (lostHere.current) {
+        lostHere.current = false;
+        letHandOffGoRef.current();
+      }
+      setSeed(null);
+      setPicked(settled);
+      setComposing(false);
+    }
+  }, [executionId, listed]);
   const stop = async () => {
     if (!openId || stopping) return;
     setStopping(true);
@@ -232,20 +286,32 @@ export default function EvaluateTab({
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
+          {/* A saved result open: no tab is showing, so either opens. */}
           <SegmentedTabs
-            value={MODES.ASK}
-            onChange={(_, value) => value === MODES.ASK && compose()}
+            value={isComposing ? mode : false}
+            onChange={(_, value) =>
+              (!isComposing || value !== mode) && compose(null, value)
+            }
           >
             <Tab value={MODES.ASK} label="Ask a question" />
-            <Tab value={MODES.EVALUATION} label="Use an evaluation" disabled />
+            <Tab value={MODES.EVALUATION} label="Use an evaluation" />
           </SegmentedTabs>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            Use an evaluation: coming next
-          </Typography>
         </Stack>
 
         {isComposing ? (
-          isLoading ? null : (
+          isLoading ? null : mode === MODES.EVALUATION ? (
+            <UseEvaluationComposer
+              key={`evaluation-${seed?.id || "new"}`}
+              executionId={executionId}
+              runLabel={runLabel}
+              calls={calls}
+              initial={seed}
+              disabledReason={disabledReason}
+              onCancel={cancelCompose}
+              onLaunched={launched}
+              onMaybeLaunched={maybeLaunched}
+            />
+          ) : (
             <AskTrialsComposer
               key={`ask-${seed?.id || "new"}-${askFor?.seq ?? 0}`}
               executionId={executionId}
@@ -253,17 +319,11 @@ export default function EvaluateTab({
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
-              onCancel={
-                asks.length
-                  ? () => {
-                      letHandOffGo();
-                      setComposing(false);
-                    }
-                  : undefined
-              }
+              onCancel={cancelCompose}
               selectedIds={selectedIds}
               onSelectionUsed={onAskCallsUsed}
               onLaunched={launched}
+              onMaybeLaunched={maybeLaunched}
             />
           )
         ) : detail.error ? (
@@ -281,7 +341,12 @@ export default function EvaluateTab({
             canStop={canStop}
             stopping={stopping}
             onStop={stop}
-            onAskAgain={() => compose(open)}
+            onAskAgain={() =>
+              compose(
+                open,
+                evaluationOfAsk(open) ? MODES.EVALUATION : MODES.ASK,
+              )
+            }
             onOpenCall={onOpenCall}
           />
         )}

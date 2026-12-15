@@ -3,17 +3,20 @@
 from importlib.util import find_spec
 
 from accounts.views.e2e_clean_signup import clean_signup
-from tfc.views.e2e_google import (
-    CloudBillingFixtureUsageView,
-    GoogleFixtureDeploymentInfoView,
-)
 from django.urls import path
-
 from sdk.views.e2e_legacy_eval import E2ELegacyEvalView
 from tfc.urls import urlpatterns as product_urlpatterns
+from tfc.views.e2e_google import (
+    CloudBillingFixtureUsageView,
+    FreshSignupSetupChecksView,
+    GoogleFixtureDeploymentInfoView,
+    fresh_signup,
+)
 
 urlpatterns = [
     path("api/deployment-info/", GoogleFixtureDeploymentInfoView.as_view()),
+    path("api/setup-checks/", FreshSignupSetupChecksView.as_view()),
+    path("accounts/signup/", fresh_signup, name="user-signup"),
     path(
         "usage/v2/usage-overview/",
         CloudBillingFixtureUsageView.as_view(kind="overview"),

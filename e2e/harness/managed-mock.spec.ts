@@ -18,6 +18,15 @@ test('managed mock inspection errors expose bounded process diagnostics, never a
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGTERM)');
   expect(managedMockInspectionError({ code: 'ETIMEDOUT', status: 0, stderr: secret, stdout: '{"passed":true}' }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=0, signal=unknown)');
+  const timedOut = { code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: 'STOP: managed mock background attestation failed' };
+  expect(managedMockInspectionError(timedOut).message)
+    .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGKILL)');
+  expect(managedMockInspectionError(timedOut, 'Probe in fixture-backend').message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  const probe = managedMockInspectionError({ code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: secret }, 'Probe in fixture-backend');
+  expect(probe.message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  expect(probe.cause).toBeInstanceOf(Error);
+  expect((probe.cause as Error).message).toContain('signal=SIGKILL');
+  expect((probe.cause as Error).message).not.toContain(secret);
   expect(managedMockInspectionError({ code: secret, status: 137, signal: secret, stderr: secret, stdout: secret }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=unknown, status=137, signal=unknown)');
   expect(managedMockInspectionError({ stderr: 'STOP: managed mock background attestation failed\n' }).message)
@@ -502,20 +511,36 @@ test('managed mock background refuses a sandbox provider credential', () => {
     .toThrow('credential override');
   expect(() => validateMockEnvironment('worker', { ...backgroundEnvironment, E2B_API_KEY: 'e2e-mock' }, true))
     .toThrow('credential override');
+  expect(() => validateMockEnvironment('backend', { ...backgroundEnvironment, DAYTONA_API_KEY: 'e2e-mock' }, true))
+    .toThrow('credential override');
+  validateMockEnvironment('backend', {
+    ...backgroundEnvironment,
+    HOSTED_SANDBOX_PROVIDER: 'daytona',
+    DAYTONA_API_URL: 'http://mock-daytona:8080/api',
+    DAYTONA_API_KEY: 'e2e-mock',
+    ALK_DAYTONA_SNAPSHOT: 'e2e-mock',
+    AGENTCC_BASE_URL: 'http://agentcc-gateway:8080',
+    AGENTCC_HARNESS_API_KEY: E2E.gatewayInternalKey,
+  }, true);
 });
 
 // What Compose gives Standalone's `app`: docker-compose.yml's environment
-// interpolated from standalone-e2e.env alone (the overlay resets env_file).
+// interpolated from standalone-e2e.env plus bin/e2e's generated gateway
+// credentials (the overlay resets env_file).
 function composedStandaloneEnvironment(): Record<string, string> {
-  const vars = Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
-    .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
-    .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  const vars: Record<string, string> = {
+    ...Object.fromEntries(readFileSync(new URL('../stack/standalone-e2e.env', import.meta.url), 'utf8')
+      .split('\n').filter(line => /^[A-Z_][A-Z0-9_]*=/.test(line))
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])),
+    AGENTCC_INTERNAL_API_KEY: E2E.gatewayInternalKey,
+    AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
+  };
   const compose = parse(readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8'));
   const overlay = parse(readFileSync(new URL('../stack/docker-compose.standalone-e2e.yml', import.meta.url), 'utf8'));
   const environment = { ...compose.services.app.environment, ...overlay.services.app.environment };
   return Object.fromEntries(Object.entries(environment as Record<string, unknown>)
     .map(([key, value]) => [key, String(value ?? '').replace(/\$\{([A-Z0-9_]+)(?::?-([^}]*))?\}/g,
-      (_, name: string, fallback?: string) => vars[name] || fallback || '')]));
+      (_, name: string, fallback?: string) => (Object.hasOwn(vars, name) ? vars[name] : fallback) || '')]));
 }
 
 for (const evalBackground of [false, true]) {

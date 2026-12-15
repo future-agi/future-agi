@@ -131,8 +131,9 @@ def check_percentage_band(
 
     if historical_mean is None or historical_stddev is None:
         logger.warning(
-            f"Could not calculate historical mean/stddev for monitor {monitor.id} "
-            f"({monitor.metric_type}). Skipping percentage change check."
+            "monitor_earlier_rule_missing_historical_band",
+            monitor_id=str(monitor.id),
+            metric_type=monitor.metric_type,
         )
         return
 

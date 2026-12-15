@@ -27,6 +27,7 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     _note_missing_admin_token,
     get_gateway_client,
+    resolve_gateway_admin_url,
     resolve_gateway_internal_url,
 )
 from agentcc.services.log_ingestion import ingest_request_logs
@@ -102,6 +103,63 @@ class TestGatewayClient:
         monkeypatch.setenv("AGENTCC_GATEWAY_URL", "http://localhost:8090")
 
         assert resolve_gateway_internal_url() == "http://localhost:8090"
+
+    def test_admin_url_prefers_dedicated_env_and_falls_back(self, monkeypatch):
+        monkeypatch.setenv(
+            "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
+        )
+        monkeypatch.setenv("AGENTCC_ADMIN_URL", "http://agentcc-gateway:8081")
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8081"
+
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8080"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_admin_paths_route_to_admin_base_url(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"status":"ok"}'
+        mock_resp.json.return_value = {"status": "ok"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        client = GatewayClient(
+            "http://agentcc-gateway:8080",
+            "token",
+            admin_base_url="http://agentcc-gateway:8081/",
+        )
+        client.get_config()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8081/-/config",
+        )
+
+        client.health_check()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8080/healthz",
+        )
+
+    def test_get_gateway_client_respects_patched_internal_url_when_admin_url_unset(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        with (
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_ADMIN_URL",
+                "",
+            ),
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
+                "http://patched-gateway:8080",
+            ),
+        ):
+            client = get_gateway_client()
+            assert client.base_url == "http://patched-gateway:8080"
+            assert client.admin_base_url == "http://patched-gateway:8080"
 
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_health_check(self, mock_client_cls):
@@ -617,6 +675,43 @@ class TestAuthBridgeKeyIdsAndSync:
         mock_client.import_keys.assert_not_called()
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_never_stores_a_deleted_key_again(
+        self, mock_get_client, organization, workspace
+    ):
+        deleted = AgentccAPIKey.objects.create(
+            gateway_key_id="key_deleted",
+            name="deleted-key",
+            organization=organization,
+            workspace=workspace,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+        )
+        deleted.delete()
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_deleted",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id="key_deleted"
+        ).exists()
+        assert (
+            AgentccAPIKey._base_manager.filter(gateway_key_id="key_deleted").count()
+            == 1
+        )
+        mock_client.revoke_key.assert_called_once_with("key_deleted")
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_leaves_a_row_alone_when_its_id_was_reissued(
         self, mock_get_client, organization, workspace
     ):
@@ -688,6 +783,52 @@ class TestAuthBridgeKeyIdsAndSync:
         )
         assert plain.expires_at is None
 
+    @pytest.mark.parametrize(
+        "stored_status, gateway_status",
+        [
+            (AgentccAPIKey.REVOKED, "active"),
+            (AgentccAPIKey.ACTIVE, "revoked"),
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_leaves_another_orgs_key_untouched(
+        self, mock_get_client, stored_status, gateway_status, organization
+    ):
+        # Same ID and prefix, so the row reads as the key the gateway lists.
+        other_org = Organization.objects.create(name="Other Organization")
+        row = AgentccAPIKey.objects.create(
+            gateway_key_id="key_other_org",
+            name="other-orgs-key",
+            organization=other_org,
+            workspace=None,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+            status=stored_status,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_other_org",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": gateway_status,
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_not_called()
+        row.refresh_from_db()
+        assert row.organization_id == other_org.id
+        assert row.status == stored_status
+        assert row.name == "other-orgs-key"
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+
 
 @pytest.mark.integration
 class TestLogIngestion:
@@ -712,6 +853,7 @@ class TestLogIngestion:
                 "cost": 0.001,
                 "status_code": 200,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
             {
                 "request_id": "ingest-2",
@@ -721,6 +863,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "is_stream": True,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
         ]
         count = ingest_request_logs(logs)
@@ -753,6 +896,7 @@ class TestLogIngestion:
                     "status_code": 200,
                     "auth_key_id": "test-key-tiny-cost",
                     "metadata": {
+                        "org_id": str(organization.id),
                         "cost": "0.0000004",
                         "cost_source": "provider_reported",
                     },
@@ -790,6 +934,7 @@ class TestLogIngestion:
                 "provider": "openai",
                 "status_code": 200,
                 "auth_key_id": "test-key-for-webhooks",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -835,6 +980,7 @@ class TestLogIngestion:
                 "is_error": True,
                 "guardrail_triggered": True,
                 "auth_key_id": "test-key-for-event-map",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -879,6 +1025,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "cost": 0.01,
                 "auth_key_id": "test-key-for-resend",
+                "metadata": {"org_id": str(organization.id)},
             }
             for i in range(2)
         ]
@@ -911,6 +1058,7 @@ class TestLogIngestion:
             "model": "gpt-4",
             "status_code": 200,
             "auth_key_id": "test-key-for-blank-id",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         assert ingest_request_logs([entry, entry]) == 2
@@ -941,6 +1089,7 @@ class TestLogIngestion:
             "model": "gpt-5.5",
             "status_code": 429,
             "auth_key_id": "test-key-for-budget-event",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         ingest_request_logs(
@@ -981,7 +1130,11 @@ class TestLogIngestion:
             provider="sendgrid",
             cooldown_minutes=5,
         )
-        entry = {"model": "gpt-5.5", "auth_key_id": "test-key-for-email-alert"}
+        entry = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-alert",
+            "metadata": {"org_id": str(organization.id)},
+        }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
         ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])

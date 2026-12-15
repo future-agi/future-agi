@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.db import OperationalError
 from django.test import override_settings
 from rest_framework import status
 from structlog.testing import capture_logs
@@ -27,14 +28,18 @@ from tracer.tests.id_tokens import (
     expected_id_token,
 )
 from tracer.utils import create_otel_span as otel_span_module
-from tracer.utils import pii_scrubber
+from tracer.utils import otel, pii_scrubber
 from tracer.utils.create_otel_span import (
     SpanFieldValueError,
     create_single_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
 )
-from tracer.utils.otel import NumberFieldError, _convert_single_span
+from tracer.utils.otel import (
+    NumberFieldError,
+    _convert_single_span,
+    convert_otel_span_to_observation_span,
+)
 from tracer.utils.skill_attributes import (
     LANGFUSE_SKILLS,
     MARKER_PREFIX,
@@ -267,21 +272,20 @@ def test_a_batch_without_a_workspace_uses_the_default_workspace_project(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "project_type,redacted", [("observe", True), (None, False), ("unknown", False)]
-)
-def test_the_span_project_type_picks_the_project(
-    organization, workspace, engines, project_type, redacted
+@pytest.mark.parametrize("project_type", ["observe", "experiment", None, "unknown"])
+def test_the_span_project_type_does_not_decide(
+    organization, workspace, engines, project_type
 ):
-    """Only the observe project redacts. A span without a known project type is
-    stored in an experiment project of that name, which does not exist yet."""
+    """The setting is name-wide: the redacting observe project of the name
+    redacts a span of any project type, including one stored in an experiment
+    project of that name."""
     project = _project(organization, workspace, redaction=True)
     probe = _span(project)
     probe["project_type"] = project_type
 
     scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
 
-    assert (EMAIL in json.dumps(probe)) is not redacted
+    assert EMAIL not in json.dumps(probe)
 
 
 @pytest.mark.django_db
@@ -871,6 +875,57 @@ def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
     assert str(raised.value) == f"{field} must be a number"
     assert raised.value.__cause__ is None
     assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_drops_nonfinite_token_count_and_keeps_span(
+    auth_client, organization, user, workspace
+):
+    """A REST single span with a non-finite token count drops only that count,
+    keeps the span, and treats cost as unknown instead of pricing partially."""
+    project = _project(organization, workspace, redaction=False)
+    direct = _span(project)
+    direct["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": float("nan"),
+            "llm.token_count.completion": 5,
+        }
+    )
+
+    stored = create_single_otel_span(
+        direct, str(organization.id), str(user.id), str(workspace.id)
+    )
+    stored.refresh_from_db()
+    assert stored.prompt_tokens is None
+    assert stored.completion_tokens == 5
+    assert stored.cost == 0.0
+    assert stored.span_attributes["llm.token_count.prompt"] is None
+
+    http_span = _span(project)
+    http_span["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": "__INF_TOKEN__",
+            "llm.token_count.completion": 5,
+        }
+    )
+    raw_body = json.dumps([http_span]).replace('"__INF_TOKEN__"', "1e400").encode()
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(
+            SINGLE_SPAN_INGEST, data=raw_body, content_type="application/json"
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    http_stored = ObservationSpan.all_objects.get(
+        project=project, pk=http_span["span_id"]
+    )
+    assert http_stored.prompt_tokens is None
+    assert http_stored.completion_tokens == 5
+    assert http_stored.cost == 0.0
+    assert http_stored.span_attributes["llm.token_count.prompt"] is None
 
 
 @pytest.mark.django_db
@@ -2003,3 +2058,227 @@ def test_a_span_whose_scrub_fails_after_conversion_stores_no_span_of_the_request
     trace_ids = [uuid.UUID(span["trace_id"]) for span in payload]
     assert not ObservationSpan.all_objects.filter(id__in=span_ids).exists()
     assert not Trace.all_objects.filter(id__in=trace_ids).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("order", ["fresh_first", "collision_first"])
+def test_stored_id_collision_rolls_back_sibling_spans_and_traces(
+    trace_write_client, organization, workspace, engines, order
+):
+    """When a multi-span request carries a changed primary key that collides
+    with an already-stored row, sibling spans and their traces roll back too."""
+    project = _project(organization, workspace, redaction=True)
+    first = {**_span(project), "span_id": EMAIL}
+    token = expected_id_token(project, EMAIL)
+    fresh = {**_span(project), "span_id": "fresh-sibling-span"}
+    colliding = {**_span(project), "span_id": EMAIL, "name": "second"}
+    batch = [fresh, colliding] if order == "fresh_first" else [colliding, fresh]
+
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        seeded = trace_write_client.post(SINGLE_SPAN_INGEST, [first], format="json")
+        assert seeded.status_code == 201, seeded.content
+        with capture_logs() as logs:
+            response = trace_write_client.post(SINGLE_SPAN_INGEST, batch, format="json")
+
+    assert response.status_code == 400, response.content
+    assert b"Span ids must remain distinct" in response.content
+    assert_collision_logged(logs, project, EMAIL, token, count=1)
+    stored_spans = list(
+        ObservationSpan.all_objects.filter(project=project).values_list("pk", flat=True)
+    )
+    assert stored_spans == [token]
+    assert not Trace.all_objects.filter(id=uuid.UUID(fresh["trace_id"])).exists()
+    assert not Trace.all_objects.filter(id=uuid.UUID(colliding["trace_id"])).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "reported_attrs,expected_cost",
+    [
+        ({"gen_ai.cost.total": True}, 2.5),
+        ({"gen_ai.cost.total": "inf"}, 2.5),
+        ({"gen_ai.cost.total": "-inf"}, 2.5),
+        ({"gen_ai.cost.total": "nan"}, 2.5),
+        ({"gen_ai.cost.total": -1.5}, 2.5),
+        ({"gen_ai.cost.input": True, "gen_ai.cost.output": "inf"}, 2.5),
+        ({"gen_ai.cost.total": 0}, 0.0),
+        ({"gen_ai.cost.input": 0, "gen_ai.cost.output": 0.0}, 0.0),
+    ],
+)
+def test_single_span_reported_cost_validation(
+    trace_write_client,
+    organization,
+    workspace,
+    user,
+    engines,
+    reported_attrs,
+    expected_cost,
+):
+    """Invalid reported costs fall back to token rates; explicit zero is kept."""
+    project = _project(organization, workspace, redaction=False)
+    model = f"priced-{uuid.uuid4().hex[:8]}"
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        provider="openai",
+        user_model_id=model,
+        input_token_cost=2.5,
+        output_token_cost=0,
+    )
+    data = _span(project)
+    data["attributes"].update(
+        {
+            "llm.model_name": model,
+            "llm.token_count.prompt": 1_000_000,
+            **reported_attrs,
+        }
+    )
+
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, [data], format="json")
+
+    assert response.status_code == 201, response.content
+    stored = ObservationSpan.no_workspace_objects.get(id=data["span_id"])
+    assert stored.cost == pytest.approx(expected_cost)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "returned_cost,cost_attrs,expected_cost",
+    [
+        (True, {}, 0.0),
+        ("inf", {}, 0.0),
+        (-2.0, {}, 0.0),
+        (None, {"gen_ai.cost.input": True}, 2.5),
+        (None, {"gen_ai.cost.input": "inf"}, 2.5),
+        (None, {"gen_ai.cost.input": -1.0}, 2.5),
+        (None, {"gen_ai.cost.input": 0}, 0.0),
+    ],
+)
+def test_otel_conversion_cost_fallback_rejects_boolean_and_nonfinite(
+    organization, workspace, user, engines, returned_cost, cost_attrs, expected_cost
+):
+    """The post-calculate_cost conversion fallback rejects booleans, negatives
+    and non-finite values while keeping explicit reported zero."""
+    project = _project(organization, workspace, redaction=False)
+    model = f"fallback-{uuid.uuid4().hex[:8]}"
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        provider="openai",
+        user_model_id=model,
+        input_token_cost=2.5,
+        output_token_cost=0,
+    )
+    data = _span(project)
+    data["attributes"].update(
+        {
+            "llm.model_name": model,
+            "llm.token_count.prompt": 1_000_000,
+            **cost_attrs,
+        }
+    )
+
+    with mock.patch.object(otel, "calculate_cost", return_value=returned_cost):
+        converted = convert_otel_span_to_observation_span(
+            data,
+            organization_id=str(organization.pk),
+            user_id=str(user.pk),
+            workspace_id=str(workspace.pk),
+        )
+
+    assert converted["observation_span"]["cost"] == pytest.approx(expected_cost)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "route",
+    [
+        "single_otel_convert",
+        "single_otel_store",
+        "bulk_span",
+        "create_span",
+        "bulk_trace",
+        "create_trace",
+    ],
+)
+def test_database_outage_returns_503_envelope(
+    trace_write_client, organization, workspace, engines, route
+):
+    """Database outages on span and trace ingestion endpoints answer 503 with
+    the standard error envelope and value-free error-class logging."""
+    project = _project(organization, workspace, redaction=False)
+    trace = Trace.objects.create(project=project, name="existing")
+    db_err = OperationalError(f"db down for {EMAIL}")
+
+    if route == "single_otel_convert":
+        url = SINGLE_SPAN_INGEST
+        body = [_span(project)]
+        patcher = mock.patch.object(
+            otel.Project.no_workspace_objects, "get", side_effect=db_err
+        )
+    elif route == "single_otel_store":
+        url = SINGLE_SPAN_INGEST
+        body = [_span(project)]
+        patcher = mock.patch.object(
+            otel_span_module.Trace.all_objects, "using", side_effect=db_err
+        )
+    elif route == "bulk_span":
+        url = BULK_INGEST
+        body = {
+            "observation_spans": [
+                {
+                    "id": "db-outage-bulk-span",
+                    "project": str(project.pk),
+                    "trace": str(trace.pk),
+                    "observation_type": "llm",
+                    "name": "bulk",
+                }
+            ]
+        }
+        patcher = mock.patch.object(
+            ObservationSpan.objects, "bulk_create", side_effect=db_err
+        )
+    elif route == "create_span":
+        url = "/tracer/observation-span/"
+        body = {
+            "id": "db-outage-single-span",
+            "project": str(project.pk),
+            "trace": str(trace.pk),
+            "observation_type": "llm",
+            "name": "single",
+        }
+        patcher = mock.patch.object(
+            ObservationSpan.objects, "create", side_effect=db_err
+        )
+    elif route == "bulk_trace":
+        url = "/tracer/trace/bulk_create/"
+        body = {"traces": [{"project": str(project.pk), "name": "bulk-trace"}]}
+        patcher = mock.patch.object(Trace.objects, "bulk_create", side_effect=db_err)
+    else:
+        url = "/tracer/trace/"
+        body = {"project": str(project.pk), "name": "single-trace"}
+        patcher = mock.patch.object(Trace.objects, "create", side_effect=db_err)
+
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        patcher,
+        capture_logs() as logs,
+    ):
+        response = trace_write_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, response.content
+    envelope = response.json()
+    assert envelope["status"] is False
+    assert envelope["code"] == "service_unavailable"
+    assert envelope["type"] == "service_unavailable"
+    assert envelope["detail"] == "Database temporarily unavailable."
+    assert EMAIL.encode() not in response.content
+    (entry,) = [
+        record for record in logs if record["event"] == "api_database_unavailable"
+    ]
+    assert entry["error_class"] == "OperationalError"
+    assert not entry.get("exc_info")
+    assert EMAIL not in json.dumps(logs, default=str)

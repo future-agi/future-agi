@@ -70,8 +70,8 @@ from tfc.utils.api_serializers import (
 )
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
-    for_request_organization,
     no_workspace_q,
+    reads_every_workspace_of,
     workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
@@ -120,10 +120,15 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        queryset = for_request_organization(queryset, self.request)
+        org = getattr(self.request, "organization", None)
+        if org is None or not hasattr(self.request, "workspace"):
+            return queryset.none()
+        queryset = queryset.filter(organization=org)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
             if getattr(workspace, "is_default", False):
                 queryset = queryset.filter(
                     Q(workspace=workspace)
@@ -135,6 +140,8 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
+        elif not reads_every_workspace_of(self.request, org):
+            return queryset.none()
 
         query_serializer = AnnotationTaskListQuerySerializer(
             data=self.request.query_params
@@ -171,18 +178,18 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         and neither means no rows (``for_request_organization``).
         """
         request = getattr(self, "request", None)
-        if request is None:
+        org = getattr(request, "organization", None)
+        if request is None or org is None or not hasattr(request, "workspace"):
             return queryset.none()
-        queryset = for_request_organization(queryset, request)
+        queryset = queryset.filter(organization=org)
         workspace = getattr(request, "workspace", None)
         if workspace:
-            org = getattr(request, "organization", None)
-            if org is not None and workspace.organization_id != org.pk:
+            if workspace.organization_id != org.pk:
                 return queryset.none()
             return queryset.filter(
                 workspace_q(workspace, "workspace", AnnotationsLabels)
             )
-        if not self._no_workspace_read_allowed(request):
+        if not reads_every_workspace_of(request, org):
             return queryset.none()
         return queryset
 
@@ -481,10 +488,30 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         return self._gm.success_response(serializer.data)
 
 
+def _is_uuid(value):
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
 class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Annotation and dataset ids are UUIDs. Check them here, before any
+        # handler runs, so a malformed id is answered as not found (path) or
+        # as a bad request (query) by every action alike.
+        lookup = self.lookup_url_kwarg or self.lookup_field
+        if lookup in kwargs and not _is_uuid(kwargs[lookup]):
+            raise NotFound(get_error_message("ANNOTATION_ID_NOT_EXIST"))
+        dataset_id = request.query_params.get("dataset")
+        if dataset_id and not _is_uuid(dataset_id):
+            raise serializers.ValidationError({"dataset": ["Must be a valid UUID."]})
 
     def _request_organization(self):
         return (
@@ -888,6 +915,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 self.process_new_annotaion(annotation, added_labels, label_requirements)
 
             return self._gm.success_response("Annotation updated successfully")
+        except Http404:
+            transaction.set_rollback(True)
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except (ValidationError, serializers.ValidationError):
             transaction.set_rollback(True)
             return self._gm.bad_request(
@@ -1266,6 +1296,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
             return self._gm.success_response({"message": "Cells updated successfully"})
 
+        except Http404:
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in cell updation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1335,8 +1367,18 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     get_error_message("ONLY_OWNER_CAN_VIEW_TEAMS")
                 )
 
+            if (
+                annotation.dataset_id is None
+                or not self._scoped_datasets().filter(id=annotation.dataset_id).exists()
+            ):
+                return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
+
             try:
-                row = Row.objects.get(id=row_id)
+                row = Row.objects.get(
+                    id=row_id,
+                    dataset=annotation.dataset,
+                    deleted=False,
+                )
             except Row.DoesNotExist:
                 return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
 
@@ -1370,7 +1412,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 {"message": "Annotations reset successfully"}
             )
 
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_ID_NOT_EXIST"))
         except Exception as e:
             logger.exception(f"Error in reseting the annotation: {str(e)}")
@@ -1514,7 +1556,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 fields = getattr(annotation, field_type, []) or []
                 for field in fields:
                     try:
-                        column = Column.objects.get(id=field["column_id"])
+                        column = Column.objects.get(
+                            id=field["column_id"],
+                            dataset=annotation.dataset,
+                            deleted=False,
+                        )
                         cell = Cell.objects.get(
                             dataset=annotation.dataset,
                             column=column,
@@ -1554,7 +1600,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
             return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Row.DoesNotExist:
             return self._gm.not_found(get_error_message("ROW_NOT_FOUND"))
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in annotation of row: {str(e)}")
@@ -1660,7 +1706,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in static_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
@@ -1682,7 +1730,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in response_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
@@ -1853,6 +1903,10 @@ class UserViewSet(viewsets.ModelViewSet):
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
+            # Organization ids are UUIDs: any other value names no
+            # organization, so it is answered like an unknown one.
+            if not _is_uuid(organization_id):
+                raise NotFound(detail="No users found for the specified organization.")
             self._resolve_org_access(organization_id)
             is_active_param = self.request.query_params.get("is_active")
             active_org_member_ids = OrganizationMembership.no_workspace_objects.filter(
@@ -2362,8 +2416,12 @@ class AnnotationSummaryView(APIView):
                 ),
             }
             return self._gm.success_response(self.nan_to_none(result))
+        except Http404:
+            raise
+        except (ValidationError, ValueError) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"ERROR IN ANNOTATION SUMMARY: {e}")
-            return self._gm.bad_request(
+            return self._gm.internal_server_error_response(
                 get_error_message("UNABLE_TO_FETCH_ANNOTATION_SUMMARY")
             )

@@ -12,22 +12,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any, BinaryIO, cast
 
 import structlog
 from django.core.files.base import File
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.constants.hosted_harness import SCENARIO_KEY
+from simulate.constants.hosted_harness import (
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
+    SCENARIO_KEY,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -90,6 +96,11 @@ HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
 HOSTED_HARNESS_RESULT_SINK = "hosted_harness"
 PLATFORM_RESULT_SINKS = (HOSTED_RUNNER_RESULT_SINK, HOSTED_HARNESS_RESULT_SINK)
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
+# Most an SDK caller's reported duration may differ from its start and end times.
+_DURATION_TIMES_TOLERANCE_SECONDS = 5
+# Leeway on the time since the internal runner's case-started ping, for clock
+# skew and the request in flight.
+_PING_CLOCK_LEEWAY_SECONDS = 5
 # Bookkeeping keys the backend owns inside ``call_metadata``. A result PATCH
 # merges caller-supplied ``call_metadata`` caller-wins, so the caller must not be
 # able to set these — otherwise a PATCH could release a claimed row
@@ -127,8 +138,41 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "benchmark_verdict",
         "benchmark_trial_artifacts",
         "hosted_harness_receipt",
+        # The billed duration's bounds and the agent's call limit snapshot.
+        ALK_ONGOING_AT_KEY,
+        ALK_REPORTED_DURATION_KEY,
+        "max_call_duration_in_minutes",
+        # Backend-owned simulation routing, session, harness, and billing-guard keys.
+        "simulation_assistant_id",
+        "simulation_phone_id",
+        "harness_outcome_status",
+        "chat_session_id",
+        "voice_cost_charged_attempt",
+        "text_cost_charged_attempt",
     }
 )
+
+_RESERVED_CALL_METADATA_PREFIXES = ("harness_",)
+
+# The harness reports the checks it ran on the result it sends: these keys are
+# the result caller's, read and normalized by _apply_harness_evaluation_outputs,
+# even though they share the backend-owned prefix.
+_RESULT_CALLER_HARNESS_KEYS = frozenset({"harness_evaluations"})
+
+
+def is_reserved_call_metadata_key(key: str) -> bool:
+    """Return True if ``key`` is backend-owned and must not be set by callers."""
+    return key in _RESERVED_CALL_METADATA_KEYS or any(
+        key.startswith(prefix) for prefix in _RESERVED_CALL_METADATA_PREFIXES
+    )
+
+
+def _is_reserved_result_metadata_key(key: str) -> bool:
+    """Like is_reserved_call_metadata_key, for the metadata of an SDK call result."""
+    if key in _RESULT_CALLER_HARNESS_KEYS:
+        return False
+    return is_reserved_call_metadata_key(key)
+
 
 _STATUS_MAP = {
     "completed": CallExecution.CallStatus.COMPLETED,
@@ -207,7 +251,77 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """The call's environment does not keep recordings."""
+
+
+class ALKSimulateIdempotencyConflictError(ALKSimulateIngestionError):
+    """Raised when an Idempotency-Key is reused with a different request payload."""
+
+
+_MAX_IDEMPOTENCY_KEY_LEN = 255
+
+
+def _normalize_idempotency_key(key: str | None) -> str | None:
+    if key is None:
+        return None
+    cleaned = str(key).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_IDEMPOTENCY_KEY_LEN:
+        raise ALKSimulateIngestionError(
+            f"Idempotency-Key must be at most {_MAX_IDEMPOTENCY_KEY_LEN} characters"
+        )
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ALKSimulateIngestionError(
+            "Idempotency-Key must not contain control characters"
+        )
+    return cleaned
+
+
+def _idempotency_fingerprint(payload: dict) -> str:
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+RECORDINGS_NOT_KEPT_REFUSAL = (
+    "Recordings are not kept for this environment's artifact level"
+)
+
+
+def _recordings_allowed_for_upload(run_test_id) -> bool:
+    """Whether ALK ingestion may store audio or recording URLs for ``run_test_id``.
+
+    Reads every harness job owning the run test, soft-deleted ones included,
+    and allows storage only when either no harness job owns the run test or
+    every owning job's artifact level explicitly admits recording artifacts.
+    An unrecognized or empty level on a harness job is treated as not keeping
+    recordings.
+    """
+    if not run_test_id:
+        return True
+    from simulate.services.harness_evals import _run_test_owners
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    levels = list(
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    if not levels:
+        return True
+    for level in levels:
+        allowed = _ALLOWED_ARTIFACTS.get(str(level or ""))
+        if allowed is None or set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS):
+            return False
+    return True
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -226,16 +340,24 @@ def is_platform_owned_call(call_execution: CallExecution) -> bool:
 
 def sdk_writable_calls(queryset):
     """``queryset`` narrowed to the calls an SDK caller may write: marked for an
-    ALK runner, never queued for the platform to place, not handed to the
-    platform themselves, and not on an execution whose results the platform
-    records."""
+    ALK runner, never queued for the platform to place, not linked to a hosted
+    harness job, not handed to the platform themselves, and not on an execution
+    whose results the platform records."""
+    from simulate.models.hosted_harness import HostedHarnessJob
     from simulate.models.run_test import CreateCallExecution
 
     placed_by_platform = Exists(
         CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
     )
+    owned_by_harness = Exists(
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=OuterRef("test_execution_id")
+        )
+    )
     queryset = queryset.filter(
-        ~placed_by_platform, call_metadata__contains={"external_runner": "alk"}
+        ~placed_by_platform,
+        ~owned_by_harness,
+        call_metadata__contains={"external_runner": "alk"},
     )
     for sink in PLATFORM_RESULT_SINKS:
         platform_sink = {RESULT_SINK_KEY: sink}
@@ -258,25 +380,44 @@ def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
     """Whether an SDK caller started this execution and so allocates its calls.
 
     An execution started before executions recorded who records their results
-    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it already
-    holds a call marked for an ALK runner and no call queued for the platform
-    to place, as an SDK run past its first page does.
+    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it has no call
+    queued for the platform to place and either:
+    - already holds a call marked for an ALK runner (an SDK run past its first
+      page), or
+    - has zero calls and still carries the pre-allocation SDK execution shape
+      (``picked_up_by_executor=True``, ``PENDING``, ``total_calls=0``, not
+      completed, and no hosted-harness metadata keys).
     """
+    from simulate.models.hosted_harness import HostedHarnessJob
     from simulate.models.run_test import CreateCallExecution
 
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution.id
+    ).exists():
+        return False
     metadata = test_execution.execution_metadata or {}
     if RESULT_SINK_KEY in metadata:
         return bool(metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK)
-    has_runner_call = CallExecution._base_manager.filter(
-        test_execution_id=test_execution.id,
+    if CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists():
+        return False
+    calls = CallExecution._base_manager.filter(test_execution_id=test_execution.id)
+    if calls.filter(
         deleted=False,
         call_metadata__contains={"external_runner": "alk"},
-    ).exists()
-    if not has_runner_call:
+    ).exists():
+        return True
+    if calls.exists():
         return False
-    return not CreateCallExecution._base_manager.filter(
-        call_execution__test_execution_id=test_execution.id
-    ).exists()
+    return bool(
+        test_execution.picked_up_by_executor
+        and test_execution.status == TestExecution.ExecutionStatus.PENDING
+        and test_execution.completed_at is None
+        and test_execution.total_calls == 0
+        and not metadata.get("environment_job_id")
+        and not metadata.get("harness_executions")
+    )
 
 
 # A call in one of these states has finished and takes no further SDK writes.
@@ -330,6 +471,7 @@ _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
     "ogg": "audio/ogg",
+    "opus": "audio/opus",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
 }
@@ -375,8 +517,11 @@ def store_alk_recording(
         raise ALKSimulateIngestionError("recording upload was empty")
 
     hasher = hashlib.sha256()
+    header_prefix = bytearray()
     try:
         for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            if len(header_prefix) < 64:
+                header_prefix.extend(chunk[: 64 - len(header_prefix)])
             hasher.update(chunk)
     except OSError as exc:
         raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
@@ -395,6 +540,15 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        run_test_id = (
+            TestExecution.objects.filter(id=call_execution.test_execution_id)
+            .values_list("run_test_id", flat=True)
+            .first()
+            if call_execution.test_execution_id
+            else None
+        )
+        if not _recordings_allowed_for_upload(run_test_id):
+            raise ALKSimulateRecordingsNotKeptError(RECORDINGS_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -415,11 +569,13 @@ def store_alk_recording(
         if refuse_finished and is_terminal_call(call_execution):
             raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
 
-        ext = _extension_from_filename(filename)
+        ext = _extension_from_filename(filename, header=bytes(header_prefix))
         content_type = _CONTENT_TYPE_BY_EXT.get(ext, "application/octet-stream")
-        object_key = (
-            f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
+        org_id = getattr(
+            getattr(call_execution, "run_test", None), "organization_id", None
         )
+        org_segment = f"{org_id}/" if org_id else ""
+        object_key = f"{_ALK_RECORDING_PREFIX}/{org_segment}{call_execution.id}/{kind}/{digest}.{ext}"
         client = get_storage_client()
         recording.seek(0)
         client.put_object(
@@ -510,12 +666,16 @@ def _emit_sim_recording_bytes(
         logger.debug("sim_recording_bytes_emit_failed", exc_info=True)
 
 
-def _extension_from_filename(filename: str | None) -> str:
-    if not filename:
-        return "wav"
-    _, _, tail = filename.rpartition(".")
-    tail = tail.lower().strip()
-    return tail if tail and 1 <= len(tail) <= 5 else "wav"
+def _extension_from_filename(filename: str | None, *, header: bytes = b"") -> str:
+    if filename:
+        _, sep, tail = filename.rpartition(".")
+        if sep:
+            tail = tail.lower().strip()
+            if tail and 1 <= len(tail) <= 5:
+                return tail
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "opus"
+    return "wav"
 
 
 def _provision_agent_definition(
@@ -579,6 +739,7 @@ def provision_alk_sim_run_test(
     description: str = "",
     modality: str = "text",
     enable_tool_evaluation: bool = False,
+    idempotency_key: str | None = None,
 ) -> tuple[RunTest, list[Scenarios], AgentDefinition]:
     """Stand up a modality-correct RunTest for an SDK-first run, two ways.
 
@@ -608,7 +769,72 @@ def provision_alk_sim_run_test(
     """
     from django.db import transaction
 
+    norm_key = _normalize_idempotency_key(idempotency_key)
+    fingerprint = (
+        _idempotency_fingerprint(
+            {
+                "workspace_id": str(workspace.id) if workspace is not None else None,
+                "name": name,
+                "personas": personas,
+                "scenario_ids": [str(sid) for sid in scenario_ids]
+                if scenario_ids is not None
+                else None,
+                "agent_definition_id": (
+                    str(agent_definition.id)
+                    if agent_definition is not None
+                    else (
+                        str(agent_definition_id)
+                        if agent_definition_id is not None
+                        else None
+                    )
+                ),
+                "agent_name": agent_name,
+                "description": description,
+                "modality": modality,
+                "enable_tool_evaluation": bool(enable_tool_evaluation),
+            }
+        )
+        if norm_key is not None
+        else None
+    )
+
     with transaction.atomic():
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+            from simulate.services.harness_agent_versions import advisory_xact_lock
+
+            advisory_xact_lock(f"simulate.alk_provision:{organization.id}:{norm_key}")
+            record = ALKSimulateIdempotency.objects.filter(
+                organization=organization,
+                endpoint="provision",
+                idempotency_key=norm_key,
+            ).first()
+            if record is not None:
+                if record.request_fingerprint != fingerprint:
+                    raise ALKSimulateIdempotencyConflictError(
+                        "Idempotency-Key was already used with a different provision payload"
+                    )
+                stored = record.response_payload or {}
+                stored_rt_id = stored.get("run_test_id")
+                existing = (
+                    RunTest._base_manager.filter(
+                        id=stored_rt_id, organization=organization
+                    )
+                    .select_related("agent_definition")
+                    .first()
+                    if isinstance(stored_rt_id, str) and stored_rt_id
+                    else None
+                )
+                if existing is not None and existing.agent_definition is not None:
+                    stored_ids = [
+                        str(sid) for sid in (stored.get("scenario_ids") or [])
+                    ]
+                    by_id = {str(s.id): s for s in existing.scenarios.all()}
+                    replayed_scenarios = [
+                        by_id[sid] for sid in stored_ids if sid in by_id
+                    ] or list(existing.scenarios.all())
+                    return existing, replayed_scenarios, existing.agent_definition
+
         # Resolved before the agent definition so a bad scenario id is still
         # the first thing reported (everything here is inside one
         # transaction, so the ordering buys error precedence, not less
@@ -675,6 +901,22 @@ def provision_alk_sim_run_test(
                 enable_tool_evaluation=enable_tool_evaluation,
             )
             run_test.scenarios.set(scenarios)
+            if norm_key is not None:
+                from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+                ALKSimulateIdempotency.objects.update_or_create(
+                    organization=organization,
+                    endpoint="provision",
+                    idempotency_key=norm_key,
+                    defaults={
+                        "request_fingerprint": fingerprint or "",
+                        "response_payload": {
+                            "run_test_id": str(run_test.id),
+                            "scenario_ids": [str(s.id) for s in scenarios],
+                            "agent_definition_id": str(agent_definition.id),
+                        },
+                    },
+                )
             return run_test, scenarios, agent_definition
 
         scenarios = _create_persona_scenarios(
@@ -695,6 +937,22 @@ def provision_alk_sim_run_test(
             enable_tool_evaluation=enable_tool_evaluation,
         )
         run_test.scenarios.set(scenarios)
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+            ALKSimulateIdempotency.objects.update_or_create(
+                organization=organization,
+                endpoint="provision",
+                idempotency_key=norm_key,
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "run_test_id": str(run_test.id),
+                        "scenario_ids": [str(s.id) for s in scenarios],
+                        "agent_definition_id": str(agent_definition.id),
+                    },
+                },
+            )
 
     return run_test, scenarios, agent_definition
 
@@ -1098,6 +1356,7 @@ def create_alk_sim_test_execution(
     harness_job_id: str | None = None,
     agent_version: AgentVersion | None = None,
     result_sink: str | None = None,
+    idempotency_key: str | None = None,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1108,81 +1367,153 @@ def create_alk_sim_test_execution(
     ``result_sink`` names who records the execution's call results (see
     ``RESULT_SINK_KEY``); none is recorded when it is not given.
     """
-    active = run_test.scenarios.filter(deleted=False)
-    active_scenario_ids = list(active.values_list("id", flat=True))
-    if scenario_ids:
-        requested = {str(sid) for sid in scenario_ids}
-        allowed = {str(sid) for sid in active_scenario_ids}
-        chosen = [sid for sid in scenario_ids if str(sid) in allowed]
-        missing = requested - allowed
-        if missing:
-            raise ALKSimulateIngestionError(
-                f"Scenarios not attached to this run test: {sorted(missing)}"
+    norm_key = _normalize_idempotency_key(idempotency_key)
+    fingerprint = (
+        _idempotency_fingerprint(
+            {
+                "run_test_id": str(run_test.id),
+                "scenario_ids": [str(sid) for sid in scenario_ids]
+                if scenario_ids is not None
+                else None,
+                "scenario_selectors": scenario_selectors,
+                "simulator_agent_id": (
+                    str(simulator_agent.id) if simulator_agent is not None else None
+                ),
+                "harness_job_id": (
+                    str(harness_job_id) if harness_job_id is not None else None
+                ),
+                "agent_version_id": (
+                    str(agent_version.id) if agent_version is not None else None
+                ),
+                "result_sink": result_sink,
+            }
+        )
+        if norm_key is not None
+        else None
+    )
+
+    with transaction.atomic():
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+            from simulate.services.harness_agent_versions import advisory_xact_lock
+
+            advisory_xact_lock(
+                f"simulate.alk_start:{run_test.organization_id}:{norm_key}"
             )
-    else:
-        chosen = [str(sid) for sid in active_scenario_ids]
-
-    selector_metadata = {}
-    attached = list(active.filter(id__in=chosen)) if scenario_selectors else []
-    if (
-        scenario_selectors
-        and len(attached) == 1
-        and (attached[0].metadata or {}).get("origin") == GROUPED_SCENARIOS_ORIGIN
-    ):
-        chosen = [str(attached[0].id)]
-        selector_metadata = _grouped_selector_metadata(
-            run_test, attached[0], scenario_selectors, with_ids=bool(scenario_ids)
-        )
-    elif scenario_selectors and not scenario_ids:
-        chosen = []
-        used: set[str] = set()
-        for selector in scenario_selectors:
-            scenario_key = str(selector.get("scenario_key") or "").strip()
-            persona_name = str(selector.get("persona_name") or "").strip()
-            exact = []
-            fallback = []
-            for scenario in attached:
-                if str(scenario.id) in used:
-                    continue
-                persona = (scenario.metadata or {}).get("persona") or {}
-                if str(persona.get("scenario_key") or "") == scenario_key:
-                    exact.append(scenario)
-                identity = persona.get("persona") or {}
-                stored_name = str(identity.get("name") or persona.get("name") or "")
-                if persona_name and stored_name == persona_name:
-                    fallback.append(scenario)
-            matches = exact or fallback
-            if len(matches) != 1:
-                label = scenario_key or persona_name or "<empty>"
-                raise ALKSimulateIngestionError(
-                    f"Scenario selector {label!r} matched {len(matches)} saved scenarios"
+            record = ALKSimulateIdempotency.objects.filter(
+                organization_id=run_test.organization_id,
+                endpoint="start",
+                idempotency_key=norm_key,
+            ).first()
+            if record is not None:
+                if record.request_fingerprint != fingerprint:
+                    raise ALKSimulateIdempotencyConflictError(
+                        "Idempotency-Key was already used with a different start payload"
+                    )
+                stored_te_id = (record.response_payload or {}).get("test_execution_id")
+                existing = (
+                    TestExecution._base_manager.filter(
+                        id=stored_te_id,
+                        run_test__organization_id=run_test.organization_id,
+                    ).first()
+                    if isinstance(stored_te_id, str) and stored_te_id
+                    else None
                 )
-            selected = matches[0]
-            chosen.append(str(selected.id))
-            used.add(str(selected.id))
+                if existing is not None:
+                    return existing
 
-    if not chosen:
-        raise ALKSimulateIngestionError(
-            "run_test has no scenarios; attach at least one before starting an ALK execution"
-        )
+        active = run_test.scenarios.filter(deleted=False)
+        active_scenario_ids = list(active.values_list("id", flat=True))
+        if scenario_ids:
+            requested = {str(sid) for sid in scenario_ids}
+            allowed = {str(sid) for sid in active_scenario_ids}
+            chosen = [sid for sid in scenario_ids if str(sid) in allowed]
+            missing = requested - allowed
+            if missing:
+                raise ALKSimulateIngestionError(
+                    f"Scenarios not attached to this run test: {sorted(missing)}"
+                )
+        else:
+            chosen = [str(sid) for sid in active_scenario_ids]
 
-    test_execution = TestExecution.objects.create(
-        run_test=run_test,
-        status=TestExecution.ExecutionStatus.PENDING,
-        started_at=timezone.now(),
-        total_scenarios=len(chosen),
-        scenario_ids=[str(sid) for sid in chosen],
-        picked_up_by_executor=True,
-        simulator_agent=simulator_agent or run_test.simulator_agent,
-        agent_definition=run_test.agent_definition,
-        agent_version=agent_version or resolved_agent_version(run_test),
-        execution_metadata={
+        selector_metadata = {}
+        attached = list(active.filter(id__in=chosen)) if scenario_selectors else []
+        if (
+            scenario_selectors
+            and len(attached) == 1
+            and (attached[0].metadata or {}).get("origin") == GROUPED_SCENARIOS_ORIGIN
+        ):
+            chosen = [str(attached[0].id)]
+            selector_metadata = _grouped_selector_metadata(
+                run_test, attached[0], scenario_selectors, with_ids=bool(scenario_ids)
+            )
+        elif scenario_selectors and not scenario_ids:
+            chosen = []
+            used: set[str] = set()
+            for selector in scenario_selectors:
+                scenario_key = str(selector.get("scenario_key") or "").strip()
+                persona_name = str(selector.get("persona_name") or "").strip()
+                exact = []
+                fallback = []
+                for scenario in attached:
+                    if str(scenario.id) in used:
+                        continue
+                    persona = (scenario.metadata or {}).get("persona") or {}
+                    if str(persona.get("scenario_key") or "") == scenario_key:
+                        exact.append(scenario)
+                    identity = persona.get("persona") or {}
+                    stored_name = str(identity.get("name") or persona.get("name") or "")
+                    if persona_name and stored_name == persona_name:
+                        fallback.append(scenario)
+                matches = exact or fallback
+                if len(matches) != 1:
+                    label = scenario_key or persona_name or "<empty>"
+                    raise ALKSimulateIngestionError(
+                        f"Scenario selector {label!r} matched {len(matches)} saved scenarios"
+                    )
+                selected = matches[0]
+                chosen.append(str(selected.id))
+                used.add(str(selected.id))
+
+        if not chosen:
+            raise ALKSimulateIngestionError(
+                "run_test has no scenarios; attach at least one before starting an ALK execution"
+            )
+
+        execution_metadata = {
             **selector_metadata,
             **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
             **({RESULT_SINK_KEY: result_sink} if result_sink else {}),
             GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-        },
-    )
+        }
+
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.PENDING,
+            started_at=timezone.now(),
+            total_scenarios=len(chosen),
+            scenario_ids=[str(sid) for sid in chosen],
+            picked_up_by_executor=True,
+            simulator_agent=simulator_agent or run_test.simulator_agent,
+            agent_definition=run_test.agent_definition,
+            agent_version=agent_version or resolved_agent_version(run_test),
+            execution_metadata=execution_metadata,
+        )
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+            ALKSimulateIdempotency.objects.update_or_create(
+                organization_id=run_test.organization_id,
+                endpoint="start",
+                idempotency_key=norm_key,
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "test_execution_id": str(test_execution.id),
+                        "run_test_id": str(run_test.id),
+                    },
+                },
+            )
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
@@ -1216,10 +1547,24 @@ def create_alk_sim_call_execution_batch(
     An explicit ``count`` selects at most that exact number of remaining rows.
     When omitted, the legacy ``batch_size + 1`` behavior is preserved.
 
+    A ``count`` that covers every expected row cannot be a page: it asks for
+    the whole execution again, e.g. after an earlier page's response was lost.
+    Such a request also gets back rows an earlier call claimed that have not
+    started yet (still PENDING), in canonical order, so a retry after a lost
+    or failed page sees the same ids instead of only the unclaimed rest or a
+    nothing-to-create error. Rows that started or finished are never
+    re-issued.
+
     With ``sdk_caller``, only an execution the SDK start route marked as its
     own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
     platform (``is_platform_owned_call``) is never claimed; both checked under
     the execution's row lock, which a hosted rerun's hand-over also takes.
+
+    Without ``sdk_caller`` (internal runner): on an SDK-started execution
+    (``result_sink == "sdk"``), only rows already handed over to the platform
+    are adopted and no new rows are created; on any other execution without a
+    platform sink, rows created or adopted are stamped with
+    ``HOSTED_RUNNER_RESULT_SINK`` so an SDK caller cannot write them.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -1230,6 +1575,16 @@ def create_alk_sim_call_execution_batch(
         )
         if sdk_caller and not is_sdk_owned_execution(locked_execution):
             raise ALKSimulateExecutionNotFoundError("Test execution not found")
+        execution_metadata = locked_execution.execution_metadata or {}
+        execution_sink = execution_metadata.get(RESULT_SINK_KEY)
+        # On an SDK-started execution, the internal runner claims only rows
+        # explicitly handed over for a hosted rerun and never creates new rows.
+        handed_over_only = not sdk_caller and execution_sink == SDK_RESULT_SINK
+        # On any other execution without a platform sink (native or pre-deploy),
+        # stamp rows created or adopted by an internal batch for the hosted runner.
+        stamp_hosted_runner = (
+            not sdk_caller and execution_sink not in PLATFORM_RESULT_SINKS
+        )
         expected_calls = _build_expected_call_executions(locked_execution)
         existing_calls = list(
             locked_execution.calls.select_for_update()
@@ -1237,22 +1592,37 @@ def create_alk_sim_call_execution_batch(
             .order_by("created_at", "id")
         )
         existing_by_key = {_call_execution_key(call): call for call in existing_calls}
+        # A whole-execution request re-issues claimed rows that have not started.
+        reclaim_pending = (
+            count is not None
+            and len(expected_calls) > 0
+            and count >= len(expected_calls)
+        )
 
         available: list[tuple[CallExecution, bool]] = []
         for expected_call in expected_calls:
             existing_call = existing_by_key.get(_call_execution_key(expected_call))
             if existing_call is None:
-                available.append((expected_call, False))
+                if not handed_over_only:
+                    available.append((expected_call, False))
                 continue
 
-            is_unclaimed = (
+            is_claimable = (
                 existing_call.status == CallExecution.CallStatus.PENDING
-                and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
+                and (
+                    reclaim_pending
+                    or not (existing_call.call_metadata or {}).get(
+                        _ALK_BATCH_CLAIMED_KEY
+                    )
+                )
             )
-            # A call handed to the platform is the platform's runner's to claim.
+            # A call handed to the platform is the platform's runner's to claim;
+            # on an SDK-started execution, the runner claims only handed-over calls.
             if sdk_caller and is_platform_owned_call(existing_call):
-                is_unclaimed = False
-            if is_unclaimed:
+                is_claimable = False
+            elif handed_over_only and not is_platform_owned_call(existing_call):
+                is_claimable = False
+            if is_claimable:
                 available.append((existing_call, True))
 
         if not available:
@@ -1268,6 +1638,8 @@ def create_alk_sim_call_execution_batch(
         for call, already_exists in selected:
             metadata = dict(call.call_metadata or {})
             metadata[_ALK_BATCH_CLAIMED_KEY] = True
+            if stamp_hosted_runner and not is_platform_owned_call(call):
+                metadata[RESULT_SINK_KEY] = HOSTED_RUNNER_RESULT_SINK
             call.call_metadata = metadata
             if already_exists:
                 adopted.append(call)
@@ -1343,9 +1715,10 @@ def mark_alk_sim_call_ongoing(
 ) -> bool:
     """Flip a pre-created PENDING call row to ONGOING when its case starts.
 
-    A single PENDING-gated UPDATE, so it is idempotent and a late/duplicate ping
-    can never clobber a terminal result — a row already COMPLETED/FAILED/CANCELLED
-    (or already ONGOING) is left untouched. Returns whether a row transitioned.
+    PENDING-gated under the row lock, so it is idempotent and a late/duplicate
+    ping can never clobber a terminal result — a row already COMPLETED/FAILED/
+    CANCELLED (or already ONGOING) is left untouched. A voice call keeps when it
+    first went ONGOING. Returns whether a row transitioned.
 
     With ``sdk_caller``, a call an SDK caller may not write (see
     ``sdk_writable_calls``) is left untouched; checked with the row locked.
@@ -1365,11 +1738,21 @@ def mark_alk_sim_call_ongoing(
 
 
 def _flip_pending_to_ongoing(call_execution_id) -> bool:
-    updated = CallExecution.objects.filter(
-        id=call_execution_id,
-        status=CallExecution.CallStatus.PENDING,
-    ).update(status=CallExecution.CallStatus.ONGOING)
-    return bool(updated)
+    with transaction.atomic():
+        call = (
+            CallExecution.objects.select_for_update()
+            .filter(id=call_execution_id, status=CallExecution.CallStatus.PENDING)
+            .first()
+        )
+        if call is None:
+            return False
+        call.status = CallExecution.CallStatus.ONGOING
+        if call.simulation_call_type == CallExecution.SimulationCallType.VOICE:
+            metadata = call.call_metadata or {}
+            metadata.setdefault(ALK_ONGOING_AT_KEY, timezone.now().isoformat())
+            call.call_metadata = metadata
+        call.save(update_fields=["status", "call_metadata", "updated_at"])
+        return True
 
 
 def ingest_alk_sim_result(
@@ -1405,6 +1788,7 @@ def ingest_alk_sim_result(
             "ALK result can only be submitted to VOICE or TEXT call executions"
         )
 
+    sealed_retry = False
     with transaction.atomic():
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
@@ -1416,9 +1800,15 @@ def ingest_alk_sim_result(
         if refuse_finished and is_terminal_call(call_execution):
             if not is_sealed_result_retry(call_execution, payload):
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
-            return sealed_retry_outcome(call_execution)
-        _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+            sealed_retry = True
+        else:
+            _claim_result_digest(call_execution, payload)
+            _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+
+    if sealed_retry:
+        # Run the parent roll-up after releasing the call row lock so this path
+        # never locks CallExecution -> TestExecution opposite to /batch and reruns.
+        return sealed_retry_outcome(call_execution)
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1498,7 +1888,7 @@ def ingest_alk_sim_result(
                 ),
             )
 
-    _roll_up_external_execution(call_execution.test_execution_id)
+    all_terminal = _roll_up_external_execution(call_execution.test_execution_id)
 
     try:
         notify_simulation_update(
@@ -1513,12 +1903,15 @@ def ingest_alk_sim_result(
 
     # Roll up parent TestExecution when children reach terminal states — mirrors
     # store_chat_messages so the frontend's simulation-runs grid actually moves
-    # off "pending" once a call lands.
+    # off "pending" once a call lands. Debounce non-terminal bursts to at most
+    # one pending monitor per execution while always dispatching once all calls
+    # have reached a terminal state.
     try:
-        from simulate.tasks.chat_sim import monitor_test_execution_for_chat
+        from simulate.tasks.chat_sim import enqueue_monitor_test_execution_for_chat
 
-        monitor_test_execution_for_chat.apply_async(
-            args=(str(call_execution.test_execution_id),)
+        enqueue_monitor_test_execution_for_chat(
+            str(call_execution.test_execution_id),
+            force=all_terminal,
         )
     except Exception:
         logger.exception(
@@ -1561,26 +1954,29 @@ def _claim_result_digest(
     call_execution.call_metadata = metadata
 
 
-def _roll_up_external_execution(test_execution_id) -> None:
+def _roll_up_external_execution(test_execution_id) -> bool:
     """Synchronously close an SDK-owned parent once all child calls finish.
 
     The regular platform executor has Temporal/Celery monitoring its lifecycle.
     An external SDK runner does not, so ingestion itself must make the terminal
     transition deterministic. Async monitoring still runs for summaries and
     notifications, but the list view no longer depends on a worker race.
+
+    Returns ``True`` when every non-deleted call on the execution is in a
+    terminal state, ``False`` otherwise.
     """
     calls = CallExecution.objects.filter(
         test_execution_id=test_execution_id, deleted=False
     )
     if not calls.exists():
-        return
+        return False
     terminal = (
         CallExecution.CallStatus.COMPLETED,
         CallExecution.CallStatus.FAILED,
         CallExecution.CallStatus.CANCELLED,
     )
     if calls.exclude(status__in=terminal).exists():
-        return
+        return False
 
     # Transport, not verdicts; scenario outcomes are counted on the job.
     completed_calls = calls.filter(status=CallExecution.CallStatus.COMPLETED).count()
@@ -1610,6 +2006,7 @@ def _roll_up_external_execution(test_execution_id) -> None:
             completed_at=timezone.now(),
             **counts,
         )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1784,6 +2181,9 @@ def _build_manifest_call_executions(
                 "A selected scenario row is no longer available"
             )
 
+    run_persona = (test_execution.execution_metadata or {}).get("persona")
+    if not isinstance(run_persona, dict):
+        run_persona = None
     test_executor = TestExecutor(initialize_voice_service=False)
     expected: list[CallExecution] = []
     for entry in execution_manifest:
@@ -1812,13 +2212,21 @@ def _build_manifest_call_executions(
             call_type=call_type,
             agent_description=agent_description,
         )
-        call.call_metadata.update(
-            {
-                "harness_execution_key": entry["execution_key"],
-                SCENARIO_KEY: entry["scenario_key"],
-                "harness_trial_index": entry["trial_index"],
-            }
-        )
+        extra_call_meta: dict[str, Any] = {
+            "harness_execution_key": entry["execution_key"],
+            SCENARIO_KEY: entry["scenario_key"],
+            "harness_trial_index": entry["trial_index"],
+        }
+        if run_persona is not None:
+            extra_call_meta["persona"] = dict(run_persona)
+            if run_persona.get("id"):
+                extra_call_meta["persona_id"] = run_persona["id"]
+            if run_persona.get("name"):
+                extra_call_meta["persona_name"] = run_persona["name"]
+            languages = run_persona.get("languages")
+            if isinstance(languages, list) and languages:
+                extra_call_meta["language"] = str(languages[0])
+        call.call_metadata.update(extra_call_meta)
         expected.append(call)
     return expected
 
@@ -1951,9 +2359,21 @@ def _build_call_execution(
     )
 
 
+_BOUND_LIVEKIT_KEYS = ("workflow_id", "bridge_room_sid")
+
+
 def _apply_payload(
     call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
 ) -> None:
+    is_voice = (
+        call_execution.simulation_call_type == CallExecution.SimulationCallType.VOICE
+    )
+    # A charged voice call keeps the duration it was billed for.
+    duration_frozen = (
+        is_voice
+        and bool((call_execution.call_metadata or {}).get("cost_deducted"))
+        and call_execution.duration_seconds is not None
+    )
     call_execution.status = _STATUS_MAP[payload["status"]]
 
     started_at = payload.get("started_at")
@@ -1975,12 +2395,29 @@ def _apply_payload(
         raise ALKSimulateIngestionError("the call cannot end before it started")
 
     duration = payload.get("duration_seconds")
-    if duration is not None:
-        call_execution.duration_seconds = duration
-    elif call_execution.started_at and call_execution.ended_at:
-        call_execution.duration_seconds = int(
-            (call_execution.ended_at - call_execution.started_at).total_seconds()
+    stored_duration = call_execution.duration_seconds
+    span = (
+        int((call_execution.ended_at - call_execution.started_at).total_seconds())
+        if call_execution.started_at and call_execution.ended_at
+        else None
+    )
+    if (
+        sdk_caller
+        and is_voice
+        and duration is not None
+        and started_at
+        and ended_at
+        and abs(duration - (ended_at - started_at).total_seconds())
+        > _DURATION_TIMES_TOLERANCE_SECONDS
+    ):
+        raise ALKSimulateIngestionError(
+            "the call's duration does not match its start and end times"
         )
+    if not duration_frozen:
+        if duration is not None:
+            call_execution.duration_seconds = duration
+        elif span is not None:
+            call_execution.duration_seconds = span
     if sdk_caller:
         _refuse_unbillable_duration(call_execution)
 
@@ -1992,13 +2429,19 @@ def _apply_payload(
             setattr(call_execution, field, value)
 
     recording_url = payload.get("recording_url")
-    if recording_url:
-        call_execution.recording_url = recording_url
-        call_execution.recording_available = True
-
     stereo = payload.get("stereo_recording_url")
-    if stereo:
-        call_execution.stereo_recording_url = stereo
+    if recording_url or stereo:
+        run_test_id = (
+            call_execution.test_execution.run_test_id
+            if call_execution.test_execution_id
+            else None
+        )
+        if _recordings_allowed_for_upload(run_test_id):
+            if recording_url:
+                call_execution.recording_url = recording_url
+                call_execution.recording_available = True
+            if stereo:
+                call_execution.stereo_recording_url = stereo
 
     costs = payload.get("costs") or {}
     for field in _COST_FIELDS:
@@ -2007,9 +2450,33 @@ def _apply_payload(
 
     provider_data = payload.get("provider_call_data")
     if provider_data is not None:
-        existing = call_execution.provider_call_data or {}
+        existing = dict(call_execution.provider_call_data or {})
+        existing_lk = existing.get("livekit")
+        # The bound workflow and SIP bridge room SID belong to the dispatch, not
+        # to the result payload, so they survive the livekit bucket's replacement.
+        bound_lk = (
+            {k: existing_lk[k] for k in _BOUND_LIVEKIT_KEYS if existing_lk.get(k)}
+            if isinstance(existing_lk, dict)
+            else {}
+        )
         if provider_data and set(provider_data.keys()).issubset(SupportedProviders):
-            existing.update(provider_data)
+            for provider_key, provider_val in provider_data.items():
+                if provider_key == "livekit" and isinstance(provider_val, dict):
+                    sanitized_lk = {
+                        k: v
+                        for k, v in provider_val.items()
+                        if k not in _BOUND_LIVEKIT_KEYS
+                    }
+                    sanitized_lk.update(bound_lk)
+                    existing["livekit"] = sanitized_lk
+                else:
+                    existing[provider_key] = provider_val
+        elif isinstance(provider_data, dict):
+            sanitized_lk = {
+                k: v for k, v in provider_data.items() if k not in _BOUND_LIVEKIT_KEYS
+            }
+            sanitized_lk.update(bound_lk)
+            existing["livekit"] = sanitized_lk
         else:
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing
@@ -2020,7 +2487,7 @@ def _apply_payload(
         incoming = {
             k: v
             for k, v in payload["call_metadata"].items()
-            if k not in _RESERVED_CALL_METADATA_KEYS
+            if not _is_reserved_result_metadata_key(k)
         }
         merged = call_execution.call_metadata or {}
         merged.update(incoming)
@@ -2098,7 +2565,14 @@ def _apply_payload(
             call_execution.transcript_available = True
 
         _apply_conversation_metrics(call_execution)
-        # The transcript can supply the duration when the result gave none.
+        if not duration_frozen:
+            # A re-PATCH that omits the duration cannot lower the stored one.
+            _bound_billed_voice_duration(
+                call_execution,
+                duration if duration is not None else stored_duration,
+                span,
+                sdk_caller=sdk_caller,
+            )
         if sdk_caller:
             _refuse_unbillable_duration(call_execution)
         call_execution.save()
@@ -2252,10 +2726,61 @@ def _reconcile_template_row_attribution(
         call_execution.call_metadata = merged
 
 
+def _billing_now() -> datetime:
+    return timezone.now()
+
+
+def _transcript_end_seconds(call_execution: CallExecution) -> int | None:
+    """The stored transcript's last end offset in whole seconds; None when no
+    turn has a positive end offset."""
+    last_end_ms = CallTranscript.objects.filter(
+        call_execution=call_execution
+    ).aggregate(last_end=Max("end_time_ms"))["last_end"]
+    if not last_end_ms or last_end_ms <= 0:
+        return None
+    return int(round(last_end_ms / 1000.0))
+
+
+def _bound_billed_voice_duration(
+    call_execution: CallExecution,
+    reported: int | None,
+    span: int | None,
+    *,
+    sdk_caller: bool,
+) -> None:
+    """Bill the longest of the reported duration, the call's start-to-end span
+    and its transcript; the internal runner's is also held to the longest call
+    and to the time since its case-started ping. Nothing to bill leaves the
+    duration as it is."""
+    billed = max(reported or 0, span or 0, _transcript_end_seconds(call_execution) or 0)
+    if billed <= 0:
+        return
+    metadata = call_execution.call_metadata or {}
+    if not sdk_caller:
+        cap = MAX_RESULT_DURATION_SECONDS
+        ongoing_at = parse_datetime(str(metadata.get(ALK_ONGOING_AT_KEY) or ""))
+        if ongoing_at is not None:
+            elapsed = math.ceil((_billing_now() - ongoing_at).total_seconds())
+            cap = min(cap, max(0, elapsed) + _PING_CLOCK_LEEWAY_SECONDS)
+        if billed > cap:
+            logger.warning(
+                "alk_sim_duration_clamped",
+                call_execution_id=str(call_execution.id),
+                reported=reported,
+                billed=billed,
+                cap=cap,
+            )
+            billed = cap
+    call_execution.duration_seconds = billed
+    if reported is not None and reported != billed:
+        metadata[ALK_REPORTED_DURATION_KEY] = reported
+        call_execution.call_metadata = metadata
+
+
 def _refuse_unbillable_duration(call_execution: CallExecution) -> None:
     """Raise unless the call's duration, whatever supplied it, lies between zero
     and the longest call a simulator agent can run. Applied to an SDK caller's
-    results; the internal runner's are taken as reported."""
+    results; the internal runner's are held to ``_bound_billed_voice_duration``."""
     duration = call_execution.duration_seconds
     if duration is None:
         return
@@ -2424,7 +2949,7 @@ def _deduct_alk_sim_cost_once(call_execution: CallExecution) -> None:
     from simulate.services.test_executor import TestExecutor
 
     try:
-        TestExecutor._deduct_call_cost(call_execution)
+        TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
     except Exception:
         logger.exception(
             "alk_sim_cost_deduct_failed", call_execution_id=str(call_execution.id)
@@ -2554,12 +3079,9 @@ def _apply_conversation_metrics(call_execution: CallExecution) -> None:
     # explicit duration and no start/end timestamps — the last segment's
     # end offset is the best observed call length.
     if call_execution.duration_seconds is None:
-        last_end_ms = max(
-            (t.end_time_ms or 0 for t in transcripts),
-            default=0,
-        )
-        if last_end_ms > 0:
-            call_execution.duration_seconds = int(round(last_end_ms / 1000.0))
+        last_end = _transcript_end_seconds(call_execution)
+        if last_end is not None:
+            call_execution.duration_seconds = last_end
 
 
 def _extract_llm_token_usage(
@@ -2873,11 +3395,16 @@ def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
 def _dispatch_evaluations_once(
     call_execution: CallExecution, eval_config_ids: list[str] | None = None
 ) -> bool:
+    from simulate.services.harness_workers import current_reset_token
+
     now = timezone.now()
+    claimed_reset = ""
 
     def _claim(metadata: dict) -> bool:
+        nonlocal claimed_reset
         if metadata.get("eval_started"):
             return False
+        claimed_reset = current_reset_token(call_execution.id)
         metadata["eval_started"] = True
         if eval_config_ids is not None:
             stamp_eval_queued(metadata, eval_config_ids, now=now)
@@ -2892,7 +3419,8 @@ def _dispatch_evaluations_once(
     call_execution.call_metadata = call_metadata
     try:
         _run_simulate_evaluations_task.apply_async(
-            args=(str(call_execution.id), eval_config_ids)
+            args=(str(call_execution.id), eval_config_ids),
+            kwargs={"expected_reset": claimed_reset},
         )
         return True
     except Exception as dispatch_error:
@@ -2907,10 +3435,12 @@ def _dispatch_evaluations_once(
             metadata["eval_dispatch_failed"] = error_text
 
         # Locked too: a CSAT state or stamp written while the broker timed out
-        # must survive this write.
-        call_execution.call_metadata = locked_call_metadata_update(
-            call_execution.id, _release
+        # must survive this write, and a rerun reset must not be overwritten.
+        released = locked_call_metadata_update(
+            call_execution.id, _release, expected_reset=claimed_reset
         )
+        if released is not None:
+            call_execution.call_metadata = released
         return False
 
 

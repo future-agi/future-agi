@@ -308,7 +308,11 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 
 	h.setAgentccHeaders(w, rc)
 	if statusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		body, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			body = withheldErrorBody
+		}
 		models.WriteError(w, withheldNativeFailure(rc, statusCode, body))
 		return
 	}
@@ -886,6 +890,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, err)
 		return
 	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
+		return
+	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -1136,6 +1144,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
 		return
 	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
