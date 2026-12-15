@@ -60,6 +60,7 @@ from tfc.utils.distributed_locks import distributed_lock_manager  # noqa: F401
 from tfc.utils.distributed_state import evaluation_tracker
 from tfc.utils.error_codes import get_error_for_api_status
 from tfc.utils.media_tools import MediaToolUnavailable
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.observation_span import EvalLogger
 
 logger = structlog.get_logger(__name__)
@@ -501,11 +502,11 @@ def process_single_evaluation(user_eval_metric):
                 updated_at=now,
             )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_single_evaluation_error",
             eval_id=str(eval_id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -630,12 +631,12 @@ def process_experiment_evaluation(user_eval_metric):
                 experiment_id=str(experiment_id),
             )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_experiment_evaluation_error",
             experiment_id=str(experiment_id),
             eval_metric_id=str(user_eval_metric.id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -707,7 +708,11 @@ def execute_evaluation():
             process_evaluation_single_task.apply_async(args=(eval,))
 
     except Exception as e:
-        logger.error(f"Fatal error in execute_evaluation: {str(e)}")
+        logger.error(
+            "execute_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         raise
 
 
@@ -903,9 +908,12 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             f"Completed processing batch of {len(row_ids)} rows for column {column_id}"
         )
 
-    except Exception as e:
-        logger.exception(
-            f"Error in process_eval_batch_async_task for column {column_id}: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - task boundary; sanitized log
+        logger.error(
+            "process_eval_batch_async_task_failed",
+            column_id=str(column_id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
     finally:
         close_old_connections()

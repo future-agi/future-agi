@@ -2941,7 +2941,8 @@ def resolve_source_objects_bulk(
     project_id=None,
     organization=None,
     workspace=None,
-    raise_on_error=False,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
 ):
     """Batch sibling of :func:`resolve_source_object` for the enumerated add path.
 
@@ -2960,9 +2961,11 @@ def resolve_source_objects_bulk(
     the per-item resolver (bounded — a point read per id). PG kinds resolve regardless.
 
     ``raise_on_error`` re-raises a CH batch read failure instead of reading it as
-    "absent" (a caller that must not report a miss for an outage). It also skips the
-    fail-open per-item fallback: with a pinned *project_id* the tenant gate refused,
-    nothing that fallback finds could be added anyway."""
+    "absent" (a caller that must not report a miss for an outage).
+
+    When *failed_types* is supplied (and *raise_on_error* is False), a store read
+    failure logs ``ch_bulk_resolve_failed`` and records the affected ``source_type``
+    in *failed_types* so the caller can distinguish an outage from a missing source."""
     from collections import defaultdict
 
     ids_by_type: dict[str, list[str]] = defaultdict(list)
@@ -2996,6 +2999,7 @@ def resolve_source_objects_bulk(
                     organization=organization,
                     workspace=workspace,
                     raise_on_error=raise_on_error,
+                    failed_types=failed_types,
                 )
             )
         else:
@@ -3011,17 +3015,33 @@ def resolve_source_objects_bulk(
 
 
 def _resolve_ch_sources_bulk(
-    source_type, ids, *, project_id, organization, workspace, raise_on_error=False
+    source_type,
+    ids,
+    *,
+    project_id,
+    organization,
+    workspace,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
 ):
     """Resolve CH-native sources (trace / observation_span / trace_session) for the add
     path → ``{(source_type, str(id)): source_obj}``. With *project_id* (already tenant-
     gated by the caller): one scoped, LEAN batch read — the only shape that stays under
     the gateway timeout at scale. Without it: per-item fallback via
     :func:`resolve_source_object` (bounded — a point read per id, never a full scan).
-    FAIL OPEN on CH errors is inherited from the batch helpers (a miss ⇒ the id is
-    absent ⇒ the caller reports it as an add error)."""
+    When *failed_types* is passed, store read failures still log
+    ``ch_bulk_resolve_failed`` and record *source_type* in *failed_types* so callers
+    can return a retryable error instead of reporting the sources as not found."""
     if not ids:
         return {}
+
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    log_source_type = {
+        QueueItemSourceType.TRACE.value: "trace",
+        QueueItemSourceType.OBSERVATION_SPAN.value: "span",
+        QueueItemSourceType.TRACE_SESSION.value: "session",
+    }.get(source_type, str(source_type))
 
     if not project_id:
         if len(ids) > _CH_BULK_FALLBACK_WARN:
@@ -3032,54 +3052,95 @@ def _resolve_ch_sources_bulk(
             )
         resolved = {}
         for source_id in ids:
-            obj = resolve_source_object(
-                source_type,
-                source_id,
-                organization=organization,
-                workspace=workspace,
-            )
+            try:
+                obj = resolve_source_object(
+                    source_type,
+                    source_id,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except UnscopedSpanReadError:
+                raise
+            except Exception as exc:
+                if raise_on_error:
+                    raise
+                _ch_batch_read_failed(
+                    exc,
+                    raise_on_error=False,
+                    source_type=log_source_type,
+                    count=len(ids),
+                    caller="add_items",
+                )
+                if failed_types is not None:
+                    failed_types.add(source_type)
+                return {}
             if obj is not None:
                 resolved[(source_type, str(source_id))] = obj
         return resolved
 
     pid = str(project_id)
-    if source_type == QueueItemSourceType.TRACE.value:
-        roots = _batch_ch_trace_roots(
-            ids, project_id=pid, caller="add_items", raise_on_error=raise_on_error
-        )
-        return {
-            (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
-            for trace_id, root in roots.items()
-            if root is not None
-        }
-    if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-        spans = _batch_ch_spans(
-            ids,
-            project_id=pid,
-            include_heavy=False,
-            caller="add_items",
-            reject_ambiguous_ids=True,
-            raise_on_error=raise_on_error,
-        )
-        return {(source_type, str(span_id)): span for span_id, span in spans.items()}
-    if source_type == QueueItemSourceType.TRACE_SESSION.value:
-        fields_by_id = _batch_ch_session_fields(
-            ids, project_id=pid, caller="add_items", raise_on_error=raise_on_error
-        )
-        resolved = {}
-        for session_id, fields in fields_by_id.items():
-            if not fields:
-                continue
-            session_pid = fields.get("project_id")
-            resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
-                id=str(session_id),
-                project_id=str(session_pid) if session_pid else None,
-                name=fields.get("display_name")
-                or fields.get("external_session_id")
-                or "",
-                first_seen=fields.get("first_seen"),
+    strict_read = raise_on_error or failed_types is not None
+    try:
+        if source_type == QueueItemSourceType.TRACE.value:
+            roots = _batch_ch_trace_roots(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
             )
-        return resolved
+            return {
+                (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
+                for trace_id, root in roots.items()
+                if root is not None
+            }
+        if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
+            spans = _batch_ch_spans(
+                ids,
+                project_id=pid,
+                include_heavy=False,
+                caller="add_items",
+                reject_ambiguous_ids=True,
+                raise_on_error=strict_read,
+            )
+            return {
+                (source_type, str(span_id)): span for span_id, span in spans.items()
+            }
+        if source_type == QueueItemSourceType.TRACE_SESSION.value:
+            fields_by_id = _batch_ch_session_fields(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
+            )
+            resolved = {}
+            for session_id, fields in fields_by_id.items():
+                if not fields:
+                    continue
+                session_pid = fields.get("project_id")
+                resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
+                    id=str(session_id),
+                    project_id=str(session_pid) if session_pid else None,
+                    name=fields.get("display_name")
+                    or fields.get("external_session_id")
+                    or "",
+                    first_seen=fields.get("first_seen"),
+                )
+            return resolved
+    except UnscopedSpanReadError:
+        raise
+    except Exception as exc:
+        if raise_on_error:
+            raise
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=False,
+            source_type=log_source_type,
+            count=len(ids),
+            caller="add_items",
+        )
+        if failed_types is not None:
+            failed_types.add(source_type)
+        return {}
     return {}
 
 

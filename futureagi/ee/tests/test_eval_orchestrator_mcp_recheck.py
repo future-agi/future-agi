@@ -517,7 +517,11 @@ class TestEvalOrchestratorMCPRecheck:
             connector.id,
             connector.organization_id,
             "remember",
-            (connector.server_url, connector.transport),
+            (
+                connector.server_url,
+                connector.transport,
+                mcp_proxy.MCPConnectorProxy._credential_fingerprint(connector),
+            ),
         )
         assert outcome["result"] == {"is_error": True, "content": "Attempt cancelled"}
         assert scripted_server.calls == []

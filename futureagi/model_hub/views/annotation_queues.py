@@ -6728,12 +6728,24 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         is project-scoped, like filter mode); without it the CH kinds resolve per item,
         bounded but unscoped. A caller that resolved *items_data* itself (its own
         deadline and failure handling) passes the result as *resolved*."""
+        failed_types: set[str] = set()
         if resolved is None:
             resolved = resolve_source_objects_bulk(
                 items_data,
                 project_id=project_id,
                 organization=request.organization,
                 workspace=getattr(request, "workspace", None),
+                failed_types=failed_types,
+            )
+
+        if failed_types:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                result=(
+                    "Could not resolve the selection right now — the source store "
+                    "is temporarily unavailable. Please retry."
+                ),
+                code="source_resolve_unavailable",
             )
 
         # Source resolution (potentially many CH reads for unpinned legacy
@@ -6756,6 +6768,26 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         organization = request.organization
         workspace = getattr(request, "workspace", None)
+
+        failed_types: set[str] = set()
+        if resolved is None:
+            resolved = resolve_source_objects_bulk(
+                items_data,
+                project_id=project_id,
+                organization=organization,
+                workspace=workspace,
+                failed_types=failed_types,
+            )
+
+        if failed_types:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                result=(
+                    "Could not resolve the selection right now — the source store "
+                    "is temporarily unavailable. Please retry."
+                ),
+                code="source_resolve_unavailable",
+            )
         duplicates = 0
         errors = []
         candidates = []
