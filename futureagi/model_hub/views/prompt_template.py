@@ -15,24 +15,6 @@ import structlog
 from tfc.ee_stub import _ee_stub
 from tfc.utils.ssrf_guard import safe_fetch
 
-_MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
-
-
-def _contains_truncation_marker(value: Any) -> bool:
-    """Return True if any nested string carries the MCP preview truncation marker."""
-    stack: list[Any] = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            if _MCP_TRUNCATION_MARKER in item:
-                return True
-        elif isinstance(item, dict):
-            stack.extend(item.values())
-        elif isinstance(item, (list, tuple)):
-            stack.extend(item)
-    return False
-
-
 try:
     from ee.agenthub.prompt_generate_agent.prompt_generate import (
         PromptGenerator,
@@ -219,6 +201,24 @@ from tfc.utils.storage import (
 from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
+
+_MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
+
+
+def _contains_truncation_marker(value: Any) -> bool:
+    """Return True if any nested string carries the MCP preview truncation marker."""
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _MCP_TRUNCATION_MARKER in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
