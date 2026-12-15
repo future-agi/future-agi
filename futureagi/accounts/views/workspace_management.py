@@ -1976,8 +1976,11 @@ class ResendInviteAPIView(APIView):
                 for access_id in access_ids:
                     cache.delete(f"access_token_{access_id}")
                 invalidate_challenges(target_user)
-            except Exception:
-                pass
+            except (OSError, RuntimeError):
+                logger.warning(
+                    "invite_resend_cache_cleanup_failed",
+                    user_id=str(target_user.pk),
+                )
 
             # Send invitation email with workspace context
             try:

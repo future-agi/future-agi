@@ -1843,8 +1843,11 @@ def accept_invitation_mail(request, uidb64, token):
                 for access_id in retired_access_ids:
                     cache.delete(f"access_token_{access_id}")
                 invalidate_challenges(user)
-            except Exception:
-                pass
+            except (OSError, RuntimeError):
+                logger.warning(
+                    "invite_password_set_cache_cleanup_failed",
+                    user_id=str(user.pk),
+                )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
