@@ -113,6 +113,7 @@ describe("refresh token transport", () => {
     ["post", "/accounts/2fa/verify/totp/", true],
     ["post", "/accounts/2fa/verify/recovery/", true],
     ["post", "/accounts/2fa/verify/passkey/", true],
+    ["post", "/accounts/change-password/", true],
     ["post", "/accounts/accept-invitation/uid/token/", true],
     ["post", "https://api.example.com/accounts/token/", true],
     ["get", "/accounts/accept-invitation/uid/token/", false],
