@@ -715,20 +715,22 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         await self.send_json(payload)
 
     async def _handle_stop(self, content=None):
-        if self._agent_task and not self._agent_task.done():
-            conv_id = getattr(self._agent_task, "_run_source_id", None)
-            await self._cancel_agent_task()
-            payload: dict[str, Any] = {"type": "stopped"}
-            if conv_id:
-                payload["data"] = {"conversation_id": str(conv_id)}
-            await self.send_json(payload)
-            return
-
-        target_conv_id = (
+        requested_conv_id = (
             (content or {}).get("conversation_id")
             if isinstance(content, dict)
             else None
-        ) or self._reconnected_conversation_id
+        )
+        if self._agent_task and not self._agent_task.done():
+            conv_id = getattr(self._agent_task, "_run_source_id", None)
+            if not requested_conv_id or str(conv_id) == str(requested_conv_id):
+                await self._cancel_agent_task()
+                payload: dict[str, Any] = {"type": "stopped"}
+                if conv_id:
+                    payload["data"] = {"conversation_id": str(conv_id)}
+                await self.send_json(payload)
+                return
+
+        target_conv_id = requested_conv_id or self._reconnected_conversation_id
         if not target_conv_id or self._explicit_workspace_unavailable:
             return
         if not await self._ensure_workspace():
@@ -857,8 +859,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             user_id=str(self.user.id) if self.user else None,
             workspace_id=str(self.workspace.id) if self.workspace else None,
         )
-        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
-        await self._stop_all_agent_runs()
+        try:
+            if not self._close_sent:
+                await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        finally:
+            await self._stop_all_agent_runs()
         return False
 
     def _access_refused(self) -> bool:
@@ -1543,7 +1548,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 delivered = await self._deliver_json(
                     {"type": "cancelled", "data": {"conversation_id": conversation_id}}
                 )
-                if not (delivered or self._access_refused() or self._socket_closed()):
+                if not (
+                    delivered
+                    or self._access_refused()
+                    or self._socket_closed()
+                    or self._close_sent
+                ):
                     await self.close(code=CHECK_UNAVAILABLE_CLOSE_CODE)
             return
         except Exception as e:
