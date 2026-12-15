@@ -22,9 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-YAML_PATH = (
-    Path(__file__).resolve().parent.parent / "agent" / "trajectory_quality.yaml"
-)
+YAML_PATH = Path(__file__).resolve().parent.parent / "agent" / "trajectory_quality.yaml"
 FUNCTION_DIR = Path(__file__).resolve().parent.parent / "function"
 AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
 
@@ -105,7 +103,9 @@ def test_param_modalities_covers_required_keys(eval_def):
 def test_context_accepts_json_modality(eval_def):
     """Trajectory is a JSON array — context must accept JSON."""
     context_modalities = eval_def["config"]["param_modalities"]["context"]
-    assert "JSON" in context_modalities, "context must support JSON modality for trajectory arrays"
+    assert "JSON" in context_modalities, (
+        "context must support JSON modality for trajectory arrays"
+    )
 
 
 def test_context_accepts_list_modality(eval_def):
@@ -125,8 +125,8 @@ def test_context_accepts_text_modality(eval_def):
 
 
 def test_eval_id_value(eval_def):
-    """eval_id 231: 204 is taken on dev by lead_qualification_completeness."""
-    assert eval_def["eval_id"] == 231
+    """233: dev ends at 230 and the payment-policy evals take 231 and 232."""
+    assert eval_def["eval_id"] == 233
 
 
 def test_no_collision_with_agent_evals(eval_def):
