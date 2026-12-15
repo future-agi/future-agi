@@ -4774,10 +4774,6 @@
                 "type": "null"
               }
             ]
-          },
-          "reuse_existing": {
-            "title": "Reuse existing",
-            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5074,8 +5070,7 @@
             "status",
             "evals_details",
             "evals",
-            "failed_spans",
-            "reuse_existing"
+            "failed_spans"
           ]
         }
       },

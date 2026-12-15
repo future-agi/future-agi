@@ -136655,7 +136655,6 @@ export const TracerEvalTaskListResponse = zod.object({
       evals: zod.array(zod.guid()),
       failed_spans: zod.looseObject({}).optional(),
       progress: zod.string().optional(),
-      reuse_existing: zod.boolean().optional(),
     }),
   ),
 });
@@ -137225,7 +137224,6 @@ export const TracerEvalTaskCreateBody = zod.object({
   evals_details: zod.looseObject({}).optional(),
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskCreateResponseStatusDefault = true;
@@ -137234,12 +137232,6 @@ export const TracerEvalTaskCreateResponse = zod.object({
   status: zod.boolean().default(tracerEvalTaskCreateResponseStatusDefault),
   result: zod.object({
     id: zod.guid(),
-    matched_status: zod
-      .enum(["pending", "running", "completed", "failed", "paused", "deleted"])
-      .optional()
-      .describe(
-        "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
-      ),
   }),
 });
 
@@ -138617,7 +138609,6 @@ export const TracerEvalTaskGetEvalTaskLogsResponse = zod.object({
       evals: zod.array(zod.guid()),
       failed_spans: zod.looseObject({}).optional(),
       progress: zod.string().optional(),
-      reuse_existing: zod.boolean().optional(),
     }),
   ),
 });
@@ -141763,7 +141754,6 @@ export const TracerEvalTaskReadResponse = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskUpdateParams = zod.object({
@@ -142335,7 +142325,6 @@ export const TracerEvalTaskUpdateBody = zod.object({
   evals_details: zod.looseObject({}).optional(),
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskUpdateResponseNameMax = 255;
@@ -142917,7 +142906,6 @@ export const TracerEvalTaskUpdateResponse = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskPartialUpdateParams = zod.object({
@@ -143523,7 +143511,6 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
   evals_details: zod.looseObject({}).optional(),
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskPartialUpdateResponseNameMax = 255;
@@ -144155,7 +144142,6 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
-  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskDeleteParams = zod.object({
@@ -147302,73 +147288,6 @@ export const TracerInstantEvalExportCreateBody = zod.object({
 export const TracerInstantEvalExportCreateResponse =
   TracerInstantEvalExportListResponse;
 
-export const tracerInstantEvalRecentListQueryPerProjectDefault = 2;
-export const tracerInstantEvalRecentListQueryPerProjectMax = 5;
-
-export const tracerInstantEvalRecentListQueryProjectsDefault = 20;
-export const tracerInstantEvalRecentListQueryProjectsMax = 20;
-
-export const TracerInstantEvalRecentListQueryParams = zod.object({
-  per_project: zod
-    .number()
-    .min(1)
-    .max(tracerInstantEvalRecentListQueryPerProjectMax)
-    .default(tracerInstantEvalRecentListQueryPerProjectDefault),
-  projects: zod
-    .number()
-    .min(1)
-    .max(tracerInstantEvalRecentListQueryProjectsMax)
-    .default(tracerInstantEvalRecentListQueryProjectsDefault),
-});
-
-export const tracerInstantEvalRecentListResponseStatusDefault = true;
-
-export const TracerInstantEvalRecentListResponse = zod.object({
-  status: zod
-    .boolean()
-    .default(tracerInstantEvalRecentListResponseStatusDefault),
-  result: zod.object({
-    runs: zod.array(
-      zod.object({
-        task_id: zod.string().min(1),
-        name: zod.string(),
-        created_at: zod.string().min(1),
-        status: zod.string().min(1),
-        run_type: zod.string().min(1),
-        unit: zod.string().min(1),
-        reads: zod.string(),
-        rows: zod.number(),
-        config_ids: zod.array(zod.string().min(1)),
-        questions: zod.array(zod.string().min(1)),
-        counts: zod.record(
-          zod.string(),
-          zod.record(zod.string(), zod.number()),
-        ),
-        answered: zod.number(),
-        pending: zod.number(),
-        finished_at: zod.string().min(1).optional(),
-        last_activity_at: zod.string().min(1).optional(),
-        created_by: zod.string().min(1).optional(),
-        credits_estimate: zod.number().optional(),
-        population: zod.number().optional(),
-        is_sample: zod.boolean().optional(),
-        date_preset: zod.string().min(1).optional(),
-        label: zod.string().optional(),
-        window: zod.looseObject({}).optional(),
-        sessions: zod.number().optional(),
-        project_id: zod.string().min(1),
-        project_name: zod.string(),
-        answer_type: zod.enum(["yes_no", "category"]),
-        labels: zod.array(zod.string().min(1)),
-      }),
-    ),
-  }),
-});
-
-/**
- * One page of a run's rows with their answers, filtered by what the
-charts select: an answer, a time range, a group, unsure answers or text.
- */
 export const tracerInstantEvalRowsListQueryConfigIdsMax = 2000;
 
 export const tracerInstantEvalRowsListQueryTzDefault = `UTC`;
