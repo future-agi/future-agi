@@ -1,8 +1,12 @@
+import hashlib
 import json
+import re
+import secrets
 from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.utils.html import escape
 from drf_yasg import openapi
@@ -71,6 +75,46 @@ SERVER_URL_REENTRY_REQUIRED = (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Browser-binding cookie for MCP connector OAuth callbacks (mirrors Slack OAuth).
+OAUTH_BROWSER_COOKIE = "fai_mcp_conn_b"
+OAUTH_BROWSER_COOKIE_SECURE = "__Host-fai_mcp_conn_b"
+_OAUTH_BROWSER_VALUE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+OAUTH_BROWSER_BINDING_TTL_SECONDS = 600
+OAUTH_BROWSER_MISMATCH_MESSAGE = (
+    "Authentication must be completed in the same browser that started it."
+)
+
+
+def _oauth_cookie_secure() -> bool:
+    return urlsplit(getattr(settings, "BASE_URL", "") or "").scheme.lower() == "https"
+
+
+def oauth_browser_cookie_name() -> str:
+    return (
+        OAUTH_BROWSER_COOKIE_SECURE if _oauth_cookie_secure() else OAUTH_BROWSER_COOKIE
+    )
+
+
+def _oauth_binding_cache_key(connector_id, state: str) -> str:
+    state_digest = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    return f"falcon-mcp-oauth-browser:{connector_id}:{state_digest}"
+
+
+def bind_oauth_browser(
+    connector_id, state: str, browser_value: str | None = None
+) -> str:
+    if not browser_value or not _OAUTH_BROWSER_VALUE_RE.fullmatch(browser_value):
+        browser_value = secrets.token_urlsafe(32)
+    browser_hash = hashlib.sha256(browser_value.encode("utf-8")).hexdigest()
+    cache.set(
+        _oauth_binding_cache_key(connector_id, state),
+        browser_hash,
+        timeout=OAUTH_BROWSER_BINDING_TTL_SECONDS,
+    )
+    return browser_value
+
+
 _gm = GeneralMethods()
 
 SERVER_ADDRESS_REFUSED = "This server address can't be used for a connector."
@@ -702,7 +746,13 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
             connector.oauth_initiated_by = request.user
             try:
                 auth_url = build_authorization_url(connector, redirect_uri)
-                return Response(
+                cookie_name = oauth_browser_cookie_name()
+                browser_value = bind_oauth_browser(
+                    connector.id,
+                    connector.oauth_state,
+                    request.COOKIES.get(cookie_name),
+                )
+                response = Response(
                     {
                         "status": True,
                         "auth_type": "oauth",
@@ -710,6 +760,16 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                         "message": "Open the authorization URL to authenticate.",
                     }
                 )
+                response.set_cookie(
+                    cookie_name,
+                    browser_value,
+                    max_age=OAUTH_BROWSER_BINDING_TTL_SECONDS,
+                    path="/",
+                    secure=_oauth_cookie_secure(),
+                    httponly=True,
+                    samesite="Lax",
+                )
+                return response
             except FalconCredentialError:
                 return credential_auth_required_response()
             except Exception as e:  # noqa: BLE001 - fail closed; value-free message only
@@ -895,6 +955,31 @@ class MCPConnectorOAuthCallbackView(APIView):
                 message="Invalid state parameter; possible CSRF attack",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
+
+        cookie_name = oauth_browser_cookie_name()
+        binding_key = _oauth_binding_cache_key(connector.id, state)
+        expected_hash = cache.get(binding_key)
+        cookie_value = request.COOKIES.get(cookie_name, "")
+        presented_hash = (
+            hashlib.sha256(cookie_value.encode("utf-8")).hexdigest()
+            if cookie_value
+            else ""
+        )
+        if (
+            not expected_hash
+            or not presented_hash
+            or not secrets.compare_digest(presented_hash, expected_hash)
+        ):
+            logger.warning(
+                "oauth_callback_browser_mismatch",
+                connector=str(connector.id),
+            )
+            return self._close_window_response(
+                success=False,
+                message=OAUTH_BROWSER_MISMATCH_MESSAGE,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        cache.delete(binding_key)
 
         # Every save below is skipped if the connector is pointed at another
         # server while a call to this one runs.
