@@ -25,6 +25,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import http.client
 import io
@@ -144,6 +145,9 @@ _ISOLATION_OPERATOR_HINT = (
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
+# SSE comment heartbeat so idle 60s proxies do not drop long-running grading calls.
+_SSE_KEEPALIVE_SECONDS = 15.0
+_SSE_KEEPALIVE_BYTES = b": keepalive\n\n"
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
 LIVE_STATES = _LIVE
 _TERMINAL = (
@@ -3050,12 +3054,17 @@ async def _chunks(
     on_done=None,
     prefix: bytes = b"",
     prefix_eof: bool = False,
+    keepalive_seconds: float | None = None,
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(_next_chunk, thread_sensitive=False)
     chunks = None if prefix_eof else upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
+    heartbeat = (
+        _SSE_KEEPALIVE_SECONDS if keepalive_seconds is None else keepalive_seconds
+    )
+    pending: asyncio.Task[bytes | None] | None = None
     try:
         if prefix:
             sent += len(prefix)
@@ -3070,7 +3079,20 @@ async def _chunks(
             if on_done is not None:
                 seen.append(prefix)
             yield prefix
-        while chunks is not None and (chunk := await read(chunks)) is not None:
+        while chunks is not None:
+            if event_stream and heartbeat > 0:
+                pending = asyncio.create_task(read(chunks))
+                while True:
+                    done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+                    if done:
+                        chunk = pending.result()
+                        pending = None
+                        break
+                    yield _SSE_KEEPALIVE_BYTES
+            else:
+                chunk = await read(chunks)
+            if chunk is None:
+                break
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
@@ -3091,6 +3113,12 @@ async def _chunks(
             except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
                 logger.exception("rl_episode_record_failed")
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            try:
+                await pending
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
         upstream.close()
 
 
