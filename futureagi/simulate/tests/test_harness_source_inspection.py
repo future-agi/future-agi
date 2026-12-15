@@ -13,6 +13,7 @@ from simulate.services.harness_source_inspection import (
     entry_finding,
     finding_to_preflight_check,
     inspect_source,
+    manifest_finding,
 )
 
 
@@ -478,3 +479,36 @@ def test_env_reads_leave_out_names_the_platform_supplies():
 
     assert finding.status == "warn"
     assert finding.fields["names"] == ["WEATHER_API_KEY"]
+
+
+_ALIAS_BOMB = (
+    'a: &a ["lol", "lol", "lol"]\n'
+    "b: &b [*a, *a, *a]\n"
+    "c: &c [*b, *b, *b]\n"
+    "provider:\n  type: *c\n"
+)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        _ALIAS_BOMB,
+        "provider:\n  type: retell\ndate: 2026-13-45\n",
+        "provider:\n  type: retell\nnested: " + "[" * 5000 + "]" * 5000 + "\n",
+        "provider: [unclosed\n",
+    ],
+    ids=["alias-bomb", "bad-date", "deep-nesting", "unparseable"],
+)
+def test_a_manifest_that_cannot_be_read_safely_adds_no_check(manifest):
+    archive = _tarball({"alk.yaml": manifest})
+
+    assert manifest_finding(archive, "alk.yaml", "vapi") is None
+
+
+def test_a_manifest_with_an_anchor_but_no_alias_still_checks():
+    archive = _tarball({"alk.yaml": "provider: &p\n  type: retell\n"})
+
+    finding = manifest_finding(archive, "alk.yaml", "vapi")
+
+    assert finding is not None
+    assert finding.status == "block"

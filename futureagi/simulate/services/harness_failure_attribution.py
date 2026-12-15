@@ -378,6 +378,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
 AUTHORING_VALIDATION_FAILED = "authoring_runtime_validation_failed"
 _PROVIDER_CONFIG_CODES: Mapping[str, str] = {
     "provider_import_public_capability_ambiguous": "entrypoint_ambiguous",
+    "provider_import_public_capability_invalid": "entrypoint_ambiguous",
     "provider_tool_implementation_missing": "tool_not_bound",
 }
 _CAPABILITY_CANDIDATES_RE = re.compile(r"found \[([^\]]*)\]")
@@ -402,6 +403,9 @@ def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
+            # No HTTP capability at all: no public code fits, so it stays internal.
+            if not fields["options"]:
+                return None
         return public_code, validate_public_fields(fields)
     if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
         return "credentials_rejected", {}
