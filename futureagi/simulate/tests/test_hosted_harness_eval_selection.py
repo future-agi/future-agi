@@ -45,7 +45,12 @@ from . import test_harness_environment_evals as env_evals
 from . import test_harness_environment_regrade as regrade
 from .test_hosted_harness_channels import _headers, _payload
 
-env_client = env_evals.env_client
+
+@pytest.fixture
+def env_client(auth_client):
+    return auth_client
+
+
 environment = env_evals.environment
 finished_run = env_evals.finished_run
 dispatch_eval = env_evals.dispatch

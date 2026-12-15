@@ -247,7 +247,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         # Get base queryset with automatic filtering from mixin, then add an
         # explicit organization guard for ProjectVersion's indirect project FK.
         query_Set = (
-            super().get_queryset().filter(project__organization=request_organization)
+            super()
+            .get_queryset()
+            .filter(
+                project__organization=request_organization,
+                project__deleted=False,
+            )
         )
 
         if project_version_id:

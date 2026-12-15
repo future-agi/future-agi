@@ -1952,17 +1952,40 @@ def _account_deletion_error(
     *,
     check_dependents: bool = True,
 ) -> str | None:
-    from accounts.models.organization_invite import OrganizationInvite
+    from django.db.models import Exists
+    from django.db.models.functions import Collate, Lower
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
 
     # The caller holds both account locks. Take invite locks before membership
-    # locks, in the same order as organization role changes.
+    # locks, in the same order as organization role changes. Check every pending
+    # offer in this organization for a sole-case account so multiple case-variant
+    # offers cannot bypass rank checks, while isolating ambiguous sibling accounts.
+    pending_offers = OrganizationInvite.objects.using("default").filter(
+        organization=organization,
+        status=InviteStatus.PENDING,
+    )
+    recipient = Q(accepted_by_id=target.pk) | Q(accepted_by=None)
+    if not target.email.isascii():
+        scoped_offers = pending_offers.filter(recipient, target_email=target.email)
+    else:
+        mailbox = target.email.lower()
+        siblings = (
+            User.objects.alias(mailbox=Lower(Collate("email", "C")))
+            .filter(mailbox=mailbox)
+            .exclude(pk=target.pk)
+        )
+        scoped_offers = (
+            pending_offers.alias(mailbox=Lower(Collate("target_email", "C")))
+            .filter(
+                recipient,
+                mailbox=mailbox,
+            )
+            .filter(Q(target_email=target.email) | ~Exists(siblings))
+        )
     target_levels: list[int] = list(
-        OrganizationInvite.pending_for(target)
-        .select_for_update()
-        .filter(organization=organization)
-        .order_by("pk")
-        .values_list("level", flat=True)
+        scoped_offers.select_for_update().order_by("pk").values_list("level", flat=True)
     )
     # Rank and organization scope are decided from the same locked history,
     # including rows that can be restored in place.

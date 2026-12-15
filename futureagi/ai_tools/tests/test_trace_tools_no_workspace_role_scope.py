@@ -170,7 +170,9 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     # traces hold no recording marks, so the evidence read finds no rows.
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
-        evidence_execute_for({}),
+        evidence_execute_for(
+            {span.trace_id: [({}, {})] for span in spans_by_id.values()}
+        ),
     )
     return reader
 

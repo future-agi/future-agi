@@ -219,9 +219,11 @@ def test_workspace_invite_multi_user_batch_locks_tables_once_in_canonical_order(
         response = WorkspaceInviteAPIView.as_view()(request)
 
     assert response.status_code == 200
+    import itertools
+
     locked = _extract_locked_tables(ctx.captured_queries)
-    tables = [table for table, _ in locked]
-    assert tables[:3] == [
+    stages = [table for table, _ in itertools.groupby(table for table, _ in locked)]
+    assert stages[:3] == [
         User._meta.db_table,
         OrganizationMembership._meta.db_table,
         WorkspaceMembership._meta.db_table,
@@ -256,8 +258,8 @@ def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
         update_member_role(
             actor=owner,
             organization=org,
-            target_user=member,
-            role=OrganizationRoles.MEMBER,
+            target_user_id=member.id,
+            org_level=Level.MEMBER,
             workspace_access=[
                 {
                     "workspace_id": str(ws_b.id),

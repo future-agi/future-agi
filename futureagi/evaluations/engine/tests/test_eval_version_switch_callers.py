@@ -1127,8 +1127,6 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
 
 @pytest.mark.django_db(transaction=True)
 def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
-    from rest_framework.test import APIClient
-
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.models.evals_metric import UserEvalMetric
@@ -1204,15 +1202,20 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     )
     monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
 
-    client = APIClient()
-    client.force_authenticate(user=user)
+    from conftest import WorkspaceAwareAPIClient
 
-    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
-        response = client.post(
-            f"/model-hub/develops/{dataset.id}/stop_user_eval/{metric.id}/",
-            {},
-            format="json",
-        )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(workspace)
+    try:
+        with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+            response = client.post(
+                f"/model-hub/develops/{dataset.id}/stop_user_eval/{metric.id}/",
+                {},
+                format="json",
+            )
+    finally:
+        client.stop_workspace_injection()
 
     assert response.status_code == 200, getattr(response, "data", response.content)
     metric.refresh_from_db()

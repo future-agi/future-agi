@@ -68,6 +68,7 @@ def test_project_duplicate_create_and_rename_missing_status_and_logs():
     view = ProjectView()
     org = SimpleNamespace(id=uuid4())
     request = SimpleNamespace(
+        method="POST",
         data={"project_id": str(uuid4()), "name": "renamed"},
         user=SimpleNamespace(id=uuid4(), organization=org),
         organization=org,
@@ -118,26 +119,61 @@ def test_secret_keys_invalid_pagination_returns_400_without_traceback():
 
 
 @pytest.mark.parametrize(
-    "view_cls",
+    ("view_cls", "http_method", "method_name", "payload"),
     [
-        AddStaticColumnView,
-        DeleteRowView,
-        AddEmptyRowsView,
-        UpdateColumnNameView,
-        EditDatasetBehaviorView,
-        UpdateCellValueView,
+        (
+            AddStaticColumnView,
+            "POST",
+            "post",
+            {"new_column_name": "col", "column_type": "text"},
+        ),
+        (
+            DeleteRowView,
+            "DELETE",
+            "delete",
+            {"row_ids": [str(uuid4())]},
+        ),
+        (
+            AddEmptyRowsView,
+            "POST",
+            "post",
+            {"num_rows": 1},
+        ),
+        (
+            UpdateColumnNameView,
+            "PUT",
+            "put",
+            {"new_column_name": "col"},
+        ),
+        (
+            EditDatasetBehaviorView,
+            "PUT",
+            "put",
+            {"dataset_name": "ds"},
+        ),
+        (
+            UpdateCellValueView,
+            "POST",
+            "post",
+            {"row_id": str(uuid4()), "column_id": str(uuid4()), "new_value": "val"},
+        ),
     ],
 )
-def test_dataset_views_propagate_http404_instead_of_500(view_cls):
-    """Dataset write endpoints let Http404 propagate instead of converting it to 500."""
+def test_dataset_views_propagate_http404_instead_of_500(
+    view_cls, http_method, method_name, payload
+):
+    """Dataset write endpoints return or propagate 404 instead of 500."""
     view = view_cls()
+    org = SimpleNamespace(id=uuid4())
     request = SimpleNamespace(
-        data={"column_name": "col", "num_rows": 1, "row_ids": [str(uuid4())]},
-        validated_data={"column_name": "col", "num_rows": 1, "row_ids": [str(uuid4())]},
-        user=SimpleNamespace(id=uuid4(), organization=SimpleNamespace(id=uuid4())),
-        organization=SimpleNamespace(id=uuid4()),
+        method=http_method,
+        data=payload,
+        user=SimpleNamespace(id=uuid4(), organization=org, is_authenticated=False),
+        organization=org,
+        workspace=None,
     )
     with (
+        patch("model_hub.views.develop_dataset.transaction.atomic"),
         patch(
             "model_hub.views.develop_dataset.get_object_or_404",
             side_effect=Http404("Dataset not found"),
@@ -146,10 +182,26 @@ def test_dataset_views_propagate_http404_instead_of_500(view_cls):
             "model_hub.views.develop_dataset.Cell.objects.get",
             side_effect=Http404("Cell not found"),
         ),
+        patch(
+            "model_hub.views.develop_dataset._request_dataset_queryset",
+            return_value=MagicMock(
+                **{
+                    "filter.return_value.values_list.return_value.first.return_value": None,
+                }
+            ),
+        ),
         patch("model_hub.views.develop_dataset.logger.exception") as mock_exc,
     ):
-        with pytest.raises(Http404):
-            view.post(request, dataset_id=uuid4(), column_id=uuid4())
+        if view_cls is UpdateCellValueView:
+            resp = getattr(view, method_name)(
+                request, dataset_id=uuid4(), column_id=uuid4()
+            )
+            assert resp.status_code == 404
+        else:
+            with pytest.raises(Http404):
+                getattr(view, method_name)(
+                    request, dataset_id=uuid4(), column_id=uuid4()
+                )
     mock_exc.assert_not_called()
 
 
@@ -157,7 +209,17 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
     """Prompt template detail/list actions propagate 404/NotFound; malformed bulk_delete returns 400."""
     view = PromptTemplateViewSet()
     org = SimpleNamespace(id=uuid4())
-    request = SimpleNamespace(
+    get_request = SimpleNamespace(
+        method="GET",
+        data={},
+        query_params={},
+        GET={},
+        headers={},
+        user=SimpleNamespace(id=uuid4(), organization=org),
+        organization=org,
+    )
+    post_request = SimpleNamespace(
+        method="POST",
         data={"ids": ["not-a-uuid"], "prompt_folder_id": str(uuid4())},
         query_params={},
         GET={},
@@ -165,16 +227,16 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         user=SimpleNamespace(id=uuid4(), organization=org),
         organization=org,
     )
-    view.request = request
+    view.request = get_request
 
     with (
         patch.object(view, "get_object", side_effect=Http404("Not found")),
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(Http404):
-            view.versions(request, pk=str(uuid4()))
+            view.versions(get_request, pk=str(uuid4()))
         with pytest.raises(Http404):
-            view.save_prompt_folder(request, pk=str(uuid4()))
+            view.save_prompt_folder(post_request, pk=str(uuid4()))
     mock_exc.assert_not_called()
 
     with (
@@ -184,9 +246,10 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(NotFound):
-            view.list(request)
+            view.list(get_request)
     mock_exc.assert_not_called()
 
+    view.request = post_request
     with (
         patch(
             "model_hub.views.prompt_template.PromptTemplate.objects.filter",
@@ -194,6 +257,6 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         ),
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
-        resp = view.bulk_delete(request)
+        resp = view.bulk_delete(post_request)
     assert resp.status_code == 400
     mock_exc.assert_not_called()

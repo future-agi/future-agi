@@ -29,7 +29,13 @@ from simulate.tests.test_harness_environment_regrade import _mapped_eval, _regra
 # A built environment, a client in its workspace, one finished run of it, and
 # a spy on the grading job, as the environment's regrade tests build them.
 environment = env_regrade.environment
-env_client = env_regrade.env_client
+
+
+@pytest.fixture
+def env_client(auth_client):
+    return auth_client
+
+
 finished_run = env_regrade.finished_run
 dispatch = env_regrade.dispatch
 

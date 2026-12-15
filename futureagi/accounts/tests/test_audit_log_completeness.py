@@ -20,6 +20,7 @@ from accounts.views.keys import SecretKeyAPIViewSet
 from accounts.views.webauthn_views import PasskeyDetailView, PasskeyRegisterVerifyView
 from model_hub.models.prompt_label import PromptLabel
 from model_hub.views.run_prompt import render_template
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     no_workspace_access_bound,
@@ -593,7 +594,11 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
 
     # Reactivate soft-deleted membership
     deleted_mem = SimpleNamespace(
-        deleted=True, is_active=False, role="member", invited_by=None, save=MagicMock()
+        deleted=True,
+        is_active=False,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        invited_by=None,
+        save=MagicMock(),
     )
     with (
         patch(
@@ -606,7 +611,9 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = deleted_mem
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(
+            target, ws, OrganizationRoles.WORKSPACE_MEMBER, owner
+        )
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_REACTIVATED
     assert mock_log.call_args.kwargs["target_id"] == target.id
@@ -624,7 +631,9 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = None
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(
+            target, ws, OrganizationRoles.WORKSPACE_MEMBER, owner
+        )
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_ADDED
     assert mock_log.call_args.kwargs["target_id"] == target.id

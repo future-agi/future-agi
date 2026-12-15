@@ -9,7 +9,6 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.test import APIClient
 
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -17,6 +16,7 @@ from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ai_tools.tools.users.invite_users import InviteUsersInput, InviteUsersTool
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.develop_dataset import Dataset, DatasetSourceChoices, Row
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
@@ -25,8 +25,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _authed_client(user, organization, workspace):
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
     client.credentials(
         HTTP_X_ORGANIZATION_ID=str(organization.id),
         HTTP_X_WORKSPACE_ID=str(workspace.id),
@@ -300,19 +301,22 @@ def test_single_dataset_eval_preview_passes_request_organization_to_every_worker
         return {"output": 1.0, "reason": "ok", "status": "completed"}
 
     client = _authed_client(owner, organization, workspace)
-    with patch(
-        "model_hub.views.develop_dataset.process_eval_for_single_row",
-        side_effect=fake_process_eval,
-    ):
-        resp = client.post(
-            f"/model-hub/develops/{dataset.id}/preview_run_eval/",
-            {
-                "template_id": str(template.id),
-                "model": "gpt-4o-mini",
-                "config": {"mapping": {"input": "x"}},
-            },
-            format="json",
-        )
+    try:
+        with patch(
+            "model_hub.views.develop_dataset.process_eval_for_single_row",
+            side_effect=fake_process_eval,
+        ):
+            resp = client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                {
+                    "template_id": str(template.id),
+                    "model": "gpt-4o-mini",
+                    "config": {"mapping": {"input": "x"}},
+                },
+                format="json",
+            )
+    finally:
+        client.stop_workspace_injection()
 
     assert resp.status_code == 200, resp.content
     assert len(recorded_orgs) == 2
