@@ -1042,7 +1042,13 @@ def sdk_protect_post(monkeypatch, protect_engine):
                 "protect_flash": protect_flash,
             },
         )
-        with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        with (
+            patch(
+                "tfc.middleware.workspace_context.get_current_organization",
+                return_value=request.user.organization,
+            ),
+            patch("agentic_eval.core.llm.llm.LLM") as llm,
+        ):
             completion = llm.return_value._try_gateway_completion
             completion.return_value = (
                 None if unavailable else _protect_response(content)
