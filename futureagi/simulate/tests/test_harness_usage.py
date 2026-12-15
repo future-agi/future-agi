@@ -1261,7 +1261,6 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
     hosted_attempt, monkeypatch
 ):
     from ee.usage.services import emitter
-    from ee.usage.services.config import BillingConfig
 
     events = []
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -1289,7 +1288,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
         model="gemini-3.7-flash",
     )
 
-    expected_credits = float(BillingConfig.get().calculate_ai_credits(0.25))
+    expected_credits = harness_usage.rl_environment_credits_for_usd(0.25)
     assert report is not None
     assert len(events) == 1
     assert events[0].amount == pytest.approx(expected_credits)

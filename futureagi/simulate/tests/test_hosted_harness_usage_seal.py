@@ -260,13 +260,11 @@ def test_seal_bills_measured_calls_of_a_job_deleted_while_it_ran(
 def test_seal_finalizes_authoring_of_a_job_deleted_while_it_ran(
     metered, monkeypatch, django_capture_on_commit_callbacks
 ):
-    from ee.usage.services.config import BillingConfig
+    from simulate.services import harness_usage
 
     attempt, events = metered
     monkeypatch.setattr(
-        BillingConfig,
-        "get",
-        lambda: SimpleNamespace(calculate_ai_credits=lambda cost_usd: 1.0),
+        harness_usage, "rl_environment_credits_for_usd", lambda usd: 1.0
     )
     job = attempt.job
     job.payload["metadata"] = {"harness_spend": {"attempts": {"1": AUTHORING_SPEND}}}
