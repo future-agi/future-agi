@@ -3810,6 +3810,8 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
             "TOGETHER_BASE_URL": "https://api.together.xyz/v1",
             "MODEL_BASE_URL": "https://custom-model.example.test/v1",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "google-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://google-model.example.test/v1beta",
             "CRM_BASE_URL": "https://crm.example.test",
         },
     )
@@ -3839,10 +3841,14 @@ def test_path_b_closes_model_base_url_egress_hosts(
         "api.deepseek.com",
         "api.together.xyz",
         "custom-model.example.test",
+        "google-model.example.test",
+        "generativelanguage.googleapis.com",
     ):
         assert closed_host not in sandbox_allowed
         assert closed_host not in agent_allowed
     assert "crm.example.test" in agent_allowed
+    secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in secrets
 
 
 def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(

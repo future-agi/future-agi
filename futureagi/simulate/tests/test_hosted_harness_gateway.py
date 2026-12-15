@@ -1067,10 +1067,33 @@ def test_normalize_egress_domains_wildcard_coverage_keeps_apex():
         ("CARTESIA_API_KEY", "api.cartesia.ai"),
         ("OPENAI_API_KEY", "api.openai.com"),
         ("ANTHROPIC_API_KEY", "api.anthropic.com"),
+        ("GOOGLE_GENERATIVE_AI_API_KEY", "generativelanguage.googleapis.com"),
+        (
+            "SIMULATOR_GOOGLE_GENERATIVE_AI_API_KEY",
+            "generativelanguage.googleapis.com",
+        ),
     ],
 )
 def test_provider_egress_includes_direct_and_simulator_aliases(alias, domain):
     assert _provider_egress_domains({alias: "configured"}) == {domain}
+
+
+def test_provider_egress_follows_the_google_generative_ai_base_url():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+    }
+
+    assert _provider_egress_domains(values) == {"gateway.example.com"}
+
+
+def test_provider_egress_skips_google_generative_ai_when_another_llm_is_selected():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "SIMULATOR_LLM_PROVIDER": "openai",
+    }
+
+    assert _provider_egress_domains(values) == set()
 
 
 def test_provider_egress_uses_selected_simulator_audio_provider():

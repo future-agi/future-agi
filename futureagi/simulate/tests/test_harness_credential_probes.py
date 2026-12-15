@@ -2383,3 +2383,70 @@ def test_a_rejected_alternate_elevenlabs_name_is_named(monkeypatch):
         )
 
     assert rejected == ["ELEVEN_API_KEY"]
+
+
+def test_a_google_generative_ai_key_is_probed_as_a_gemini_key(provider_request):
+    (result,) = probe_all({"GOOGLE_GENERATIVE_AI_API_KEY": "k"})
+
+    assert result.ok is True
+    assert result.label == "Gemini"
+    assert result.aliases == ("GOOGLE_GENERATIVE_AI_API_KEY",)
+    assert provider_request.call_args.args == (
+        "GET",
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+    )
+    assert provider_request.call_args.kwargs["headers"] == {"x-goog-api-key": "k"}
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_each_google_key_is_probed_at_its_own_base(provider_request):
+    results = probe_all(
+        {
+            "GEMINI_API_KEY": "direct-key",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "gateway-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+        }
+    )
+
+    assert [result.aliases for result in results] == [
+        ("GEMINI_API_KEY",),
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+    ]
+    assert {
+        call.kwargs["headers"]["x-goog-api-key"]: call.args[1]
+        for call in provider_request.call_args_list
+    } == {
+        "direct-key": (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+        ),
+        "gateway-key": "https://gateway.example.com/v1beta/models?pageSize=1",
+    }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_a_google_generative_ai_gateway_without_model_list_is_asked_to_generate(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import GEMINI_FALLBACK_MODEL
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    (result,) = probe_all(
+        {
+            "GOOGLE_GENERATIVE_AI_API_KEY": "gateway-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+        }
+    )
+
+    assert result.ok is True
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )

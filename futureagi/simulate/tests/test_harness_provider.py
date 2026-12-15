@@ -5247,3 +5247,33 @@ def test_the_creation_check_keeps_no_choice_its_given_key_satisfies(
 
     assert result.required_variable_names == ["ANTHROPIC_API_KEY"]
     assert result.required_variable_choices is None
+
+
+def test_a_google_generative_ai_key_read_by_the_code_is_a_required_gemini_key():
+    from simulate.services.harness_provider import (
+        _connector_credential_readiness,
+        _required_credential_files,
+    )
+
+    name = "GOOGLE_GENERATIVE_AI_API_KEY"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(secret_refs={}), source_api_keys=[name]
+    )
+
+    (row,) = [
+        item
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] == name
+    ]
+    assert (row["provider"], row["purpose"], row["required"]) == (
+        "Gemini",
+        "Gemini key for the agent's LLM",
+        True,
+    )
+    assert name in readiness["missing"]
+    assert (
+        _required_credential_files(
+            {"GOOGLE_APPLICATION_CREDENTIALS_JSON"}, [name], {name}
+        )
+        == set()
+    )
