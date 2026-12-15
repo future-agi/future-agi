@@ -22,6 +22,10 @@ const SCAN = {
     name: 'support_agent',
     subfolder: '',
     entry: 'main.py',
+    entry_options: [
+      { path: 'main.py', reason: 'picked' },
+      { path: 'server.py', reason: 'start_command' },
+    ],
     framework: { name: 'langgraph', version: null, label: null },
     confidence: 'high',
     evidence: ['main.py'],
@@ -179,16 +183,38 @@ function benchmarkOutput(action) {
   });
 }
 
+function lookupFile(sandboxId, path) {
+  const files = sandboxes.get(sandboxId)?.files;
+  const kept = uploads.get(`${sandboxId}:${path}`);
+  return files?.get(path)
+    ?? (kept === undefined ? undefined : Buffer.from(kept))
+    ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+}
+
+function unquoteShellWord(word) {
+  if (!word.startsWith("'")) return word;
+  return word.slice(1, -1).replace(/'"'"'/g, "'");
+}
+
+function cappedFileHeadResponse(sandboxId, command) {
+  if (typeof command !== 'string' || !command.includes('echo futureagi-path-absent; exit 1;;')) return null;
+  const match = command.match(/head -c (\d+) ('(?:[^']|'"'"')*'|[^\s>]+) >"\$t"/);
+  if (!match) return null;
+  const cutLimit = Number(match[1]);
+  const path = unquoteShellWord(match[2]);
+  const content = lookupFile(sandboxId, path);
+  if (content === undefined) return { exitCode: 1, result: 'futureagi-path-absent\n' };
+  const cut = content.subarray(0, cutLimit);
+  return { exitCode: 0, result: `${cut.length}\n${cut.toString('base64')}\n` };
+}
+
 // Bytes, not strings: the benchmark fixture output is a binary archive.
 function multipart(sandboxId, paths) {
-  const files = sandboxes.get(sandboxId)?.files;
   const boundary = `e2e-${randomUUID()}`;
   const parts = [];
   for (const path of paths) {
     // The benchmark fixture's own files, then a kept command id, then the reading files.
-    const kept = uploads.get(`${sandboxId}:${path}`);
-    const content = files?.get(path) ?? (kept === undefined ? undefined : Buffer.from(kept))
-      ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+    const content = lookupFile(sandboxId, path);
     const type = content === undefined ? 'error' : 'file';
     const mime = content === undefined ? 'application/json' : 'application/octet-stream';
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${type}"; filename="${path}"\r\n`
@@ -317,6 +343,8 @@ const server = http.createServer(async (req, res) => {
     if (route === '/process/execute' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString());
       record(body);
+      const fileHead = cappedFileHeadResponse(sandboxId, body.command);
+      if (fileHead !== null) return reply(res, 200, fileHead);
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {

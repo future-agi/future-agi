@@ -1,6 +1,7 @@
 """Callers of get_file_from_s3 scope knowledge base lookups to the caller's org."""
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agentic_eval.core.llm.llm import LLM
 from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
+from ee.agenthub.eval_orchestrator.orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.text_eval_agent.eval_text_llm import EvalTextLLM
 from ee.evals.futureagi.eval_deterministic.evaluator import DeterministicEvaluator
 from evaluations.engine.instance import create_eval_instance
@@ -19,6 +21,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 
 pytestmark = pytest.mark.django_db
 
@@ -95,7 +98,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     foreign_client = _storage_client_for(org_kbs.kb_b.id)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=foreign_client),
-        patch("tfc.utils.storage.get_object_url", return_value=foreign_url),
+        patch("tfc.utils.storage.get_presigned_object_url", return_value=foreign_url),
     ):
         agent = DeterministicAgent(
             model_name="turing_large",
@@ -118,7 +121,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     own_client = _storage_client_for(org_kbs.kb_a.id)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=own_client),
-        patch("tfc.utils.storage.get_object_url", return_value=own_url),
+        patch("tfc.utils.storage.get_presigned_object_url", return_value=own_url),
     ):
         unscoped = DeterministicAgent(
             model_name="turing_large",
@@ -138,6 +141,55 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     assert len(blocks) == 1
     assert blocks[0]["file"]["file_id"] == own_url
     own_client.list_objects.assert_called_once()
+
+
+def test_deterministic_agent_hands_models_signed_kb_urls_once_per_file(org_kbs):
+    kb_id = str(org_kbs.kb_a.id)
+    key = f"knowledge-base/{kb_id}/notes.txt"
+    client = Mock()
+    client.bucket_exists.return_value = True
+    client.list_objects.return_value = [SimpleNamespace(object_name=key)]
+
+    # Every signing returns a different URL that carries no file extension, so
+    # the block's identity and format can only come from the object key.
+    signed_urls = []
+
+    def sign(bucket_name, object_key, *, expires):
+        url = f"https://storage.test/signed/{len(signed_urls)}?X-Amz-Signature=s"
+        signed_urls.append(url)
+        return url
+
+    with (
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch(
+            "tfc.utils.storage.get_presigned_object_url", side_effect=sign
+        ) as presign,
+        patch("tfc.utils.storage.get_object_url") as plain_url,
+    ):
+        agent = DeterministicAgent(
+            model_name="turing_large",
+            knowledge_base_id=kb_id,
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+        )
+        # The same KB is both a variable and the evaluator-level KB, so its
+        # file is listed twice.
+        content, _ = agent._get_prompt(
+            {
+                "inputs": [kb_id],
+                "input_type": ["knowledge_base"],
+                "rule_prompt": "Check {{variable_1}}",
+            }
+        )
+
+    assert client.list_objects.call_count == 2
+    presign.assert_any_call(UPLOAD_BUCKET_NAME, key, expires=timedelta(hours=1))
+    plain_url.assert_not_called()
+
+    file_blocks = [block for block in content if block.get("type") == "file"]
+    assert len(file_blocks) == 1
+    assert file_blocks[0]["file"]["file_id"] in signed_urls
+    assert file_blocks[0]["file"]["format"] == "text/plain"
 
 
 def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
@@ -170,7 +222,7 @@ def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
             patch.object(LLM, "_init_client"),
             patch.object(DeterministicAgent, "_call_llm", fake_call_llm),
             patch("tfc.utils.storage.get_storage_client", return_value=client),
-            patch("tfc.utils.storage.get_object_url", return_value=url),
+            patch("tfc.utils.storage.get_presigned_object_url", return_value=url),
         ):
             evaluator, _ = create_eval_instance(
                 DeterministicEvaluator,
@@ -284,3 +336,45 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     own_client.list_objects.assert_called_once()
     _, call_kwargs = own_client.list_objects.call_args
     assert call_kwargs["prefix"] == f"knowledge-base/{org_kbs.kb_a.id}/"
+
+
+def test_eval_orchestrator_search_kb_reads_only_the_callers_org_kb(org_kbs):
+    # The orchestrator only reads available_resources from the brief here.
+    scout_brief = {"available_resources": {}}
+
+    def make_orchestrator(kb_id):
+        config = EvalConfig(
+            criteria="Is the response polite?",
+            input_scope="span",
+            source_id="span-x",
+            kb_id=kb_id,
+            organization_id=str(org_kbs.org_a.id),
+            workspace=org_kbs.ws_a,
+        )
+        return EvalOrchestrator(eval_config=config, scout_brief=scout_brief)
+
+    # Media preloading reads the source span and plays no part in KB search.
+    with patch.object(EvalOrchestrator, "_preload_media"):
+        foreign = make_orchestrator(str(org_kbs.kb_b.id))
+        own = make_orchestrator(str(org_kbs.kb_a.id))
+
+    assert foreign._org_id == str(org_kbs.org_a.id)
+    assert own._org_id == str(org_kbs.org_a.id)
+
+    # A KB owned by another organization reads as not found, even when it is
+    # the one connected on the config, and the index is never searched.
+    with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+        result = foreign._tool_search_kb(query="policy", kb_id=str(org_kbs.kb_b.id))
+
+    assert result == {"error": "Knowledge base not found.", "chunks": []}
+    indexer.return_value.search.assert_not_called()
+
+    # The caller's own connected KB is searched by its id.
+    with patch("model_hub.utils.kb_indexer.KBIndexer") as own_indexer:
+        own_indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
+        own_result = own._tool_search_kb(query="policy", kb_id=str(org_kbs.kb_a.id))
+
+    assert own_result["chunks"] == [{"chunk_text": "policy"}]
+    own_indexer.return_value.search.assert_called_once_with(
+        kb_id=str(org_kbs.kb_a.id), query="policy", top_k=5
+    )

@@ -85,8 +85,16 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 	// Bind the billing dimension to acceptance, not to the time a queued
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.ingestionBillingMode(orgID)
-	now := time.Now().UTC().Format(time.RFC3339)
-	u.submit(func() map[string]any {
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	var counter *ingestBytesDelta
+	if payloadBytes > 0 {
+		counter = &ingestBytesDelta{
+			key:   ObserveIngestKey(orgID, nowTime),
+			bytes: payloadBytes,
+		}
+	}
+	u.submitWithCounter(func() map[string]any {
 		if mode == "storage" {
 			if payloadBytes > 0 {
 				return map[string]any{
@@ -95,13 +103,14 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 					"event_type": "observe_add",
 					"timestamp":  now,
 					"amount":     strconv.FormatInt(payloadBytes, 10),
-					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
 				}
 			}
 			return nil
 		}
 
-		// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
+		// events mode: bill on traces+spans while recording byte telemetry for
+		// extended retention measurement and byte-cap accounting.
 		tracingUnits := numTraces + numSpans
 		if tracingUnits > 0 {
 			return map[string]any{
@@ -110,11 +119,11 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes),
 			}
 		}
 		return nil
-	})
+	}, counter)
 }
 
 // EmitIngestionDedup emits dedup-aware storage billing events alongside full
@@ -181,7 +190,19 @@ func (u *UsageEmitter) emitIngestionDedup(
 		u.dropUsage()
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	countedBytes := rawBytes
+	if billDeduped && storedBytes > 0 {
+		countedBytes = storedBytes
+	}
+	var counter *ingestBytesDelta
+	if countedBytes > 0 {
+		counter = &ingestBytesDelta{
+			key:   ObserveIngestKey(orgID, nowTime),
+			bytes: countedBytes,
+		}
+	}
 	emit := func() map[string]any {
 		if mode == "storage" {
 			amount := rawBytes
@@ -214,15 +235,15 @@ func (u *UsageEmitter) emitIngestionDedup(
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, rawBytes, rawBytes, storedBytes),
 			}
 		}
 		return nil
 	}
 	if backpressure {
-		u.submitContext(ctx, emit)
+		u.submitContextWithCounter(ctx, emit, counter)
 	} else {
-		u.submit(emit)
+		u.submitWithCounter(emit, counter)
 	}
 }
 

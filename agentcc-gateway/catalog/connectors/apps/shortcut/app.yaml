@@ -1,0 +1,24 @@
+# Cited pages (saved 2026-11-21):
+#   https://github.com/useshortcut/mcp-server-shortcut
+#     sha256 438c88ee119c4bc44fee4a26679bc86cab85ac8eb858110f309d518ed8588c99  (2026-11-21)
+#   https://raw.githubusercontent.com/useshortcut/mcp-server-shortcut/main/README.md
+#     sha256 9f6a2afaa383512c81ea604e95c66c9a28d6e936cb70fdb46dfe894d4ff0866f  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: shortcut
+version: 1.0.0
+name: Shortcut
+description: "Manage stories, epics, iterations and comments in Shortcut project management."
+vendor:
+  name: Shortcut
+  domains: [shortcut.com]
+eeCategory: productivity
+group: other
+categories: [productivity, project-management]
+tags: [stories, epics, iterations]
+docsUrl: https://github.com/useshortcut/mcp-server-shortcut
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://raw.githubusercontent.com/useshortcut/mcp-server-shortcut/main/README.md
+    fetchedAt: 2026-11-21

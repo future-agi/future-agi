@@ -175,6 +175,7 @@ from model_hub.utils.function_eval_params import (
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
+    EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
     run_eval_func,
     run_eval_func_task,
@@ -3696,6 +3697,27 @@ class EvalTemplateCreateV2View(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+                validate_eval_knowledge_base_ids,
+            )
+
+            try:
+                if req.knowledge_bases:
+                    validate_eval_knowledge_base_ids(
+                        req.knowledge_bases,
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                validate_eval_config_knowledge_bases(
+                    config,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
@@ -4343,6 +4365,59 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["messages"] = req.messages
+                    if req.instructions is None:
+                        # Recompute required_keys when only messages changed,
+                        # combining existing instructions with the new messages.
+                        _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                        _AUTO_CTX_ROOT_TO_FLAG = {
+                            "row": "full_row",
+                            "span": "span_context",
+                            "trace": "trace_context",
+                            "session": "session_context",
+                            "call": "call_context",
+                        }
+                        existing_instructions = (
+                            template.config.get("rule_prompt")
+                            or template.criteria
+                            or ""
+                        )
+                        _all_text = [existing_instructions]
+                        for msg in req.messages:
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
+                        _combined_text = "\n".join(t for t in _all_text if t)
+                        if template_format == "jinja":
+                            from model_hub.utils.jinja_variables import (
+                                extract_jinja_variables,
+                            )
+
+                            _raw_vars = []
+                            for t in _all_text:
+                                if t.strip():
+                                    _raw_vars.extend(extract_jinja_variables(t))
+                            _raw_vars = list(set(_raw_vars))
+                        else:
+                            _raw_vars = re.findall(
+                                r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                            )
+                            _raw_vars = [v.strip() for v in _raw_vars]
+                        _auto_flags = {}
+                        _filtered = []
+                        for v in _raw_vars:
+                            head = v.split(".", 1)[0].strip()
+                            if head in _AUTO_CTX_ROOTS:
+                                _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                            else:
+                                _filtered.append(v)
+                        template.config["required_keys"] = sorted(set(_filtered))
+                        if _auto_flags:
+                            di = template.config.get("data_injection") or {}
+                            di.update(_auto_flags)
+                            di.pop("variables_only", None)
+                            di.pop("variablesOnly", None)
+                            template.config["data_injection"] = di
 
                 if req.few_shot_examples is not None:
                     if template.config is None:
@@ -4428,6 +4503,23 @@ class EvalTemplateUpdateView(APIView):
                 )
                 if jev_error is not None:
                     return jev_error
+
+                if req.knowledge_bases is not None:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_eval_knowledge_base_ids,
+                    )
+
+                    try:
+                        validate_eval_knowledge_base_ids(
+                            req.knowledge_bases,
+                            organization=organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Publish draft → make visible in UI
                 if req.publish:
@@ -7461,10 +7553,15 @@ class EvalFeedbackListView(APIView):
                         "id": str(fb.id),
                         "value": str(fb.value),
                         "explanation": fb.explanation or "",
+                        # Trace feedback keeps the person's note here and the
+                        # eval's own explanation in `explanation`.
+                        "feedback_improvement": fb.feedback_improvement or "",
                         "source": fb.source or "",
                         "source_id": fb.source_id or "",
                         "action_type": fb.action_type or "",
                         "user_name": user_name,
+                        # Trace feedback is editable only by its author.
+                        "user_id": str(fb.user_id) if fb.user_id else "",
                         "created_at": (
                             fb.created_at.isoformat() if fb.created_at else ""
                         ),
@@ -8364,7 +8461,7 @@ class EvalPlayGroundAPIView(APIView):
                     error_localizer=error_localizer,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
-                    workspace=request.workspace,
+                    workspace=getattr(request, "workspace", None),
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
@@ -8409,9 +8506,21 @@ class EvalPlayGroundAPIView(APIView):
                 if jev_error is not None:
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
+                # template rather than the exception text, pointing to AI Gateway
+                # > Providers as well as Settings > AI Providers.
+                msg = exc.user_message.replace(
+                    "in settings.",
+                    "in AI Gateway > Providers or Settings > AI Providers.",
+                )
+                return self._gm.bad_request(msg)
             except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        f"No API key configured for provider '{exc.provider}'. "
+                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8428,14 +8537,21 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
+                status_code = getattr(exc, "status_code", None)
+                if status_code in (401, 403):
+                    return self._gm.bad_request(
+                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+                    )
+                if status_code == 429:
+                    return self._gm.bad_request(
+                        "Provider rate limit or quota exceeded. Check your provider account and retry."
+                    )
                 logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
                     exception_traceback=sanitized_exception_traceback(exc),
                 )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
-                )
+                return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
@@ -8838,6 +8954,24 @@ class UpdateEvalTemplateView(APIView):
                         "config"
                     )
                     config = configuration
+
+                if function_eval or "config" in raw_data:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_added_eval_config_knowledge_bases,
+                    )
+
+                    try:
+                        validate_added_eval_config_knowledge_bases(
+                            validated_data.get("config"),
+                            eval_template.config,
+                            organization=org,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 if "eval_type_id" in raw_data:
                     config["eval_type_id"] = eval_type_id

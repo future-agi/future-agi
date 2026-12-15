@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "mandrill"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mandrill/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Mandrill-Key"
+      secret: true
+      label: "Mandrill (Mailchimp Transactional) API key"
+      help: "API credential from your Mandrill (Mailchimp Transactional) developer settings."
+      helpUrl: "https://mailchimp.com/developer/transactional/api/"
+  verify:
+    tool: "list_md_templates"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://mailchimp.com/developer/transactional/api/"
+    format: "openapi-3"
+    sha256: "42de2db067cc71c44e9c484ea93c6753df968e005f7f280468c82db00596b17e"
+    licence: "Vendor API specification at mandrillapp.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://mailchimp.com/developer/transactional/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

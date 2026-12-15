@@ -799,7 +799,6 @@ class EndpointTests(DatabaseTestCase):
         from django.core.cache import cache
         from django.test import override_settings
         from django.utils import timezone as django_timezone
-        from rest_framework.test import APIClient
 
         from accounts.authentication import generate_encrypted_message
         from accounts.models import User
@@ -807,6 +806,7 @@ class EndpointTests(DatabaseTestCase):
         from accounts.models.organization import Organization
         from accounts.models.organization_membership import OrganizationMembership
         from tfc.constants.roles import OrganizationRoles
+        from tfc.tests.sign_in import SignedInClient
 
         cache.clear()
         self.addCleanup(cache.clear)
@@ -834,7 +834,8 @@ class EndpointTests(DatabaseTestCase):
         self.bearer = generate_encrypted_message(
             {"user_id": str(self.user.pk), "id": str(self.token.pk)}
         )
-        self.client = APIClient()
+        # End each request's audit actor context without clearing the token cache.
+        self.client = SignedInClient()
         # APIClient credentials override per-request headers. Keep org selection
         # per-request so wrong/empty org tests exercise the actual supplied value.
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + self.bearer)

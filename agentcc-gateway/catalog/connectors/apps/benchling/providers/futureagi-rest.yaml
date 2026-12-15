@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "benchling"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/benchling/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Benchling API key"
+      help: "API credential from your Benchling developer settings."
+      helpUrl: "https://docs.benchling.com/docs/getting-started"
+  verify:
+    tool: "list_dna_sequences"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.benchling.com/docs/getting-started"
+    format: "openapi-3"
+    sha256: "2886cf0f7600faf76ce6dccebcec9f430657a4fccce449666e9f973a707cf567"
+    licence: "Vendor API specification at benchling.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.benchling.com/docs/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tidb-cloud-mcp"
+version: "1.0.0"
+name: "TiDB Cloud MCP Server"
+description: "Remote MCP server for TiDB Cloud serverless clusters, branching, and read-only SQL analysis."
+vendor:
+  name: "PingCAP"
+  domains:
+    - "pingcap.com"
+    - "tidbcloud.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "distributed-sql"
+  - "mysql-compatible"
+  - "mcp"
+tags:
+  - "tidb"
+  - "htap"
+  - "serverless"
+  - "mcp"
+docsUrl: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

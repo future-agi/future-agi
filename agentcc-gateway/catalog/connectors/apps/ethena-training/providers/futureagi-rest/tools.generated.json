@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.goethena.com/",
+    "sha256": "f65d39b9781876d508361faf4955b2a301e5dab2464fc69ae0605895fbda6437"
+  },
+  "tools": [
+    {
+      "name": "list_ethena_learners",
+      "title": "List Ethena ethena learners",
+      "description": "Retrieve a paginated list of ethena learners from Ethena.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/learners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ethena learners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ethena_learner",
+      "title": "Get Ethena ethena learner",
+      "description": "Fetch full details for one Ethena ethena learner by learner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/learners/{learner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "description": "Ethena ethena learner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "learner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ethena_learners",
+      "title": "Search Ethena ethena learners",
+      "description": "Search and filter Ethena ethena learners by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/learners/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ethena learners"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ethena_learner",
+      "title": "Create Ethena ethena learner",
+      "description": "Create a new ethena learner record in Ethena.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/learners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "work_state": {
+            "type": "string",
+            "description": "US state code for legal mandate rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "email",
+          "work_state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ethena_learner",
+      "title": "Update Ethena ethena learner",
+      "description": "Update fields on an existing Ethena ethena learner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/learners/{learner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "description": "Ethena ethena learner identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "work_state": {
+            "type": "string",
+            "description": "US state code for legal mandate rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "learner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_training_assignments",
+      "title": "List Ethena training assignments",
+      "description": "Retrieve a paginated list of training assignments from Ethena.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum training assignments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_training_assignment",
+      "title": "Get Ethena training assignment",
+      "description": "Fetch full details for one Ethena training assignment by assignment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "Ethena training assignment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_training_assignment",
+      "title": "Create Ethena training assignment",
+      "description": "Create a new training assignment record in Ethena.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "description": "Ethena learner UUID"
+          },
+          "course_slug": {
+            "type": "string",
+            "description": "Harassment, Anti-Bribery, or Privacy slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "learner_id",
+          "course_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_training_assignment",
+      "title": "Delete Ethena training assignment",
+      "description": "Permanently delete a training assignment from Ethena.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/assignments/{assignment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "Ethena training assignment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_policy_acks",
+      "title": "List Ethena policy acks",
+      "description": "Retrieve a paginated list of policy acks from Ethena.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum policy acks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_policy_ack",
+      "title": "Get Ethena policy ack",
+      "description": "Fetch full details for one Ethena policy ack by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Ethena policy ack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_policy_ack",
+      "title": "Create Ethena policy ack",
+      "description": "Create a new policy ack record in Ethena.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Employee handbook or Code of Conduct title"
+          },
+          "version": {
+            "type": "string",
+            "description": "Policy revision label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "title",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_policy_ack",
+      "title": "Update Ethena policy ack",
+      "description": "Update fields on an existing Ethena policy ack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Ethena policy ack identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Employee handbook or Code of Conduct title"
+          },
+          "version": {
+            "type": "string",
+            "description": "Policy revision label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotline_cases",
+      "title": "List Ethena hotline cases",
+      "description": "Retrieve a paginated list of hotline cases from Ethena.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/hotline/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotline cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotline_case",
+      "title": "Get Ethena hotline case",
+      "description": "Fetch full details for one Ethena hotline case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/hotline/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Ethena hotline case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hotline_case",
+      "title": "Update Ethena hotline case",
+      "description": "Update fields on an existing Ethena hotline case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/hotline/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Ethena hotline case identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, investigating, or closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_compliance_rate",
+      "title": "Fetch Ethena training completion",
+      "description": "Retrieve overdue vs completed compliance training rates by department and state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/completion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_slug": {
+            "type": "string",
+            "description": "Optional course slug filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_training_nudge",
+      "title": "Send Ethena overdue reminder",
+      "description": "Dispatch an automated Slack or email completion nudge to overdue learners.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assignments/{assignment_id}/remind"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "description": "Assignment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goethena.com",
+        "required": [
+          "assignment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

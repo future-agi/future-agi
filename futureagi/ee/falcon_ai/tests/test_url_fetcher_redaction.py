@@ -1,5 +1,6 @@
 """Regression tests: Falcon AI link previews redact labels, logs, and span paths."""
 
+import asyncio
 import json
 import socket
 import threading
@@ -204,7 +205,7 @@ def test_signed_url_failure_redacts_label_log_and_span(traced_url_server):
         result = fetch_url_content(url)
 
     assert result == (
-        "[Failed to fetch URL: http://cdn.example/exports/missing.txt — HTTP 404]"
+        "[This link could not be fetched: http://cdn.example/exports/missing.txt]"
     )
     assert len(events) == 1
     assert events[0]["event"] == "url_fetch_failed"
@@ -252,7 +253,7 @@ def test_signed_url_redirect_redacts_label_log_and_all_hop_spans(
     if final_status == 200:
         assert result == "[URL: http://public.example/go]\nFinal body"
     else:
-        assert result == "[Failed to fetch URL: http://public.example/go — HTTP 403]"
+        assert result == "[This link could not be fetched: http://public.example/go]"
         assert events[0]["url"] == "http://public.example/go"
 
     spans = traced_url_server.exporter.get_finished_spans()
@@ -312,8 +313,8 @@ def test_credentialed_path_failure_redacts_label_log_and_span(traced_url_server)
         result = fetch_url_content(url)
 
     assert result == (
-        "[Failed to fetch URL: http://files.example/share/[token]/missing.txt"
-        " — HTTP 404]"
+        "[This link could not be fetched: "
+        "http://files.example/share/[token]/missing.txt]"
     )
     assert len(events) == 1
     assert events[0]["event"] == "url_fetch_failed"
@@ -340,11 +341,11 @@ def test_userinfo_and_ssrf_failure_labels_never_leak_credentials(traced_url_serv
         res_userinfo = fetch_url_content(userinfo_url)
         res_blocked = fetch_url_content(blocked_signed)
 
-    assert res_userinfo.startswith(
-        "[Failed to fetch URL: http://files.example/share/[token]/doc.txt — "
+    assert res_userinfo == (
+        "[This link could not be fetched: http://files.example/share/[token]/doc.txt]"
     )
-    assert res_blocked.startswith(
-        "[Failed to fetch URL: http://127.0.0.1/share/[token]/doc.txt — "
+    assert res_blocked == (
+        "[This link could not be fetched: http://127.0.0.1/share/[token]/doc.txt]"
     )
     for secret in ("alice", "TopSecretPass", CAP_ONE, SIG_ONE):
         assert secret not in res_userinfo
@@ -385,8 +386,8 @@ def test_credentialed_path_redirect_redacts_label_log_and_all_hop_spans(
         )
     else:
         assert result == (
-            "[Failed to fetch URL: http://public.example/share/[token]/start"
-            " — HTTP 404]"
+            "[This link could not be fetched: "
+            "http://public.example/share/[token]/start]"
         )
         assert events[0]["url"] == "http://public.example/share/[token]/start"
 
@@ -404,3 +405,32 @@ def test_credentialed_path_redirect_redacts_label_log_and_all_hop_spans(
         assert secret not in result
         assert secret not in str(events)
         assert secret not in dumped
+
+
+def test_time_limit_lines_redact_signed_and_credentialed_links(monkeypatch):
+    release = threading.Event()
+
+    def slow_fetch(message):
+        release.wait(timeout=10)
+        return "late"
+
+    monkeypatch.setattr(url_fetcher, "fetch_urls_from_message", slow_fetch)
+    signed = f"https://cdn.example/exports/report.txt?X-Amz-Signature={SIG_ONE}"
+    shared = f"https://files.example/share/{CAP_ONE}/doc.txt"
+    try:
+        context = asyncio.run(
+            url_fetcher.fetch_urls_for_chat(
+                f"Compare {signed} with {shared}", time_limit=0.05
+            )
+        )
+    finally:
+        release.set()
+
+    assert context == (
+        "[This link could not be fetched: https://cdn.example/exports/report.txt]"
+        "\n\n"
+        "[This link could not be fetched: "
+        "https://files.example/share/[token]/doc.txt]"
+    )
+    for secret in (SIG_ONE, CAP_ONE, "X-Amz-Signature"):
+        assert secret not in context

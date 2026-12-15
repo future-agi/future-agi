@@ -19,9 +19,15 @@ from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.evidence_reproduce import EvidenceReproduceInput
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
+    HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayInput,
+    HostedHarnessGatewayOutput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
+    HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     HostedHarnessGatewayWorkflow,
@@ -97,9 +103,29 @@ def test_hosted_runner_run_db_recycles_connections_on_error():
 
 
 @pytest.mark.asyncio
-async def test_gateway_workflow_retries_cancel_activity_after_activity_error():
+async def test_gateway_workflow_retries_cancel_activity_after_activity_error(
+    temporal_test_server_options,
+):
     cancel_calls = 0
     poll_started = asyncio.Event()
+
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def fake_acquire(
+        input: HostedHarnessSlotAcquireInput,
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-1")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def fake_recover(
+        input: HostedHarnessLaunchRecoveryInput,
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def fake_cancel_waiting(
+        input: HostedHarnessCancelWaitingInput,
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
 
     @activity.defn(name="launch_hosted_harness_job")
     async def fake_launch(
@@ -124,12 +150,21 @@ async def test_gateway_workflow_retries_cancel_activity_after_activity_error():
             raise ApplicationError("cancel timed out", non_retryable=True)
         return HostedHarnessPollOutput(done=True, state="canceled")
 
-    async with await WorkflowEnvironment.start_time_skipping() as env:
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
         async with Worker(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[fake_launch, fake_poll, fake_cancel],
+            activities=[
+                fake_acquire,
+                fake_recover,
+                fake_cancel_waiting,
+                fake_launch,
+                fake_poll,
+                fake_cancel,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             handle = await env.client.start_workflow(

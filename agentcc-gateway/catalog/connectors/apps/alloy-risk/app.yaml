@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "alloy-risk"
+version: "1.0.0"
+name: "Alloy"
+description: "Identity and fraud risk orchestration platform connecting 200+ KYC, KYB, credit, and AML bureaus."
+vendor:
+  name: "Alloy"
+  domains:
+    - "alloy.com"
+    - "alloy.co"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "kyb"
+  - "aml"
+tags:
+  - "alloy"
+  - "identity-decisioning"
+  - "workflows"
+  - "onboarding"
+docsUrl: "https://developer.alloy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.alloy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

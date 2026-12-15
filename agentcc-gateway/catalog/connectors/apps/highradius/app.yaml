@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "highradius"
+version: "1.0.0"
+name: "HighRadius"
+description: "Autonomous Finance platform automating enterprise cash application, credit risk, and AR deductions."
+vendor:
+  name: "HighRadius"
+  domains:
+    - "highradius.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "order-to-cash"
+  - "ar-automation"
+  - "treasury"
+tags:
+  - "highradius"
+  - "cash-application"
+  - "credit-risk"
+  - "deductions"
+docsUrl: "https://developer.highradius.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.highradius.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
