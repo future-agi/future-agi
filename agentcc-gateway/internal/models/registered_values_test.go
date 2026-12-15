@@ -88,3 +88,32 @@ func TestRequestContextContainsSecret(t *testing.T) {
 		}
 	}
 }
+
+
+func TestContainsSecretMatchesEscapedSlashAndUnicodeEscapes(t *testing.T) {
+	slashSecret := "secret/with/slash-token-998877"
+	nonASCIISecret := "secret-café-token-998877"
+	AddConfigSecrets(slashSecret)
+
+	rc := AcquireRequestContext()
+	defer rc.Release()
+	rc.AddLogSecrets(nonASCIISecret)
+
+	bodyEscapedSlash := []byte(`{"error":{"message":"rejected secret\/with\/slash-token-998877"}}`)
+	if !ContainsRegisteredValue(bodyEscapedSlash) {
+		t.Fatal("expected ContainsRegisteredValue to match JSON-escaped '/' spelling")
+	}
+	if !rc.ContainsSecret(bodyEscapedSlash) {
+		t.Fatal("expected ContainsSecret to match JSON-escaped '/' spelling")
+	}
+
+	bodyUnicodeLower := []byte(`{"error":{"message":"rejected secret-caf\u00e9-token-998877"}}`)
+	if !rc.ContainsSecret(bodyUnicodeLower) {
+		t.Fatal("expected ContainsSecret to match lowercase \\uXXXX non-ASCII spelling")
+	}
+
+	bodyUnicodeUpper := []byte(`{"error":{"message":"rejected secret-caf\u00E9-token-998877"}}`)
+	if !rc.ContainsSecret(bodyUnicodeUpper) {
+		t.Fatal("expected ContainsSecret to match uppercase \\uXXXX non-ASCII spelling")
+	}
+}

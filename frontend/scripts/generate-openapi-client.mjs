@@ -238,6 +238,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixRecheckSpec: [],
   AgentFixRecheckPreview: [],
   AgentFixNotify: [],
+  // An undecided design has no agent_type yet.
+  AgentFixListEnvironment: [],
   AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
@@ -521,6 +523,7 @@ function normalizeManagementSpec(spec) {
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
     EvalTaskUpdateRequest: ["filters"],
+    EvalTemplateDetailResponseResult: ["choices"],
   };
   function sharedSchema(name, schema) {
     const fields = sharedNullableFields[name];

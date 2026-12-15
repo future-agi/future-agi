@@ -113,22 +113,26 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 // middleware and gRPC auth refuse a request before it gets here. A check the
 // quota backend could not answer is not ok (CheckResult.Unavailable).
 func (s *Server) checkUsage(ctx context.Context) (auth.CheckResult, bool) {
+	if s.metering == nil {
+		return auth.CheckResult{Allowed: true}, true
+	}
 	result := auth.FromContext(ctx)
 	if result == nil {
 		return auth.CheckResult{Allowed: true}, true
+	}
+	if im, ok := s.metering.(IngestMeter); ok {
+		check := im.CheckIngest(ctx, result.OrgID, 1)
+		return check, check.Allowed
 	}
 	check := s.metering.CheckUsage(ctx, result.OrgID, "tracing_event", 1)
 	return check, check.Allowed
 }
 
 // checkIngestBytes enforces the Developer 1 GB/month byte-based admission cap
-// once the decoded OTLP trace byte size is known, before traces are enqueued.
+// and the active billing-mode batch allowance once the decoded OTLP trace size
+// is known, before traces are enqueued.
 func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (auth.CheckResult, bool) {
 	if s.metering == nil || traces.SpanCount() == 0 {
-		return auth.CheckResult{Allowed: true}, true
-	}
-	bm, ok := s.metering.(IngestBytesMeter)
-	if !ok {
 		return auth.CheckResult{Allowed: true}, true
 	}
 	result := auth.FromContext(ctx)
@@ -139,8 +143,17 @@ func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (au
 	if payloadBytes <= 0 {
 		return auth.CheckResult{Allowed: true}, true
 	}
-	check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes)
-	return check, check.Allowed
+	if bm, ok := s.metering.(IngestBytesMeter); ok {
+		if check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes); !check.Allowed {
+			return check, false
+		}
+	}
+	if im, ok := s.metering.(IngestMeter); ok {
+		tracingUnits := int64(countDistinctTraces(traces) + traces.SpanCount())
+		check := im.CheckIngestPayload(ctx, result.OrgID, tracingUnits, payloadBytes)
+		return check, check.Allowed
+	}
+	return auth.CheckResult{Allowed: true}, true
 }
 
 func countDistinctTraces(traces ptrace.Traces) int {

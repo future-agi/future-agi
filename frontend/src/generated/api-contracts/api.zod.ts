@@ -2113,7 +2113,7 @@ export const AccountsWorkspaceMembersListQueryParams = zod.object({
     .default(accountsWorkspaceMembersListQueryLimitDefault),
   search: zod.string().default(accountsWorkspaceMembersListQuerySearchDefault),
   filter_status: zod
-    .array(zod.enum(["Active", "Pending", "Expired"]))
+    .array(zod.enum(["Active", "Pending", "Expired", "Deactivated"]))
     .default(accountsWorkspaceMembersListQueryFilterStatusDefault),
   filter_role: zod
     .array(zod.string().min(1))
@@ -13523,9 +13523,11 @@ export const FalconAiMemoryListResponse = zod.object({
  */
 export const falconAiMemoryCreateBodyKeyMax = 200;
 
+export const falconAiMemoryCreateBodyValueMax = 4000;
+
 export const FalconAiMemoryCreateBody = zod.object({
   key: zod.string().min(1).max(falconAiMemoryCreateBodyKeyMax),
-  value: zod.string().min(1),
+  value: zod.string().min(1).max(falconAiMemoryCreateBodyValueMax),
 });
 
 export const falconAiMemoryCreateResponseResultKeyMax = 200;
@@ -26282,7 +26284,16 @@ export const ModelHubEvalTemplatesDetailListResponse = zod.object({
     output_type: zod.string().min(1),
     pass_threshold: zod.number(),
     choice_scores: zod.object({}).passthrough().optional(),
-    choices: zod.object({}).passthrough().optional(),
+    choices: zod
+      .union([
+        zod.union([
+          zod.array(zod.unknown()),
+          zod.record(zod.string(), zod.unknown()),
+        ]),
+        zod.null(),
+      ])
+      .optional()
+      .describe("Template choices as a list, an object, or null."),
     multi_choice: zod.boolean(),
     code: zod.string().optional(),
     code_language: zod.string().optional(),
@@ -65518,7 +65529,10 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
         .object({
           id: zod.string().uuid(),
           name: zod.string().min(1),
-          agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
+          agent_type: zod.union([
+            zod.string().min(1).describe("``voice`` or ``chat``."),
+            zod.null(),
+          ]),
         })
         .describe(
           "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
@@ -174051,6 +174065,9 @@ export const WebhooksDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -174122,6 +174139,9 @@ export const WebhooksDeliveriesRedeliverBulkBody = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod
@@ -174207,6 +174227,10 @@ export const WebhooksEndpointsListQueryParams = zod.object({
       "deployment.run.completed",
       "deployment.run.failed",
       "deployment.run.*",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
+      "epoch.*",
     ])
     .optional(),
   status: zod
@@ -174309,7 +174333,7 @@ export const WebhooksEndpointsCreateBody = zod.object({
         .string()
         .min(1)
         .max(webhooksEndpointsCreateBodySubscriptionsItemEventTypeMax)
-        .describe("A catalog type or prompt.* / deployment.run.*"),
+        .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
       filters: zod
         .record(zod.string(), zod.string())
         .default(webhooksEndpointsCreateBodySubscriptionsItemFiltersDefault),
@@ -174446,7 +174470,7 @@ export const WebhooksEndpointsPartialUpdateBody = zod.object({
           .string()
           .min(1)
           .max(webhooksEndpointsPartialUpdateBodySubscriptionsItemEventTypeMax)
-          .describe("A catalog type or prompt.* / deployment.run.*"),
+          .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
         filters: zod
           .record(zod.string(), zod.string())
           .default(
@@ -174638,6 +174662,9 @@ export const WebhooksEndpointsDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -174966,6 +174993,9 @@ export const WebhooksEventsListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod

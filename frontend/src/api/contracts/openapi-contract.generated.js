@@ -3092,7 +3092,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "array",
               items: {
                 type: "string",
-                enum: ["Active", "Pending", "Expired"],
+                enum: ["Active", "Pending", "Expired", "Deactivated"],
               },
               default: [],
             },
@@ -75873,6 +75873,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -76050,6 +76053,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "deployment.run.completed",
                 "deployment.run.failed",
                 "deployment.run.*",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
+                "epoch.*",
               ],
             },
           },
@@ -76222,6 +76229,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -76452,6 +76462,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -87020,6 +87033,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prompt.label.changed",
             "deployment.run.completed",
             "deployment.run.failed",
+            "epoch.completed",
+            "epoch.ready_for_review",
+            "epoch.failed",
           ],
         },
         subject: {
@@ -99690,6 +99706,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         value: {
           title: "Value",
           type: "string",
+          maxLength: 4000,
           minLength: 1,
         },
       },
@@ -148577,6 +148594,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "``voice`` or ``chat``.",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -157552,7 +157570,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         event_type: {
           title: "Event type",
-          description: "A catalog type or prompt.* / deployment.run.*",
+          description:
+            "A catalog type or prompt.* / deployment.run.* / epoch.*",
           type: "string",
           maxLength: 100,
           minLength: 1,
@@ -158960,8 +158979,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         choices: {
           title: "Choices",
-          type: "object",
+          description: "Template choices as a list, an object, or null.",
           "x-nullable": true,
+          "x-anyOf": [
+            {
+              type: "array",
+              items: {},
+            },
+            {
+              type: "object",
+              additionalProperties: true,
+            },
+          ],
         },
         multi_choice: {
           title: "Multi choice",

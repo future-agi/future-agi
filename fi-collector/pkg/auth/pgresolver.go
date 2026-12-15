@@ -461,7 +461,7 @@ func (r *PGResolver) Close() {
 const validateKeyQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       w.id, w.organization_id, w.is_active, w.deleted,
-		       (
+		       COALESCE(
 		         k.user_id IS NULL
 		         OR (
 		           u.is_active = true
@@ -482,7 +482,8 @@ const validateKeyQuery = `
 		               )
 		             )
 		           )
-		         )
+		         ),
+		         false
 		       ) AS owner_member_active
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_workspace w
@@ -500,7 +501,7 @@ const validateKeyQuery = `
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       w.id, w.organization_id, w.is_active, w.deleted,
-		       (
+		       COALESCE(
 		         k.user_id IS NULL
 		         OR (
 		           u.is_active = true
@@ -521,7 +522,8 @@ const validateKeyWithAgentQuery = `
 		               )
 		             )
 		           )
-		         )
+		         ),
+		         false
 		       ) AS owner_member_active,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
@@ -533,6 +535,18 @@ const validateKeyWithAgentQuery = `
 		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
+		LIMIT 1`
+
+const systemKeyFounderQuery = `
+		SELECT u.is_active,
+		       EXISTS(
+		           SELECT 1 FROM accounts_organization_membership m
+		           WHERE m.user_id = u.id AND m.organization_id = $1
+		             AND m.is_active = true AND m.deleted = false
+		       )
+		FROM accounts_user u
+		WHERE u.organization_id = $1
+		ORDER BY u.created_at, u.id
 		LIMIT 1`
 
 // ValidateKey checks an API key pair and returns the associated org context.
@@ -605,6 +619,15 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	if !enabled || !ownerMemberActive {
 		return nil, nil
 	}
+	if keyType == "system" {
+		ok, err := r.systemKeyFounderActive(ctx, pool, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("validate system key founder: %w", err)
+		}
+		if !ok {
+			return nil, nil
+		}
+	}
 
 	// A key bound to a workspace that is missing, inactive, soft-deleted or in
 	// another organization is invalid. The system key is the exception: its
@@ -642,6 +665,30 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 	return res, nil
+}
+
+// systemKeyFounderActive reports whether a system key of orgID may be used.
+// It refuses the key only when the org's founding user (the earliest user
+// whose own organization is orgID) exists and is deactivated or no longer an
+// active member. An org with no such user, for example one created through
+// "create additional organization" by a user whose own organization is
+// another org, keeps its system key accepted as before this check existed.
+// Django's system_key_user refuses that case for API calls; the collector
+// deliberately does not, so OTLP ingestion for those orgs keeps working.
+// It reads the same pool as the key itself, so a lagging replica cannot
+// accept a key whose founder was just deactivated.
+func (r *PGResolver) systemKeyFounderActive(ctx context.Context, pool *pgxpool.Pool, orgID string) (bool, error) {
+	var isActive, hasActiveMembership bool
+	err := pool.QueryRow(ctx, systemKeyFounderQuery, orgID).Scan(
+		&isActive, &hasActiveMembership,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return true, nil
+		}
+		return false, err
+	}
+	return isActive && hasActiveMembership, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,

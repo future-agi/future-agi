@@ -4678,3 +4678,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "Evaluation logs could not be loaded",
                 code="server_error",
             )
+
+
+TraceSessionView.get_session_graph_data._read_query_post = True
