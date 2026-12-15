@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "archbee"
+version: "1.0.0"
+name: "Archbee"
+description: "Product and developer documentation workspace with versioned spaces and OpenAPI."
+vendor:
+  name: "Archbee"
+  domains:
+    - "archbee.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "documentation"
+  - "developer-docs"
+  - "wiki"
+tags:
+  - "archbee"
+  - "spaces"
+  - "docs"
+  - "openapi"
+docsUrl: "https://docs.archbee.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.archbee.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

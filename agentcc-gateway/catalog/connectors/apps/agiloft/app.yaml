@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "agiloft"
+version: "1.0.0"
+name: "Agiloft CLM"
+description: "No-code data-first CLM platform for contract authoring, clause libraries, and renewal alerts."
+vendor:
+  name: "Agiloft"
+  domains:
+    - "agiloft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "legal-ops"
+tags:
+  - "agiloft"
+  - "no-code-clm"
+  - "clauses"
+  - "renewals"
+docsUrl: "https://wiki.agiloft.com/display/HELP/REST+Interface"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://wiki.agiloft.com/display/HELP/REST+Interface"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

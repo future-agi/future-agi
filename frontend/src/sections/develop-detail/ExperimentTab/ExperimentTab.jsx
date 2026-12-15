@@ -264,10 +264,7 @@ const ExperimentTab = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (sel) => {
         setRowSelection(sel);
-        const selected = Object.keys(sel)
-          .filter((k) => sel[k])
-          .map((k) => rows[parseInt(k, 10)])
-          .filter(Boolean);
+        const selected = rows.filter((row) => Boolean(sel[row.id]));
         setRowSelected(selected);
       },
       [rows, setRowSelected],

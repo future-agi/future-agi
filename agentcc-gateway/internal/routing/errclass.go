@@ -1,0 +1,522 @@
+package routing
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+)
+
+// MaxAttemptErrorMessage is the most characters an attempt's error_message
+// keeps (plan section 6.1).
+const MaxAttemptErrorMessage = 512
+
+// ClassifyError is the error class of a failed attempt and the side its error
+// came from (plan section 6.1). status is an upstream HTTP status known apart
+// from err, 0 when there is none; it takes precedence over the status err
+// carries. A nil err with no error status has no class.
+func ClassifyError(err error, status int) (models.ErrorClass, models.ErrorOrigin) {
+	if err == nil {
+		if status >= http.StatusBadRequest {
+			return classifyStatus(status), models.OriginUpstream
+		}
+		return "", ""
+	}
+	if reason, _, ok := SkippedHop(err); ok {
+		if reason == models.ReasonSkippedInsufficientCredits {
+			return models.ErrClassInsufficientCredits, models.OriginGateway
+		}
+		return models.ErrClassPolicy, models.OriginGateway
+	}
+	if errors.Is(err, ErrCircuitOpen) {
+		return models.ErrClassCircuitOpen, models.OriginGateway
+	}
+	// The gateway's own refusal of a call no upstream slot freed for: the
+	// 503's class, from the gateway's side, as nothing was sent.
+	if models.IsProviderBusy(err) {
+		return models.ErrClassUpstream5xx, models.OriginGateway
+	}
+	if errors.Is(err, context.Canceled) {
+		return models.ErrClassCancelled, models.OriginClient
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return models.ErrClassTimeout, models.OriginGateway
+	}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return classifyAPIError(apiErr, status)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return models.ErrClassTimeout, models.OriginUpstream
+		}
+		return models.ErrClassNetwork, models.OriginUpstream
+	}
+	if status >= http.StatusBadRequest {
+		return classifyStatus(status), models.OriginUpstream
+	}
+	return models.ErrClassUnknown, models.OriginGateway
+}
+
+// classifyAPIError classifies an error the gateway or a provider adapter
+// built. Adapters keep the upstream's status for a parsed error body (5xx
+// mapped to 502), and put it in the code ("provider_<status>", 0 when the
+// request never got an answer) when the body did not parse.
+func classifyAPIError(e *models.APIError, status int) (models.ErrorClass, models.ErrorOrigin) {
+	if e.Type == models.ErrTypeGatewayTimeout {
+		return models.ErrClassTimeout, models.OriginGateway
+	}
+	if status == 0 {
+		status = e.Status
+		if n, ok := upstreamStatusCode(e); ok {
+			if n == 0 {
+				return models.ErrClassNetwork, models.OriginUpstream
+			}
+			status = n
+		}
+	}
+	if status == http.StatusForbidden && IsModelPolicyForbidden(e) {
+		return models.ErrClassPolicy, models.OriginUpstream
+	}
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
+		if isContentFilter(e) {
+			return models.ErrClassContentFilter, models.OriginUpstream
+		}
+		if isContextLength(e) {
+			return models.ErrClassContextLength, models.OriginUpstream
+		}
+	}
+	if status < http.StatusBadRequest {
+		return models.ErrClassUnknown, models.OriginUpstream
+	}
+	return classifyStatus(status), models.OriginUpstream
+}
+
+// upstreamStatusCode is the upstream's own status that an adapter kept in
+// e's code ("provider_<status>") because the error body did not parse, 0 when
+// the request never got an answer. ok is false when the code carries none.
+func upstreamStatusCode(e *models.APIError) (status int, ok bool) {
+	upstream, found := strings.CutPrefix(e.Code, "provider_")
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(upstream)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// providerStatusCodes is the HTTP status behind an adapter's named error
+// code, for the adapters whose parsed error keeps the provider's error type
+// in the code rather than its status: Anthropic's error types (its errors
+// reference) and Google's RPC statuses (the HTTP mapping of google.rpc.Code).
+var providerStatusCodes = map[string]int{
+	"provider_api_error":          http.StatusInternalServerError,
+	"provider_overloaded_error":   529,
+	"provider_rate_limit_error":   http.StatusTooManyRequests,
+	"provider_UNAVAILABLE":        http.StatusServiceUnavailable,
+	"provider_INTERNAL":           http.StatusInternalServerError,
+	"provider_UNKNOWN":            http.StatusInternalServerError,
+	"provider_DATA_LOSS":          http.StatusInternalServerError,
+	"provider_DEADLINE_EXCEEDED":  http.StatusGatewayTimeout,
+	"provider_RESOURCE_EXHAUSTED": http.StatusTooManyRequests,
+	"provider_UNIMPLEMENTED":      http.StatusNotImplemented,
+}
+
+// upstreamStatusOf is the HTTP status the provider itself answered e with,
+// 0 when it is unknown: the status the adapter kept on the error, else the
+// one in its code ("provider_<status>", or a named code above). Status lists
+// match it beside e.Status (contract K5), so a list naming the provider's
+// 503 matches the 502 the gateway answers for it.
+func upstreamStatusOf(e *models.APIError) int {
+	if e.UpstreamStatus > 0 {
+		return e.UpstreamStatus
+	}
+	if n, ok := upstreamStatusCode(e); ok {
+		return n
+	}
+	return providerStatusCodes[e.Code]
+}
+
+// matchesStatus reports whether codes names e's status or its upstream's.
+func matchesStatus(codes map[int]bool, e *models.APIError) bool {
+	if codes[e.Status] {
+		return true
+	}
+	if up := upstreamStatusOf(e); up > 0 && up != e.Status {
+		return codes[up]
+	}
+	return false
+}
+
+// MatchesStatusCode reports whether err carries an HTTP status (or an
+// upstream provider status) listed in codes.
+func MatchesStatusCode(codes []int, err error) bool {
+	if len(codes) == 0 || err == nil {
+		return false
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if slices.Contains(codes, apiErr.Status) {
+		return true
+	}
+	if up := upstreamStatusOf(apiErr); up > 0 && up != apiErr.Status {
+		return slices.Contains(codes, up)
+	}
+	return false
+}
+
+// IsProviderTimeout reports whether err indicates the provider did not
+// answer in time (gateway timeout, 408/504, context or network deadline).
+func IsProviderTimeout(err error) bool {
+	return isProviderTimeout(err)
+}
+
+// isProviderTimeout reports whether err says the provider did not answer
+// in time: the gateway's timeout (the adapters' ErrGatewayTimeout), a 408 or
+// 504 from the gateway or the provider, or a context, network or I/O
+// deadline. The on_timeout switches act on it.
+func isProviderTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		if apiErr.Type == models.ErrTypeGatewayTimeout {
+			return true
+		}
+		switch apiErr.Status {
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return true
+		}
+		switch upstreamStatusOf(apiErr) {
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// classifyStatus is the class of an upstream error status.
+func classifyStatus(status int) models.ErrorClass {
+	switch {
+	case status == http.StatusTooManyRequests:
+		return models.ErrClassRateLimited
+	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		return models.ErrClassTimeout
+	case status >= http.StatusInternalServerError:
+		return models.ErrClassUpstream5xx
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return models.ErrClassAuth
+	case status == http.StatusPaymentRequired:
+		return models.ErrClassInsufficientCredits
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
+		return models.ErrClassInvalidRequest
+	default:
+		return models.ErrClassUpstream4xx
+	}
+}
+
+// contextLengthPhrases are how upstreams word an over-long prompt: OpenAI and
+// its compatibles, Anthropic, and Gemini.
+var contextLengthPhrases = []string{"context length", "context_length", "context window", "prompt is too long", "too many tokens", "input token count"}
+
+func isContextLength(e *models.APIError) bool {
+	if e.Code == "context_length_exceeded" || e.Code == "string_above_max_length" {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, p := range contextLengthPhrases {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// quotaPhrases are how a provider words a 429 that is an exhausted quota or
+// balance rather than a rate limit.
+var quotaPhrases = []string{"insufficient_quota", "exceeded your current quota", "insufficient credits", "credit balance is too low", "out of credits"}
+
+func isQuotaExhausted(e *models.APIError) bool {
+	if e.Code == "insufficient_quota" || e.Type == "insufficient_quota" {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, p := range quotaPhrases {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Values of metadata.error_class on a provider failure the client gets.
+const (
+	ClientClassContextLength     = "context_length"
+	ClientClassProviderCredits   = "provider_credits"
+	ClientClassProviderAuth      = "provider_auth"
+	ClientClassModelNotPermitted = "model_not_permitted"
+)
+
+// modelPolicyForbiddenCodes are upstream 403 codes/types that indicate a
+// model-level or policy-level refusal rather than a bad API key.
+var modelPolicyForbiddenCodes = map[string]bool{
+	"model_not_allowed":                    true,
+	"model_banned":                         true,
+	"model_access_denied":                  true,
+	"model_not_permitted":                  true,
+	"model_disabled":                       true,
+	"unsupported_country_region_territory": true,
+	"moderation_blocked":                   true,
+	"policy_violation":                     true,
+	"data_policy":                          true,
+}
+
+// modelPolicyForbiddenPhrases are upstream 403 message substrings that indicate
+// a specific model or policy restriction while the provider API key itself may
+// be valid for other models (e.g. OpenRouter "Model ... is banned").
+var modelPolicyForbiddenPhrases = []string{
+	"is banned",
+	"model banned",
+	"banned model",
+	"model is not allowed",
+	"model not allowed",
+	"model is not permitted",
+	"model not permitted",
+	"model is disabled",
+	"model disabled",
+	"model is restricted",
+	"model restricted",
+	"does not have access to model",
+	"do not have access to model",
+	"no access to model",
+	"not authorized to access model",
+	"not authorized to use model",
+	"not authorized to use this model",
+	"not allowed to use this model",
+	"account is not allowed to use",
+	"country, region, or territory not supported",
+	"unsupported region",
+	"data policy",
+	"zero data retention",
+	"moderation",
+}
+
+// authCredentialPhrases identify credential/key rejections that must remain
+// provider_auth even if other words appear.
+var authCredentialPhrases = []string{
+	"invalid api key",
+	"invalid_api_key",
+	"incorrect api key",
+	"api key not valid",
+	"invalid auth",
+	"authentication failed",
+	"api key is revoked",
+	"api key has been revoked",
+	"api key expired",
+}
+
+// IsModelOrPolicyRefusal reports whether err is a model-level or content/policy
+// refusal (e.g. a banned/unpermitted model HTTP 403 or content filter refusal)
+// that must be excluded from upstream provider health failure counts.
+func IsModelOrPolicyRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	if apiErr.Code == "provider_model_not_permitted" {
+		return true
+	}
+	status := apiErr.ProviderStatus
+	if status == 0 {
+		status = apiErr.UpstreamStatus
+	}
+	if status == 0 {
+		status = apiErr.Status
+	}
+	if status == http.StatusForbidden && IsModelPolicyForbidden(apiErr) {
+		return true
+	}
+	class, _ := ClassifyError(apiErr, status)
+	return class == models.ErrClassPolicy || class == models.ErrClassContentFilter
+}
+
+// IsModelPolicyForbidden reports whether an upstream HTTP 403 error describes
+// a model-level ban, account model-access restriction, or policy/region block
+// rather than an invalid or rejected provider API key.
+func IsModelPolicyForbidden(e *models.APIError) bool {
+	if e == nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(e.Code))
+	errType := strings.ToLower(strings.TrimSpace(e.Type))
+	msg := strings.ToLower(e.Message)
+	for _, p := range authCredentialPhrases {
+		if strings.Contains(msg, p) {
+			return false
+		}
+	}
+	if modelPolicyForbiddenCodes[code] || modelPolicyForbiddenCodes[errType] {
+		return true
+	}
+	for _, p := range modelPolicyForbiddenPhrases {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ClientErrorClass is the cause class a client is told for e, a provider's
+// own failure answered with HTTP status: one of the ClientClass values, or ""
+// for any other failure. It is ClassifyError's class, plus a provider 429
+// that says its quota or credits are exhausted, which is not a rate limit.
+func ClientErrorClass(e *models.APIError, status int) string {
+	class, _ := ClassifyError(e, status)
+	switch class {
+	case models.ErrClassContextLength:
+		return ClientClassContextLength
+	case models.ErrClassInsufficientCredits:
+		return ClientClassProviderCredits
+	case models.ErrClassAuth:
+		return ClientClassProviderAuth
+	case models.ErrClassPolicy:
+		if status == http.StatusForbidden && IsModelPolicyForbidden(e) {
+			return ClientClassModelNotPermitted
+		}
+	case models.ErrClassRateLimited:
+		if isQuotaExhausted(e) {
+			return ClientClassProviderCredits
+		}
+	}
+	return ""
+}
+
+func isContentFilter(e *models.APIError) bool {
+	switch e.Code {
+	case "content_filter", "content_policy_violation", "content_filtered":
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	return strings.Contains(msg, "content filter") || strings.Contains(msg, "content management policy")
+}
+
+// AttemptReason is the reason (plan section 6.1) for an attempt made after
+// prev failed: "" for a first attempt, and for a failure no reason names.
+// After a skipped hop, the reason is the provider error before the skip.
+func AttemptReason(prev error) string {
+	if _, before, ok := SkippedHop(prev); ok {
+		prev = before
+	}
+	if prev == nil {
+		return models.ReasonNone
+	}
+	class, _ := ClassifyError(prev, 0)
+	switch class {
+	case models.ErrClassRateLimited:
+		return models.ReasonStatus429
+	case models.ErrClassUpstream5xx:
+		return models.ReasonStatus5xx
+	case models.ErrClassTimeout:
+		return models.ReasonTimeout
+	case models.ErrClassNetwork:
+		return models.ReasonNetwork
+	case models.ErrClassCircuitOpen:
+		return models.ReasonCircuitOpen
+	case models.ErrClassContextLength:
+		return models.ReasonContextLength
+	case models.ErrClassContentFilter:
+		return models.ReasonContentFilter
+	default:
+		return models.ReasonNone
+	}
+}
+
+// AttemptResult is how an attempt that ended with err went: its outcome,
+// error class and origin. ctx is the attempt's context: the provider adapters
+// report an ended context as a gateway timeout, so when the attempt's error
+// is a timeout or a transport failure and ctx has ended, ctx says whether the
+// client cancelled or the gateway's deadline expired.
+func AttemptResult(ctx context.Context, err error) (models.AttemptOutcome, models.ErrorClass, models.ErrorOrigin) {
+	if err == nil {
+		return models.OutcomeSuccess, "", ""
+	}
+	class, origin := ClassifyError(err, 0)
+	if ctxErr := ctx.Err(); ctxErr != nil && (class == models.ErrClassTimeout || class == models.ErrClassNetwork) {
+		class, origin = ClassifyError(ctxErr, 0)
+	}
+	switch {
+	case IsHopSkipped(err):
+		return models.OutcomeSkipped, class, origin
+	case class == models.ErrClassCancelled:
+		return models.OutcomeCancelled, class, origin
+	case class == models.ErrClassTimeout:
+		return models.OutcomeTimeout, class, origin
+	case class == models.ErrClassCircuitOpen:
+		return models.OutcomeCircuitOpen, class, origin
+	default:
+		return models.OutcomeError, class, origin
+	}
+}
+
+// AttemptStatus is the HTTP status a failed attempt's error carries, 0 when
+// it carries none. It is the upstream's own status when the adapter kept it
+// in the error code (an unparsed 429 or 503 is reported as a 502), so the
+// status agrees with the attempt's error class.
+func AttemptStatus(err error) int {
+	if IsHopSkipped(err) {
+		return 0
+	}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		if n, ok := upstreamStatusCode(apiErr); ok && n > 0 {
+			return n
+		}
+		return apiErr.Status
+	}
+	return 0
+}
+
+// attemptRedacted is what replaces a credential matched here in an attempt's
+// error message; the shared patterns (privacy.CredentialPatterns) keep a
+// key=value pair's name, so only its value becomes the marker. Credentials
+// already redacted by URL redaction or provider error parsing keep REDACTED.
+func attemptRedacted(string) string { return "[redacted]" }
+
+// AttemptErrorMessage is err's message for an attempt record: credentials
+// redacted (REDACTED from URL/provider redaction, [redacted] for credentials
+// matched directly here), cut to MaxAttemptErrorMessage characters.
+func AttemptErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	var apiErr *models.APIError
+	if !IsHopSkipped(err) && errors.As(err, &apiErr) && apiErr.Message != "" {
+		msg = apiErr.Message
+	}
+	msg = privacy.RedactCredentials(msg, attemptRedacted)
+	if utf8.RuneCountInString(msg) > MaxAttemptErrorMessage {
+		runes := []rune(msg)
+		msg = string(runes[:MaxAttemptErrorMessage])
+	}
+	return msg
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "attom-data"
+version: "1.0.0"
+name: "ATTOM Property Data"
+description: "Query nationwide property tax deeds, AVM home valuations, mortgage liens, and hazard data via ATTOM."
+vendor:
+  name: "ATTOM Data Solutions"
+  domains:
+    - "attomdata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "real-estate"
+  - "property-data"
+  - "valuation"
+tags:
+  - "attom"
+  - "avm"
+  - "deeds"
+  - "foreclosures"
+docsUrl: "https://api.developer.attomdata.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.developer.attomdata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

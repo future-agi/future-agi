@@ -9,6 +9,8 @@ from io import BytesIO
 from typing import Any, Literal
 
 import structlog
+from PIL import Image
+
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.evals.llm.agent_evaluator.evaluator import (
@@ -22,7 +24,6 @@ from ee.evals.localizer.prompts import (
     LOCALIZER_TASK,
     SYSTEM_PROMPT,
 )
-from PIL import Image
 from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from tfc.utils.storage import (
     audio_bytes_from_url_or_base64,
@@ -92,7 +93,7 @@ def _create_audio_segments(
     segments: dict[str, dict[str, Any]] = {}
     try:
         raw = (
-            audio_bytes_from_url_or_base64(audio_input)
+            audio_bytes_from_url_or_base64(audio_input, organization_id=organization_id)
             if not isinstance(audio_input, bytes)
             else audio_input
         )

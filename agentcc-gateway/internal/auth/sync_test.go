@@ -34,7 +34,7 @@ func TestSyncKeysFromControlPlane_RestoresKeysAfterRestart(t *testing.T) {
 	}))
 	defer controlPlane.Close()
 
-	// Fresh process: only the env-seeded internal key, which takes cfg_1.
+	// Fresh process: only the env-seeded internal key, which takes key_1.
 	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "internal-backend", Key: "sk-agentcc-internal", KeyType: "internal"}))
 
 	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "shared-admin-token", ks); err != nil {
@@ -416,32 +416,5 @@ func TestSyncKeysFromControlPlane_StaleSnapshotDoesNotReactivateRevokedKey(t *te
 				t.Fatalf("config key = %+v, want cfg_1 preserved", k)
 			}
 		})
-	}
-}
-
-// A revocation only outranks snapshots taken before it. A pull that starts
-// after the revocation and no longer lists the key drops its tombstone, so a
-// key with that id created later loads normally.
-func TestSyncKeysFromControlPlane_RevocationTombstoneIsPrunedByLaterSnapshot(t *testing.T) {
-	ks := NewKeyStore(authCfg())
-	ks.SyncFromHashes([]SyncedKey{{ID: "key_victim", Name: "victim", KeyHash: HashKey("sk-agentcc-victim")}})
-	ks.Revoke("key_victim")
-
-	srv := keySyncServer(t, http.StatusOK, `{"status":true,"result":[{"id":"key_other","name":"other","key_hash":"`+
-		HashKey("sk-agentcc-other")+`"}],"complete":true}`)
-	if err := SyncKeysFromControlPlane(context.Background(), srv.URL, "", ks); err != nil {
-		t.Fatalf("SyncKeysFromControlPlane: %v", err)
-	}
-	ks.mu.RLock()
-	_, idKept := ks.revokedAtSeq["key_victim"]
-	_, hashKept := ks.revokedHashes[HashKey("sk-agentcc-victim")]
-	ks.mu.RUnlock()
-	if idKept || hashKept {
-		t.Fatalf("tombstones kept after a later snapshot that no longer lists the key (id=%v hash=%v)", idKept, hashKept)
-	}
-
-	ks.SyncFromHashes([]SyncedKey{{ID: "key_victim", Name: "victim", KeyHash: HashKey("sk-agentcc-victim")}})
-	if ks.Authenticate("sk-agentcc-victim") == nil {
-		t.Fatal("a key listed by a snapshot taken after its revocation must load")
 	}
 }

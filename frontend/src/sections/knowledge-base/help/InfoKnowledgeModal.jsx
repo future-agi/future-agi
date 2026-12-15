@@ -1,9 +1,9 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React from "react";
 import HelpKnowledgeBase from "./HelpKnowledgeBase";
 import PropTypes from "prop-types";
 import {
   Box,
-  Dialog,
   DialogTitle,
   IconButton,
   Typography,
@@ -12,16 +12,7 @@ import Iconify from "src/components/iconify";
 
 const InfoKnowledgeModal = ({ open, onClose, onCreateKnowledge }) => {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      fullWidth
-      maxWidth={false}
-      PaperProps={{
-        width: "720px",
-        maxWidth: "none",
-      }}
-    >
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
           <Box display="flex" justifyContent={"space-between"}>
@@ -43,7 +34,7 @@ const InfoKnowledgeModal = ({ open, onClose, onCreateKnowledge }) => {
           onCreateKnowledge={onCreateKnowledge}
         />
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

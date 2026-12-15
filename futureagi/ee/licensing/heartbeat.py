@@ -18,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 
+from ee.licensing.validator import derive_heartbeat_key
+
 logger = structlog.get_logger(__name__)
 
 DEFAULT_HEARTBEAT_INTERVAL_HOURS = 24
@@ -92,17 +94,14 @@ def collect_heartbeat_usage() -> dict:
         return {}
 
 
-def derive_heartbeat_key(license_key: str) -> bytes:
-    """Derive a domain-separated heartbeat signing key from the raw license key.
+def _configured_license_key() -> str | None:
+    from ee.licensing.activation_client import _get_configured_license_key
 
-    Never equals ``hash_key(license_key)`` so possessing the stored verifier
-    cannot authenticate heartbeats.
-    """
-    return hmac.new(
-        license_key.encode("utf-8"),
-        b"futureagi-heartbeat-v2",
-        hashlib.sha256,
-    ).digest()
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        logger.debug("enterprise_heartbeat_skipped_no_license_key")
+        return None
+    return license_key
 
 
 def send_heartbeat() -> bool:
@@ -110,10 +109,11 @@ def send_heartbeat() -> bool:
         return False
 
     try:
-        from ee.licensing.activation_client import (
-            _get_configured_license_key,
-            get_heartbeat_secret,
-        )
+        # Checked before any DB work, and again right before the POST.
+        if not _configured_license_key():
+            return False
+
+        from ee.licensing.activation_client import get_heartbeat_secret
         from ee.licensing.state import get_snapshot
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
@@ -127,19 +127,9 @@ def send_heartbeat() -> bool:
         if not snapshot.license_id:
             return False
 
-        license_key = _get_configured_license_key()
+        license_key = _configured_license_key()
         if not license_key:
-            logger.debug("enterprise_heartbeat_skipped_no_license_key")
             return False
-        instance_secret = get_heartbeat_secret()
-        if instance_secret is not None:
-            heartbeat_secret = instance_secret
-            key_scheme = "instance-secret"
-        else:
-            # Domain-separated fallback derived from the raw license key so the
-            # stored sha256 verifier can never be used to forge heartbeats.
-            heartbeat_secret = derive_heartbeat_key(license_key)
-            key_scheme = "derived-v2"
 
         payload = build_heartbeat_payload(
             instance_id=str(state.instance_id),
@@ -148,6 +138,20 @@ def send_heartbeat() -> bool:
             deployment_type=detect_deployment_type(),
             usage_data=collect_heartbeat_usage(),
         )
+
+        # The lookups and usage collection above can block; a key removed
+        # meanwhile must stop the check-in. A blank key counts as removed, and
+        # the skip is logged as it is before any DB work.
+        license_key = _configured_license_key()
+        if not license_key:
+            return False
+        instance_secret = get_heartbeat_secret()
+        if instance_secret is not None:
+            heartbeat_secret = instance_secret
+            key_scheme = "instance-secret"
+        else:
+            heartbeat_secret = derive_heartbeat_key(license_key)
+            key_scheme = "hmac-v2"
 
         import httpx
 

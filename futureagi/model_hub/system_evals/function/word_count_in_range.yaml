@@ -1,5 +1,6 @@
 eval_id: 151
 name: word_count_in_range
+display_name: "Word Count In Range"
 description: Checks if the word count of text falls within a specified range. Useful for enforcing length constraints on generated
   responses (e.g., summaries, tweets, abstracts).
 eval_tags:

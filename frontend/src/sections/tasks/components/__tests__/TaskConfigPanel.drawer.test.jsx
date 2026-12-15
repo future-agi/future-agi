@@ -326,7 +326,7 @@ describe("real task drawer style integration", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-    await user.click(screen.getByRole("button", { name: "Add Evaluation" }));
+    await user.click(screen.getByRole("button", { name: "Add evaluation" }));
     await user.click(
       await screen.findByRole("button", { name: "Choose evaluation" }),
     );
@@ -374,7 +374,7 @@ describe("real task drawer style integration", () => {
         { theme: productionTheme(mode) },
       );
       const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Add Evaluation" }));
+      await user.click(screen.getByRole("button", { name: "Add evaluation" }));
       await user.click(
         await screen.findByRole("button", { name: "Choose evaluation" }),
       );
@@ -501,7 +501,7 @@ describe("historical task composite mappings", () => {
   }
 
   async function chooseComposite(user) {
-    await user.click(screen.getByRole("button", { name: "Add Evaluation" }));
+    await user.click(screen.getByRole("button", { name: "Add evaluation" }));
     const choose = await screen.findByRole("button", {
       name: "Choose evaluation",
     });

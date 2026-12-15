@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "convex-mcp"
+version: "1.0.0"
+name: "Convex Backend MCP"
+description: "Remote MCP server for inspecting Convex tables, running queries, and reading function logs."
+vendor:
+  name: "Convex"
+  domains:
+    - "convex.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reactive-db"
+  - "baas"
+  - "mcp"
+tags:
+  - "convex"
+  - "tables"
+  - "functions"
+  - "mcp"
+docsUrl: "https://docs.convex.dev/ai/convex-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.convex.dev/ai/convex-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

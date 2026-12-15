@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "segment"
+version: "1.0.0"
+name: "Twilio Segment"
+description: "Send customer identify, track, page, group, and batch CDP events via the Segment HTTP Tracking."
+vendor:
+  name: "Twilio Segment"
+  domains:
+    - "segment.io"
+    - "segment.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "analytics"
+  - "cdp"
+tags:
+  - "analytics"
+  - "cdp"
+  - "data"
+docsUrl: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
