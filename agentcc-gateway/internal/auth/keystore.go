@@ -1010,8 +1010,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	added := 0
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
@@ -1043,7 +1042,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		ks.byID[id] = key
 		added++
 	}
+	ks.mu.Unlock()
 
+	logLegacyBalanceRefusals(newlyRefused)
 	return added
 }
 
@@ -1073,13 +1074,16 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	var state KeySyncState
 	if len(states) > 0 {
 		state = states[0]
 	}
 
 	loaded, _ := ks.syncFromListLocked(keys, fetchedAt, state, refused)
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded
 }
 
@@ -1117,15 +1121,21 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
 	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys, refused, &p)
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
+	loaded, replaced, skippedEmpty := ks.syncFromHashesLocked(keys, refused, &p)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
+	ks.mu.Unlock()
+
+	if skippedEmpty {
+		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
+	}
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded, true
 }
 
@@ -1135,25 +1145,27 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
 	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
 		return 0, false
 	}
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	loaded, replaced := ks.syncFromListLocked(keys, fetchedAt, state, refused)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded, true
 }
 
 // syncFromHashesLocked replaces synced keys, preserving keys added after the
 // pull started or within the new-key grace window when pull is non-nil.
 // The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool) {
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool, skippedEmpty bool) {
 	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
-		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-		return 0, false
+		return 0, false, true
 	}
 
 	for id, key := range ks.byID {
@@ -1202,7 +1214,7 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		ks.byID[id] = key
 		loaded++
 	}
-	return loaded, true
+	return loaded, true, false
 }
 
 // syncFromListLocked applies a control-plane key list under ks.mu.
@@ -1490,6 +1502,39 @@ func (ks *KeyStore) legacyBalanceRefusals(keys []SyncedKey) map[string]bool {
 			"code", "legacy_config_balance", "id", sk.ID)
 	}
 	return refused
+}
+
+// recheckLegacyBalanceLocked re-evaluates legacyBalanceHeld under ks.mu for
+// any legacy config ID not already refused in the pre-lock scan so a balance
+// written concurrently cannot slip past refusal. Caller holds ks.mu.
+func (ks *KeyStore) recheckLegacyBalanceLocked(keys []SyncedKey, refused map[string]bool) (map[string]bool, []string) {
+	if len(ks.legacyConfigIDs) == 0 || ks.legacyBalanceHeld == nil {
+		return refused, nil
+	}
+	var newlyRefused []string
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || refused[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !ks.legacyBalanceHeld(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		newlyRefused = append(newlyRefused, sk.ID)
+	}
+	return refused, newlyRefused
+}
+
+func logLegacyBalanceRefusals(ids []string) {
+	for _, id := range ids {
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", id)
+	}
 }
 
 // KeyListLoaded reports whether a key list from the control plane has been
