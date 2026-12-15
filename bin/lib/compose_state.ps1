@@ -181,7 +181,7 @@ namespace FutureAgi.Install
             string v = text.ToString();
             bool on = Array.IndexOf(OnValues, v) >= 0;
             if (key == "DO_NOT_TRACK") return v.Length > 0 && v != "0" ? "off" : "set";
-            if (key == "FUTURE_AGI_ANALYTICS") return v.Length > 0 && !on ? "off" : "set";
+            if (key == "FUTURE_AGI_ANALYTICS") return on ? "set" : "off";
             return on ? "off" : "set";
         }
 
@@ -612,8 +612,9 @@ function Get-ComposeKeyClass {
     return 'set'
   }
   if (Test-ComposeSameText $Key 'FUTURE_AGI_ANALYTICS') {
-    if ($text.Length -gt 0 -and -not $on) { return 'off' }
-    return 'set'
+    # Opt-in: only an on value turns telemetry on.
+    if ($on) { return 'set' }
+    return 'off'
   }
   if ($on) { return 'off' }
   return 'set'
@@ -873,6 +874,10 @@ function Get-ComposeTelemetryState {
     }
     if (($classes -ccontains 'unreadable') -or $f[4] -ceq '1' -or $role -ceq 'unresolved') {
       Add-ComposeWord $unresolved $f[1]
+    } elseif ($f[6] -ceq 'absent') {
+      # Opt-in: without FUTURE_AGI_ANALYTICS the app sends nothing.
+      Add-ComposeWord $offKeys 'FUTURE_AGI_ANALYTICS'
+      continue
     } else {
       Add-ComposeWord $on $f[1]
     }

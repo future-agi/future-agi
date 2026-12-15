@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.bluesnap.com/reference/getting-started",
+    "sha256": "bfba805d6d15be2cfc9e7f8c75cfbe0120208ce462ea5b9cb697fc833252aeba"
+  },
+  "tools": [
+    {
+      "name": "list_bs_card_txns",
+      "title": "List BlueSnap bs card txns",
+      "description": "Retrieve a paginated list of bs card txns from BlueSnap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_transaction_id": {
+            "type": "string",
+            "description": "Merchant reference"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs card txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_card_txn",
+      "title": "Get BlueSnap bs card txn",
+      "description": "Fetch full details for one BlueSnap bs card txn by bs_card_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/transactions/{bs_card_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_transaction_id": {
+            "type": "string",
+            "description": "Merchant reference"
+          },
+          "bs_card_txn_id": {
+            "type": "string",
+            "description": "BlueSnap bs card txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_card_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_card_txn",
+      "title": "Create BlueSnap bs card txn",
+      "description": "Create a new bs card txn record in BlueSnap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/2/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_transaction_id": {
+            "type": "string",
+            "description": "Merchant reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transaction total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "card_transaction_type": {
+            "type": "string",
+            "description": "AUTH_CAPTURE or AUTH_ONLY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "amount",
+          "currency",
+          "card_transaction_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bs_card_txn",
+      "title": "Update BlueSnap bs card txn",
+      "description": "Update fields on an existing BlueSnap bs card txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/2/transactions/{bs_card_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_transaction_id": {
+            "type": "string",
+            "description": "Merchant reference"
+          },
+          "bs_card_txn_id": {
+            "type": "string",
+            "description": "BlueSnap bs card txn identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transaction total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "card_transaction_type": {
+            "type": "string",
+            "description": "AUTH_CAPTURE or AUTH_ONLY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_card_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_vaulted_shoppers",
+      "title": "List BlueSnap bs vaulted shoppers",
+      "description": "Retrieve a paginated list of bs vaulted shoppers from BlueSnap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/vaulted-shoppers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs vaulted shoppers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_vaulted_shopper",
+      "title": "Get BlueSnap bs vaulted shopper",
+      "description": "Fetch full details for one BlueSnap bs vaulted shopper by bs_vaulted_shopper_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/vaulted-shoppers/{bs_vaulted_shopper_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bs_vaulted_shopper_id": {
+            "type": "string",
+            "description": "BlueSnap bs vaulted shopper identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_vaulted_shopper_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_vaulted_shopper",
+      "title": "Create BlueSnap bs vaulted shopper",
+      "description": "Create a new bs vaulted shopper record in BlueSnap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/2/vaulted-shoppers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Shopper first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Shopper last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bs_vaulted_shopper",
+      "title": "Update BlueSnap bs vaulted shopper",
+      "description": "Update fields on an existing BlueSnap bs vaulted shopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/2/vaulted-shoppers/{bs_vaulted_shopper_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bs_vaulted_shopper_id": {
+            "type": "string",
+            "description": "BlueSnap bs vaulted shopper identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Shopper first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Shopper last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_vaulted_shopper_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_recurring_plans",
+      "title": "List BlueSnap bs recurring plans",
+      "description": "Retrieve a paginated list of bs recurring plans from BlueSnap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/recurring/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or ARCHIVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs recurring plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_recurring_plan",
+      "title": "Get BlueSnap bs recurring plan",
+      "description": "Fetch full details for one BlueSnap bs recurring plan by bs_recurring_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/recurring/plans/{bs_recurring_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or ARCHIVED"
+          },
+          "bs_recurring_plan_id": {
+            "type": "string",
+            "description": "BlueSnap bs recurring plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_recurring_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_recurring_plan",
+      "title": "Create BlueSnap bs recurring plan",
+      "description": "Create a new bs recurring plan record in BlueSnap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/2/recurring/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or ARCHIVED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recurring plan name"
+          },
+          "charge_frequency": {
+            "type": "string",
+            "description": "MONTHLY/ANNUAL"
+          },
+          "recurring_charge_amount": {
+            "type": "number",
+            "description": "Plan charge"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "name",
+          "charge_frequency",
+          "recurring_charge_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bs_recurring_plan",
+      "title": "Update BlueSnap bs recurring plan",
+      "description": "Update fields on an existing BlueSnap bs recurring plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/2/recurring/plans/{bs_recurring_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or ARCHIVED"
+          },
+          "bs_recurring_plan_id": {
+            "type": "string",
+            "description": "BlueSnap bs recurring plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recurring plan name"
+          },
+          "charge_frequency": {
+            "type": "string",
+            "description": "MONTHLY/ANNUAL"
+          },
+          "recurring_charge_amount": {
+            "type": "number",
+            "description": "Plan charge"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_recurring_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_vendors",
+      "title": "List BlueSnap bs vendors",
+      "description": "Retrieve a paginated list of bs vendors from BlueSnap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PENDING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs vendors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_vendor",
+      "title": "Get BlueSnap bs vendor",
+      "description": "Fetch full details for one BlueSnap bs vendor by bs_vendor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/vendors/{bs_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PENDING"
+          },
+          "bs_vendor_id": {
+            "type": "string",
+            "description": "BlueSnap bs vendor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_vendor",
+      "title": "Create BlueSnap bs vendor",
+      "description": "Create a new bs vendor record in BlueSnap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/2/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PENDING"
+          },
+          "email": {
+            "type": "string",
+            "description": "Marketplace vendor email"
+          },
+          "country": {
+            "type": "string",
+            "description": "Vendor ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "email",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bs_vendor",
+      "title": "Update BlueSnap bs vendor",
+      "description": "Update fields on an existing BlueSnap bs vendor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/2/vendors/{bs_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PENDING"
+          },
+          "bs_vendor_id": {
+            "type": "string",
+            "description": "BlueSnap bs vendor identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Marketplace vendor email"
+          },
+          "country": {
+            "type": "string",
+            "description": "Vendor ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "bs_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_bs_txn",
+      "title": "Refund BlueSnap Transaction",
+      "description": "Issue a full or partial refund on a BlueSnap settled charge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/services/2/transactions/refund/{transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "BlueSnap transaction ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Partial refund amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_bs_fx_rate",
+      "title": "Convert BlueSnap Currency",
+      "description": "Calculate BlueSnap real-time currency conversion rate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/2/tools/currency-rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "Base currency code"
+          },
+          "quote": {
+            "type": "string",
+            "description": "Target currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws.bluesnap.com",
+        "required": [
+          "base",
+          "quote"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

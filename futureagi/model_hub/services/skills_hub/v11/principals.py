@@ -8,7 +8,11 @@ from django.contrib.auth.models import AnonymousUser
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    admitted_seat_level,
+)
 from model_hub.models.skills_hub import HubSkill
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v11.types import (
@@ -161,7 +165,7 @@ def effective_scope_level(*, principal: SkillPrincipal) -> int:
             and workspace_membership.organization_membership_id != membership.pk
         ):
             _deny()
-        return max(org_level, int(workspace_membership.level_or_legacy))
+        return max(org_level, admitted_seat_level(workspace_membership))
 
 
 def require_scope_access(*, principal: SkillPrincipal, write: bool) -> None:

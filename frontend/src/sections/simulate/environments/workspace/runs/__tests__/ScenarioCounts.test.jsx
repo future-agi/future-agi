@@ -12,4 +12,17 @@ describe("ScenarioCounts", () => {
     rerender(<ScenarioCounts counts={{ flaky: 2, failed: 1, passed: 0 }} />);
     expect(container.textContent).toBe("3 scenarios: 2 flaky · 1 failed");
   });
+
+  it("uses task unit when unit='task' for benchmark runs", () => {
+    const { container, rerender } = render(
+      <ScenarioCounts counts={{ failed: 1 }} unit="task" />,
+    );
+    expect(screen.getByText("1 task failed")).toBeInTheDocument();
+    rerender(<ScenarioCounts counts={{ passed: 2 }} unit="task" />);
+    expect(screen.getByText("2 tasks passed")).toBeInTheDocument();
+    rerender(
+      <ScenarioCounts counts={{ flaky: 2, failed: 1, passed: 0 }} unit="task" />,
+    );
+    expect(container.textContent).toBe("3 tasks: 2 flaky · 1 failed");
+  });
 });

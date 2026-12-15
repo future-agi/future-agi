@@ -29,6 +29,14 @@ const { create, update, keys, snackbar } = vi.hoisted(() => ({
       keyPrefix: "sk-agentcc-4...",
       status: "active",
     },
+    {
+      id: "dashboard-four",
+      name: "Expired key",
+      keyPrefix: "sk-exp",
+      status: "active",
+      created_at: "2025-02-14T10:00:00Z",
+      expires_at: "2025-03-01T00:00:00Z",
+    },
   ],
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
@@ -114,7 +122,7 @@ describe("PolicyDialog", () => {
 
   const monitorNote = "Monitor mode only logs, so content is not redacted.";
   const enforceNote =
-    "Content is not redacted on pass-through routes, which forward the request unchanged.";
+    "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
   const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
 
   it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {
@@ -401,5 +409,18 @@ describe("PolicyDialog", () => {
         variant: "warning",
       }),
     );
+  });
+
+  it("treats past-expiry keys as expired with their creation timestamp and disables selecting them", async () => {
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    await userEvent.click(screen.getByRole("combobox", { name: "API keys" }));
+    const expiredOption = screen
+      .getByText(/Expired key \(sk-exp…\) · expired · created 2025-02-14/)
+      .closest("li");
+    expect(expiredOption).toHaveAttribute("aria-disabled", "true");
+    // Route enforceability disclosure is visible in the dialog
+    expect(
+      screen.getByTestId("policy-route-enforceability-note"),
+    ).toHaveTextContent(/Not enforceable on plain pass-through content routes/i);
   });
 });

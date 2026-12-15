@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from datetime import timedelta
 
@@ -11,7 +12,7 @@ from model_hub.models.ai_model import AIModel
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
-from tracer.models.shared_link import SharedLink
+from tracer.models.shared_link import SharedLink, generate_share_token
 
 
 @pytest.mark.django_db
@@ -1268,6 +1269,57 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
     assert SharedLink.objects.filter(id=link["id"]).exists()
     recovered = api_client.get(f"/tracer/shared/{link['token']}/")
     assert recovered.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_trace_link_shared_before_its_token_was_hashed_still_resolves(
+    api_client,
+    auth_client,
+    user,
+    trace,
+    observation_span,
+):
+    """A trace link shared before this release kept its token as issued; the
+    0155 migration replaced it with its SHA-256 digest. The token the link was
+    shared with still opens it."""
+    raw = generate_share_token()
+    # The row the backfill leaves: the digest it writes, and no token.
+    link = SharedLink.no_workspace_objects.create(
+        resource_type="trace",
+        resource_id=str(trace.id),
+        access_type="public",
+        created_by=user,
+        organization=trace.project.organization,
+        workspace=trace.project.workspace,
+        token=None,
+        token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+    )
+    stored = SharedLink.no_workspace_objects.get(pk=link.pk)
+    assert stored.token is None
+    assert stored.token_hash == hashlib.sha256(raw.encode()).hexdigest()
+
+    resolved = api_client.get(f"/tracer/shared/{raw}/")
+
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    payload = resolved.json()
+    assert payload["resource_type"] == "trace"
+    assert payload["resource_id"] == str(trace.id)
+    assert payload["data"]["trace"]["id"] == str(trace.id)
+    assert payload["data"]["summary"]["total_spans"] == 1
+
+    # The stored digest is not itself a token for the link.
+    by_digest = api_client.get(f"/tracer/shared/{stored.token_hash}/")
+    assert by_digest.status_code == status.HTTP_404_NOT_FOUND
+
+    # Listed, the link shows no token and no URL.
+    listed = auth_client.get(
+        "/tracer/shared-links/",
+        data={"resource_type": "trace", "resource_id": str(trace.id)},
+    )
+    assert listed.status_code == status.HTTP_200_OK
+    rows = {row["id"]: row for row in listed.json()["result"]}
+    assert rows[str(link.id)]["token"] is None
+    assert rows[str(link.id)]["share_url"] is None
 
 
 @pytest.fixture

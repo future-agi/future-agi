@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "breezometer-aq-mcp"
+version: "1.0.0"
+name: "IQAir AirVisual MCP"
+description: "Track global hyperlocal PM2.5 air quality, wildfire smoke, and sensor stations via IQAir MCP."
+vendor:
+  name: "IQAir"
+  domains:
+    - "iqair.com"
+    - "airvisual.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "air-quality"
+  - "environmental-iot"
+  - "mcp"
+tags:
+  - "iqair"
+  - "pm25"
+  - "aqi"
+  - "mcp"
+docsUrl: "https://api-docs.iqair.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.iqair.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

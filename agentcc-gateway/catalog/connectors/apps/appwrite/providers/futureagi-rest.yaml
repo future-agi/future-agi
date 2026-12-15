@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "appwrite"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/appwrite/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Appwrite-Key"
+      secret: true
+      label: "Appwrite API key"
+      help: "API credential from your Appwrite developer settings."
+      helpUrl: "https://appwrite.io/docs/references"
+  verify:
+    tool: "list_appwrite_databases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://appwrite.io/docs/references"
+    format: "openapi-3"
+    sha256: "12b124b0ec00d37940dcabfb34314a6780f108e6ad115658c1d544d1a3d133cb"
+    licence: "Vendor API specification at appwrite.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://appwrite.io/docs/references"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

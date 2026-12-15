@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://netdocuments.com/api-documentation/",
+    "sha256": "eb53f4726196816d53625efe8c7359bbe2b4a06863016ab6d3d7f8418a0fbf17"
+  },
+  "tools": [
+    {
+      "name": "list_nd_workspaces",
+      "title": "List NetDocuments nd workspaces",
+      "description": "Retrieve a paginated list of nd workspaces from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Workspace"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_workspace",
+      "title": "Get NetDocuments nd workspace",
+      "description": "Fetch full details for one NetDocuments nd workspace by nd_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Workspace/{nd_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nd_workspace_id": {
+            "type": "string",
+            "description": "NetDocuments nd workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nd_workspaces",
+      "title": "Search NetDocuments nd workspaces",
+      "description": "Search and filter NetDocuments nd workspaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Workspace/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nd workspaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nd_workspace",
+      "title": "Create NetDocuments nd workspace",
+      "description": "Create a new nd workspace record in NetDocuments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Workspace"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cabinet_id": {
+            "type": "string",
+            "description": "NetDocuments cabinet ID"
+          },
+          "client_key": {
+            "type": "string",
+            "description": "Client attribute key"
+          },
+          "matter_key": {
+            "type": "string",
+            "description": "Matter attribute key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "cabinet_id",
+          "client_key",
+          "matter_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nd_workspace",
+      "title": "Update NetDocuments nd workspace",
+      "description": "Update fields on an existing NetDocuments nd workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Workspace/{nd_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nd_workspace_id": {
+            "type": "string",
+            "description": "NetDocuments nd workspace identifier"
+          },
+          "cabinet_id": {
+            "type": "string",
+            "description": "NetDocuments cabinet ID"
+          },
+          "client_key": {
+            "type": "string",
+            "description": "Client attribute key"
+          },
+          "matter_key": {
+            "type": "string",
+            "description": "Matter attribute key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_documents",
+      "title": "List NetDocuments nd documents",
+      "description": "Retrieve a paginated list of nd documents from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "docx/pdf/xlsx"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_document",
+      "title": "Get NetDocuments nd document",
+      "description": "Fetch full details for one NetDocuments nd document by nd_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Document/{nd_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "docx/pdf/xlsx"
+          },
+          "nd_document_id": {
+            "type": "string",
+            "description": "NetDocuments nd document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nd_document",
+      "title": "Create NetDocuments nd document",
+      "description": "Create a new nd document record in NetDocuments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "docx/pdf/xlsx"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document filename"
+          },
+          "cabinet_id": {
+            "type": "string",
+            "description": "Target cabinet ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "name",
+          "cabinet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nd_document",
+      "title": "Delete NetDocuments nd document",
+      "description": "Permanently delete a nd document from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Document/{nd_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "docx/pdf/xlsx"
+          },
+          "nd_document_id": {
+            "type": "string",
+            "description": "NetDocuments nd document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_folders",
+      "title": "List NetDocuments nd folders",
+      "description": "Retrieve a paginated list of nd folders from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_folder",
+      "title": "Get NetDocuments nd folder",
+      "description": "Fetch full details for one NetDocuments nd folder by nd_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Folder/{nd_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nd_folder_id": {
+            "type": "string",
+            "description": "NetDocuments nd folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nd_folder",
+      "title": "Create NetDocuments nd folder",
+      "description": "Create a new nd folder record in NetDocuments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace folder name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent envelope ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "name",
+          "parent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nd_folder",
+      "title": "Delete NetDocuments nd folder",
+      "description": "Permanently delete a nd folder from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Folder/{nd_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nd_folder_id": {
+            "type": "string",
+            "description": "NetDocuments nd folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_saved_searches",
+      "title": "List NetDocuments nd saved searches",
+      "description": "Retrieve a paginated list of nd saved searches from NetDocuments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/SavedSearch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Filter by title"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd saved searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_saved_search",
+      "title": "Get NetDocuments nd saved search",
+      "description": "Fetch full details for one NetDocuments nd saved search by nd_saved_search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/SavedSearch/{nd_saved_search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Filter by title"
+          },
+          "nd_saved_search_id": {
+            "type": "string",
+            "description": "NetDocuments nd saved search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "nd_saved_search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nd_saved_searches",
+      "title": "Search NetDocuments nd saved searches",
+      "description": "Search and filter NetDocuments nd saved searches by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/SavedSearch/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Filter by title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for nd saved searches"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_nd_document",
+      "title": "Lock NetDocuments Version",
+      "description": "Lock an official legal document version to prevent further modification.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Document/{doc_id}/lock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "NetDocuments envelope ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nd_doc_acl",
+      "title": "Inspect NetDocuments ACL",
+      "description": "Retrieve ethical wall and user/group access permissions on a document.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Document/{doc_id}/acl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "NetDocuments envelope ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.netvoyage.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

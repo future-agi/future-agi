@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "signrequest"
+version: "1.0.0"
+name: "SignRequest"
+description: "Lightweight European e-signature API providing rapid document execution and signing audit logs."
+vendor:
+  name: "Box"
+  domains:
+    - "signrequest.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "documents"
+  - "legal"
+tags:
+  - "signrequest"
+  - "signing-logs"
+  - "templates"
+  - "europe"
+docsUrl: "https://signrequest.com/api/v1/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://signrequest.com/api/v1/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
