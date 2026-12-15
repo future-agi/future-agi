@@ -1091,7 +1091,8 @@ class TestE2BJobFailureAndReconciliation:
             },
         )
         p_job.current_attempt_number = 1
-        p_job.save(update_fields=["current_attempt_number"])
+        p_job.state = HostedHarnessJob.State.RUNNING
+        p_job.save(update_fields=["current_attempt_number", "state"])
 
         record_cleanup(
             attempt.id,

@@ -154,7 +154,7 @@ def test_workspace_admin_can_save(user, workspace, monkeypatch):
     )
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace
-    ).update(level=Level.WORKSPACE_ADMIN)
+    ).update(level=Level.WORKSPACE_ADMIN, role="Workspace Admin")
     response = request_settings(
         user,
         workspace,

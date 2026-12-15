@@ -10,7 +10,7 @@ from django.db import IntegrityError
 from django.http import Http404
 from rest_framework.exceptions import NotFound
 
-from accounts.views.keys import UserSecretKeyViewSet
+from accounts.views.keys import SecretKeyAPIViewSet
 from model_hub.views.develop_dataset import (
     AddEmptyRowsView,
     AddStaticColumnView,
@@ -20,13 +20,13 @@ from model_hub.views.develop_dataset import (
     UpdateColumnNameView,
 )
 from model_hub.views.prompt_template import PromptTemplateViewSet
-from tracer.views.monitor import UserAlertMonitorViewSet
-from tracer.views.project import ProjectViewSet
+from tracer.views.monitor import UserAlertMonitorView
+from tracer.views.project import ProjectView
 
 
 def test_monitor_update_missing_returns_404_without_traceback():
     """Updating a missing or foreign alert returns 404 without logging a traceback."""
-    view = UserAlertMonitorViewSet()
+    view = UserAlertMonitorView()
     request = SimpleNamespace(data={}, user=SimpleNamespace(id=uuid4()))
     with (
         patch.object(view, "get_object", side_effect=Http404("Not found")),
@@ -41,7 +41,7 @@ def test_monitor_update_missing_returns_404_without_traceback():
 
 def test_monitor_details_and_bulk_delete_malformed_id_return_400():
     """Malformed alert IDs in details and bulk delete return 400 instead of 500."""
-    view = UserAlertMonitorViewSet()
+    view = UserAlertMonitorView()
     qs = MagicMock()
     qs.get.side_effect = DjangoValidationError("not a valid UUID")
     qs.filter.side_effect = DjangoValidationError("not a valid UUID")
@@ -65,7 +65,7 @@ def test_monitor_details_and_bulk_delete_malformed_id_return_400():
 
 def test_project_duplicate_create_and_rename_missing_status_and_logs():
     """Duplicate project create logs no exception; rename of missing project returns 404."""
-    view = ProjectViewSet()
+    view = ProjectView()
     org = SimpleNamespace(id=uuid4())
     request = SimpleNamespace(
         data={"project_id": str(uuid4()), "name": "renamed"},
@@ -90,14 +90,21 @@ def test_project_duplicate_create_and_rename_missing_status_and_logs():
     mock_exc.assert_not_called()
 
     with patch.object(view, "_get_project_in_scope", return_value=None):
-        rename_resp = view.update_project_name(request)
+        rename_fn = getattr(
+            view.update_project_name, "__wrapped__", view.update_project_name
+        )
+        rename_resp = (
+            rename_fn(view, request)
+            if rename_fn is not view.update_project_name
+            else view.update_project_name(request)
+        )
 
     assert rename_resp.status_code == 404
 
 
 def test_secret_keys_invalid_pagination_returns_400_without_traceback():
     """Non-numeric or non-positive page_size on get_secret_keys returns 400 with no traceback."""
-    view = UserSecretKeyViewSet()
+    view = SecretKeyAPIViewSet()
     org = SimpleNamespace(id=uuid4())
     for query_params in (
         {"page_size": "0"},
@@ -118,26 +125,36 @@ def test_secret_keys_invalid_pagination_returns_400_without_traceback():
 
 
 @pytest.mark.parametrize(
-    "view_cls",
+    ("view_cls", "method_name"),
     [
-        AddStaticColumnView,
-        DeleteRowView,
-        AddEmptyRowsView,
-        UpdateColumnNameView,
-        EditDatasetBehaviorView,
-        UpdateCellValueView,
+        (AddStaticColumnView, "post"),
+        (DeleteRowView, "delete"),
+        (AddEmptyRowsView, "post"),
+        (UpdateColumnNameView, "put"),
+        (EditDatasetBehaviorView, "put"),
     ],
 )
-def test_dataset_views_propagate_http404_instead_of_500(view_cls):
+def test_dataset_views_propagate_http404_instead_of_500(view_cls, method_name):
     """Dataset write endpoints let Http404 propagate instead of converting it to 500."""
     view = view_cls()
+    payload = {
+        "column_name": "col",
+        "new_column_name": "col",
+        "column_type": "text",
+        "source": "static",
+        "num_rows": 1,
+        "row_ids": [str(uuid4())],
+    }
     request = SimpleNamespace(
-        data={"column_name": "col", "num_rows": 1, "row_ids": [str(uuid4())]},
-        validated_data={"column_name": "col", "num_rows": 1, "row_ids": [str(uuid4())]},
+        data=payload,
+        validated_data=payload,
         user=SimpleNamespace(id=uuid4(), organization=SimpleNamespace(id=uuid4())),
         organization=SimpleNamespace(id=uuid4()),
     )
+    bound_method = getattr(view, method_name)
+    raw_method = getattr(bound_method, "__wrapped__", None)
     with (
+        patch("model_hub.views.develop_dataset.transaction.atomic"),
         patch(
             "model_hub.views.develop_dataset.get_object_or_404",
             side_effect=Http404("Dataset not found"),
@@ -149,7 +166,43 @@ def test_dataset_views_propagate_http404_instead_of_500(view_cls):
         patch("model_hub.views.develop_dataset.logger.exception") as mock_exc,
     ):
         with pytest.raises(Http404):
-            view.post(request, dataset_id=uuid4(), column_id=uuid4())
+            if raw_method is not None:
+                raw_method(view, request, dataset_id=uuid4(), column_id=uuid4())
+            else:
+                bound_method(request, dataset_id=uuid4(), column_id=uuid4())
+    mock_exc.assert_not_called()
+
+
+def test_update_cell_value_missing_dataset_returns_404_without_500():
+    """UpdateCellValueView returns 404 when the dataset is missing."""
+    view = UpdateCellValueView()
+    payload = {
+        "row_id": str(uuid4()),
+        "column_id": str(uuid4()),
+        "new_value": "v",
+    }
+    request = SimpleNamespace(
+        data=payload,
+        validated_data=payload,
+        user=SimpleNamespace(id=uuid4(), organization=SimpleNamespace(id=uuid4())),
+        organization=SimpleNamespace(id=uuid4()),
+    )
+    qs = MagicMock()
+    qs.filter.return_value.values_list.return_value.first.return_value = None
+    raw_post = getattr(view.post, "__wrapped__", None)
+    with (
+        patch(
+            "model_hub.views.develop_dataset._request_dataset_queryset",
+            return_value=qs,
+        ),
+        patch("model_hub.views.develop_dataset.logger.exception") as mock_exc,
+    ):
+        resp = (
+            raw_post(view, request, dataset_id=uuid4())
+            if raw_post is not None
+            else view.post(request, dataset_id=uuid4())
+        )
+    assert resp.status_code == 404
     mock_exc.assert_not_called()
 
 
@@ -167,16 +220,25 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
     )
     view.request = request
 
+    versions_raw = getattr(view.versions, "__wrapped__", None)
+    save_folder_raw = getattr(view.save_prompt_folder, "__wrapped__", None)
     with (
         patch.object(view, "get_object", side_effect=Http404("Not found")),
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(Http404):
-            view.versions(request, pk=str(uuid4()))
+            if versions_raw is not None:
+                versions_raw(view, request, pk=str(uuid4()))
+            else:
+                view.versions(request, pk=str(uuid4()))
         with pytest.raises(Http404):
-            view.save_prompt_folder(request, pk=str(uuid4()))
+            if save_folder_raw is not None:
+                save_folder_raw(view, request, pk=str(uuid4()))
+            else:
+                view.save_prompt_folder(request, pk=str(uuid4()))
     mock_exc.assert_not_called()
 
+    list_raw = getattr(view.list, "__wrapped__", None)
     with (
         patch.object(view, "get_queryset", return_value=MagicMock()),
         patch.object(view, "filter_queryset", return_value=MagicMock()),
@@ -184,9 +246,13 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(NotFound):
-            view.list(request)
+            if list_raw is not None:
+                list_raw(view, request)
+            else:
+                view.list(request)
     mock_exc.assert_not_called()
 
+    bulk_raw = getattr(view.bulk_delete, "__wrapped__", None)
     with (
         patch(
             "model_hub.views.prompt_template.PromptTemplate.objects.filter",
@@ -194,6 +260,10 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         ),
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
-        resp = view.bulk_delete(request)
+        resp = (
+            bulk_raw(view, request)
+            if bulk_raw is not None
+            else view.bulk_delete(request)
+        )
     assert resp.status_code == 400
     mock_exc.assert_not_called()

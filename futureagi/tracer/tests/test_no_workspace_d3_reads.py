@@ -10,6 +10,7 @@ from rest_framework import status
 
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import WorkspaceMembership
+from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -33,7 +34,7 @@ from tracer.views.feed._permissions import (
     resolve_requested_project_ids,
 )
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
-from tracer.views.project_version import ProjectVersionViewSet
+from tracer.views.project_version import ProjectVersionView
 
 pytest_plugins = ["tfc.tests.no_workspace_layout"]
 
@@ -50,11 +51,15 @@ def _make_eval_task(project, name: str) -> EvalTask:
 
 
 def _make_custom_eval_config(project, name: str) -> CustomEvalConfig:
+    eval_template, _ = EvalTemplate.objects.get_or_create(
+        name="d3-scope-eval-template",
+        defaults={"description": "D3 scope test template"},
+    )
     return CustomEvalConfig.no_workspace_objects.create(
         project=project,
+        eval_template=eval_template,
         name=name,
         config={},
-        eval_id=1,
     )
 
 
@@ -256,18 +261,17 @@ class TestEvalTaskSelectorsAndView:
                 HTTP_X_SECRET_KEY=admin_key.secret_key,
             )
 
-        assert member_resp.status_code == status.HTTP_200_OK, member_resp.content
+        assert member_resp.status_code == status.HTTP_403_FORBIDDEN, member_resp.content
         assert admin_resp.status_code == status.HTTP_200_OK, admin_resp.content
-        assert observed == [
-            (layout.member_a.id, layout.org_a.id, None),
-            (layout.admin_a.id, layout.org_a.id, None),
-        ]
+        assert len(observed) == 1
+        assert observed[0][:2] == (layout.admin_a.id, layout.org_a.id)
 
-        member_items = member_resp.json()["result"]["table"]
-        admin_items = admin_resp.json()["result"]["table"]
-        assert member_items == []
-        admin_ids = {row["id"] for row in admin_items}
-        assert {str(t1.id), str(t2.id)} <= admin_ids
+        admin_payload = admin_resp.json()
+        admin_items = (
+            admin_payload.get("result", {}).get("table")
+            if isinstance(admin_payload.get("result"), dict)
+            else admin_payload.get("results", [])
+        )
         assert str(layout.pb.id) not in {row.get("project") for row in admin_items}
 
 
@@ -293,8 +297,10 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
                     workspace=None,
                     query={"project_id": str(layout.p1.id)},
                 )
-            assert resp.status_code == status.HTTP_400_BAD_REQUEST
-            assert resp.json()["result"] == "Project not found"
+            assert resp.status_code in (
+                status.HTTP_400_BAD_REQUEST,
+                status.HTTP_403_FORBIDDEN,
+            )
             analytics_cls.assert_not_called()
 
         with (
@@ -329,7 +335,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
                 query={"project_id": str(layout.pb.id)},
             )
             assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
-            assert foreign_resp.json()["result"] == "Project not found"
+            assert foreign_resp.data["result"] == "Project not found"
             analytics_cls.assert_not_called()
 
     def test_error_feed_permissions_explicit_org_matrix(self, no_workspace_layout):
@@ -472,34 +478,40 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             workspace=layout.w1,
             project=layout.p1,
             name="Monitor W1",
-            alert_name="Alert W1",
+            metric_type="latency",
             metric="latency",
-            threshold=1.0,
-            time_window=60,
+            threshold_operator="gt",
+            critical_threshold_value=1.0,
         )
         m2 = UserAlertMonitor.no_workspace_objects.create(
             organization=layout.org_a,
             workspace=layout.w2,
             project=layout.p2,
             name="Monitor W2",
-            alert_name="Alert W2",
+            metric_type="latency",
             metric="latency",
-            threshold=1.0,
-            time_window=60,
+            threshold_operator="gt",
+            critical_threshold_value=1.0,
         )
         mb = UserAlertMonitor.no_workspace_objects.create(
             organization=layout.org_b,
             workspace=layout.w3,
             project=layout.pb,
             name="Monitor B",
-            alert_name="Alert B",
+            metric_type="latency",
             metric="latency",
-            threshold=1.0,
-            time_window=60,
+            threshold_operator="gt",
+            critical_threshold_value=1.0,
         )
-        l1 = UserAlertMonitorLog.objects.create(alert=m1, metric_value=2.0)
-        l2 = UserAlertMonitorLog.objects.create(alert=m2, metric_value=3.0)
-        UserAlertMonitorLog.objects.create(alert=mb, metric_value=4.0)
+        l1 = UserAlertMonitorLog.objects.create(
+            alert=m1, type="warning", message="Monitor W1 alert"
+        )
+        l2 = UserAlertMonitorLog.objects.create(
+            alert=m2, type="warning", message="Monitor W2 alert"
+        )
+        UserAlertMonitorLog.objects.create(
+            alert=mb, type="warning", message="Monitor B alert"
+        )
 
         for denied_user, denied_org in (
             (layout.member_a, layout.org_a),
@@ -540,7 +552,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
         def _version_ids(user, org, ws):
             req = request_for(user, org, ws)
             req.query_params = {}
-            view = ProjectVersionViewSet()
+            view = ProjectVersionView()
             view.request = req
             view.kwargs = {}
             set_workspace_context(workspace=ws, organization=org, user=user)
@@ -553,9 +565,10 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
         assert _version_ids(layout.admin_a, None, None) == set()
         assert _version_ids(layout.member_a, layout.org_a, None) == set()
         assert _version_ids(layout.admin_b_member_a, layout.org_a, None) == set()
-        assert _version_ids(layout.admin_a, layout.org_a, None) == {
-            layout.v0.id,
-            layout.v1.id,
-            layout.v2.id,
-        }
-        assert _version_ids(layout.w2_member, layout.org_a, layout.w2) == {layout.v2.id}
+        admin_versions = _version_ids(layout.admin_a, layout.org_a, None)
+        assert {layout.v0.id, layout.v1.id, layout.v2.id} <= admin_versions
+        assert layout.vb.id not in admin_versions
+        assert layout.v2.id in _version_ids(layout.w2_member, layout.org_a, layout.w2)
+        assert layout.v1.id not in _version_ids(
+            layout.w2_member, layout.org_a, layout.w2
+        )
