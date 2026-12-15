@@ -507,6 +507,12 @@ managed:
 #     alert_usd_per_hour: 25     # managed_spend.anomaly alert past it (or on a 10x spike)
 #     auto_pause: false          # true: an anomaly also pauses the org (402 managed_spend_paused)
 
+  # nodecode:  # https://nodecode.ai/cyber (https://api.nodecode.ai/v1)
+  #   api_key: "${NODECODE_API_KEY}"
+  #   type: "nodecode"
+  #   models:
+  #     - nodecode-cyber-v1
+
 # Explicit model-to-provider mapping (overrides provider-level models).
 # model_map:
 #   gpt-4o: openai

@@ -184,6 +184,7 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
 		"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
 		"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
 	}
 
