@@ -15,7 +15,13 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
-from django.db import IntegrityError, models, transaction
+from django.db import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    models,
+    transaction,
+)
 from django.utils.crypto import salted_hmac
 
 from model_hub.models.prompt_label import PromptLabel
@@ -31,7 +37,9 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.utils import pii_scrubber
 from tracer.utils.helper import get_default_project_session_config
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
@@ -117,40 +125,75 @@ def _leads_to_adapter_key(path: str) -> bool:
 _ADAPTER_WALK_MAX_DEPTH = NESTED_KEY_MAX_DEPTH
 
 
-def _scrub_adapter_value(path: str, value: object, depth: int = 0) -> object:
+def _scrub_adapter_value(
+    path: str, value: object, depth: int = 0, cache: ScrubCache | None = None
+) -> object:
     """*value*, sent under *path*, scrubbed strictly when *path* is an adapter
     key. A dict on the way to one, as in ``{"langfuse": {"observation":
     {"input": ...}}}``, has its keys matched the same way, and a list on the way
     has each item matched under the same path; keys and order are kept. Past
     ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
-        return scrub_pii_in_value(value, strict=True)
+        return scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
     if depth >= _ADAPTER_WALK_MAX_DEPTH:
-        return scrub_pii_in_value(value, strict=True)
+        return scrub_pii_in_value(value, strict=True, cache=cache)
     if isinstance(value, list):
-        return [_scrub_adapter_value(path, item, depth + 1) for item in value]
-    scrubbed = {}
+        return [_scrub_adapter_value(path, item, depth + 1, cache) for item in value]
+    scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
+    scrubbed: dict = {}
+    next_suffix: dict[str, int] = {}
     for key, item in value.items():
         if isinstance(key, str):
-            scrubbed[key] = _scrub_adapter_value(f"{path}.{key}", item, depth + 1)
+            out_key = key
+            if scrub_keys:
+                scrubbed_key = pii_scrubber.scrub_langfuse_attribute_key(
+                    f"langfuse.{key}", strict=True, cache=cache
+                )
+                base = scrubbed_key[len("langfuse.") :]
+                if base != key:
+                    suffix = next_suffix.get(base, 2)
+                    out_key = base
+                    while out_key in value or out_key in scrubbed:
+                        out_key = f"{base}_{suffix}"
+                        suffix += 1
+                    next_suffix[base] = suffix
+            scrubbed[out_key] = _scrub_adapter_value(
+                f"{path}.{key}", item, depth + 1, cache
+            )
         else:
             scrubbed[key] = item
     return scrubbed
 
 
-def _scrub_adapter_keys(attributes: dict) -> dict:
+def _scrub_adapter_keys(attributes: dict, cache: ScrubCache | None = None) -> dict:
     """*attributes* with the values of the keys named by
     ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly, matched in any letter
-    case and through nested dicts and lists; the dict is not edited."""
-    scrubbed = {}
+    case and through nested dicts and lists, and with PII scrubbed from
+    ``langfuse.*`` key names; the dict is not edited."""
+    scrubbed: dict = {}
+    next_suffix: dict[str, int] = {}
     for key, value in attributes.items():
         # These aliases follow the same identity rules as user.id and session.id.
-        if key in ("langfuse.user.id", "langfuse.session.id"):
+        if key == "langfuse.session.id" or (
+            isinstance(key, str) and key.lower() == "langfuse.user.id"
+        ):
             scrubbed[key] = value
         elif isinstance(key, str):
-            scrubbed[key] = _scrub_adapter_value(key, value)
+            out_key = key
+            if key.lower().startswith("langfuse."):
+                base = pii_scrubber.scrub_langfuse_attribute_key(
+                    key, strict=True, cache=cache
+                )
+                if base != key:
+                    suffix = next_suffix.get(base, 2)
+                    out_key = base
+                    while out_key in attributes or out_key in scrubbed:
+                        out_key = f"{base}_{suffix}"
+                        suffix += 1
+                    next_suffix[base] = suffix
+            scrubbed[out_key] = _scrub_adapter_value(key, value, cache=cache)
         else:
             scrubbed[key] = value
     return scrubbed
@@ -159,9 +202,11 @@ def _scrub_adapter_keys(attributes: dict) -> dict:
 def _scrub_adapter_content(view: dict) -> None:
     """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
     attributes = view["attributes"]
-    if not isinstance(attributes, dict):
-        return
-    view["attributes"] = _scrub_adapter_keys(attributes)
+    if isinstance(attributes, dict):
+        view["attributes"] = _scrub_adapter_keys(attributes)
+    resource_attributes = view.get("resource_attributes")
+    if isinstance(resource_attributes, dict):
+        view["resource_attributes"] = _scrub_adapter_keys(resource_attributes)
 
 
 def _scrub_event_values(view: dict) -> None:
@@ -211,6 +256,17 @@ def scrub_otel_span_fields(
         if name is None or not pii_settings.get(name, False):
             continue
         cache = _batch_cache(caches, name)
+        attrs: object = span.get("attributes")
+        if isinstance(attrs, dict):
+            span["attributes"] = _scrub_adapter_keys(attrs, cache)
+        resource: object = span.get("resource")
+        if isinstance(resource, dict):
+            resource_attrs: object = resource.get("attributes")
+            if isinstance(resource_attrs, dict):
+                span["resource"] = {
+                    **resource,
+                    "attributes": _scrub_adapter_keys(resource_attrs, cache),
+                }
         _scrub_span_fields(span, cache)
         events: object = span.get("events")
         if isinstance(events, list):
@@ -395,10 +451,11 @@ def scrub_pii_in_otel_spans(
 #                                  | conversion reads model, provider,
 #                                  | operation_name, model_parameters and tags
 #                                  | from, whole (batch rule), of
-#                                  | adapter keys, and the end user's ids and the
-#                                  | span id of each link (``fi.otel.links``, by
-#                                  | the rule for ``id``; its trace id is kept)
-#                                  | with id tokens (as on the OTLP paths)
+#                                  | adapter keys, and the end user's ids, the
+#                                  | session's ids and the span id of each link
+#                                  | (``fi.otel.links``, by the rule for ``id``;
+#                                  | its trace id is kept) with id tokens (as on
+#                                  | the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
 #   eval_attributes                | scrubbed: as span_attributes (reads fall back
 #                                  | to it when span_attributes is empty)
@@ -653,6 +710,31 @@ def log_end_user_dropped(project_pk: object) -> None:
     )
 
 
+def drops_session(pairs: Iterable[tuple[object, object]]) -> bool:
+    """Whether a span keeps no session, given each of its session's ids as a
+    pair of the value sent and the value stored.
+
+    Without a key, an id redaction changed holds plain entity tokens that
+    distinct sessions share, so such a span keeps no session; an id redaction
+    did not change keeps its session. With a key, per-value digests keep
+    distinct sessions distinct, and every span keeps its session. Decided from
+    the request alone, as span ids are (``rejected_id_groups``).
+    """
+    if settings.ID_TOKEN_SECRET:
+        return False
+    return any(sent != stored for sent, stored in pairs)
+
+
+def log_session_dropped(project_pk: object) -> None:
+    """Count a span stored without its session (``drops_session``), without
+    any span or session values."""
+    logger.warning(
+        "span_session_dropped",
+        project_id=str(project_pk),
+        reason="session_id_redacted",
+    )
+
+
 def admitted_otel_spans(parsed: list) -> list:
     """Check only eligible spans together. Keep identity snapshots request-local."""
     rejected = rejected_id_groups([result.pop("id_pairs") for result in parsed])
@@ -741,6 +823,8 @@ def _scrub_row_field(
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
             return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+        if field == "resource_attributes":
+            return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         # The legacy copy of the attributes, which reads fall back to: the same
@@ -756,6 +840,12 @@ _END_USER_ID_ATTRIBUTES = (
     SpanAttributes.USER_ID_HASH,
     "langfuse.user.id",
 )
+_END_USER_ID_ATTRIBUTE_SET = frozenset(_END_USER_ID_ATTRIBUTES)
+
+
+def _leads_to_end_user_id_key(path: str) -> bool:
+    stem = f"{path.lower()}."
+    return any(key.startswith(stem) for key in _END_USER_ID_ATTRIBUTES)
 
 
 def _scrub_end_user_id(key: str, value: object, sign: IdSigner | None) -> object:
@@ -766,24 +856,80 @@ def _scrub_end_user_id(key: str, value: object, sign: IdSigner | None) -> object
     return value if scrubbed == str(value) else scrubbed
 
 
+def _scrub_nested_end_user_ids(
+    path: str, value: object, sign: IdSigner | None, depth: int = 0
+) -> object:
+    lower = path.lower()
+    if lower in _END_USER_ID_ATTRIBUTE_SET:
+        return None if value is None else _scrub_end_user_id(lower, value, sign)
+    if not isinstance(value, dict | list) or not _leads_to_end_user_id_key(path):
+        return value
+    if depth >= _ADAPTER_WALK_MAX_DEPTH:
+        return scrub_pii_in_value(value, strict=True)
+    if isinstance(value, list):
+        return [
+            _scrub_nested_end_user_ids(path, item, sign, depth + 1) for item in value
+        ]
+    return {
+        key: (
+            _scrub_nested_end_user_ids(f"{path}.{key}", item, sign, depth + 1)
+            if isinstance(key, str)
+            else item
+        )
+        for key, item in value.items()
+    }
+
+
 def _scrub_end_user_ids(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with the end user's id attributes scrubbed
-    (``_scrub_end_user_id``); the dict is not edited."""
-    scrubbed = dict(attributes)
-    for key in _END_USER_ID_ATTRIBUTES:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_end_user_id``), matched in any letter case and through nested
+    dicts and lists; the dict is not edited."""
+    return {
+        key: (
+            _scrub_nested_end_user_ids(key, value, sign)
+            if isinstance(key, str)
+            else value
+        )
+        for key, value in attributes.items()
+    }
 
 
 def _end_user_id_pairs(sent: dict, stored: dict) -> list[tuple[object, object]]:
     """Each of the end user's id attributes (``_END_USER_ID_ATTRIBUTES``) of
     *sent*, paired with its value in *stored*."""
     return [
-        (sent[key], stored.get(key))
-        for key in _END_USER_ID_ATTRIBUTES
-        if sent.get(key) is not None
+        (value, stored.get(key))
+        for key, value in sent.items()
+        if isinstance(key, str)
+        and key.lower() in _END_USER_ID_ATTRIBUTE_SET
+        and value is not None
     ]
+
+
+# Attributes conversion reads a session's id from. Use the span id token rule.
+_SESSION_ID_ATTRIBUTES = (
+    SpanAttributes.SESSION_ID,
+    SpanAttributes.CONVERSATION_ID,
+    "langfuse.session.id",
+)
+
+
+def _scrub_session_id(key: str, value: object, sign: IdSigner | None) -> object:
+    """*value*, a session id sent under *key*, with each detected value swapped
+    for an id token (``_scrub_id``). A value nothing was found in is kept as
+    it is, with its type."""
+    scrubbed = _scrub_id(key, value, sign)
+    return value if scrubbed == str(value) else scrubbed
+
+
+def _scrub_session_ids(attributes: dict, sign: IdSigner | None) -> dict:
+    """*attributes* with the session's id attributes scrubbed
+    (``_scrub_session_id``); the dict is not edited."""
+    scrubbed = dict(attributes)
+    for key in _SESSION_ID_ATTRIBUTES:
+        if scrubbed.get(key) is not None:
+            scrubbed[key] = _scrub_session_id(key, scrubbed[key], sign)
+    return scrubbed
 
 
 # The attribute dicts of a span row that hold the end user's id attributes.
@@ -799,9 +945,13 @@ def _sent_end_user_ids(row: dict) -> dict[tuple[str, str], object]:
         attributes = row.get(field)
         if not isinstance(attributes, dict):
             continue
-        for key in _END_USER_ID_ATTRIBUTES:
-            if attributes.get(key) is not None:
-                sent[(field, key)] = attributes[key]
+        for key, value in attributes.items():
+            if (
+                isinstance(key, str)
+                and key.lower() in _END_USER_ID_ATTRIBUTE_SET
+                and value is not None
+            ):
+                sent[(field, key)] = value
     return sent
 
 
@@ -871,10 +1021,13 @@ def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
 
 
 def _scrub_keyed_ids(attributes: dict, sign: IdSigner | None) -> dict:
-    """*attributes* with the end user's ids (``_scrub_end_user_ids``) and the
-    span ids of the stored links (``_scrub_stored_links``) redacted using the
-    same signer, if configured; the dict is not edited."""
-    return _scrub_stored_links(_scrub_end_user_ids(attributes, sign), sign)
+    """*attributes* with the end user's ids (``_scrub_end_user_ids``), the
+    session's ids (``_scrub_session_ids``) and the span ids of the stored links
+    (``_scrub_stored_links``) redacted using the same signer, if configured;
+    the dict is not edited."""
+    with_users = _scrub_end_user_ids(attributes, sign)
+    with_sessions = _scrub_session_ids(with_users, sign)
+    return _scrub_stored_links(with_sessions, sign)
 
 
 def redact_span_id(value: object, project_pk: object) -> object:
@@ -887,6 +1040,13 @@ def redact_end_user_id(value: object, project_pk: object) -> object:
     bulk create store it (``_scrub_end_user_id``), for a path that derives the
     end user from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
     return _scrub_end_user_id(SpanAttributes.USER_ID, value, _id_signer(project_pk))
+
+
+def redact_session_id(value: object, project_pk: object) -> object:
+    """*value*, a session id of a span of *project_pk*, as the OTLP paths and
+    bulk create store it (``_scrub_session_id``), for a path that derives the
+    session from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
+    return _scrub_session_id(SpanAttributes.SESSION_ID, value, _id_signer(project_pk))
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -961,10 +1121,10 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     * the adapter keys of ``span_attributes`` (``_ADAPTER_CONTENT_KEY_PREFIXES``),
       as the OTLP path scrubs them;
     * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
-    * the end user's ids and each ``fi.otel.links`` span id by the same token
-      rules as the OTLP paths. A link's trace id is kept, as a span's trace id is.
-      A row that keeps no end user (``drops_end_user``) is unlinked from the one
-      it names, and the drop is counted;
+    * the end user's ids, the session's ids and each ``fi.otel.links`` span id
+      by the same token rules as the OTLP paths. A link's trace id is kept, as
+      a span's trace id is. A row that keeps no end user (``drops_end_user``)
+      is unlinked from the one it names, and the drop is counted;
     * the ids (``_SPAN_ROW_ID_FIELDS``) with ``<ENTITY:digest>`` tokens when
       signing is configured or ``<ENTITY>`` otherwise. A redacted id longer than
       its column becomes a LONG_ID token instead of being cut. An id or parent
@@ -1059,18 +1219,21 @@ _END_USER_ID_FIELDS = (
 
 
 def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
-    """Apply the project's id-token rule to the end user's ids where
-    conversion stored them, in the span's attributes (and their legacy copy) and
-    in the end user it built, whose id is derived from its ``user_id``, and to
-    the span id of each link conversion stored in those attributes
-    (``_scrub_keyed_ids``), so a link names a span whose own id holds a token by
-    that token. The end user's metadata was scrubbed before conversion
-    (``user.metadata``).
+    """Apply the project's id-token rule to the end user's ids and session's
+    ids where conversion stored them, in the span's attributes (and their
+    legacy copy), in the end user it built and in ``session_name``, whose
+    derived ids come from them, and to the span id of each link conversion
+    stored in those attributes (``_scrub_keyed_ids``), so a link names a span
+    whose own id holds a token by that token. The end user's metadata was
+    scrubbed before conversion (``user.metadata``).
 
     A span that keeps no end user (``drops_end_user``: without a key, one of
     its end user's ids changed) gets no end user built (``parsed["end_user"]``
     becomes None), so none is derived, stored or linked for it; the drop is
-    counted (``log_end_user_dropped``). Its attributes keep their tokens."""
+    counted (``log_end_user_dropped``). The same rule applies to its session
+    (``drops_session`` / ``log_session_dropped``): ``parsed["session_name"]``
+    becomes None so no session id or curated session row is derived. Its
+    attributes keep their tokens."""
     row = parsed["observation_span"]
     pairs: list[tuple[object, object]] = []
     attributes = row.get("span_attributes")
@@ -1084,17 +1247,31 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
         elif isinstance(legacy, dict):
             row["eval_attributes"] = _scrub_keyed_ids(legacy, sign)
             pairs.extend(_end_user_id_pairs(legacy, row["eval_attributes"]))
+    resource_attributes = row.get("resource_attributes")
+    if isinstance(resource_attributes, dict):
+        row["resource_attributes"] = _scrub_end_user_ids(resource_attributes, sign)
     end_user = parsed.get("end_user")
-    if not isinstance(end_user, dict):
-        return
-    for field, key in _END_USER_ID_FIELDS:
-        if end_user.get(field) is not None:
-            sent = end_user[field]
-            end_user[field] = _scrub_end_user_id(key, sent, sign)
-            pairs.append((sent, end_user[field]))
-    if drops_end_user(pairs):
-        parsed["end_user"] = None
-        log_end_user_dropped(row["project"].pk)
+    if isinstance(end_user, dict):
+        for field, key in _END_USER_ID_FIELDS:
+            if end_user.get(field) is not None:
+                sent = end_user[field]
+                end_user[field] = _scrub_end_user_id(key, sent, sign)
+                pairs.append((sent, end_user[field]))
+        if drops_end_user(pairs):
+            parsed["end_user"] = None
+            log_end_user_dropped(row["project"].pk)
+    session_name = parsed.get("session_name")
+    if session_name is not None:
+        scrubbed_session = _scrub_session_id(
+            SpanAttributes.SESSION_ID, session_name, sign
+        )
+        parsed["session_name"] = scrubbed_session
+        # Only ``session.id`` names the session (``session_name_from_attributes``);
+        # a redacted alias such as ``gen_ai.conversation.id`` keeps its token in
+        # the attributes but does not drop a session it does not name.
+        if drops_session([(session_name, scrubbed_session)]):
+            parsed["session_name"] = None
+            log_session_dropped(row["project"].pk)
 
 
 # A span or trace id as OTel writes it: 16 or 32 hex digits and nothing else.
@@ -1156,8 +1333,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     ``_CONVERTED_TEXT_FIELDS`` is then cut to its column's length
     (``_cut_converted_text``), and the attributes those fields are read from are
     scrubbed whole again (``_scrub_converted_attributes``). The end user's ids,
-    and the span id of each link stored under ``fi.otel.links`` by the rule for
-    ``id``, get tokens by the same rule
+    the session's ids and the span id of each link stored under
+    ``fi.otel.links`` by the rule for ``id`` get tokens by the same rule
     (``_scrub_converted_keyed_ids``), so a link to a span whose id holds a token
     names it by that token. *parsed* is the converter's result; the single-span
     and batch paths both call this, so the same span is stored the same way by
@@ -1323,6 +1500,8 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 },
             )
 
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:
             logger.exception(f"{e}")
             raise Exception(  # noqa: B904
@@ -1360,14 +1539,16 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 end_user_data.get("user_id_type"),
             )
             val["end_user_id"] = eu_id
+            raw_hash = end_user_data.get("user_id_hash")
+            raw_meta = end_user_data.get("metadata", {})
             _ch_end_user = CuratedEndUser(
                 project_id=parsed_data["project"].id,
                 end_user_id=eu_id,
                 organization_id=organization_id,
                 user_id=str(end_user_data["user_id"]),
                 user_id_type=end_user_data.get("user_id_type"),
-                user_id_hash=end_user_data.get("user_id_hash"),
-                metadata=end_user_data.get("metadata", {}),
+                user_id_hash=sanitize_nonfinite_floats(raw_hash),
+                metadata=sanitize_nonfinite_floats(raw_meta),
             )
 
     if (
@@ -1405,6 +1586,7 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                     val["prompt_version"] = prompt_version
                     val["prompt_label_id"] = str(req_label.id)
 
+    val = sanitize_nonfinite_floats(val)
     try:
         observation_span = ObservationSpan.objects.create(**val)
     except IntegrityError as exc:

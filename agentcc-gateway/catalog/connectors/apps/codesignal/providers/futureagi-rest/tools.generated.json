@@ -1,0 +1,653 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.codesignal.com",
+    "sha256": "f1be1ab24f56f7b14eee82c77ad1fa64d29c9c66b9fe7b512b656e090a899840"
+  },
+  "tools": [
+    {
+      "name": "list_cs_assessments",
+      "title": "List CodeSignal cs assessments",
+      "description": "Retrieve a paginated list of cs assessments from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/company-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs assessments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_assessment",
+      "title": "Get CodeSignal cs assessment",
+      "description": "Fetch full details for one CodeSignal cs assessment by cs_assessment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/company-tests/{cs_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_assessment_id": {
+            "type": "string",
+            "description": "CodeSignal cs assessment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cs_assessments",
+      "title": "Search CodeSignal cs assessments",
+      "description": "Search and filter CodeSignal cs assessments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/company-tests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cs assessments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_test_sessions",
+      "title": "List CodeSignal cs test sessions",
+      "description": "Retrieve a paginated list of cs test sessions from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/test-sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs test sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_test_session",
+      "title": "Get CodeSignal cs test session",
+      "description": "Fetch full details for one CodeSignal cs test session by cs_test_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/test-sessions/{cs_test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_test_session_id": {
+            "type": "string",
+            "description": "CodeSignal cs test session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_test_session",
+      "title": "Create CodeSignal cs test session",
+      "description": "Create a new cs test session record in CodeSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/graphql-rest/v1/test-sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Assessment ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "test_id",
+          "email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_test_session",
+      "title": "Update CodeSignal cs test session",
+      "description": "Update fields on an existing CodeSignal cs test session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/graphql-rest/v1/test-sessions/{cs_test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_test_session_id": {
+            "type": "string",
+            "description": "CodeSignal cs test session identifier"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "Assessment ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_test_session",
+      "title": "Delete CodeSignal cs test session",
+      "description": "Permanently delete a cs test session from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/graphql-rest/v1/test-sessions/{cs_test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_test_session_id": {
+            "type": "string",
+            "description": "CodeSignal cs test session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_interviews",
+      "title": "List CodeSignal cs interviews",
+      "description": "Retrieve a paginated list of cs interviews from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_interview",
+      "title": "Get CodeSignal cs interview",
+      "description": "Fetch full details for one CodeSignal cs interview by cs_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/interviews/{cs_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_interview_id": {
+            "type": "string",
+            "description": "CodeSignal cs interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_interview",
+      "title": "Create CodeSignal cs interview",
+      "description": "Create a new cs interview record in CodeSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/graphql-rest/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Live coding interview title"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "title",
+          "candidate_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_interview",
+      "title": "Update CodeSignal cs interview",
+      "description": "Update fields on an existing CodeSignal cs interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/graphql-rest/v1/interviews/{cs_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_interview_id": {
+            "type": "string",
+            "description": "CodeSignal cs interview identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Live coding interview title"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_interview",
+      "title": "Delete CodeSignal cs interview",
+      "description": "Permanently delete a cs interview from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/graphql-rest/v1/interviews/{cs_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_interview_id": {
+            "type": "string",
+            "description": "CodeSignal cs interview identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cs_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cert_requests",
+      "title": "List CodeSignal cert requests",
+      "description": "Retrieve a paginated list of cert requests from CodeSignal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/certification-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cert requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cert_request",
+      "title": "Get CodeSignal cert request",
+      "description": "Fetch full details for one CodeSignal cert request by cert_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/certification-requests/{cert_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_request_id": {
+            "type": "string",
+            "description": "CodeSignal cert request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "cert_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cert_request",
+      "title": "Create CodeSignal cert request",
+      "description": "Create a new cert request record in CodeSignal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/graphql-rest/v1/certification-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "certification_id": {
+            "type": "string",
+            "description": "GCA or Industry Framework ID"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "certification_id",
+          "candidate_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_session_link",
+      "title": "Create CodeSignal test link",
+      "description": "Generate a private assessment URL for a candidate to take a coding test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/graphql-rest/v1/test-sessions/invite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Assessment ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "test_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cs_coding_score",
+      "title": "Fetch CodeSignal Coding Score",
+      "description": "Retrieve verified 200-600 Coding Score and language breakdown.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/graphql-rest/v1/test-sessions/{session_id}/score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Test session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codesignal.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

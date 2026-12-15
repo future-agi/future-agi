@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: letta
+version: 1.0.0
+name: Letta
+description: "Create stateful Letta agents and delegate work to them."
+vendor:
+  name: Letta
+  domains: [letta.com]
+eeCategory: developer
+group: other
+categories: [developer, ai-agents]
+tags: [agents, memory]
+docsUrl: https://docs.letta.com/platform/hosted-mcp/index.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.letta.com/platform/hosted-mcp/index.md
+    fetchedAt: 2026-11-21

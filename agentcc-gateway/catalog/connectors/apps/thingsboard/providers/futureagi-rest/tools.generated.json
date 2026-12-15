@@ -1,0 +1,714 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://thingsboard.io/docs/reference/rest-api/",
+    "sha256": "d73d1c0a91f31986ec7e809942d113fa1808801d3c640d55df7bd3931d5204e4"
+  },
+  "tools": [
+    {
+      "name": "list_tb_devices",
+      "title": "List ThingsBoard tb devices",
+      "description": "Retrieve a paginated list of tb devices from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tb devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tb_device",
+      "title": "Get ThingsBoard tb device",
+      "description": "Fetch full details for one ThingsBoard tb device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "ThingsBoard tb device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tb_devices",
+      "title": "Search ThingsBoard tb devices",
+      "description": "Search and filter ThingsBoard tb devices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tb devices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tb_device",
+      "title": "Create ThingsBoard tb device",
+      "description": "Create a new tb device record in ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tenant/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Industrial device name"
+          },
+          "device_profile_id": {
+            "type": "string",
+            "description": "Device profile UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "name",
+          "device_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tb_device",
+      "title": "Update ThingsBoard tb device",
+      "description": "Update fields on an existing ThingsBoard tb device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/tenant/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "ThingsBoard tb device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Industrial device name"
+          },
+          "device_profile_id": {
+            "type": "string",
+            "description": "Device profile UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tb_assets",
+      "title": "List ThingsBoard tb assets",
+      "description": "Retrieve a paginated list of tb assets from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tb assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tb_asset",
+      "title": "Get ThingsBoard tb asset",
+      "description": "Fetch full details for one ThingsBoard tb asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "ThingsBoard tb asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tb_asset",
+      "title": "Create ThingsBoard tb asset",
+      "description": "Create a new tb asset record in ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tenant/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plant, line, or building asset name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Asset hierarchy class"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tb_asset",
+      "title": "Update ThingsBoard tb asset",
+      "description": "Update fields on an existing ThingsBoard tb asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/tenant/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "ThingsBoard tb asset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Plant, line, or building asset name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Asset hierarchy class"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tb_asset",
+      "title": "Delete ThingsBoard tb asset",
+      "description": "Permanently delete a tb asset from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/tenant/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "ThingsBoard tb asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tb_alarms",
+      "title": "List ThingsBoard tb alarms",
+      "description": "Retrieve a paginated list of tb alarms from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alarm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tb alarms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tb_alarm",
+      "title": "Get ThingsBoard tb alarm",
+      "description": "Fetch full details for one ThingsBoard tb alarm by alarm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alarm/{alarm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alarm_id": {
+            "type": "string",
+            "description": "ThingsBoard tb alarm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "alarm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tb_alarm",
+      "title": "Update ThingsBoard tb alarm",
+      "description": "Update fields on an existing ThingsBoard tb alarm.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/alarm/{alarm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alarm_id": {
+            "type": "string",
+            "description": "ThingsBoard tb alarm identifier"
+          },
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL, MAJOR, or WARNING"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "alarm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tb_alarm",
+      "title": "Delete ThingsBoard tb alarm",
+      "description": "Permanently delete a tb alarm from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/alarm/{alarm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alarm_id": {
+            "type": "string",
+            "description": "ThingsBoard tb alarm identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "alarm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rule_chains",
+      "title": "List ThingsBoard rule chains",
+      "description": "Retrieve a paginated list of rule chains from ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ruleChains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rule chains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rule_chain",
+      "title": "Get ThingsBoard rule chain",
+      "description": "Fetch full details for one ThingsBoard rule chain by rule_chain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/ruleChains/{rule_chain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_chain_id": {
+            "type": "string",
+            "description": "ThingsBoard rule chain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "rule_chain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rule_chain",
+      "title": "Create ThingsBoard rule chain",
+      "description": "Create a new rule chain record in ThingsBoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/ruleChains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Telemetry processing rule chain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rule_chain",
+      "title": "Update ThingsBoard rule chain",
+      "description": "Update fields on an existing ThingsBoard rule chain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/ruleChains/{rule_chain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_chain_id": {
+            "type": "string",
+            "description": "ThingsBoard rule chain identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Telemetry processing rule chain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "rule_chain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tb_timeseries",
+      "title": "Query ThingsBoard telemetry history",
+      "description": "Fetch historical sensor time-series keys with optional aggregation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/plugins/telemetry/DEVICE/{device_id}/values/timeseries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "ThingsBoard device UUID"
+          },
+          "keys": {
+            "type": "string",
+            "description": "Comma-separated telemetry keys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "device_id",
+          "keys"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_tb_twoway_rpc",
+      "title": "Send ThingsBoard two-way RPC",
+      "description": "Execute a synchronous control command on an industrial PLC or gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rpc/twoway/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Device UUID"
+          },
+          "method": {
+            "type": "string",
+            "description": "RPC method name"
+          },
+          "params": {
+            "type": "object",
+            "description": "Command arguments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thingsboard.cloud",
+        "required": [
+          "device_id",
+          "method",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -62,6 +62,7 @@ from simulate.serializers.call_workers_v3 import (
 )
 from simulate.serializers.harness_environment import HarnessCapabilityReportSerializer
 from simulate.serializers.harness_job import (
+    CapacityQueueSerializer,
     HarnessRunReadinessSelectionSerializer,
     RunCostSummarySerializer,
     RunStopSerializer,
@@ -86,6 +87,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_export import (
+    has_step_trajectories,
     rlds_jsonl_from_queryset,
     sft_jsonl_from_queryset,
 )
@@ -137,7 +139,7 @@ from simulate.services.scoring_status import (
     scoring_counts,
 )
 from simulate.services.test_executor import build_eval_configs_map
-from simulate.types import SubjectKind
+from simulate.types import SubGoalVerdict, SubjectKind
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -397,6 +399,9 @@ class LiveWebRunMetricsSerializer(serializers.Serializer):
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
     live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
+    # Whether any call in the run recorded step-level visual trajectories, the
+    # data the RLDS and SFT exports read.
+    has_step_trajectories = serializers.BooleanField(required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -529,6 +534,11 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
+    capacity_queue = CapacityQueueSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Capacity queue state and ordinal position while waiting for a sandbox; null otherwise.",
+    )
     # The run's scenarios with no filter, as its runs list row counts them; sent
     # by the calls endpoint.
     scenarios_total = serializers.IntegerField(required=False)
@@ -563,6 +573,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
     class Meta:
         ref_name = "SimulateRunV3EvaluationResult"
@@ -579,6 +596,11 @@ class CostBreakdownSerializer(serializers.Serializer):
 class SubGoalResultSerializer(serializers.Serializer):
     name = serializers.CharField()
     passed = serializers.BooleanField(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=[verdict.value for verdict in SubGoalVerdict],
+        required=False,
+        help_text="Sub-goal grading verdict: passed, failed, skipped, or pending.",
+    )
     result = serializers.ChoiceField(
         choices=["not_applicable", "inconclusive", "unmeasured"], required=False
     )
@@ -587,6 +609,11 @@ class SubGoalResultSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="What the check was decided from: world_state, tool_calls, transcript, recording.",
+    )
+    cited_turn = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        help_text="1-based transcript turn cited by the grader, when given.",
     )
     # `worker:<id>` for a worker's own check, reported beside the task verdict; absent for the task's.
     subject = serializers.CharField(required=False)
@@ -609,6 +636,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)
@@ -696,6 +724,13 @@ class EvaluationColumnSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
     kind = serializers.ChoiceField(choices=["evaluation", "sub_goal"])
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
 
 class GroupAggregatesSerializer(serializers.Serializer):
@@ -767,6 +802,18 @@ class ScenarioEvaluationSerializer(serializers.Serializer):
     )
     status = serializers.CharField(
         allow_null=True, help_text="pending while any trial's is."
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Grader reason from the first failing trial, else the first trial with a reason.",
+    )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
     )
     values = serializers.DictField(
         child=serializers.IntegerField(),
@@ -1048,6 +1095,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         child=serializers.CharField(),
         help_text="Names of the required evaluations this call failed; any one fails the call.",
     )
+    outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
     evaluations = EvaluationResultSerializer(many=True)
     function_calls = FunctionCallSerializer(many=True)
@@ -1082,6 +1130,10 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     scoring_status = serializers.ChoiceField(choices=SCORING_STATUSES)
     csat_status = serializers.ChoiceField(choices=CSAT_STATUSES)
     csat_reason = serializers.CharField(allow_null=True)
+    failure_domain = serializers.ChoiceField(
+        choices=HARNESS_FAILURE_DOMAINS, allow_null=True
+    )
+    failure_code = serializers.CharField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1096,6 +1148,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "sub_goal_results",
             "outcome",
             "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "function_calls",
@@ -1112,6 +1165,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
         ]
 
 
@@ -1147,6 +1202,14 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    from simulate.services.sandbox_admission import get_capacity_queue_summary
+
+    return get_capacity_queue_summary(job)
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1158,6 +1221,7 @@ def _execution_payload(
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
     cost: dict[str, Any] | None = _UNSET,
+    capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
     version = run_agent_version(execution)
@@ -1247,6 +1311,11 @@ def _execution_payload(
         else None,
         "regrade_available": None if coding_agent else regrade_available,
         "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
+        "capacity_queue": (
+            _execution_capacity_queue(job)
+            if capacity_queue is _UNSET
+            else capacity_queue
+        ),
     }
 
 
@@ -1267,6 +1336,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(
@@ -1429,6 +1499,12 @@ class RunCallsV3View(APIView):
                 "live_web_metrics": live_web_run_metrics_from_rows(
                     calls_page["execution_rows"], only_if_present=True
                 ),
+                # Over the whole run, so the RLDS and SFT exports are offered
+                # only where some call recorded a step trajectory.
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
@@ -1506,10 +1582,12 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    calls = tagged_function_calls(function_calls(call))
     data["transcript"] = transcript_turns(
         data.get("transcript") or [],
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
+        traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
     )
     # A sub-goal check is a harness verdict too, but it belongs to the
     # scenario, not the eval list. Tag each metric so the UI can tell.
@@ -1519,7 +1597,6 @@ def build_call_execution_detail(
             metric["kind"] = (
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
-    calls = tagged_function_calls(function_calls(call))
     # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
         added := {
@@ -1533,6 +1610,7 @@ def build_call_execution_detail(
             "sub_goal_results": normalized["sub_goal_results"],
             "outcome": normalized["outcome"],
             "required_evals_failed": normalized["required_evals_failed"],
+            "outcome_reason": normalized["outcome_reason"],
             "overall_score": normalized["csat"],
             "csat_score": normalized["csat"],
             "cost_breakdown_cents": normalized["cost_breakdown_cents"],
@@ -1551,6 +1629,8 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "failure_domain": normalized["failure_domain"],
+            "failure_code": normalized["failure_code"],
             "visual_evidence": build_visual_evidence(call),
         }
     )
@@ -1761,6 +1841,12 @@ class RunReliabilityV3View(APIView):
         return Response(reliability)
 
 
+_CSV_UNSCORED_LABELS = {
+    "not_applicable": "Not applicable",
+    "unmeasured": "Not measured",
+}
+
+
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
@@ -1863,14 +1949,20 @@ def _csv_rows(
         evaluations = {item["id"]: item for item in row["evaluations"]}
         sub_goals = []
         for goal in row["sub_goal_results"]:
-            verdict = (
-                "passed"
-                if goal["passed"] is True
-                else "failed"
-                if goal["passed"] is False
-                else "inconclusive"
-            )
-            sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+            # passed is None for three different verdicts; result tells them apart.
+            if goal.get("result") in _CSV_UNSCORED_LABELS:
+                label = _CSV_UNSCORED_LABELS[goal["result"]]
+            else:
+                verdict = (
+                    "passed"
+                    if goal["passed"] is True
+                    else "failed"
+                    if goal["passed"] is False
+                    else "inconclusive"
+                )
+                label = OUTCOME_LABELS[verdict]
+            # display_name carries the worker, so same-named checks stay distinct.
+            sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
@@ -1959,6 +2051,14 @@ class RunExportV3View(APIView):
                 f'attachment; filename="simulation-run-{execution.id}.csv"'
             )
             return response
+
+        if not has_step_trajectories(queryset):
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "RLDS and SFT exports need step trajectories, which only browser "
+                "runs record. Export this run as CSV instead.",
+                code="run_export_needs_step_trajectories",
+            )
 
         include_unmeasured = bool(data.get("include_unmeasured", False))
         if export_format == "rlds_jsonl":

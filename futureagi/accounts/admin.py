@@ -1,6 +1,9 @@
+from functools import partial
+
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -50,6 +53,16 @@ class OrganizationAdmin(admin.ModelAdmin):
         return obj.members.count()
 
     member_count.short_description = "Members"
+
+    # Organizations are not deleted from the admin: deleting the row clears the
+    # original organization of every account that started in it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
     def workspace_count(self, obj):
         return obj.workspaces.count()
@@ -124,12 +137,44 @@ class CustomUserAdmin(UserAdmin):
             super().get_queryset(request).select_related("organization", "invited_by")
         )
 
+    # Accounts are turned off, not deleted: untick "active" instead. Deleting a
+    # row also deletes everything that cascades from it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    class _PasswordOnlyAdminChangeForm(AdminPasswordChangeForm):
+        def save(self, commit=True):
+            password = self.cleaned_data["password1"]
+            self.user.set_password(password)
+            if commit:
+                self.user.save(update_fields=["password"])
+            return self.user
+
+    change_password_form = _PasswordOnlyAdminChangeForm
+
     def save_model(self, request, obj, form, change):
         if change and not obj.is_active:
             # Unticking "active" on an account that is on records staff as
             # the ones who turned it off, so no organization turns it back on
             # through Reactivate. An account already off keeps its source.
             obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        if change and (form is None or "config" not in form.changed_data):
+            with transaction.atomic():
+                live_config = (
+                    User.objects.select_for_update(of=("self",))
+                    .filter(pk=obj.pk)
+                    .values_list("config", flat=True)
+                    .first()
+                )
+                if live_config is not None:
+                    obj.config = live_config
+                super().save_model(request, obj, form, change)
+            return
         super().save_model(request, obj, form, change)
 
 
@@ -213,6 +258,14 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         ("Timestamps", {"fields": ("joined_at", "created_at")}),
         ("Metadata", {"fields": ("id",)}),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for field_name in ("user", "organization"):
+                if field_name not in fields:
+                    fields.append(field_name)
+        return fields
 
     def get_queryset(self, request):
         return (
@@ -305,6 +358,18 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             ]
             if changed:
                 obj.save(update_fields=[*changed, "updated_at"])
+
+    def delete_queryset(self, request, queryset):
+        from accounts.key_cache import publish_key_revocation
+
+        with transaction.atomic():
+            pairs = list(queryset.values_list("api_key", "secret_key"))
+            super().delete_queryset(request, queryset)
+            for api_key, secret_key in pairs:
+                if api_key and secret_key:
+                    transaction.on_commit(
+                        partial(publish_key_revocation, api_key, secret_key)
+                    )
 
     def response_change(self, request, obj):
         # A save refused above leaves only its error message: no "changed
@@ -693,7 +758,7 @@ class SOSLoginAdmin(admin.ModelAdmin):
 
         if query:
             matches = (
-                User.objects.filter(is_active=True)
+                User.objects.filter(is_active=True, is_staff=False, is_superuser=False)
                 .filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gerrit-code-review"
+version: "1.0.0"
+name: "Gerrit Code Review"
+description: "Automate Gerrit Code Review changes, patchsets, Code-Review votes, projects, and submit actions."
+vendor:
+  name: "Gerrit Code Review"
+  domains:
+    - "gerritcodereview.com"
+    - "googlesource.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-review"
+  - "scm"
+  - "git-hosting"
+tags:
+  - "gerrit"
+  - "changes"
+  - "patchsets"
+  - "code-review"
+docsUrl: "https://gerrit-review.googlesource.com/Documentation/rest-api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://gerrit-review.googlesource.com/Documentation/rest-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

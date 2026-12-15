@@ -3,12 +3,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import Iconify from "src/components/iconify";
 import { styled } from "@mui/system";
 import { LoadingButton } from "@mui/lab";
@@ -32,7 +32,7 @@ const StyledIconButton = styled(IconButton)({
   right: "12px",
 });
 
-const StyleDialog = styled(Dialog)({
+const StyleDialog = styled(ClosableDialog)({
   "& .MuiDialog-paper": {
     padding: "16px",
     maxWidth: "560px",
@@ -82,15 +82,20 @@ const CustomDialog = ({
   return (
     <StyleDialog
       open={open}
-      onClose={handleClose}
+      onClose={loading ? undefined : handleClose}
       fullWidth
       aria-labelledby="custom-dialog-title"
     >
       <StyledBox>
+        {/* Decoration beside the title: not a control, hidden from assistive technology. */}
         {preTitleIcon && (
-          <IconButton size="small" disableRipple>
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}
+          >
             <Iconify icon={preTitleIcon} sx={{ color: "text.primary" }} />
-          </IconButton>
+          </Box>
         )}
         <DialogTitle id="custom-dialog-title">
           <Typography
@@ -104,9 +109,11 @@ const CustomDialog = ({
         </DialogTitle>
       </StyledBox>
 
-      <StyledIconButton onClick={onClose} disabled={loading}>
-        <Iconify icon="solar:close-linear" color="text.primary" />
-      </StyledIconButton>
+      {loading && (
+        <StyledIconButton aria-label="Close" disabled>
+          <Iconify icon="solar:close-linear" color="text.primary" />
+        </StyledIconButton>
+      )}
 
       {children}
 

@@ -60,7 +60,13 @@ import {
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
-import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
+import {
+  ACTIVE_EXECUTION_STATUSES,
+  formatQueuePosition,
+  formatWaitDuration,
+  runColorValue,
+  waitingCapacityLabel,
+} from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -99,7 +105,10 @@ import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
 import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
-import { BENCHMARK_COPY } from "../../../benchmarks/benchmarkCopy";
+import {
+  BENCHMARK_COPY,
+  isUnconnectedBenchmarkEnv,
+} from "../../../benchmarks/benchmarkCopy";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
@@ -128,7 +137,7 @@ function formatLiveWebRate(value) {
   return `${Math.round(pct)}%`;
 }
 
-function BenchmarkRunOfficialScore({ envId, executionId, live }) {
+function BenchmarkRunOfficialScore({ envId, executionId, live, release }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
     live,
   });
@@ -138,6 +147,7 @@ function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   return (
     <OfficialBenchmarkScoreCard
       officialScore={officialBenchmarkScore}
+      release={release}
       sx={{ mt: 1.5, mb: 1.5 }}
     />
   );
@@ -147,6 +157,7 @@ BenchmarkRunOfficialScore.propTypes = {
   envId: PropTypes.string,
   executionId: PropTypes.string,
   live: PropTypes.bool,
+  release: PropTypes.object,
 };
 
 /**
@@ -256,6 +267,7 @@ export default function RunDetail({
     identity,
     stats,
     liveWebMetrics: runLiveWebMetrics,
+    hasStepTrajectories,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
@@ -272,6 +284,8 @@ export default function RunDetail({
   );
   const showLiveWebMetrics =
     measuredPassRate != null || botChallengeRate != null;
+  // RLDS and SFT read step trajectories; a run without any offers only CSV.
+  const showTrajectoryExports = hasStepTrajectories === true;
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
@@ -349,6 +363,7 @@ export default function RunDetail({
       ? "Wait for this run to finish before asking about its trials."
       : null;
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
+  const isBenchmark = Boolean(env?.benchmarkRelease?.isLocked);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
@@ -418,18 +433,27 @@ export default function RunDetail({
     typeof env?.testSubject === "string"
       ? env.testSubject
       : env?.testSubject?.name || null;
-  const agentLabel =
-    formatAgentVersionLabel(
-      identity?.pinnedAgentVersion,
-      identity?.agentVersion,
-    ) ||
-    subjectName ||
-    "-";
+  const versionLabel = formatAgentVersionLabel(
+    identity?.pinnedAgentVersion,
+    identity?.agentVersion,
+  );
+  const agentLabel = versionLabel || subjectName || "-";
+  const connectedAgentName =
+    isBenchmark && !isUnconnectedBenchmarkEnv(env)
+      ? (typeof subjectName === "string" && subjectName.trim()) ||
+        env?.composition?.agent?.name?.trim() ||
+        null
+      : null;
+  const agentSubLine = connectedAgentName
+    ? versionLabel && versionLabel !== "-"
+      ? `${connectedAgentName} · ${versionLabel}`
+      : connectedAgentName
+    : `agent ${agentLabel}`;
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
   const suiteLabel = identity?.suiteVersion?.label
-    ? `scenarios ${identity.suiteVersion.label}`
+    ? `${isBenchmark ? "tasks" : "scenarios"} ${identity.suiteVersion.label}`
     : null;
   // The sub-line keeps agent, env, scenarios and when; the rest of what the
   // run was pinned to is in its hover card.
@@ -482,8 +506,8 @@ export default function RunDetail({
       // What the table shows: its search and filters.
       await exportRunResults(executionId, tableQuery, { format });
       enqueueSnackbar("Run export downloaded", { variant: "success" });
-    } catch {
-      enqueueSnackbar("Run export could not be generated", {
+    } catch (error) {
+      enqueueSnackbar(await exportErrorMessage(error), {
         variant: "error",
       });
     } finally {
@@ -597,7 +621,11 @@ export default function RunDetail({
               />
             )}
             {status && (
-              <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+              <StatusChip
+                status={status}
+                label={waitingCapacityLabel(status, identity?.capacityQueue)}
+                tip={stopTipOf(identity?.stop)}
+              />
             )}
             <ReliabilityHeadline
               executionId={executionId}
@@ -647,7 +675,7 @@ export default function RunDetail({
             {showRunCost && (
               <Tooltip
                 arrow
-                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+                title="Credits used at standard rates, before included plan allowances. Click to view breakdown."
               >
                 <ButtonBase
                   data-testid="run-header-cost"
@@ -714,7 +742,7 @@ export default function RunDetail({
                 tabIndex={0}
               >
                 {/* No summary yet: name the environment, not 'agent -'. */}
-                {identity ? `agent ${agentLabel}` : env.name}
+                {identity ? agentSubLine : env.name}
                 {envLabel ? ` · ${envLabel}` : ""}
                 {suiteLabel ? ` · ${suiteLabel}` : ""}
                 {/* Before the time, so a narrow header cuts the time, not this. */}
@@ -819,32 +847,36 @@ export default function RunDetail({
                 secondary="Filtered calls and evaluation scores as CSV"
               />
             </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("rlds_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:database-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export RLDS (JSONL)"
-                secondary="Step-level visual trajectories as RLDS JSONL"
-              />
-            </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("sft_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:chat-square-code-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export SFT (JSONL)"
-                secondary="Measured episodes formatted for supervised fine-tuning"
-              />
-            </MenuItem>
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("rlds_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:database-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export RLDS (JSONL)"
+                  secondary="Step-level visual trajectories as RLDS JSONL"
+                />
+              </MenuItem>
+            )}
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("sft_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:chat-square-code-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export SFT (JSONL)"
+                  secondary="Measured episodes formatted for supervised fine-tuning"
+                />
+              </MenuItem>
+            )}
           </Menu>
           {resumeState?.resumable &&
             (fixRun ||
@@ -1007,6 +1039,63 @@ export default function RunDetail({
         />
       )}
 
+      {status === "waiting_for_capacity" &&
+        !stopNotice?.live &&
+        (() => {
+          const cq = identity?.capacityQueue;
+          const posText = formatQueuePosition(cq?.position);
+          if (cq?.wait_exceeded === true) {
+            const durationText = formatWaitDuration(cq?.max_wait_seconds);
+            const prefix = durationText
+              ? `Waiting longer than expected (over ${durationText})`
+              : "Waiting longer than expected";
+            const message = posText
+              ? `${prefix} — ${posText}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`
+              : `${prefix}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`;
+            return (
+              <Alert
+                severity="warning"
+                data-testid="run-capacity-queue-notice"
+                icon={<Iconify icon="solar:clock-circle-linear" width={18} />}
+                sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
+              >
+                <Box
+                  component="span"
+                  data-testid="run-capacity-wait-exceeded-notice"
+                >
+                  {message}
+                </Box>
+              </Alert>
+            );
+          }
+          const message =
+            cq?.reason === "org_capacity"
+              ? posText
+                ? `Waiting for capacity — ${posText} for your organization. Your run will start automatically when a slot frees up.`
+                : "Waiting for capacity for your organization. Your run will start automatically when a slot frees up."
+              : posText
+                ? `Waiting for capacity — ${posText}. Your run will start automatically when a sandbox frees up.`
+                : "Waiting for capacity. Your run will start automatically when a sandbox frees up.";
+          return (
+            <Typography
+              data-testid="run-capacity-queue-notice"
+              sx={{
+                mx: 2,
+                mt: 1.5,
+                px: 1.5,
+                py: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                typography: "s2",
+                color: "text.secondary",
+                flexShrink: 0,
+              }}
+            >
+              {message}
+            </Typography>
+          );
+        })()}
       {stopNotice?.live && (
         <Typography
           data-testid="run-stop-notice"
@@ -1076,6 +1165,7 @@ export default function RunDetail({
               envId={env?.id}
               executionId={executionId}
               live={live}
+              release={env?.benchmarkRelease}
             />
           )}
           <CustomTabs
@@ -1133,6 +1223,7 @@ export default function RunDetail({
               <RunTraceTable
                 key={tableHandoff.seq}
                 executionId={executionId}
+                isBenchmark={isBenchmark}
                 onOpenCall={(task) =>
                   showCall({ task, source: "table", page: null })
                 }
@@ -1354,6 +1445,8 @@ export default function RunDetail({
         openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
+        runLive={live}
+        runCompletedAt={identity?.completedAt}
         onClose={() => showCall(null)}
         hasPrev={callNav.hasPrev}
         hasNext={callNav.hasNext}
@@ -1462,6 +1555,46 @@ RunDetail.propTypes = {
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
 };
+
+async function exportErrorMessage(error) {
+  const fallback = "Run export could not be generated";
+  const data = error?.response?.data;
+  try {
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      const raw =
+        typeof data.text === "function"
+          ? await data.text()
+          : await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsText(data);
+            });
+      const parsed = JSON.parse(raw);
+      const msg = parsed?.detail || parsed?.message || parsed?.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    } else if (data && typeof data === "object") {
+      const msg = data.detail || data.message || data.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    }
+  } catch {
+    return fallback;
+  }
+  if (error && typeof error === "object") {
+    const explicit = error.detail || error.error;
+    if (typeof explicit === "string" && explicit.trim()) {
+      return explicit.trim();
+    }
+    if (
+      !(error instanceof Error) &&
+      typeof error.message === "string" &&
+      error.message.trim()
+    ) {
+      return error.message.trim();
+    }
+  }
+  return fallback;
+}
 
 function stopNoticeOf(identity, live) {
   const stop = identity?.stop;

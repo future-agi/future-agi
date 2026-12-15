@@ -48,6 +48,7 @@ from simulate.services.test_executor import (
     TestExecutor,
     _run_simulate_evaluations_task,
     emit_text_call_usage,
+    merge_call_metadata_preserving_watermark,
     text_call_emission_scope,
     text_call_usage_totals,
 )
@@ -252,21 +253,22 @@ def store_chat_messages(
             # run evals for this call exec
             call_metadata = call_execution.call_metadata or {}
             should_start_evals = False
+            eval_patch: dict = {}
 
             if not call_metadata.get("eval_started"):
-                call_metadata["eval_started"] = True
-                call_execution.call_metadata = call_metadata
+                eval_patch["eval_started"] = True
                 should_start_evals = True
 
-            call_execution.save(
-                update_fields=[
-                    "status",
-                    "ended_at",
-                    "duration_seconds",
-                    "call_metadata",
-                    "conversation_metrics_data",
-                    "overall_score",
-                ]
+            merge_call_metadata_preserving_watermark(
+                call_execution,
+                eval_patch,
+                extra_fields={
+                    "status": call_execution.status,
+                    "ended_at": call_execution.ended_at,
+                    "duration_seconds": call_execution.duration_seconds,
+                    "conversation_metrics_data": call_execution.conversation_metrics_data,
+                    "overall_score": call_execution.overall_score,
+                },
             )
 
             if should_start_evals:
@@ -278,11 +280,13 @@ def store_chat_messages(
                         f"Started evaluations for call after completion {call_execution.id}"
                     )
                 except Exception as dispatch_error:
-                    call_metadata = call_execution.call_metadata or {}
-                    call_metadata["eval_started"] = False
-                    call_metadata["eval_dispatch_failed"] = str(dispatch_error)
-                    call_execution.call_metadata = call_metadata
-                    call_execution.save(update_fields=["call_metadata"])
+                    merge_call_metadata_preserving_watermark(
+                        call_execution,
+                        {
+                            "eval_started": False,
+                            "eval_dispatch_failed": str(dispatch_error),
+                        },
+                    )
                     logger.exception(
                         "chat_eval_dispatch_failed",
                         call_execution_id=str(call_execution.id),
@@ -479,12 +483,61 @@ def monitor_chat_test_executions():
         return
 
 
+CHAT_MONITOR_PENDING_KEY_PREFIX = "simulate:chat_monitor:pending:"
+CHAT_MONITOR_DEBOUNCE_SECONDS = int(
+    os.environ.get("SIMULATE_CHAT_MONITOR_DEBOUNCE_SECONDS", "30")
+)
+
+
+def _chat_monitor_pending_key(test_execution_id: str) -> str:
+    return f"{CHAT_MONITOR_PENDING_KEY_PREFIX}{test_execution_id}"
+
+
+def enqueue_monitor_test_execution_for_chat(
+    test_execution_id: str, *, force: bool = False
+) -> bool:
+    """Enqueue ``monitor_test_execution_for_chat`` with per-execution debouncing.
+
+    During high-throughput ingestion bursts, at most one pending monitor task
+    is queued per ``test_execution_id`` within the debounce window. Callers
+    pass ``force=True`` once all calls have reached a terminal state so the
+    final settlement pass is never skipped by an earlier non-terminal window.
+    """
+    exec_id = str(test_execution_id)
+    if not force:
+        try:
+            acquired = cache.add(
+                _chat_monitor_pending_key(exec_id),
+                "1",
+                timeout=CHAT_MONITOR_DEBOUNCE_SECONDS,
+            )
+            if not acquired:
+                return False
+        except Exception as e:  # noqa: BLE001 - fail open if cache is unreachable
+            logger.warning(
+                "chat_monitor_debounce_cache_error",
+                test_execution_id=exec_id,
+                error=str(e),
+            )
+    monitor_test_execution_for_chat.apply_async(args=(exec_id,))
+    return True
+
+
 @temporal_activity(
     time_limit=1800,
     queue="tasks_s",
 )
 def monitor_test_execution_for_chat(test_execution_id: str):
     try:
+        try:
+            cache.delete(_chat_monitor_pending_key(str(test_execution_id)))
+        except Exception as e:  # noqa: BLE001 - cache clear is best-effort
+            logger.warning(
+                "chat_monitor_debounce_clear_failed",
+                test_execution_id=str(test_execution_id),
+                error=str(e),
+            )
+
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
         # A stopped run is finished by the settle once its scoring is closed,
@@ -495,12 +548,34 @@ def monitor_test_execution_for_chat(test_execution_id: str):
         ):
             return None
 
-        call_executions = CallExecution.objects.filter(
-            test_execution=test_execution
-        ).exclude(status=CallExecution.CallStatus.CANCELLED)
+        counts = (
+            CallExecution.objects.filter(test_execution=test_execution)
+            .exclude(status=CallExecution.CallStatus.CANCELLED)
+            .aggregate(
+                total=Count("id"),
+                non_terminal=Count(
+                    "id",
+                    filter=~Q(
+                        status__in=[
+                            CallExecution.CallStatus.COMPLETED,
+                            CallExecution.CallStatus.FAILED,
+                            CallExecution.CallStatus.CANCELLED,
+                        ]
+                    ),
+                ),
+                completed=Count(
+                    "id",
+                    filter=Q(status=CallExecution.CallStatus.COMPLETED),
+                ),
+                failed=Count(
+                    "id",
+                    filter=Q(status=CallExecution.CallStatus.FAILED),
+                ),
+            )
+        )
 
         if (
-            not call_executions.exists()
+            counts["total"] == 0
             and test_execution.status != TestExecution.ExecutionStatus.CANCELLED
         ):
             test_execution.status = TestExecution.ExecutionStatus.COMPLETED
@@ -515,23 +590,9 @@ def monitor_test_execution_for_chat(test_execution_id: str):
 
             return
 
-        all_terminal = True
-        has_any_completed = False
-        has_any_failed = False
-
-        for call_execution in call_executions:
-            if call_execution.status not in [
-                CallExecution.CallStatus.COMPLETED,
-                CallExecution.CallStatus.FAILED,
-                CallExecution.CallStatus.CANCELLED,
-            ]:
-                all_terminal = False
-
-            if call_execution.status == CallExecution.CallStatus.FAILED:
-                has_any_failed = True
-
-            if call_execution.status == CallExecution.CallStatus.COMPLETED:
-                has_any_completed = True
+        all_terminal = counts["non_terminal"] == 0
+        has_any_completed = counts["completed"] > 0
+        has_any_failed = counts["failed"] > 0
 
         if all_terminal and has_any_completed:
             # Every call has left transport, but scoring may still be open: the
@@ -882,6 +943,24 @@ def sweep_stuck_scoring() -> dict[str, int]:
         return dict.fromkeys(SWEEP_COUNT_KEYS, 0)
 
 
+@temporal_activity(
+    time_limit=120,
+    max_retries=0,
+    queue="tasks_s",
+)
+def sweep_orphaned_execution_reservations() -> dict[str, int]:
+    """Terminalize orphaned execution reservations with no active workflow or lease."""
+    from simulate.services.stranded_runs_sweep import (
+        sweep_orphaned_execution_reservations as _sweep_reservations,
+    )
+
+    try:
+        return _sweep_reservations(timezone.now())
+    except Exception:
+        logger.exception("simulate_orphaned_reservation_sweep_failed")
+        return {"checked": 0, "terminalized": 0, "errors": 1}
+
+
 # Most prompt-based chat calls one dispatcher pass claims, across all organisations.
 PROMPT_SIM_DISPATCH_BATCH_SIZE = 50
 _PROMPT_SIM_ORG_FIELD = "test_execution__run_test__organization_id"
@@ -1024,42 +1103,21 @@ def _charge_unbilled_prompt_chat(
     call_execution_id: str,
     emitted: set[str],
     *,
-    started_at: Any,
+    started_at: Any = None,
     outcome: str | None = None,
     until: Any = None,
 ) -> None:
-    """Charge the tokens a prompt-chat attempt used so far, unless its TEXT_CALL
-    event was already emitted in this attempt.
+    """Charge any unbilled tokens a prompt-chat call has accumulated so far.
 
-    ``started_at`` is the attempt's own start, as its run wrote it: the
-    charge counts the messages stored since then, and its event id is keyed
-    on it, as the completed charge's is. The row is not read for it, since a
-    rerun may reset or rewrite it while the attempt runs. Without a start
-    datetime nothing is charged. With an ``until`` datetime, messages stored
-    after it are not counted.
-
-    ``emitted`` is the attempt's ``text_call_emission_scope``: the chat-ended
-    store and the finalize step both run synchronously in this thread, so a
-    completed charge of this attempt is always recorded there, whatever
-    status the call shows afterwards (a finalize error after its charge
-    turns ANALYZING into FAILED). The event uses the attempt's event id, so
-    a charge this attempt could not see (made in another process) is still
-    one charge to the consumer. ``outcome`` defaults to the one read from
-    the call's status. No tokens, no event: an amount of 0 is not usage.
-    Never raises."""
-    if not isinstance(started_at, datetime):
-        return
+    Sums all stored messages for the call and advances the atomic
+    ``billed_text_tokens`` watermark in ``CallExecution.call_metadata``.
+    Only the winner of the conditional UPDATE emits, for the unbilled delta
+    above the previous watermark. No new tokens, no event. Never raises."""
     try:
         call_execution = CallExecution.objects.select_related(
             "test_execution__run_test"
         ).get(id=call_execution_id)
-        if str(call_execution.id) in emitted:
-            return
-        # Not saved: keys the totals and the event id to this attempt.
-        call_execution.started_at = started_at
-        turns, total_tokens = text_call_usage_totals(
-            call_execution, since_start=True, until=until
-        )
+        turns, total_tokens = text_call_usage_totals(call_execution)
         emit_text_call_usage(
             call_execution,
             org_id=str(call_execution.test_execution.run_test.organization_id),
@@ -1077,34 +1135,13 @@ def _charge_unbilled_prompt_chat(
 def _charge_interrupted_prompt_chat(
     call_execution: CallExecution, read_at: datetime
 ) -> None:
-    """Charge an earlier run of this activity for the call that stopped
-    without charging: its worker died, or it outran the time limit, and
-    Temporal runs the activity again.
-
-    Runs whatever the call's status: while the earlier run was dead, a stop
-    (CANCELLED), the chat timeout monitor (FAILED) or its own chat-ended
-    store (ANALYZING) may have moved the call out of ONGOING, and this run
-    returns at the ONGOING check without starting. The messages stored since
-    the row's ``started_at`` are that earlier attempt's. They are charged
-    under its event id (keyed on that ``started_at``, as its completed
-    charge was) before this attempt moves ``started_at``: if the earlier
-    attempt did charge, this is the same event id, which the consumer
-    de-duplicates. On a first run ``started_at`` is the registration time
-    (or unset) and no message is stored after it, so nothing is sent. Its
-    own emission scope: this charge is not the new attempt's.
-
-    ``read_at`` is a time taken before ``call_execution`` was read: only
-    messages stored by then are counted. A run still live (the retry
-    replaced it after a time-out) may write a new ``started_at`` after this
-    read and store messages under it; those are its own attempt's, charged
-    under its id, not under the start read here."""
+    """Charge any unbilled tokens left by an earlier interrupted run before
+    status checks or a new attempt begins."""
     with text_call_emission_scope() as earlier:
         _charge_unbilled_prompt_chat(
             str(call_execution.id),
             earlier,
-            started_at=call_execution.started_at,
             outcome="failed",
-            until=read_at,
         )
 
 

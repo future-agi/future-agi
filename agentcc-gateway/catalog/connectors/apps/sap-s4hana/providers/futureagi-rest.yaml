@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sap-s4hana"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sap-s4hana/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SAP S/4HANA Cloud API key"
+      help: "API credential from your SAP S/4HANA Cloud developer settings."
+      helpUrl: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
+  verify:
+    tool: "list_s4_gl_postings"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
+    format: "openapi-3"
+    sha256: "cf0235d1ef1a7b01a72fa1983b37dc45e7bc523c6620dbe3afc01472b44c1a02"
+    licence: "Vendor API specification at sap.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
