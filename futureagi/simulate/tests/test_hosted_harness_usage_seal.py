@@ -22,6 +22,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.tasks import hosted_harness_usage as usage_tasks
 from simulate.tests.test_harness_usage import (
+    ONE_STAGE_CREDITS,
     _provision,
     _receipt,
     _record,
@@ -29,6 +30,9 @@ from simulate.tests.test_harness_usage import (
     requires_cloud_billing,
 )
 from simulate.tests.test_hosted_harness_channels import _payload
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
+)
 
 AUTHORING_SPEND = {
     "stages": [
@@ -41,8 +45,9 @@ AUTHORING_SPEND = {
         }
     ]
 }
-# AUTHORING_SPEND in credits, per the billing catalog.
-AUTHORING_CREDITS = 70.2
+# AUTHORING_SPEND is test_harness_usage.py's one authoring stage, so it is
+# charged the same credits at the test catalog's rate (see catalog_rl_rate).
+AUTHORING_CREDITS = ONE_STAGE_CREDITS
 
 
 def _fresh_attempt(organization):
@@ -145,6 +150,7 @@ def test_seal_replays_measured_calls_like_the_inline_path_did(
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_seal_finalizes_authoring_credits_from_the_cleanup_spend(
     metered, django_capture_on_commit_callbacks
 ):
@@ -199,6 +205,7 @@ def test_sealing_twice_re_emits_the_same_event_ids_and_rewrites_the_marker(
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_seal_bills_a_job_deleted_while_it_ran(
     metered, django_capture_on_commit_callbacks
 ):

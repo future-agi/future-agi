@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4, uuid5
 
@@ -25,6 +26,10 @@ from simulate.services.hosted_harness_gateway import _read_harness_spend
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
 from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_channels import BASE, _headers, _payload
+from simulate.tests.test_reading_charge_ledger import _credits
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
+)
 from tfc.ee_loader import has_ee
 
 # Credit amounts come from billing.yaml, which ships only with the private
@@ -34,10 +39,15 @@ requires_cloud_billing = pytest.mark.skipif(
     not has_ee("ee.cloud"), reason="requires ee/cloud billing.yaml (OSS lane)"
 )
 
-# The authoring stages below, priced on gemini-3.7-flash, in credits per the
-# billing catalog.
-ONE_STAGE_CREDITS = 70.2
-TWO_ATTEMPTS_CREDITS = 185.4
+# The authoring stages below at gemini-3.7-flash's list price, in US dollars:
+# 200k uncached and 800k cached input tokens and 100k output tokens are $0.585
+# (test_model_pricing.py prices the same counts per thousand), and a second
+# attempt with 200k output tokens adds $0.96.
+ONE_STAGE_USD = Decimal("0.585")
+TWO_ATTEMPTS_USD = Decimal("1.545")
+# The credits each is charged at the test catalog's rate (see catalog_rl_rate).
+ONE_STAGE_CREDITS = float(_credits(ONE_STAGE_USD))
+TWO_ATTEMPTS_CREDITS = float(_credits(TWO_ATTEMPTS_USD))
 
 
 @pytest.fixture
@@ -156,6 +166,7 @@ def _provision(attempt):
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_authoring_tokens_become_deterministic_ai_credit_events(
     metered_attempt, django_capture_on_commit_callbacks
 ):
@@ -229,6 +240,7 @@ def test_saved_simulation_run_does_not_rebill_authoring(
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     metered_attempt, django_capture_on_commit_callbacks
 ):
@@ -318,6 +330,7 @@ def test_unpriceable_live_authoring_is_unavailable_not_zero(metered_attempt):
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     metered_attempt, django_capture_on_commit_callbacks
 ):

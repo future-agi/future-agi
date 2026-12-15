@@ -14,8 +14,8 @@ import {
   formatInvoiceLineDescription,
 } from "../../BillingV2/BillingPage";
 
-// A unit price and label a catalog entry for RL model usage could carry. The
-// pages show RL usage only as credits, so neither may reach them.
+// A unit price and label a catalog entry could carry for usage the pages bill
+// only in credits, such as RL Environments; neither may reach them.
 const CATALOG_UNIT_PRICE = 9.87;
 const CATALOG_UNIT_PRICE_TEXT = String(CATALOG_UNIT_PRICE);
 const CATALOG_LABEL_MARKER = "catalog-only label";
@@ -33,7 +33,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     // PricingPage rate-card builder excludes rl_environment_model_usd even if present in catalog
     const rows = buildCatalogUsageRateRows({
       rl_environment_model_usd: {
-        display_name: `RL Environments (${CATALOG_LABEL_MARKER} ${CATALOG_UNIT_PRICE_TEXT}× model usage)`,
+        display_name: `RL Environments (${CATALOG_LABEL_MARKER} ${CATALOG_UNIT_PRICE_TEXT})`,
         display_unit: "usd",
         tiers: [{ up_to: null, price_per_unit: CATALOG_UNIT_PRICE }],
       },
