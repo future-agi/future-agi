@@ -82,6 +82,10 @@ type Authenticator struct {
 	pii       piiStore
 	piiReader piiSettingsReader
 	piiLog    LogLimiter
+
+	// Auth refusals of the HTTP middleware and the gRPC interceptor, by
+	// transport and reason (AuthSnapshot).
+	refusals authRefusals
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is

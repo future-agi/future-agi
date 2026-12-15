@@ -11,6 +11,35 @@ from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
 
+GATEWAY_ADMIN_MESSAGE = (
+    "Only an organization Owner or Admin can change the gateway's configuration."
+)
+
+
+def may_change_gateway(user, organization) -> bool:
+    """Return True when ``user`` is an Owner or Admin of ``organization``."""
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    level = user.get_membership_level(organization)
+    return level is not None and level >= Level.ADMIN
+
+
+def is_gateway_admin(request) -> bool:
+    """Return True when the caller is an Owner or Admin of ``request.organization``."""
+    return may_change_gateway(
+        getattr(request, "user", None), getattr(request, "organization", None)
+    )
+
+
+class IsOrgGatewayAdmin(BasePermission):
+    """Allow organization Owners and Admins to modify gateway configuration."""
+
+    message = GATEWAY_ADMIN_MESSAGE
+
+    def has_permission(self, request, view):
+        return is_gateway_admin(request)
+
+
 if TYPE_CHECKING:
     from rest_framework.views import APIView as _PermissionMixinBase
 else:
@@ -93,7 +122,7 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
 
     def get_permissions(self):
         permissions = list(super().get_permissions())
-        if getattr(self.request, "method", "") in SAFE_METHODS:
+        if getattr(getattr(self, "request", None), "method", "") in SAFE_METHODS:
             return permissions
         other = [p for p in permissions if not isinstance(p, IsAuthenticated)]
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]

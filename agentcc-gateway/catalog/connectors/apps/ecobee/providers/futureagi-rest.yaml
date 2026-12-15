@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ecobee"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ecobee/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "ecobee API key"
+      help: "API credential from your ecobee developer settings."
+      helpUrl: "https://www.ecobee.com/home/developer/api/documentation/v1/"
+  verify:
+    tool: "list_ecobee_thermostats"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.ecobee.com/home/developer/api/documentation/v1/"
+    format: "openapi-3"
+    sha256: "69a17f80ce92ee1faf19280a1fd673a6b11adc78f5669ff95173f106eb025c59"
+    licence: "Vendor API specification at ecobee.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.ecobee.com/home/developer/api/documentation/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

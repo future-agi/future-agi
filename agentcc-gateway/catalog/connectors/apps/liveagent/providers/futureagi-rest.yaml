@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "liveagent"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/liveagent/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "apikey"
+      secret: true
+      label: "LiveAgent API key"
+      help: "API credential from your LiveAgent developer settings."
+      helpUrl: "https://support.liveagent.com/061754-Complete-API-reference"
+  verify:
+    tool: "list_liveagent_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.liveagent.com/061754-Complete-API-reference"
+    format: "openapi-3"
+    sha256: "62c6e5eea52445ada7a3d2777f36f773e0e34e113e6bea674539daf720038a94"
+    licence: "Vendor API specification at liveagent.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.liveagent.com/061754-Complete-API-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

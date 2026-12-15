@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-cloudfront"
+version: "1.0.0"
+name: "Amazon CloudFront"
+description: "Manage Amazon CloudFront CDN distributions, cache policies, edge functions, and invalidations."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-networking"
+  - "aws"
+tags:
+  - "aws"
+  - "cloudfront"
+  - "cdn"
+  - "invalidations"
+docsUrl: "https://docs.aws.amazon.com/cloudfront/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/cloudfront/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

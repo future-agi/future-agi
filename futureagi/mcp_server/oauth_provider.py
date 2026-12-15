@@ -451,19 +451,23 @@ def _refresh_is_revoked(refresh_token: FutureAGIRefreshToken) -> bool:
 
 
 def _store_token_pair(
-    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken
+    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken | None
 ) -> None:
-    refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
-    cache.set(refresh_key, refresh.model_dump(mode="json"), REFRESH_TTL)
+    refresh_key: str | None = None
+    if refresh is not None:
+        refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
+        cache.set(refresh_key, refresh.model_dump(mode="json"), REFRESH_TTL)
 
     # Start the registration's timeout after the grant's. Touch rather than
     # rewriting client credentials or changing the first account's owner claim.
     ttl = max(CLIENT_TTL, REFRESH_TTL)
-    if not cache.touch(f"{CLIENT_PREFIX}{refresh.client_id}", ttl):
-        cache.delete(refresh_key)
+    client_id = refresh.client_id if refresh is not None else access.client_id
+    if not cache.touch(f"{CLIENT_PREFIX}{client_id}", ttl):
+        if refresh_key is not None:
+            cache.delete(refresh_key)
         raise TokenError(error="invalid_grant", error_description="Client expired")
-    cache.touch(f"{CLIENT_META_PREFIX}{refresh.client_id}", ttl)
-    cache.touch(f"{CLIENT_OWNER_PREFIX}{refresh.client_id}", ttl)
+    cache.touch(f"{CLIENT_META_PREFIX}{client_id}", ttl)
+    cache.touch(f"{CLIENT_OWNER_PREFIX}{client_id}", ttl)
     access_ttl = (
         max(int(access.expires_at - time.time()) + 2, 1)
         if access.expires_at
@@ -793,17 +797,20 @@ class FutureAGIOAuthProvider:
             cache_backed=True,
         )
 
-        # Generate refresh token
-        refresh_token_str = await sync_to_async(generate_refresh_token)(
-            user_id=authorization_code.user_id,
-            org_id=authorization_code.organization_id,
-            client_id=authorization_code.client_id,
-            scope=authorization_code.scopes,
-            session_hash=session_hash,
-            connection_id=connection_id,
-            connection_generation=connection_generation,
-            api_key_id=api_key_id,
-        )
+        # Generate refresh token only when the client registered for it.
+        issue_refresh = "refresh_token" in (client.grant_types or ())
+        refresh_token_str: str | None = None
+        if issue_refresh:
+            refresh_token_str = await sync_to_async(generate_refresh_token)(
+                user_id=authorization_code.user_id,
+                org_id=authorization_code.organization_id,
+                client_id=authorization_code.client_id,
+                scope=authorization_code.scopes,
+                session_hash=session_hash,
+                connection_id=connection_id,
+                connection_generation=connection_generation,
+                api_key_id=api_key_id,
+            )
 
         # Store access token metadata in cache. Each record carries the shared
         # grant id and names the paired token by hash.
@@ -820,26 +827,32 @@ class FutureAGIOAuthProvider:
             connection_generation=connection_generation,
             api_key_id=api_key_id,
             cache_backed=True,
-            refresh_token_hash=_refresh_token_hash(refresh_token_str),
+            refresh_token_hash=(
+                _refresh_token_hash(refresh_token_str)
+                if refresh_token_str is not None
+                else None
+            ),
             grant_id=grant_id,
         )
 
-        # Store refresh token metadata in cache
-        refresh_data = FutureAGIRefreshToken(
-            token=refresh_token_str,
-            client_id=authorization_code.client_id,
-            scopes=authorization_code.scopes,
-            user_id=authorization_code.user_id,
-            organization_id=authorization_code.organization_id,
-            workspace_id=authorization_code.workspace_id,
-            connection_id=connection_id,
-            connection_generation=connection_generation,
-            api_key_id=api_key_id,
-            access_token_hash=_access_token_hash(access_token_str),
-            access_expires_at=access_data.expires_at,
-            session_hash=session_hash,
-            grant_id=grant_id,
-        )
+        # Store refresh token metadata in cache when issued
+        refresh_data: FutureAGIRefreshToken | None = None
+        if refresh_token_str is not None:
+            refresh_data = FutureAGIRefreshToken(
+                token=refresh_token_str,
+                client_id=authorization_code.client_id,
+                scopes=authorization_code.scopes,
+                user_id=authorization_code.user_id,
+                organization_id=authorization_code.organization_id,
+                workspace_id=authorization_code.workspace_id,
+                connection_id=connection_id,
+                connection_generation=connection_generation,
+                api_key_id=api_key_id,
+                access_token_hash=_access_token_hash(access_token_str),
+                access_expires_at=access_data.expires_at,
+                session_hash=session_hash,
+                grant_id=grant_id,
+            )
         await sync_to_async(_store_token_pair)(access_data, refresh_data)
 
         logger.info(

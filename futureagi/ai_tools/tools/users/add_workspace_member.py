@@ -138,8 +138,9 @@ class AddWorkspaceMemberTool(BaseTool):
                     error_code="PERMISSION_DENIED",
                 )
 
-            # Check for soft-deleted membership
-            existing_deleted = WorkspaceMembership.all_objects.filter(
+            # Check for soft-deleted membership. The base manager skips the chat
+            # workspace filter, so the target workspace alone picks the row.
+            existing_deleted = WorkspaceMembership._base_manager.filter(
                 workspace=workspace,
                 user=target_user,
                 deleted=True,
@@ -147,6 +148,7 @@ class AddWorkspaceMemberTool(BaseTool):
 
             if existing_deleted:
                 existing_deleted.deleted = False
+                existing_deleted.deleted_at = None
                 existing_deleted.is_active = True
                 existing_deleted.role = role
                 existing_deleted.level = level

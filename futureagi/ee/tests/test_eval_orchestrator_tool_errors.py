@@ -2,6 +2,7 @@
 
 import copy
 import json
+import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -196,6 +197,10 @@ def test_search_kb_exception_hides_marker_from_model_and_logs_detail():
     orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
 
     with (
+        patch(
+            "tfc.utils.storage.resolve_owned_kb_id",
+            return_value=uuid.UUID(_CONNECTED_KB_ID),
+        ),
         patch("model_hub.utils.kb_indexer.KBIndexer") as indexer_cls,
         patch.object(orch_module.logger, "error") as error_log,
     ):

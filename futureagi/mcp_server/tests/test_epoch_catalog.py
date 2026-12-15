@@ -84,6 +84,8 @@ SPENDING = {
     "submit_epoch_attempt",
     "start_issue_epoch",
     "run_issue_epoch",
+    # Making a candidate the default can start a paid sandbox validation.
+    "make_epoch_candidate_default",
 }
 
 migration = import_module("mcp_server.migrations.0005_enable_epoch_tool_group")

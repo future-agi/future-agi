@@ -17,6 +17,8 @@ const (
 	// usageLossInterval is how often the loss reporter compares the dropped
 	// and failed totals with its previous reading.
 	usageLossInterval = 60 * time.Second
+	// observeIngestCounterTTL keeps monthly byte counters past the month boundary.
+	observeIngestCounterTTL = 35 * 24 * time.Hour
 )
 
 // ProcessStart is when the collector process started. The admin /metrics
@@ -26,10 +28,20 @@ var ProcessStart = time.Now()
 
 type usageFields func() map[string]any
 
+type ingestBytesDelta struct {
+	key   string
+	bytes int64
+}
+
+type usageQueueItem struct {
+	emit    usageFields
+	counter *ingestBytesDelta
+}
+
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
 // or request context. One worker preserves submission order without blocking ingest.
 type usageWorker struct {
-	queue       chan usageFields
+	queue       chan usageQueueItem
 	done        chan struct{}
 	closing     chan struct{}
 	closingOnce sync.Once
@@ -78,7 +90,7 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 	ctx, cancel := context.WithCancel(context.Background())
 	lossCtx, stopLoss := context.WithCancel(context.Background())
 	w := &usageWorker{
-		queue:    make(chan usageFields, usageQueueSize),
+		queue:    make(chan usageQueueItem, usageQueueSize),
 		done:     make(chan struct{}),
 		closing:  make(chan struct{}),
 		cancel:   cancel,
@@ -106,15 +118,21 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 }
 
 // Drain only the available backlog: an isolated event never waits to form a batch.
-func (u *UsageEmitter) writeBatch(parent context.Context, first usageFields) {
+func (u *UsageEmitter) writeBatch(parent context.Context, first usageQueueItem) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	pipe := u.rdb.Pipeline()
+	counterTotals := make(map[string]int64)
 	next := first
 collect:
 	for i := 1; ; i++ {
-		if fields := next(); fields != nil {
-			pipe.XAdd(ctx, u.xaddArgs(fields))
+		if next.emit != nil {
+			if fields := next.emit(); fields != nil {
+				pipe.XAdd(ctx, u.xaddArgs(fields))
+			}
+		}
+		if next.counter != nil && next.counter.bytes > 0 {
+			counterTotals[next.counter.key] += next.counter.bytes
 		}
 		if i == usageBatchSize {
 			break
@@ -130,6 +148,9 @@ collect:
 		}
 	}
 	cmds, err := pipe.Exec(ctx)
+	if len(counterTotals) > 0 {
+		u.flushIngestCounters(ctx, counterTotals)
+	}
 	if err == nil {
 		u.worker.written.Add(uint64(len(cmds)))
 		return
@@ -151,22 +172,53 @@ collect:
 	u.worker.written.Add(uint64(len(cmds)) - failed)
 }
 
+func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
+	cpipe := u.rdb.Pipeline()
+	for key, bytes := range totals {
+		if bytes <= 0 {
+			continue
+		}
+		cpipe.IncrBy(ctx, key, bytes)
+		cpipe.ExpireNX(ctx, key, observeIngestCounterTTL)
+	}
+	if _, err := cpipe.Exec(ctx); err != nil {
+		// Fallback for older Redis/miniredis without EXPIRE NX support:
+		// still record INCRBY and apply standard EXPIRE.
+		fallback := u.rdb.Pipeline()
+		for key, bytes := range totals {
+			if bytes <= 0 {
+				continue
+			}
+			fallback.Expire(ctx, key, observeIngestCounterTTL)
+		}
+		_, _ = fallback.Exec(ctx)
+	}
+}
+
 func (u *UsageEmitter) submit(emit usageFields) {
+	u.submitWithCounter(emit, nil)
+}
+
+func (u *UsageEmitter) submitWithCounter(emit usageFields, counter *ingestBytesDelta) {
 	w := u.worker
 	if w == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
 		if fields := emit(); fields != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
 			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
 				u.log.Warn("usage event emit failed", "err", err)
 			}
 		}
+		if counter != nil && counter.bytes > 0 {
+			u.flushIngestCounters(ctx, map[string]int64{counter.key: counter.bytes})
+		}
 		return
 	}
+	item := usageQueueItem{emit: emit, counter: counter}
 	w.mu.RLock()
 	if w.deadline.IsZero() {
 		select {
-		case w.queue <- emit:
+		case w.queue <- item:
 			w.mu.RUnlock()
 			return
 		default:
@@ -180,6 +232,10 @@ func (u *UsageEmitter) submit(emit usageFields) {
 // request-path usage remains best-effort via submit; a drain can wait for the
 // bounded worker queue to make room, but only until its shared drain deadline.
 func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
+	u.submitContextWithCounter(ctx, emit, nil)
+}
+
+func (u *UsageEmitter) submitContextWithCounter(ctx context.Context, emit usageFields, counter *ingestBytesDelta) {
 	if u == nil {
 		return
 	}
@@ -197,16 +253,18 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 	}
 	w := u.worker
 	if w == nil {
-		fields := emit()
-		if fields == nil {
-			return
+		if fields := emit(); fields != nil {
+			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+				u.log.Warn("usage event emit failed", "err", err)
+			}
 		}
-		if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
-			u.log.Warn("usage event emit failed", "err", err)
+		if counter != nil && counter.bytes > 0 {
+			u.flushIngestCounters(ctx, map[string]int64{counter.key: counter.bytes})
 		}
 		return
 	}
 
+	item := usageQueueItem{emit: emit, counter: counter}
 	w.mu.RLock()
 	if !w.deadline.IsZero() {
 		w.mu.RUnlock()
@@ -214,13 +272,13 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 		return
 	}
 	select {
-	case w.queue <- emit:
+	case w.queue <- item:
 		w.mu.RUnlock()
 		return
 	default:
 	}
 	select {
-	case w.queue <- emit:
+	case w.queue <- item:
 		w.mu.RUnlock()
 		return
 	case <-ctx.Done():

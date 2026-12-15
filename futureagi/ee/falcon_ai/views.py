@@ -21,6 +21,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Conversation, FalconFile, Message
 from ee.falcon_ai.serializers import (
     ConversationDetailSerializer,
@@ -86,7 +87,7 @@ def _storage_unavailable(error):
     )
 
 
-class StreamStatusView(APIView):
+class StreamStatusView(FalconAILicenseRequired, APIView):
     """Check if there is an active or recent agent stream for a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -134,7 +135,7 @@ class StreamStatusView(APIView):
         )
 
 
-class ConversationListView(APIView):
+class ConversationListView(FalconAILicenseRequired, APIView):
     """List and create conversations."""
 
     permission_classes = [IsAuthenticated]
@@ -243,7 +244,7 @@ class ConversationListView(APIView):
         )
 
 
-class ConversationDetailView(APIView):
+class ConversationDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -323,7 +324,7 @@ class ConversationDetailView(APIView):
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)
 
 
-class MessageFeedbackView(APIView):
+class MessageFeedbackView(FalconAILicenseRequired, APIView):
     """Update feedback on a message."""
 
     permission_classes = [IsAuthenticated]
@@ -773,7 +774,7 @@ def _extract_docx_text(
     return "".join(chunks)
 
 
-class FileUploadView(APIView):
+class FileUploadView(FalconAILicenseRequired, APIView):
     """Upload a file for use in Falcon AI conversations."""
 
     permission_classes = [IsAuthenticated]
@@ -804,7 +805,6 @@ class FileUploadView(APIView):
     ALLOWED_TYPES = {
         "text/plain",
         "text/csv",
-        "text/html",
         "text/markdown",
         "application/json",
         "application/pdf",
@@ -820,11 +820,15 @@ class FileUploadView(APIView):
     TEXT_TYPES = {
         "text/plain",
         "text/csv",
-        "text/html",
         "text/markdown",
         "application/json",
     }
     TEXT_EXTENSIONS = {".csv", ".txt", ".json", ".md", ".html"}
+
+    # Extensions that browsers may execute as active HTML/SVG/script content.
+    BLOCKED_EXTENSIONS = frozenset(
+        {".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".xml"}
+    )
 
     @swagger_auto_schema(
         request_body=no_body,
@@ -869,13 +873,20 @@ class FileUploadView(APIView):
 
         # Detect content type from extension if browser didn't set it.
         ext = os.path.splitext(file_name)[1].lower()
-        content_type = file.content_type or "application/octet-stream"
+        if ext in self.BLOCKED_EXTENSIONS:
+            return _gm.bad_request("File type not allowed")
+
+        content_type = (
+            (file.content_type or "application/octet-stream")
+            .split(";")[0]
+            .strip()
+            .lower()
+        )
         if content_type == "application/octet-stream":
             ext_map = {
                 ".csv": "text/csv",
                 ".txt": "text/plain",
                 ".json": "application/json",
-                ".html": "text/html",
                 ".md": "text/markdown",
                 ".pdf": "application/pdf",
                 ".png": "image/png",
@@ -889,6 +900,14 @@ class FileUploadView(APIView):
             content_type = ext_map.get(ext, content_type)
 
         if content_type not in self.ALLOWED_TYPES:
+            return _gm.bad_request("File type not allowed")
+
+        # Reject active HTML/SVG payloads even if mislabeled as text/plain.
+        head_lower = file_bytes[:512].lstrip().lower()
+        if any(
+            head_lower.startswith(marker)
+            for marker in (b"<!doctype html", b"<html", b"<script", b"<svg")
+        ):
             return _gm.bad_request("File type not allowed")
 
         # Check for dangerous file content signatures
@@ -968,6 +987,7 @@ class FileUploadView(APIView):
                     UPLOAD_BUCKET_NAME, object_key
                 )
 
+            safe_disp_name = re.sub(r'["\\\r\n]', "_", file_name)
             try:
                 storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
                 client.put_object(
@@ -976,6 +996,18 @@ class FileUploadView(APIView):
                     io.BytesIO(file_bytes),
                     len(file_bytes),
                     content_type=content_type,
+                    metadata={
+                        "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+                presigned_url = storage_client.get_presigned_object_url(
+                    UPLOAD_BUCKET_NAME,
+                    object_key,
+                    response_headers={
+                        "response-content-disposition": f'attachment; filename="{safe_disp_name}"',
+                        "response-content-type": content_type,
+                    },
                 )
             except (MinioException, StorageTransportError) as error:
                 return _storage_unavailable(error)
@@ -1065,7 +1097,7 @@ class FileUploadView(APIView):
             text_content=text_content,
         )
 
-        return Response(
+        response = Response(
             {
                 "status": True,
                 "result": {
@@ -1073,8 +1105,10 @@ class FileUploadView(APIView):
                     "name": falcon_file.name,
                     "size": falcon_file.size,
                     "content_type": falcon_file.content_type,
-                    "url": storage_url,
+                    "url": presigned_url,
                 },
             },
             status=201,
         )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

@@ -20,6 +20,7 @@ import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 import { useSnackbar } from "src/components/snackbar";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
+import { clearRefreshCredential } from "../context/jwt/refresh-credential";
 
 // ----------------------------------------------------------------------
 
@@ -70,6 +71,9 @@ function Container({ children }) {
     if (!authenticated) {
       if (sso_token) {
         localStorage.setItem("accessToken", sso_token);
+        // An SSO session has no refresh token: a cookie left by an earlier
+        // sign-in must not renew it.
+        clearRefreshCredential();
 
         if (isNewOAuthUser) {
           localStorage.setItem("isNewOAuthSignup", "1");
@@ -157,8 +161,16 @@ function Container({ children }) {
   // when user data first becomes available. The ad-platform signup
   // conversions for new OAuth/SSO users are disabled (see the imports above).
   useEffect(() => {
-    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
-    if (window.location.pathname.startsWith("/mcp/")) return;
+    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent) and
+    // the org-setup onboarding wizard so reloading on the org-name step does
+    // not bounce owners to the dashboard before they submit their org name.
+    const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
+    if (
+      window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === setupOrgPath
+    ) {
+      return;
+    }
     if (!user) return;
     const isNewOAuthSignup = localStorage.getItem("isNewOAuthSignup") === "1";
     if (isNewOAuthSignup) {
