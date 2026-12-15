@@ -195,7 +195,7 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
     let evalConfigId = '';
     await test.step('browser selects and configures the mock judge', async () => {
       await model.assertReady();
-      await page.getByRole('button', { name: 'Add Evaluation', exact: true }).click();
+      await page.getByRole('button', { name: 'Add evaluation', exact: true }).click();
       await page.getByPlaceholder('Search evaluations...').fill(evalName);
       await page.getByRole('row').filter({ hasText: evalName }).getByRole('button', { name: 'Add', exact: true }).click();
       const mapping = page.getByPlaceholder('Search or type a path (e.g. attributes.input.value)');

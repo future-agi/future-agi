@@ -103,7 +103,9 @@ def simulation_audio_snapshot(call_execution, eval_config, input_types):
     return result
 
 
-def create_utterance_segments(audio_input, turns):
+def create_utterance_segments(
+    audio_input, turns, *, organization_id: str | None = None
+):
     """Cut at stored boundaries; never guess missing times or speaker roles."""
     from pydub import AudioSegment
 
@@ -134,12 +136,15 @@ def create_utterance_segments(audio_input, turns):
         buf = BytesIO()
         audio[round(start * 1000) : round(end * 1000)].export(buf, format="mp3")
         b64 = base64.b64encode(buf.getvalue()).decode()
+        org_segment = f"{organization_id}/" if organization_id else ""
         segments[f"segment_{index}"] = {
             **turn,
             "eligible_for_findings": turn["speaker_role"] == "assistant",
             "duration": end - start,
             "audio_bytes": b64,
-            "url": upload_audio_to_s3(b64, object_key=f"tempaudio/{uuid.uuid4()}"),
+            "url": upload_audio_to_s3(
+                b64, object_key=f"tempaudio/{org_segment}{uuid.uuid4()}"
+            ),
         }
     if not any(unit["eligible_for_findings"] for unit in segments.values()):
         raise ValueError("No timed tested-agent utterances available")

@@ -1,5 +1,6 @@
 """Bulk API-key sync endpoint: expires_at wire format and expired-key filtering."""
 
+import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -15,10 +16,15 @@ from agentcc.serializers.contracts import (
     APIKeyBulkItemSerializer,
     APIKeyBulkResponseSerializer,
 )
+from agentcc.services.auth_bridge import (
+    BULK_KEY_VALUE_FIELDS,
+    BulkKeyRow,
+    gateway_key_payload,
+)
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from tfc import routers
 
-ADMIN_TOKEN = "agentcc-admin-secret"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.fixture(autouse=True)
@@ -115,6 +121,32 @@ class TestAPIKeyBulkPayload:
         assert set(body) <= set(APIKeyBulkResponseSerializer().fields)
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
+
+    def test_bulk_key_row_projects_all_gateway_payload_fields(self):
+        org_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+        row = BulkKeyRow(
+            id=uuid.uuid4(),
+            gateway_key_id="gw-row-1",
+            name="row-key",
+            owner="owner@example.com",
+            key_hash="a" * 64,
+            key_prefix="sk-row...",
+            allowed_models=["gpt-4o"],
+            allowed_providers=["openai"],
+            metadata={"env": "prod"},
+            metadata_enforcement="reject",
+            expires_at=None,
+            organization_id=org_id,
+            user_id=user_id,
+        )
+
+        assert set(BulkKeyRow.__slots__) == set(BULK_KEY_VALUE_FIELDS)
+        payload = gateway_key_payload(row)
+        assert set(payload) == set(APIKeyBulkItemSerializer().fields)
+        assert payload["metadata"]["org_id"] == str(org_id)
+        assert payload["metadata"]["user_id"] == str(user_id)
+        assert payload["metadata_enforcement"] == "reject"
 
 
 class TestAPIKeyBulkComplete:
@@ -318,7 +350,10 @@ class TestAPIKeyBulkPaginationAndQueryShape:
         assert response.status_code == status.HTTP_200_OK
         assert len(seen) == 1
         sql_lower = seen[0].lower()
-        assert 'order by "agentcc_api_key"."id" asc' in sql_lower
+        assert 'order by "agentcc_api_key"."id" asc' in sql_lower or (
+            sql_lower.startswith('select "agentcc_api_key"."id"')
+            and "order by 1 asc" in sql_lower
+        )
         assert "created_at" not in sql_lower
         assert '"last_used_at"' not in sql_lower
 

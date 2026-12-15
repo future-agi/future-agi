@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "databento"
+version: "1.0.0"
+name: "Databento"
+description: "Institutional market data API serving nanosecond order-book (MBO/MBP), trades, and CME/Nasdaq feeds."
+vendor:
+  name: "Databento"
+  domains:
+    - "databento.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "quant"
+  - "capital-markets"
+tags:
+  - "databento"
+  - "mbo"
+  - "orderbook"
+  - "cme"
+  - "nasdaq"
+docsUrl: "https://databento.com/docs/api-reference-historical"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://databento.com/docs/api-reference-historical"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

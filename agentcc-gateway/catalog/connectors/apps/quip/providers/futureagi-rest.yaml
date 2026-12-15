@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "quip"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/quip/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Quip API key"
+      help: "API credential from your Quip developer settings."
+      helpUrl: "https://quip.com/dev/automation/documentation"
+  verify:
+    tool: "list_quip_threads"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://quip.com/dev/automation/documentation"
+    format: "openapi-3"
+    sha256: "446a67357082b2c7ea5f3e059dba9e3bc8d4b5c943bb727d0b960cf6282fafd0"
+    licence: "Vendor API specification at quip.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://quip.com/dev/automation/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

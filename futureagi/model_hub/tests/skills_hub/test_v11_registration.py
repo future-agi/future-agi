@@ -38,3 +38,16 @@ def test_maintenance_schedules_and_standalone_polling():
     assert schedules["reconcile_skills_jobs"].interval_seconds == 30
     assert schedules["purge_skills_payloads"].queue == "tasks_l"
     assert schedules["purge_skills_payloads"].interval_seconds == 86400
+
+
+def test_embedded_standalone_worker_plans_register_skills_maintenance_activities():
+    from tfc.temporal.embedded import _worker_plans
+
+    plans = {plan.queue: plan for plan in _worker_plans()}
+    assert "tasks_l" in plans
+    names = {
+        definition.name
+        for fn in plans["tasks_l"].activities
+        if (definition := activity._Definition.from_callable(fn)) is not None
+    }
+    assert {"reconcile_skills_jobs", "purge_skills_payloads"} <= names

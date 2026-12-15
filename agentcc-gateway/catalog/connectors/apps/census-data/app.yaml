@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "census-data"
+version: "1.0.0"
+name: "Census"
+description: "Composable CDP and reverse ETL syncing warehouse models to business SaaS tools."
+vendor:
+  name: "Census"
+  domains:
+    - "getcensus.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reverse-etl"
+  - "cdp"
+  - "data-activation"
+tags:
+  - "census"
+  - "reverse-etl"
+  - "warehouse"
+  - "sync"
+docsUrl: "https://docs.getcensus.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getcensus.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

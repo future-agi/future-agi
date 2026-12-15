@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "runway-finance"
+version: "1.0.0"
+name: "Runway Finance"
+description: "Collaborative financial modeling platform turning accounting actuals into live driver-based plans."
+vendor:
+  name: "Runway Financial"
+  domains:
+    - "runway.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "modeling"
+  - "finance"
+tags:
+  - "runway-finance"
+  - "drivers"
+  - "scenarios"
+  - "startup-fpa"
+docsUrl: "https://docs.runway.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.runway.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

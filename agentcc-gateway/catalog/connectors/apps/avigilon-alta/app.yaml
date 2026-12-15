@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "avigilon-alta"
+version: "1.0.0"
+name: "Avigilon Alta"
+description: "Control Motorola Avigilon Alta cloud door entries, lockdown plans, mobile credentials, and zones."
+vendor:
+  name: "Motorola Solutions"
+  domains:
+    - "avigilon.com"
+    - "openpath.com"
+    - "readme.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "enterprise-security"
+tags:
+  - "openpath"
+  - "avigilon"
+  - "entries"
+  - "zones"
+docsUrl: "https://openpath.readme.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://openpath.readme.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

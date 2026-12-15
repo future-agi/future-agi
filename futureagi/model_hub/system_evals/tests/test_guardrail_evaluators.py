@@ -542,9 +542,19 @@ def test_injection_patterns_match_the_gateway():
     """Shared categories equal injection.go, except the documented linear copies."""
     gateway = {}
     body = _go_body("injection/injection.go", "defaultDetectors")
+    # defaultDetectors declares named []string slices and passes them to compileAll(...).
+    slices = {
+        m.group(1): re.findall(r"`([^`]*)`", m.group(2))
+        for m in re.finditer(r"(\w+)\s*:=\s*\[\]string\{(.*?)\n\s*\}", body, re.S)
+    }
     for block in body.split("category:")[1:]:
         name = re.match(r'\s*"([a-z_]+)"', block).group(1)
-        gateway[name] = re.findall(r"`([^`]*)`", block)
+        inline = re.findall(r"`([^`]*)`", block)
+        if inline:
+            gateway[name] = inline
+        else:
+            ref = re.search(r"compileAll\((\w+)\)", block)
+            gateway[name] = slices.get(ref.group(1), []) if ref else []
     ours = functions._INJECTION_PATTERNS
     assert set(ours) - set(gateway) == {"prompt_boundary"}
     assert set(gateway) - set(ours) == {"encoding_bypass", "structured_role_injection"}

@@ -1,0 +1,41 @@
+# ScrapingBee's hosted MCP server (streamable HTTP) with its API key as a
+# bearer token (OAuth is also offered; this record is the key path).
+schema: "connector-manifest/v1#provider"
+app: scrapingbee
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.scrapingbee.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: ScrapingBee API key
+      help: "A ScrapingBee API key, sent as a bearer token."
+      helpUrl: https://mcp.scrapingbee.com/
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://mcp.scrapingbee.com/
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.scrapingbee.com/
+    fetchedAt: 2026-11-20
+  - fact: auth.credentialParts
+    url: https://mcp.scrapingbee.com/
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }
