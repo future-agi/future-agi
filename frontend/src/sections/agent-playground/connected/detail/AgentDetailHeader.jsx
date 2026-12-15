@@ -20,6 +20,7 @@ import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
+import { noCodeChangesLabel } from "./versionLabels";
 import {
   MONO,
   ago,
@@ -77,8 +78,15 @@ export function NewVersionButton({ agent, onMade }) {
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
             : `${label} is already at the latest commit`;
+          const unchanged = noCodeChangesLabel(
+            data.version.no_code_changes_from,
+          );
           enqueueSnackbar(
-            data.up_to_date ? current : `${label} created; it is being checked`,
+            data.up_to_date
+              ? current
+              : `${label} created; it is being checked${
+                  unchanged ? `. ${unchanged}` : ""
+                }`,
             { variant: data.up_to_date ? "info" : "success" },
           );
         },

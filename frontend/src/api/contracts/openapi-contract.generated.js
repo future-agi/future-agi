@@ -80238,6 +80238,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -80392,6 +80398,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -143618,6 +143630,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
         },
         created_at: {
           title: "Created at",
