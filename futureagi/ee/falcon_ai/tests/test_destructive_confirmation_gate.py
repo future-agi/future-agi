@@ -105,6 +105,7 @@ def _make_agent(conversation, responses):
     tool_context.user = SimpleNamespace(id="user-1", organization_id="org-1")
     tool_context.organization = SimpleNamespace(id="org-1")
     tool_context.workspace = SimpleNamespace(id="ws-1")
+    tool_context.background_analysis = None
     tool_context.require_foreground_execution = MagicMock()
 
     agent = AgentLoop(tool_context=tool_context, conversation=conversation)

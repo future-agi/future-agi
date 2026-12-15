@@ -133,10 +133,21 @@ class TestPrivateFalconAttachments:
         self,
         auth_client,
         conversation,
-        other_user,
-        other_workspace,
         private_storage,
     ):
+        from accounts.models import Organization, User, Workspace
+
+        other_org = Organization.objects.create(name="Other Falcon Tenant")
+        other_user = User.objects.create_user(
+            email="other-falcon-tenant@example.com",
+            password="test-password-123!",
+            organization=other_org,
+        )
+        other_workspace = Workspace.objects.create(
+            name="Other Falcon Workspace",
+            organization=other_org,
+            created_by=other_user,
+        )
         upload = SimpleUploadedFile(
             "budget.pdf",
             SYNTHETIC_PDF,
@@ -193,8 +204,10 @@ class TestPrivateFalconAttachments:
         assert SYNTHETIC_PDF not in after_delete_resp.content
 
     def test_html_attachment_served_as_sandboxed_attachment(
-        self, auth_client, conversation, private_storage
+        self, auth_client, conversation, user, workspace, private_storage
     ):
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
         html_bytes = b"<html><body><p>report</p></body></html>"
         upload = SimpleUploadedFile(
             "report.html",
@@ -206,10 +219,31 @@ class TestPrivateFalconAttachments:
             {"file": upload, "conversation_id": str(conversation.id)},
             format="multipart",
         )
-        assert upload_resp.status_code == 201
-        download_url = upload_resp.data["result"]["url"]
+        assert upload_resp.status_code == 400
 
-        resp = auth_client.get(download_url)
+        # Legacy active-content rows must still download sandboxed as attachment.
+        object_key = f"falcon-ai/{user.organization_id}/legacy-html/report.html"
+        sdk = private_storage.get_storage_client()
+        sdk.put_object(
+            UPLOAD_BUCKET_NAME,
+            object_key,
+            io.BytesIO(html_bytes),
+            len(html_bytes),
+            content_type="text/html",
+        )
+        falcon_file = FalconFile.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            user=user,
+            conversation=conversation,
+            name="report.html",
+            size=len(html_bytes),
+            content_type="text/html",
+            storage_key=object_key,
+            storage_url=f"http://localhost:9005/{UPLOAD_BUCKET_NAME}/{object_key}",
+        )
+
+        resp = auth_client.get(f"/falcon-ai/files/{falcon_file.id}/")
         assert resp.status_code == 200
         assert resp.content == html_bytes
         assert resp["Content-Disposition"] == 'attachment; filename="report.html"'
@@ -248,6 +282,7 @@ class TestPrivateFalconAttachments:
         serialized = MessageSerializer(msg).data
         assert serialized["files"][0]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
 
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     async def test_consumer_loads_private_images_via_storage_client_not_public_http(
         self, user, workspace, private_storage, monkeypatch
