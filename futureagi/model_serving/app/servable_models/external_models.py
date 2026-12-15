@@ -316,19 +316,32 @@ _hub_load_lock = threading.Lock()
 
 def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     hub_offline = constants.HF_HUB_OFFLINE
-    transformers_offline = transformers_hub._is_offline_mode
-    backend = _http._GLOBAL_BACKEND_FACTORY
+    offline_attr = "_is_offline_mode"
+    has_transformers_offline = hasattr(transformers_hub, offline_attr)
+    transformers_offline = getattr(transformers_hub, "_is_offline_mode", False)
+    configure_backend = getattr(_http, "configure_http_backend", None)
+    backend = getattr(_http, "_GLOBAL_BACKEND_FACTORY", None)
+    close_session = getattr(_http, "close_session", None)
     try:
         constants.HF_HUB_OFFLINE = True
-        transformers_hub._is_offline_mode = True
-        # Hub 0.24.6 chooses its offline adapter at session creation. Drop
-        # sessions cached during fetch and use the flag-aware default factory.
-        _http.configure_http_backend()
+        if has_transformers_offline:
+            setattr(transformers_hub, offline_attr, True)
+        # Hub 0.x chooses its offline adapter at session creation; Hub 1.x+
+        # uses client event hooks via close_session(). Drop cached sessions so
+        # subsequent client construction observes the offline flag.
+        if callable(configure_backend):
+            configure_backend()
+        elif callable(close_session):
+            close_session()
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
-        transformers_hub._is_offline_mode = transformers_offline
-        _http.configure_http_backend(backend)  # Also drops cached offline sessions.
+        if has_transformers_offline:
+            setattr(transformers_hub, offline_attr, transformers_offline)
+        if callable(configure_backend):
+            configure_backend(backend)  # Also drops cached offline sessions.
+        elif callable(close_session):
+            close_session()
 
 
 def _load_checked(model: str) -> SentenceTransformer:
