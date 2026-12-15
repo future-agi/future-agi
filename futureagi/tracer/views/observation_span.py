@@ -37,6 +37,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import JSONObject, Round
+from django.http.request import RawPostDataException
 from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework import serializers, status
@@ -347,6 +348,21 @@ _ATTEMPT_FAILURE_REASON: dict[str, _SpanListReason] = {
     "clickhouse_shape": "clickhouse_shape",
     "clickhouse_unavailable": "clickhouse_unavailable",
 }
+
+
+def _request_payload_bytes(request) -> int:
+    """Size of the request payload, for usage metering.
+
+    DRF has already read the stream by the time a span is stored, so the raw
+    body is gone; the declared length is what was parsed then.
+    """
+    try:
+        return len(request.body or b"")
+    except RawPostDataException:
+        try:
+            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
+        except (TypeError, ValueError):
+            return 0
 
 
 class _SpanListFailure(NamedTuple):
@@ -2336,16 +2352,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 amount=max(1, span_count),
             )
             if usage_check is not NOT_BILLED and not usage_check.allowed:
-                from rest_framework.response import Response
-
-                return Response(
+                limited = self._gm.custom_error_response(
+                    status.HTTP_402_PAYMENT_REQUIRED,
                     {
-                        "status": False,
                         "message": usage_check.reason or "Usage limit exceeded",
                         "error_code": "USAGE_LIMIT_EXCEEDED",
                     },
-                    status=status.HTTP_402_PAYMENT_REQUIRED,
                 )
+                limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                return limited
 
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
@@ -2423,7 +2438,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization_id=organization_id,
                     num_traces=len(distinct_traces),
                     num_spans=len(created_span_ids),
-                    payload_bytes=len(request.body or b""),
+                    payload_bytes=_request_payload_bytes(request),
                     source="create_otel_span",
                 )
             if created_span_ids and request.headers.get("X-Api-Key") is not None:

@@ -96,6 +96,12 @@ const CONNECT_PARAM = /(#|\?|&|%23|%3F|%26)connect(=|%3D)[^#\s"'<>]*/gi;
 // page, so analytics would see it there. It is removed wherever it appears;
 // percent-encoding leaves its characters as they are.
 const SHARE_TOKEN = /rpl_v1\.[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]{16,128}/g;
+// Exported on its own for PostHog (utils/PostHog/posthog.js), whose own
+// masking already covers the connect parameter and the sign-in links.
+export const SHARE_TOKEN_RULE = Object.freeze({
+  regex: SHARE_TOKEN,
+  replacement: REDACTED_CONNECT,
+});
 
 // Plain {regex, replacement} rules, applied in order. New Relic's obfuscate
 // option takes them as they are; redactEmbedSecrets applies the same ones.
@@ -105,7 +111,7 @@ export const CONNECT_LINK_RULES = Object.freeze([
     replacement: `$1${REDACTED_CONNECT}`,
   }),
   Object.freeze({ regex: CONNECT_PARAM, replacement: `$1${REDACTED_CONNECT}` }),
-  Object.freeze({ regex: SHARE_TOKEN, replacement: REDACTED_CONNECT }),
+  SHARE_TOKEN_RULE,
   ...AUTH_URL_RULES,
 ]);
 

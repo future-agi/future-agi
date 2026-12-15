@@ -43,6 +43,8 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             # as the viewset mixin answers.
             return PromptFolder.no_workspace_objects.none()
         organization = request_organization(self.request)
+        if organization is None:
+            return PromptFolder.no_workspace_objects.none()
         custom_scope = models.Q(organization=organization) & request_workspace_filter(
             self.request
         )

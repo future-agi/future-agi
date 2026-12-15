@@ -2373,6 +2373,7 @@ export default function CustomizePanel() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -2474,7 +2475,14 @@ export default function CustomizePanel() {
 
   const handleReauth = useCallback(
     async (connectorId) => {
+      cancelPendingSignIn();
       setSignInError(connectorId, null);
+      const existingConnector =
+        connectors.find((c) => c.id === connectorId) ||
+        (selectedItem?.id === connectorId ? selectedItem : null);
+      const alreadyConnected = Boolean(
+        existingConnector?.is_verified && !existingConnector?.last_error,
+      );
       try {
         const { authenticateConnector } = await import("../hooks/useFalconAPI");
         const result = await authenticateConnector(connectorId);
@@ -2502,7 +2510,7 @@ export default function CustomizePanel() {
           // A blocked popup becomes a notice whose Continue button reuses
           // this url; one that closes without reporting back offers a new
           // sign-in.
-          startSignIn(connectorId, safeAuthUrl.href);
+          startSignIn(connectorId, safeAuthUrl.href, { alreadyConnected });
           return; // postMessage handler will refresh when popup completes
         }
         // Non-OAuth: result contains updated connector
@@ -2521,7 +2529,14 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors, startSignIn, setSignInError],
+    [
+      loadConnectors,
+      connectors,
+      selectedItem,
+      startSignIn,
+      cancelPendingSignIn,
+      setSignInError,
+    ],
   );
 
   const handleDisconnect = useCallback(

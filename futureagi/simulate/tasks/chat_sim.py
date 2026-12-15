@@ -90,6 +90,19 @@ def store_chat_messages(
         workspace = Workspace.objects.get(id=workspace_id)
         call_execution = CallExecution.objects.get(id=call_execution_id)
 
+        if chat_ended and call_execution.status == CallExecution.CallStatus.COMPLETED:
+            # This store already ended the chat (it is what sets COMPLETED):
+            # this is the same chat-end store run again (a dispatch that timed
+            # out after it was queued falls back to a synchronous run).
+            # Storing its messages again would bill them again under a new
+            # watermark.
+            logger.info(
+                "chat_end_store_repeated",
+                call_execution_id=str(call_execution_id),
+                status=call_execution.status,
+            )
+            return True
+
         # Convert dicts to ChatMessage objects if needed (Temporal serialization)
         input_messages = [
             ChatMessage(**msg) if isinstance(msg, dict) else msg
@@ -941,6 +954,24 @@ def sweep_stuck_scoring() -> dict[str, int]:
     except Exception:
         logger.exception("simulate_scoring_sweep_failed")
         return dict.fromkeys(SWEEP_COUNT_KEYS, 0)
+
+
+@temporal_activity(
+    time_limit=120,
+    max_retries=0,
+    queue="tasks_s",
+)
+def sweep_orphaned_execution_reservations() -> dict[str, int]:
+    """Terminalize orphaned execution reservations with no active workflow or lease."""
+    from simulate.services.stranded_runs_sweep import (
+        sweep_orphaned_execution_reservations as _sweep_reservations,
+    )
+
+    try:
+        return _sweep_reservations(timezone.now())
+    except Exception:
+        logger.exception("simulate_orphaned_reservation_sweep_failed")
+        return {"checked": 0, "terminalized": 0, "errors": 1}
 
 
 # Most prompt-based chat calls one dispatcher pass claims, across all organisations.
