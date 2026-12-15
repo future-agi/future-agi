@@ -266,12 +266,12 @@ def resolve_canonical_session_id(session_id: str, *, reader=None) -> str:
     raw_id = str(session_id)
     if reader is not None:
         survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
-        return survivors.get(raw_id, raw_id)
+        return str(survivors.get(raw_id, raw_id))
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as ch_reader:
         survivors = ch_reader.remap_groups("trace_session_id_remap", [raw_id])
-    return survivors.get(raw_id, raw_id)
+    return str(survivors.get(raw_id, raw_id))
 
 
 def fetch_base_session_transcripts(session_id: str, *, project_id: str):
