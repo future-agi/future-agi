@@ -1008,6 +1008,18 @@ class TestAdminSave:
         assert "last_discovery_at" not in form_fields
         assert {"name", "server_url", "transport"} <= form_fields
 
+    def test_the_change_page_carries_its_version(self, staff_client, user, workspace):
+        from ee.falcon_ai.admin import connector_page_version
+
+        connector = _verified_connector(user, workspace)
+
+        resp = staff_client.get(_change_url(connector))
+
+        # A browser posts back only what the page renders.
+        page = resp.content.decode()
+        assert 'name="page_version"' in page
+        assert connector_page_version(_row(connector)) in page
+
 
 @pytest.mark.django_db
 class TestAdminPageAfterOtherWriters:
