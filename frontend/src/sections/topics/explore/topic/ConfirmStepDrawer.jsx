@@ -4,7 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -12,13 +11,12 @@ import {
 } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { SampleLabel } from "../TopicsOverview";
 
 // One fix plan step's confirm: exactly what the step creates, with the counts
 // and credits the server gave, before anything is created. Topics are read
 // from a sampled report, so the drawer always names that sample.
-
-export const STEP_DRAWER_WIDTH = 480;
 
 export default function ConfirmStepDrawer({
   open,
@@ -39,14 +37,11 @@ export default function ConfirmStepDrawer({
   onConfirm,
 }) {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={busy ? undefined : onClose}
-      PaperProps={{
-        sx: { width: STEP_DRAWER_WIDTH, maxWidth: "100vw" },
-        "aria-label": title,
-      }}
+      size="sm"
+      PaperProps={{ "aria-label": title }}
     >
       <Stack sx={{ height: "100%" }}>
         <Stack
@@ -162,7 +157,7 @@ export default function ConfirmStepDrawer({
           </Button>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

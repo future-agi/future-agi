@@ -26,6 +26,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import SaveExplanationButton, {
+  SAVED_TIP,
   SAVE_TIP,
   VIEWER_CANT_SAVE,
 } from "../SaveExplanationButton";
@@ -115,6 +116,10 @@ describe("Save", () => {
     const { onChanged } = renderButton({ saved: SAVED_AT });
     expect(button()).toHaveTextContent(/^Saved$/);
     expect(button()).toHaveAttribute("aria-pressed", "true");
+    // Its tooltip says what a click does now.
+    fireEvent.mouseOver(button());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(SAVED_TIP);
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent(SAVE_TIP);
     fireEvent.click(button());
     await waitFor(() => expect(button()).toHaveTextContent(/^Save$/));
     expect(axios.delete).toHaveBeenCalledWith(SAVED_PATH);

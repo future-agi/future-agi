@@ -67,7 +67,7 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
-import { formatShare } from "./viz/askAnswers";
+import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
@@ -1036,16 +1036,18 @@ export default function AskRunView({
         } answered${live || PAUSED_STATES.has(run.status) ? " so far" : ""}.`
       : null;
   // Inside the hub the numbers stand alone; what they mean sits in their ⓘ:
-  // each answer's share, which question they count, and how a user's answer
-  // is decided.
+  // each answer's share (shown side by side, so they add up to 100%), which
+  // question they count, and how a user's answer is decided.
+  const splitShares = split
+    ? formatShares(split.labels.map((entry) => entry.count), split.answered)
+    : [];
   const numbersDetail =
     inHub && split
       ? [
           split.answered > 0 &&
             `${split.labels
               .map(
-                (entry) =>
-                  `${formatShare(entry.share)} ${answerText(entry.label)}`,
+                (entry, at) => `${splitShares[at]} ${answerText(entry.label)}`,
               )
               .join(" · ")} · ${split.answered.toLocaleString()} answered`,
           countsFor,

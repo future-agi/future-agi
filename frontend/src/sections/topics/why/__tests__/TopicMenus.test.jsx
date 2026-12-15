@@ -45,14 +45,23 @@ vi.mock(
   }),
 );
 
+import { addIcon } from "@iconify/react";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
+import bundledIcons from "src/components/iconify/offline-icons.json";
 import { MEASURE_MENU_TITLE, MEASURE_REFUSALS } from "../MeasureMenu";
 import ScopeMenus from "../ScopeMenus";
 import { SCOPE_MENU_TITLE } from "../TopicScopeMenu";
 import { COMPARE_NEEDS_NO_FILTERS, COMPARE_REPORT_DAYS } from "../whyTopics";
 import { explanation } from "./whyFixtures";
+
+// The menus' chevron, from the bundled set, so it draws on the first
+// render: an icon not yet loaded draws nothing.
+addIcon(
+  "solar:alt-arrow-down-linear",
+  bundledIcons["solar:alt-arrow-down-linear"],
+);
 
 const theme = createTheme({ palette: palette("light") });
 const START_PATH = "/tracer/why/explanations/";

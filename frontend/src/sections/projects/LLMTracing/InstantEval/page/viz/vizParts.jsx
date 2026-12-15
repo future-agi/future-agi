@@ -21,7 +21,7 @@ import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { answerColor } from "../../results/answerColors";
 import { shownOn } from "./chartInk";
-import { formatCount, isYesNo } from "./askAnswers";
+import { formatCount, formatShares, isYesNo } from "./askAnswers";
 import {
   SQUARES_MAX,
   chartQuestions,
@@ -127,18 +127,23 @@ export function sampleText(sample, unit) {
 
 /**
  * The answers to a question for a legend, from the run's counts:
- * [{answer, count, share, unsure, index}], most common first for a category
- * question (its hues stay with its labels), Yes then No otherwise.
+ * [{answer, count, share, shareText, unsure, index}], most common first for a
+ * category question (its hues stay with its labels), Yes then No otherwise.
+ * `shareText` is the share as the legend shows it: the answers sit side by
+ * side, so their shown percents add up (see `formatShares`).
  */
 export function legendAnswers(summary, question) {
   if (!question) return [];
   const run = runTally(summary, question);
   const unsure = summary?.unsure?.[question.configId] || {};
+  const counts = question.labels.map((answer) => run.byLabel.get(answer) || 0);
+  const shown = formatShares(counts, run.answered);
   const entries = question.labels.map((answer, index) => ({
     answer,
     index,
-    count: run.byLabel.get(answer) || 0,
-    share: run.answered ? (run.byLabel.get(answer) || 0) / run.answered : 0,
+    count: counts[index],
+    share: run.answered ? counts[index] / run.answered : 0,
+    shareText: shown[index],
     unsure: unsure[answer] || 0,
   }));
   if (isYesNo(question)) return entries;

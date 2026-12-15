@@ -69,6 +69,14 @@ import { ErrorState, ToneChip } from "./parts";
 
 const CONTENT_WIDTH = 1180;
 
+// Run now is the Observe page's main action. In the hub it is a secondary
+// action beside Edit, and the rail's New report is the main one. Set per
+// page, not by a selection.
+const RUN_NOW_BUTTON = {
+  hub: { variant: "outlined", color: "inherit" },
+  observe: { variant: "contained", color: "primary" },
+};
+
 // The report's name, renamed in place: click it (or the pencil), Enter saves,
 // Escape cancels. `question`, when given, is the name's tooltip.
 function InlineName({ config, question }) {
@@ -322,11 +330,9 @@ export function ReportHeader({
         alignItems="center"
         sx={{ flexShrink: 0 }}
       >
-        {/* In the hub Run now is a secondary action beside Edit. */}
         <Button
           size="small"
-          variant={inHub ? "outlined" : "contained"}
-          color={inHub ? "inherit" : "primary"}
+          {...RUN_NOW_BUTTON[inHub ? "hub" : "observe"]}
           startIcon={<Iconify icon="solar:play-linear" width={16} />}
           onClick={onRunNow}
           disabled={busy || !canRun}

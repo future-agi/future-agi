@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   MenuItem,
   Stack,
@@ -13,7 +12,7 @@ import {
 } from "@mui/material";
 import CodeBlock from "src/components/code-block";
 import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { publicApiOrigin } from "src/sections/skills/utils/origin";
@@ -291,7 +290,6 @@ export default function ReleaseMarkerDrawer({
   projectId,
   workspaceId,
 }) {
-  const covered = useDrawerCovered(open);
   const titleId = useId();
   const canEdit = useCanStartRuns();
   const snippets = useMemo(() => {
@@ -305,17 +303,11 @@ export default function ReleaseMarkerDrawer({
   }, [projectId, workspaceId]);
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
-        "aria-labelledby": titleId,
-        sx: { width: { xs: "100%", sm: 480 }, maxWidth: "100%" },
-      }}
+      size="sm"
+      PaperProps={{ "aria-labelledby": titleId }}
     >
       <Stack
         gap={2}
@@ -398,7 +390,7 @@ export default function ReleaseMarkerDrawer({
           canEdit={canEdit}
         />
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

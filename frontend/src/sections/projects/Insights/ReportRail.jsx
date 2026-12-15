@@ -69,6 +69,14 @@ const EMPTY_CONFIGS = [];
 // Inside the Insights hub a card's legend keeps the top 3; the rest are
 // counted in "+N more", with their names and shares on hover.
 const HUB_LEGEND_ITEMS = 3;
+// In the hub New report is filled: beside an open report, whose Run now is
+// secondary there, it is the tab's main action. On the Observe page Run now
+// is the main action and New report is outlined. Set per page, not by a
+// selection.
+const NEW_REPORT_BUTTON = {
+  hub: { variant: "contained", color: "inherit" },
+  observe: { variant: "outlined", color: "inherit" },
+};
 
 const lensLabel = (key) => {
   const lens = lensFor(key);
@@ -733,8 +741,7 @@ export default function ReportRail({
           </Typography>
           <Button
             size="small"
-            variant={inHub ? "contained" : "outlined"}
-            color="inherit"
+            {...NEW_REPORT_BUTTON[inHub ? "hub" : "observe"]}
             startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={() => onNew()}
           >

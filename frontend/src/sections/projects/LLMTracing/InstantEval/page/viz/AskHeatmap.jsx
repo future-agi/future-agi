@@ -462,9 +462,7 @@ function Panel({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {entry
-            ? `${formatShare(entry.share)} · ${formatCount(entry.count)}`
-            : ""}
+          {entry ? `${entry.shareText} · ${formatCount(entry.count)}` : ""}
         </Typography>
       </Stack>
       {cellW > 0 && (

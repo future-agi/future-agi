@@ -20,6 +20,8 @@ import { whyListKeys } from "./whyList";
 // keeping it there. Saving changes nothing in the explanation itself.
 
 export const SAVE_TIP = "Keep in What changed this week";
+// Once saved, the tooltip says what a click does now.
+export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
 export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
 
 /** The toast once saved: where it went, and when its numbers are from. */
@@ -97,8 +99,11 @@ export default function SaveExplanationButton({
   };
 
   const icon = saved ? "solar:check-circle-linear" : "solar:diskette-linear";
+  // A Viewer's reason first: they can't click it either way.
+  let tip = VIEWER_CANT_SAVE;
+  if (canSave) tip = saved ? SAVED_TIP : SAVE_TIP;
   return (
-    <Tooltip title={canSave ? SAVE_TIP : VIEWER_CANT_SAVE} describeChild>
+    <Tooltip title={tip} describeChild>
       {/* Focusable, so the reason shows from the keyboard too. */}
       <Box component="span" tabIndex={canSave ? undefined : 0}>
         <Button

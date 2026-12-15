@@ -16,9 +16,15 @@ import { palette } from "src/theme/palette";
 // is stubbed, so a slow or failed answer reaches the button as it would.
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 
+import { addIcon } from "@iconify/react";
 import axios from "src/utils/axios";
+import bundledIcons from "src/components/iconify/offline-icons.json";
 import VerdictAction from "../VerdictAction";
 import { ACTION } from "../whyApi";
+
+// Restored's check, from the bundled set, so it draws on the first render:
+// an icon not yet loaded draws nothing.
+addIcon("solar:check-circle-linear", bundledIcons["solar:check-circle-linear"]);
 
 const theme = createTheme({ palette: palette("light") });
 const VERSION = "3f1c9a52-0000-4000-8000-000000000024";

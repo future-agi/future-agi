@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   // The project's Topics settings read (E01), for "How Topics counts".
   topicsConfig: { data: undefined, isLoading: true, isError: false },
+  // Whether the deployment allows the assistant, so its floating button shows.
+  assistant: true,
 }));
 
 vi.mock("src/sections/topics/why/useChangeCount", async (importOriginal) => ({
@@ -41,7 +43,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: () => ({ allowed: true }),
+  useFeatureAllowed: () => ({ allowed: state.assistant }),
   useFeatureDenied: () => false,
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -50,6 +52,8 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
 }));
 
 import HubFrame from "../HubFrame";
+import { FALCON_FAB_CLEARANCE } from "src/sections/falcon-ai/components/FalconAIFab";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
 
@@ -121,6 +125,7 @@ beforeEach(() => {
     isError: false,
   };
   state.topicsConfig = { data: undefined, isLoading: true, isError: false };
+  state.assistant = true;
   setTopicsTabOverride(true);
   setWhyExplainerOverride(true);
 });
@@ -381,6 +386,31 @@ describe("the frame's scroll", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics/want/t1");
     expect(screen.getByText("tab page").parentElement).toBe(scroller);
     expect(scroller.scrollTop).toBe(0);
+  });
+});
+
+// The floating assistant button (FalconAIFab: fixed, 84px above the bottom,
+// 40px tall) shows from sm up, over the bottom right of the tab.
+describe("room for the floating assistant button", () => {
+  const SM_UP = "@media(min-width:600px)";
+  const scrollerRules = () =>
+    rulesOf(screen.getByText("tab page").parentElement);
+
+  it("ends the tab 8px above the button from sm up", () => {
+    expect(FALCON_FAB_CLEARANCE).toBe(84 + 40 + 8);
+    renderFrame();
+    const rules = scrollerRules();
+    expect(rules[SM_UP]["padding-bottom"]).toBe(`${FALCON_FAB_CLEARANCE}px`);
+    // A phone has the tab row's assistant button instead, so no room.
+    expect(parseFloat(rules.base["padding-bottom"])).toBe(0);
+  });
+
+  it("leaves no room where the assistant is not allowed", () => {
+    state.assistant = false;
+    renderFrame();
+    const rules = scrollerRules();
+    expect(parseFloat(rules.base["padding-bottom"])).toBe(0);
+    expect(rules[SM_UP]?.["padding-bottom"]).toBeUndefined();
   });
 });
 

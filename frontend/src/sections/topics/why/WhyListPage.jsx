@@ -118,18 +118,25 @@ function weeklyState(row) {
 }
 
 // A saved explanation's mark beside its title: kept in this list past the
-// newest ones. The row is a link, so the mark is named, not hovered.
+// newest ones. The row is a link, so the mark is named, not hovered. The
+// name and tooltip sit on a span around the icon, so the mark keeps them
+// before the icon has loaded, or if it never does.
 function SavedMark() {
   return (
     <Tooltip title="Saved">
-      <Iconify
-        icon="solar:bookmark-bold"
-        width={14}
-        aria-label="Saved"
+      <Box
+        component="span"
         role="img"
+        aria-label="Saved"
         data-testid="why-row-saved"
-        sx={{ flexShrink: 0, color: "text.secondary" }}
-      />
+        sx={{
+          display: "inline-flex",
+          flexShrink: 0,
+          color: "text.secondary",
+        }}
+      >
+        <Iconify icon="solar:bookmark-bold" width={14} aria-hidden />
+      </Box>
     </Tooltip>
   );
 }

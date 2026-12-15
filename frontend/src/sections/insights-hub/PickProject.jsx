@@ -167,10 +167,13 @@ ProjectCard.propTypes = {
   workspaceId: PropTypes.string,
 };
 
-const TAB_LABEL = {
-  [HUB_TABS.TOPICS]: "Topics",
-  [HUB_TABS.ASK]: "Ask",
-  [HUB_TABS.REPORTS]: "Reports",
+// What the ⓘ beside the heading says. All projects in the hub's project menu
+// opens this page, so on Topics it says that too.
+const PICK_TIP = {
+  [HUB_TABS.TOPICS]:
+    "Topics reads one project at a time. All projects opens this page, where you pick one.",
+  [HUB_TABS.ASK]: "Ask reads one project at a time",
+  [HUB_TABS.REPORTS]: "Reports reads one project at a time",
 };
 
 // Three cards across, centred on a wide screen; on a narrower one the block
@@ -193,7 +196,7 @@ function ProjectCards({ projects, tab }) {
           <CustomTooltip
             show
             describeChild
-            title={`${TAB_LABEL[tab]} reads one project at a time`}
+            title={PICK_TIP[tab]}
             placement="bottom"
             arrow
             size="small"

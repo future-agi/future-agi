@@ -29,11 +29,16 @@ import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import {
+  FALCON_FAB_CLEARANCE,
   FalconIcon,
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
@@ -776,6 +781,9 @@ export default function HubFrame({
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  // The floating assistant button (FalconAIFab) shows from sm up wherever
+  // the assistant is allowed.
+  const { allowed: assistantFloats } = useFeatureAllowed("falcon_ai");
   const denied = {
     [CAPABILITY.INSTANT_EVAL]: instantEvalDenied,
     [CAPABILITY.INSIGHTS]: insightsDenied,
@@ -1004,6 +1012,10 @@ export default function HubFrame({
             )}
             <AssistantButton />
           </Box>
+          {/* The tab ends above the floating assistant button, so the button
+              never covers its last value: a page that scrolls here scrolls
+              past its last row, and a tab that fills the height (Ask,
+              Reports) stops above the button. */}
           <Box
             ref={scrollRef}
             sx={{
@@ -1011,6 +1023,9 @@ export default function HubFrame({
               minHeight: 0,
               height: "100%",
               overflow: "auto",
+              pb: assistantFloats
+                ? { xs: 0, sm: `${FALCON_FAB_CLEARANCE}px` }
+                : 0,
               backgroundColor: "background.paper",
             }}
           >

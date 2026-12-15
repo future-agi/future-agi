@@ -987,6 +987,11 @@ describe("Track as topic on a run in the hub", () => {
   const done = (extra = {}) => runOf({ status: "done", ...extra });
   const trackButton = () =>
     screen.queryByRole("button", { name: "Track as topic" });
+  // The menu focuses its item as it opens, which can open the item's
+  // tooltip: its words then move from the title to aria-describedby. The
+  // item's description reads them either way.
+  const expectTip = (item, tip) =>
+    waitFor(() => expect(item).toHaveAccessibleDescription(tip));
 
   beforeEach(() => {
     topics.tab = true;
@@ -1008,8 +1013,8 @@ describe("Track as topic on a run in the hub", () => {
     const item = await screen.findByRole("menuitem", {
       name: "Track as topic",
     });
-    expect(item).toHaveAttribute(
-      "title",
+    await expectTip(
+      item,
       "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where it falls short.",
     );
     expect(topics.reads).toContain("project-1");
@@ -1035,8 +1040,8 @@ describe("Track as topic on a run in the hub", () => {
     const item = await screen.findByRole("menuitem", {
       name: "Track as topic",
     });
-    expect(item).toHaveAttribute(
-      "title",
+    await expectTip(
+      item,
       "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where it falls short.",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());

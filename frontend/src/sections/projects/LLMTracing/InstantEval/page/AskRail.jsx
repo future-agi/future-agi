@@ -476,11 +476,12 @@ export default function AskRail({
           >
             {inHub ? "Questions" : "Instant eval"}
           </Typography>
-          {/* Secondary: each view beside the rail has its own primary
-              action (the composer's Ask, the run's way forward). */}
+          {/* Secondary, in the hub too: each view beside the rail has its
+              own primary action (the composer's Ask, the first-run Ask,
+              the run's way forward). */}
           <Button
             size="small"
-            variant={inHub ? "contained" : "outlined"}
+            variant="outlined"
             color={inHub ? "inherit" : "primary"}
             startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={onNew}

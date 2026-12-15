@@ -618,12 +618,20 @@ export default function TrendsTab({ error }) {
 
   return (
     <Stack gap={2}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap">
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+      >
         <Typography fontSize="12px" color="text.disabled">
           Last {TRENDS_WINDOW_DAYS} days
         </Typography>
         {!shared && error?.project_id && (
-          <ProjectChangesLink projectId={error.project_id} origin="error-feed" />
+          <ProjectChangesLink
+            projectId={error.project_id}
+            origin="error-feed"
+          />
         )}
       </Stack>
 

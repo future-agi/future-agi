@@ -1,11 +1,5 @@
 import React from "react";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -41,6 +35,8 @@ const RESULT = {
 };
 
 // The Undo button the last message carried, rendered as notistack would.
+// Called outside act(): a render inside an open act() isn't committed until
+// that act() returns, so the button wouldn't be there to click yet.
 function clickUndo() {
   const [, options] = h.snack.mock.calls.at(-1);
   render(<>{options.action("snack-1")}</>);
@@ -133,7 +129,7 @@ describe("runTopicEdit", () => {
       onUndone,
     });
     h.invalidate.mockClear();
-    act(() => clickUndo());
+    clickUndo();
     await waitFor(() => expect(onUndone).toHaveBeenCalled());
     expect(h.close).toHaveBeenCalledWith("snack-1");
     expect(h.undo).toHaveBeenCalledWith({

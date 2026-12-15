@@ -2,10 +2,10 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
-import { Button, Drawer, IconButton, Stack, Typography } from "@mui/material";
+import { Button, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { useOrganization } from "src/contexts/OrganizationContext";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { CHECKED_EVERY, createAlert, monitorPayload } from "./whyAlerts";
@@ -111,7 +111,6 @@ AlertForm.propTypes = {
 
 export default function AlertDrawer({ open, plan, projectId, onClose }) {
   const shown = open && Boolean(plan);
-  const covered = useDrawerCovered(open);
   const titleId = useId();
   // Each opening gets its own form, also one opened again while the last is
   // still sliding shut.
@@ -120,17 +119,11 @@ export default function AlertDrawer({ open, plan, projectId, onClose }) {
     setOpening({ count: opening.count + (shown ? 1 : 0), shown });
   }
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={shown}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
-        "aria-labelledby": titleId,
-        sx: { width: { xs: "100%", sm: 400 }, maxWidth: "100%" },
-      }}
+      size="sm"
+      PaperProps={{ "aria-labelledby": titleId }}
     >
       {plan && (
         <Stack gap={2} sx={{ p: 3 }} data-testid="why-alert-drawer">
@@ -155,7 +148,7 @@ export default function AlertDrawer({ open, plan, projectId, onClose }) {
           />
         </Stack>
       )}
-    </Drawer>
+    </SideDrawer>
   );
 }
 

@@ -59,9 +59,8 @@ describe("generated comparison response", () => {
 
   it("still rejects a latency that is not a number", () => {
     expect(
-      TracerWhyCompareCreateResponse.safeParse(
-        response([latency("820", 640)]),
-      ).success,
+      TracerWhyCompareCreateResponse.safeParse(response([latency("820", 640)]))
+        .success,
     ).toBe(false);
   });
 });

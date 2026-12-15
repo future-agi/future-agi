@@ -392,6 +392,8 @@ const openMenu = () =>
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
 
 // The Undo button the last message carried, rendered as notistack would.
+// Called outside act(): a render inside an open act() isn't committed until
+// that act() returns, so the button wouldn't be there to click yet.
 function clickUndo() {
   const [, options] = enqueueSnackbar.mock.calls.at(-1);
   render(<>{options.action("snack-1")}</>);
@@ -874,7 +876,7 @@ describe("live topic changes", () => {
       'Merged "Refund status" into "Orders". Its sessions count there now.',
       expect.objectContaining({ variant: "success" }),
     );
-    act(() => clickUndo());
+    clickUndo();
     await waitFor(() =>
       expect(pathname()).toBe("/dashboard/insights/p1/topics/want/t1"),
     );
@@ -949,7 +951,7 @@ describe("live topic changes", () => {
       'Hid "Refund status". Its sessions still count in the totals.',
       expect.objectContaining({ variant: "success" }),
     );
-    act(() => clickUndo());
+    clickUndo();
     await waitFor(() =>
       expect(pathname()).toBe("/dashboard/insights/p1/topics/want/t1"),
     );

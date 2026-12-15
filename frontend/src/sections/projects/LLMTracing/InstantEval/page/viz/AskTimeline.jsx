@@ -1459,7 +1459,7 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
         sx={{ fontVariantNumeric: "tabular-nums", typography: "s1" }}
       >
         {item.share !== null && item.share !== undefined
-          ? `${formatShare(item.share)} · ${formatCount(item.count)}`
+          ? `${item.shareText ?? formatShare(item.share)} · ${formatCount(item.count)}`
           : formatCount(item.count)}
       </Typography>
     </>
@@ -1577,6 +1577,7 @@ export default function AskTimeline({
     label: entry.answer,
     count: entry.count,
     share: run.answered ? entry.share : null,
+    shareText: entry.shareText,
     color: colorOf(question, entry.answer),
   }));
   const errors = model?.errors || 0;

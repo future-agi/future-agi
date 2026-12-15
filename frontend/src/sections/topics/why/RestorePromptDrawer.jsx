@@ -4,7 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Tooltip,
@@ -13,8 +12,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { enqueueSnackbar } from "src/components/snackbar";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -79,7 +78,6 @@ export default function RestorePromptDrawer({
   projectId,
   onRestored,
 }) {
-  const covered = useDrawerCovered(open);
   const titleId = useId();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -122,17 +120,11 @@ export default function RestorePromptDrawer({
   };
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={close}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
-        "aria-labelledby": titleId,
-        sx: { width: { xs: "100%", sm: 560 }, maxWidth: "100%" },
-      }}
+      size="sm"
+      PaperProps={{ "aria-labelledby": titleId }}
     >
       <Stack
         gap={2.5}
@@ -216,7 +208,7 @@ export default function RestorePromptDrawer({
           </Button>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

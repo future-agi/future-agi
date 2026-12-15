@@ -93,6 +93,8 @@ SEED_NAMESPACE = uuid.uuid5(
 )
 SEED_MARK = "seed_insights_demo"
 DAYS = 14
+# Topics was switched on this many days before --end's day.
+ENABLED_DAYS_AGO = 30
 # The first day of this week. Releases land at the end of the day before it.
 WEEK = 7
 DEFAULT_BATCH = 5000
@@ -1499,7 +1501,7 @@ class ProjectSeed:
 
     # ── Rows that frame the facts ──
     def _config(self) -> None:
-        enabled_at = self.timeline.today - timedelta(days=30)
+        enabled_at = self.timeline.today - timedelta(days=ENABLED_DAYS_AGO)
         refit = self.timeline.today + timedelta(hours=2, minutes=10)
         if refit > self.timeline.end:
             refit -= timedelta(days=1)
@@ -1534,16 +1536,22 @@ class ProjectSeed:
 
     def _topics(self) -> None:
         tops = []
+        # A topic found when Topics was switched on was first seen then, so
+        # its page reads "Since"; a new topic was first seen on its own day.
+        enabled_at = self.timeline.today - timedelta(days=ENABLED_DAYS_AGO)
         for topic in self.spec.want:
             row = self._topic_row("want", topic.key, topic.name, topic.description)
-            if topic.new_since is not None:
-                row.first_seen_at = self.timeline.day_start(topic.new_since)
+            row.first_seen_at = (
+                enabled_at
+                if topic.new_since is None
+                else self.timeline.day_start(topic.new_since)
+            )
             row.expected_handoff = topic.handoff
             tops.append(row)
         for short in self.spec.short:
-            tops.append(
-                self._topic_row("short", short.key, short.name, short.description)
-            )
+            row = self._topic_row("short", short.key, short.name, short.description)
+            row.first_seen_at = enabled_at
+            tops.append(row)
         Topic.no_workspace_objects.bulk_create(tops)
         by_key = {(row.lens, row.id): row for row in tops}
         subs = []
@@ -2027,7 +2035,9 @@ def seed_prompt(seed: ProjectSeed) -> dict:
             is_default=default,
             commit_message=f"Support prompt {version}",
         )
-        PromptVersion._base_manager.filter(pk=pk).update(created_at=created)
+        PromptVersion._base_manager.filter(pk=pk).update(
+            created_at=created, updated_at=created
+        )
         found[version] = pk
     return found
 

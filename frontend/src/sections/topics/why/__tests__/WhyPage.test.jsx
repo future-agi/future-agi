@@ -1520,7 +1520,12 @@ describe("The breadcrumb", () => {
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
-    const question = screen.getByRole("heading", { level: 2 });
+    // The page's sections title themselves at level 2 too, so the question
+    // is found by its name.
+    const question = screen.getByRole("heading", {
+      level: 2,
+      name: "Why did Task completion drop from 92% to 61%?",
+    });
     expect(question).toHaveTextContent(/^Why did Task completion drop\?$/);
     expect(question).toHaveAccessibleName(
       "Why did Task completion drop from 92% to 61%?",

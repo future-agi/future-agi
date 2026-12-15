@@ -454,6 +454,23 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics");
   });
 
+  it("says beside the heading that Topics reads one project at a time, and that All projects opens this page", async () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights/topics");
+    // The project menu reads All projects here, as this is where it leads.
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue(
+      "All projects",
+    );
+    fireEvent.mouseOver(
+      screen.getByRole("img", { name: "About picking a project" }),
+    );
+    expect(
+      await screen.findByText(
+        "Topics reads one project at a time. All projects opens this page, where you pick one.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("lands on the Topics pick page with the flag on and no remembered project", () => {
     setTopicsTabOverride(true);
     renderAt("/dashboard/insights");
