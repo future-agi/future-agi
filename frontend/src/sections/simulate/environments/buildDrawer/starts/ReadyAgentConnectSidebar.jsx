@@ -13,6 +13,7 @@ import {
   uploadTitleFor,
 } from "src/sections/agent-playground/connect/uploadKind";
 import ConnectSection from "../ConnectSection";
+import { connectNoteFor } from "../buildDrawerCatalog";
 import { PANEL_SX } from "../drawerStyles";
 
 export const READY_CONNECT_PARAM = "connectReady";
@@ -166,6 +167,7 @@ export default function ReadyAgentConnectSidebar({
             <ConnectSection
               head={false}
               items={items}
+              channelNote={connectNoteFor(modality)}
               onPick={(item) => changeSource(item.id)}
               availabilityNote={
                 isPending
@@ -173,7 +175,7 @@ export default function ReadyAgentConnectSidebar({
                   : isError
                     ? "Couldn't check code connection availability."
                     : !readingEnabled
-                      ? "Code connections aren't available in this workspace."
+                      ? "Code connections are disabled in this workspace. Workspace operators can enable GitHub and folder uploads by setting HARNESS_AGENT_READING_ENABLED=true in deployment settings (see INSTALLATION.md)."
                       : null
               }
               uploadSlot={({ item, onPick }) => (

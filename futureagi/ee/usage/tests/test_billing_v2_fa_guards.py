@@ -193,28 +193,54 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
     from accounts.views import workspace as ws_views
 
     org = SimpleNamespace(id="org-dev-ws")
+    seen_filters: list[dict] = []
+
+    def _ws_filter(**kwargs):
+        seen_filters.append(kwargs)
+        return SimpleNamespace(count=lambda: 1)
+
     monkeypatch.setattr(
         ws_views,
         "Workspace",
-        SimpleNamespace(
-            objects=SimpleNamespace(
-                filter=lambda organization: SimpleNamespace(count=lambda: 1)
-            )
-        ),
+        SimpleNamespace(objects=SimpleNamespace(filter=_ws_filter)),
     )
 
     dep_mod = types.ModuleType("ee.usage.deployment")
-    dep_mod.DeploymentMode = SimpleNamespace(is_oss=lambda: False)
+    dep_mod.DeploymentMode = SimpleNamespace(
+        is_oss=lambda: False, is_cloud=lambda: True
+    )
     monkeypatch.setitem(sys.modules, "ee.usage.deployment", dep_mod)
 
+    seen_calls: list[dict] = []
+
+    def _strict_check_v2_limit(
+        o,
+        res,
+        current_or_requested=None,
+        *,
+        increment=0,
+        sub=None,
+        cat=None,
+        effective=None,
+    ):
+        seen_calls.append(
+            {
+                "org": o,
+                "resource": res,
+                "current_or_requested": current_or_requested,
+                "increment": increment,
+            }
+        )
+        return {
+            "allowed": False,
+            "error_code": "PLAN_LIMIT_EXCEEDED",
+            "limit": 1,
+            "upgrade_plan": "team",
+            "reason": "Developer plan allows 1 workspace.",
+        }
+
     ev2_mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
-    ev2_mod.check_v2_limit = lambda o, res, current=0, increment=1: {
-        "allowed": False,
-        "error_code": "PLAN_LIMIT_EXCEEDED",
-        "limit": 1,
-        "upgrade_plan": "team",
-        "reason": "Developer plan allows 1 workspace.",
-    }
+    ev2_mod.check_v2_limit = _strict_check_v2_limit
     ee_cloud_billing = types.ModuleType("ee.cloud.billing")
     ee_cloud_billing.entitlements_v2 = ev2_mod
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
@@ -222,10 +248,19 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
 
     denial = ws_views._check_workspace_plan_limit(org)
     assert denial is not None
+    assert seen_filters == [{"organization": org, "is_active": True}]
+    assert seen_calls == [
+        {
+            "org": org,
+            "resource": "workspaces",
+            "current_or_requested": 1,
+            "increment": 1,
+        }
+    ]
     assert denial["error_code"] == "PLAN_LIMIT_EXCEEDED"
     assert denial["limit"] == 1
     assert denial["upgrade_plan"] == "team"
-    assert denial["upgrade_url"] == "/settings/pricing"
+    assert denial["upgrade_url"] == "/dashboard/settings/pricing"
 
 
 def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
@@ -548,6 +583,13 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    # The watermark claim is a conditional UPDATE on the call row, covered by
+    # the simulate billing tests; here it is granted so only the unit is read.
+    monkeypatch.setattr(
+        test_executor,
+        "advance_text_call_billed_watermark",
+        lambda call_execution, total_tokens: (0, int(total_tokens)),
+    )
     ok = test_executor.emit_text_call_usage(
         SimpleNamespace(id=uuid4()),
         org_id=uuid4(),
@@ -572,7 +614,7 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 7
+    assert caller_count == 8
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf

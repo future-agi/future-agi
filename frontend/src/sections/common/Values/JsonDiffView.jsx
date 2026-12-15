@@ -82,7 +82,7 @@ const Change = ({ change }) => {
           <Box
             component="span"
             sx={{
-              color: "green.600",
+              color: "status.success.fg",
               fontFamily: MONO,
               wordBreak: "break-word",
             }}
@@ -93,7 +93,11 @@ const Change = ({ change }) => {
         {op === "removed" && (
           <Box
             component="span"
-            sx={{ color: "red.600", fontFamily: MONO, wordBreak: "break-word" }}
+            sx={{
+              color: "status.error.fg",
+              fontFamily: MONO,
+              wordBreak: "break-word",
+            }}
           >
             {`removed ${show(from)}`}
           </Box>
@@ -108,19 +112,21 @@ const Change = ({ change }) => {
               component="span"
               sx={{ fontFamily: MONO, wordBreak: "break-word" }}
             >
-              <Box component="span" sx={{ color: "red.600" }}>
+              <Box component="span" sx={{ color: "status.error.fg" }}>
                 {show(from)}
               </Box>
               <Box component="span" sx={{ color: "text.secondary" }}>
                 {" → "}
               </Box>
-              <Box component="span" sx={{ color: "green.600" }}>
+              <Box component="span" sx={{ color: "status.success.fg" }}>
                 {show(to)}
               </Box>
               {delta !== undefined && delta !== 0 && (
                 <Box
                   component="span"
-                  sx={{ color: delta > 0 ? "green.600" : "red.600" }}
+                  sx={{
+                    color: delta > 0 ? "status.success.fg" : "status.error.fg",
+                  }}
                 >
                   {` (${delta > 0 ? "+" : ""}${delta.toLocaleString("en-US")})`}
                 </Box>
@@ -212,10 +218,7 @@ const JsonDiff = ({
           }}
           sx={{
             "& .MuiToggleButton-root": {
-              py: 0,
-              px: 1,
               typography: "s3",
-              height: 24,
             },
           }}
         >
@@ -261,7 +264,7 @@ const JsonDiff = ({
               color: globs.length ? "primary.main" : "text.secondary",
             }}
           >
-            <Iconify icon="mdi:eye-off-outline" width={14} />
+            <Iconify icon="solar:eye-closed-linear" width={14} />
             {globs.length ? `Ignore: ${globs.join(", ")}` : "Ignore paths"}
           </Box>
         </CustomTooltip>
@@ -338,10 +341,7 @@ const JsonDiff = ({
               onChange={(_, v) => v && setArrayMatch(v)}
               sx={{
                 "& .MuiToggleButton-root": {
-                  py: 0,
-                  px: 1,
                   typography: "s3",
-                  height: 24,
                 },
               }}
             >

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { fieldsToProperties } from "src/components/filter/fieldSchema";
 import {
   REQUEST_FILTER_KEYS,
   fromPanelValue,
@@ -54,45 +53,18 @@ describe("request log filter adapter", () => {
     expect(options("tags")).toEqual(["team:search"]);
   });
 
-  it("offers logged providers and combines logged and configured models", () => {
-    const fields = requestFilterFields(["shared-model", "configured-model"], {
-      provider: ["local-provider", "remote-provider"],
-      model: ["logged-alias", "shared-model"],
+  it("still takes typed values where the options are only suggestions", () => {
+    const fields = requestFilterFields(["gpt-4o"], {
+      application: ["checkout"],
+      service: ["api"],
+      tags: ["team:search"],
     });
-    expect(fields.find((f) => f.id === "provider")).toMatchObject({
-      type: "enum",
-      multiple: true,
-      options: ["local-provider", "remote-provider"],
-      operators: ["in"],
-    });
-    expect(fields.find((f) => f.id === "model").options).toEqual([
-      "configured-model",
-      "logged-alias",
-      "shared-model",
-    ]);
-  });
-
-  it("keeps typed provider and model values allowed when suggestions exist", () => {
-    const fields = requestFilterFields(["configured-model"], {
-      provider: ["local-provider"],
-      model: ["logged-alias"],
-    });
-    const properties = fieldsToProperties(fields);
-    const byId = (id) => properties.find((p) => p.id === id);
-    expect(byId("provider")).toMatchObject({
-      choices: ["local-provider"],
-      allowCustomValue: true,
-    });
-    expect(byId("model")).toMatchObject({ allowCustomValue: true });
-    expect(byId("application")).not.toHaveProperty("allowCustomValue");
-  });
-
-  it("accepts an exact provider when no log suggestions are available", () => {
-    const provider = requestFilterFields().find((f) => f.id === "provider");
-    expect(provider.options).toEqual([]);
-    expect(
-      fromPanelValue([{ field: "provider", operator: "in", value: "unseen" }]),
-    ).toEqual({ provider: "unseen" });
+    const field = (id) => fields.find((f) => f.id === id);
+    ["model", "application", "service", "tags"].forEach((id) =>
+      expect(field(id).allowCustomValue).toBe(true),
+    );
+    // The flags are a fixed "Yes" choice.
+    expect(field("is_error").allowCustomValue).toBeUndefined();
   });
 
   it("round-trips application, service and tag filters", () => {

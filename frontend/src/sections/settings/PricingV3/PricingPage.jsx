@@ -66,6 +66,8 @@ import {
   getFeatureGroups,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
+  addonUnavailableReason,
+  isAddonPurchaseEnabled,
 } from "./constants";
 
 function formatCompact(n) {
@@ -74,6 +76,22 @@ function formatCompact(n) {
   if (n >= 1_000_000) return `${+(n / 1_000_000).toPrecision(3)}M`;
   if (n >= 10_000) return `${+(n / 1_000).toPrecision(3)}K`;
   return n.toLocaleString();
+}
+
+// Storage is metered on the data ingested each month, so its rate reads per GB/mo.
+function rateUnit(dimKey, pricing) {
+  const unit = pricing.display_unit || dimKey;
+  return dimKey === "storage" ? `${unit}/mo` : unit;
+}
+
+function storageBillingNote(storage) {
+  const included = storage?.tiers?.find(
+    (tier) => tier.price_per_unit === 0 && tier.up_to,
+  );
+  const paid = storage?.tiers?.find((tier) => tier.price_per_unit > 0);
+  if (!included || !paid) return null;
+  const unit = storage.display_unit || "GB";
+  return `Storage is billed monthly on the data ingested. The first ${formatCompact(included.up_to)} ${unit} each month are included; above that, tiered rates start at ${fCurrency(paid.price_per_unit, true)} per ${unit}.`;
 }
 
 // Constants imported from ./constants.js
@@ -175,6 +193,7 @@ function AddonCard({
   const annualFee = monthlyFee * 12 * 0.8; // 20% discount for annual
   const displayFee = isAnnual ? annualFee / 12 : monthlyFee;
   const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
+  const purchaseEnabled = isAddonPurchaseEnabled(addon);
   const disabledReason =
     currentPlan === "custom"
       ? "Custom plans manage add-ons separately — contact support."
@@ -310,6 +329,25 @@ function AddonCard({
               </Button>
             </span>
           </Tooltip>
+        ) : !purchaseEnabled ? (
+          <Stack spacing={1}>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              fullWidth
+              disabled
+            >
+              Temporarily unavailable
+            </Button>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid={`addon-unavailable-${addon.key}`}
+            >
+              {addonUnavailableReason(addon.key)}
+            </Typography>
+          </Stack>
         ) : (
           <Button
             variant="contained"
@@ -1051,6 +1089,7 @@ export default function PricingPage() {
     : addons.find((a) => a.key === currentPlan);
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
+  const storageNote = storageBillingNote(data?.pricing?.storage);
 
   // Build plan data map for feature matrix
   const plansData = {};
@@ -1090,7 +1129,7 @@ export default function PricingPage() {
           >
             <Stack direction="row" alignItems="center" spacing={2}>
               <Iconify
-                icon="mdi:diamond"
+                icon="solar:stars-minimalistic-linear"
                 width={28}
                 sx={{ color: "info.main" }}
               />
@@ -1246,7 +1285,7 @@ export default function PricingPage() {
                                 }}
                               >
                                 {fCurrency(tier.rate, true)} per{" "}
-                                {dim.display_unit}
+                                {rateUnit(dimKey, dim)}
                               </TableCell>
                             </TableRow>
                           )),
@@ -1445,9 +1484,19 @@ export default function PricingPage() {
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
             All plans include free usage allowances. Direct AI Gateway model
-            calls pass through at 0.0% markup; RL Environments bill active
-            sandbox compute plus 1.2× model usage.
+            calls pass through at 0.0% markup; RL Environments &amp; Simulate
+            bill active sandbox compute + model credits + Evals.
           </Typography>
+          {storageNote && (
+            <Typography
+              variant="s1"
+              component="p"
+              color="text.secondary"
+              mb={2}
+            >
+              {storageNote}
+            </Typography>
+          )}
 
           <TableContainer
             component={Paper}
@@ -1583,7 +1632,7 @@ export default function PricingPage() {
                               variant="caption"
                               color="text.secondary"
                             >
-                              per {pricing.display_unit}
+                              per {rateUnit(dimKey, pricing)}
                             </Typography>
                           </Stack>
                         </TableCell>
@@ -1755,7 +1804,8 @@ export default function PricingPage() {
             </Typography>
             <Typography variant="caption" color="text.secondary">
               1 credit = $1 USD · AI Gateway direct calls are 0.0% markup · RL
-              Environments bill 1.2× model usage + active sandbox compute.
+              Environments &amp; Simulate bill active sandbox compute + model
+              credits + Evals.
             </Typography>
           </Box>
           <IconButton

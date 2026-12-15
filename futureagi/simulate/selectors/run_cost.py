@@ -198,7 +198,7 @@ def estimate_run(
     run_word = "run" if basis_count == 1 else "runs"
     assumptions = [
         (
-            f"From {basis_count} earlier {run_word} of this environment at list rates "
+            f"From {basis_count} earlier {run_word} of this environment at standard rates "
             f"(lowest and highest per-call average of the last {basis_count} {run_word})."
         ),
         "Your agent's own model and voice-platform minutes aren't included.",

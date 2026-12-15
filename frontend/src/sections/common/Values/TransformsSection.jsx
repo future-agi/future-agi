@@ -115,7 +115,7 @@ export default function TransformsSection({
               )
             }
           >
-            <Iconify icon="mdi:close" width={16} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
       ))}

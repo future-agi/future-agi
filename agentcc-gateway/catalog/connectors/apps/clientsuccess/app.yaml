@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clientsuccess"
+version: "1.0.0"
+name: "ClientSuccess"
+description: "Customer success management platform tracking Pulse scores, SuccessCycles, and B2B renewals."
+vendor:
+  name: "ClientSuccess"
+  domains:
+    - "clientsuccess.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "renewals"
+  - "crm"
+tags:
+  - "cs"
+  - "pulse"
+  - "renewals"
+  - "successcycles"
+docsUrl: "https://developer.clientsuccess.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.clientsuccess.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

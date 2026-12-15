@@ -185,6 +185,25 @@ describe("BillingPageV2", () => {
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
+  it("records the invoice link as a blocked box in session replay", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    const download = await screen.findByTitle("Download PDF");
+    // Still a working link with its row hover style.
+    expect(download).toHaveAttribute("href", "https://stripe.com/pdf/inv-001");
+    expect(download).toHaveClass("row-hover-action");
+    // Sentry Replay's block attribute and PostHog's block class, on the link
+    // itself.
+    expect(download).toHaveAttribute("data-sentry-block", "");
+    expect(download).toHaveClass("ph-no-capture");
+    // Its cell and the rest of the invoice row stay recorded.
+    const blocked = "[data-sentry-block], .ph-no-capture";
+    expect(download.parentElement.closest(blocked)).toBeNull();
+    const period = screen.getByText("2026-03-01 — 2026-03-31");
+    expect(period.closest(blocked)).toBeNull();
+  });
+
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);
@@ -412,5 +431,111 @@ describe("BillingPageV2", () => {
     expect(
       formatInvoiceLineDescription({ description: "Business Plan" }),
     ).toBe("Business Plan");
+  });
+
+  it("renders two-plan proration transitions and clean empty state when invoice plan snapshot is null", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url === "/usage/v2/invoices/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              invoices: [
+                {
+                  id: "inv-proration",
+                  period_start: "2026-04-01",
+                  period_end: "2026-04-30",
+                  plan: "business",
+                  plans: ["team", "business"],
+                  total: 145.0,
+                  status: "paid",
+                },
+                {
+                  id: "inv-null-plan",
+                  period_start: "2026-03-01",
+                  period_end: "2026-03-31",
+                  plan: null,
+                  plans: [],
+                  total: 25.0,
+                  status: "paid",
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/invoices/inv-proration/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              id: "inv-proration",
+              plan: "business",
+              plans: ["team", "business"],
+              line_items: [
+                {
+                  line_type: "plan",
+                  description: "Unused time on Team",
+                  amount: -14.5,
+                },
+                {
+                  line_type: "plan",
+                  description: "Remaining time on Business",
+                  amount: 159.5,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url.includes("notifications"))
+        return Promise.resolve(MOCK_NOTIFICATIONS);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByTestId("invoice-plan-inv-proration"),
+    ).toHaveTextContent("Team → Business");
+    expect(screen.getByTestId("invoice-plan-inv-null-plan")).toHaveTextContent(
+      "—",
+    );
+
+    fireEvent.click(screen.getByTestId("invoice-plan-inv-proration"));
+    expect(
+      await screen.findByTestId("invoice-proration-plans-inv-proration"),
+    ).toHaveTextContent("Plan transition: Team → Business");
+  });
+
+  it("formats raw meter keys into readable invoice line descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({
+        description:
+          "observability (observe_ingest_gb): 26.00 GB (2026-12-01 to 2026-12-31)",
+      }),
+    ).toBe("Observe Trace Ingest: 26.00 GB (2026-12-01 to 2026-12-31)");
+    expect(formatInvoiceLineDescription({ description: "Business Plan" })).toBe(
+      "Business Plan",
+    );
+    expect(formatInvoiceLineDescription({ description: "" })).toBe(
+      "Usage charge",
+    );
+    // Never expose internal pricing multipliers in the invoice label.
+    expect(
+      formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
+    ).toBe("RL Environments");
   });
 });

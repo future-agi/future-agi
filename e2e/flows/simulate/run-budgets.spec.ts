@@ -134,7 +134,7 @@ test(
 
       const stopAt = dialog.getByRole('textbox', { name: 'Stop at credits' });
       await expect(stopAt).toHaveValue('130', { timeout: UI_READY });
-      await expect(dialog.getByTestId('run-cost-max-allowed')).toHaveText('max 130');
+      await expect(dialog.getByTestId('run-cost-max-allowed')).toHaveText('max 130 ($1.30)');
       await expect(dialog.getByTestId('run-cost-unavailable-reason')).toHaveCount(0);
       await expect(dialog.getByTestId('run-cost-estimate')).toHaveCount(0);
     });

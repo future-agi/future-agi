@@ -130,8 +130,8 @@ func TestScheduledReplayMetadataRefusalIsTerminal(t *testing.T) {
 	org := *f.srv.TenantStore.Get("alpha")
 	org.MetadataSchema = &tenant.MetadataSchema{Properties: []tenant.MetadataPropertySchema{{Name: "application", Required: true}}}
 	f.srv.TenantStore.Set("alpha", &org)
-	if _, ok := f.srv.keyStore.Update("fixture-id", nil, nil, nil, nil, nil, "reject"); !ok {
-		t.Fatal("scheduled key not found")
+	if _, err := f.srv.keyStore.Update("fixture-id", nil, nil, nil, nil, nil, "reject"); err != nil {
+		t.Fatalf("scheduled key update failed: %v", err)
 	}
 	store := f.srv.handlers.scheduledStore
 	job, err := store.Get(id)

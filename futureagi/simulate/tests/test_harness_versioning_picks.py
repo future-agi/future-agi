@@ -1641,6 +1641,12 @@ class TestSeed:
             {"scenario_ids": [_key(NAMES[0])], "trials": 1},
             key="seed-b",
         )
+        plain_two = _post_run(
+            auth_client,
+            environment,
+            {"scenario_ids": [_key(NAMES[0])], "trials": 1},
+            key="seed-b2",
+        )
         refused = _post_run(
             auth_client,
             environment,
@@ -1649,10 +1655,18 @@ class TestSeed:
         )
 
         assert seeded.status_code == 202, seeded.content
+        assert plain.status_code == 202, plain.content
+        assert plain_two.status_code == 202, plain_two.content
         run = HostedHarnessJob.no_workspace_objects.get(id=seeded.json()["job_id"])
         assert run.seed == 4242
         again = HostedHarnessJob.no_workspace_objects.get(id=plain.json()["job_id"])
-        assert again.seed == environment.seed
+        second_plain = HostedHarnessJob.no_workspace_objects.get(
+            id=plain_two.json()["job_id"]
+        )
+        assert again.seed is not None
+        assert second_plain.seed is not None
+        assert again.seed != environment.seed
+        assert second_plain.seed != again.seed
         assert refused.status_code == 400
         from simulate.models import TestExecution
         from simulate.views.run_results_v3 import _execution_payload
@@ -1661,18 +1675,17 @@ class TestSeed:
         assert _execution_payload(execution, {})["seed"] == "4242"
 
     def test_a_rerun_from_the_shown_seed_draws_the_runs_own_seed_exactly(
-        self, auth_client, user, workspace, storage
+        self, auth_client, user, workspace, storage, monkeypatch
     ):
         """The journey: run without a seed, read the seed the run shows, re-run with it. A drawn seed is up to
         2^63 - 1, past what a JSON number keeps, so it travels as decimal text both ways and is never rounded."""
         from simulate.models import HostedHarnessJob, TestExecution
         from simulate.models.hosted_harness import MAX_SEED
+        from simulate.services import hosted_harness as hh
         from simulate.views.run_results_v3 import _execution_payload
 
         environment = _environment(user, workspace, "pk-seed-rerun", storage)
-        environment.seed = 7902065059689103066
-        environment.payload = {**environment.payload, "seed": environment.seed}
-        environment.save(update_fields=["seed", "payload"])
+        monkeypatch.setattr(hh.secrets, "randbits", lambda _bits: 7902065059689103066)
 
         first = _post_run(
             auth_client,

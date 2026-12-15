@@ -29,6 +29,7 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
+        "omega_hub_maintainer",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -62,9 +63,17 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
+        # Converts plaintext agent provider keys to ciphertext after a deploy.
+        "encrypt_agent_api_keys",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        "omega_hub_import_official",
+        "omega_hub_ensure_official_publisher",
+        "omega_hub_outbox",
+        "omega_hub_retention",
+        "omega_hub_rules_notify",
+        "omega_hub_storage",
         "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
@@ -366,10 +375,13 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
     try:
         from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
 
-        summary = reconcile_all()
+        using = kwargs.get("using") or "default"
+        summary = reconcile_all(using=using)
         logger.info("oss_upgrade_data_reconciled", summary=summary)
     except Exception:
         logger.exception("oss_upgrade_data_reconcile_failed")
+        if sender is not None:
+            raise
 
 
 class ModelHubConfig(AppConfig):
@@ -413,8 +425,12 @@ class ModelHubConfig(AppConfig):
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
         from evaluations.engine.version_switch import log_eval_version_switch_state
+        from model_hub.utils.bedrock_auth_guard import (
+            install_bedrock_bearer_auth_guard,
+        )
 
         log_eval_version_switch_state()
+        install_bedrock_bearer_auth_guard()
 
 
 ##################################################

@@ -30,6 +30,7 @@ from drf_yasg.views import get_schema_view
 from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
+from tfc.utils.api_root_access import install_api_root_access
 from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
@@ -91,6 +92,7 @@ def _cache_public_schema(view_factory, *args):
 # here (then a no-op) builds the admin URLs below from that site even if this
 # module is imported before that ready() runs.
 install_default_site()
+install_api_root_access()
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
@@ -114,6 +116,7 @@ urlpatterns = [
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
+    path("omega-hub/", include("omega_hub.urls")),
     path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
@@ -145,9 +148,11 @@ urlpatterns = [
         name="api-public-ingestion",
     ),
     path("integrations/", include("integrations.urls")),
+    path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
+    path("webhooks/ops/", include("webhooks.ops_urls")),
     path(
         "falcon-ai/",
         include(

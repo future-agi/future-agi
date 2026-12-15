@@ -481,7 +481,15 @@ def hydrate_agent_rows(
 
     version_counts: dict[UUID, int] = {}
     latest_versions: dict[UUID, tuple[int, UUID]] = {}
+    managed_agent_ids: set[UUID] = set()
     if include_versions:
+        # One read for the page: which agents an environment made and manages.
+        managed_agent_ids = set(
+            HarnessAgentVersionRuntime._base_manager.filter(
+                agent_definition_id__in=agent_ids,
+                agent_payload__definition_owner="environment",
+            ).values_list("agent_definition_id", flat=True)
+        )
         for vid, aid, vnum in (
             AgentVersion.objects.filter(
                 agent_definition_id__in=agent_ids, deleted=False
@@ -561,6 +569,7 @@ def hydrate_agent_rows(
         agent_obj._tested_by_environment = bool(tested_by_owner.get(aid, False))
         if include_versions:
             latest = latest_versions.get(aid)
+            agent_obj._managed_by_environment = aid in managed_agent_ids
             agent_obj._version_count = version_counts.get(aid, 0)
             agent_obj._latest_version = latest[0] if latest else None
             agent_obj._latest_version_id = latest[1] if latest else None
@@ -739,9 +748,15 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     """What the versions list needs beside each row: its side row, how many
     environments have it as their default, and its attached library skills."""
     if not versions:
-        return {"runtimes": {}, "environments_count": {}, "library_skills": {}}
+        return {
+            "runtimes": {},
+            "environments_count": {},
+            "library_skills": {},
+            "reading_environments": {},
+        }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.harness_design_review import reading_environments
     from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
@@ -794,6 +809,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         "runtimes": runtimes,
         "environments_count": {row["_version"]: row["total"] for row in counts},
         "library_skills": resolve_version_skills(versions),
+        "reading_environments": reading_environments(versions),
     }
 
 

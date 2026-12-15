@@ -25,7 +25,7 @@ export const retryBuild = async (envId, { startOver = false } = {}) =>
 export const resumeBuild = async (envId, body = {}) =>
   (await axios.post(resumePath(envId), body)).data;
 
-const invalidateBuildQueries = (queryClient, envId) =>
+export const invalidateBuildQueries = (queryClient, envId) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: ["harness-job", envId] }),
     queryClient.invalidateQueries({

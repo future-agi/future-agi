@@ -2,7 +2,6 @@ import uuid
 
 import structlog
 from django.db import models
-from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
 
@@ -321,7 +320,9 @@ class MCPConnector(BaseModel):
     )  # encrypted in production
 
     # Monotonic generation shared by every runtime credential-row writer.
-    credential_generation = models.PositiveBigIntegerField(default=0, editable=False)
+    credential_generation = models.PositiveBigIntegerField(
+        default=0, db_default=0, editable=False
+    )
 
     # OAuth 2.1 fields
     oauth_client_id = models.CharField(max_length=500, blank=True, default="")
@@ -332,6 +333,13 @@ class MCPConnector(BaseModel):
     oauth_token_expires_at = models.DateTimeField(null=True, blank=True)
     oauth_code_verifier = models.CharField(max_length=200, blank=True, default="")
     oauth_state = models.CharField(max_length=200, blank=True, default="")
+    oauth_initiated_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     is_active = models.BooleanField(default=True)
     is_verified = models.BooleanField(default=False)
@@ -383,6 +391,7 @@ class MCPConnector(BaseModel):
         self.oauth_token_expires_at = None
         self.oauth_code_verifier = ""
         self.oauth_state = ""
+        self.oauth_initiated_by = None
         self.oauth_client_id = ""
         self.oauth_client_secret = ""
         self.oauth_server_metadata = {}
@@ -392,6 +401,7 @@ class MCPConnector(BaseModel):
             "oauth_token_expires_at",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "oauth_client_id",
             "oauth_client_secret",
             "oauth_server_metadata",
@@ -419,15 +429,11 @@ class MCPConnector(BaseModel):
 
     def save_if_target_unchanged(self, loaded_target, fields, expected=None) -> bool:
         """Save ``fields`` only while the row still points at ``loaded_target``."""
-        server_url, transport = loaded_target
-        now = timezone.now()
-        values = {field: getattr(self, field) for field in fields}
-        values["updated_at"] = now
-        written = MCPConnector.no_workspace_objects.filter(
-            pk=self.pk, server_url=server_url, transport=transport, **(expected or {})
-        ).update(**values)
-        if written:
-            self.updated_at = now
+        from ee.falcon_ai.oauth_registration import (
+            update_connector_if_target_unchanged,
+        )
+
+        if update_connector_if_target_unchanged(self, loaded_target, fields, expected):
             return True
         logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
         self.clear_credentials()

@@ -32,7 +32,13 @@ beforeEach(() => {
   caps.codingAgent = true;
 });
 
-describe("Codex in Connect Your IDE", () => {
+describe("Codex in Connect your IDE", () => {
+  it("uses sentence case in the Connect your IDE heading", () => {
+    render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);
+    expect(screen.getByText("Connect your IDE")).toBeInTheDocument();
+    expect(screen.queryByText("Connect Your IDE")).not.toBeInTheDocument();
+  });
+
   it("has a Codex tab with its config.toml table and the OAuth login", async () => {
     const user = userEvent.setup();
     render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);

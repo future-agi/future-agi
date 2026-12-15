@@ -19,6 +19,10 @@ const (
 	minLeaseTTL           = 50 * time.Millisecond
 )
 
+// ErrLeaseLost is returned when a leased A2A worker tries to publish a task
+// result after its lease has expired or been revoked.
+var ErrLeaseLost = errors.New("a2a task store: worker lease lost or expired")
+
 // StoreError reports a shared A2A task-store backend failure without naming
 // Redis keys, task IDs, task contents, or raw backend error text.
 type StoreError struct {
@@ -98,7 +102,7 @@ func (r *redisTaskStore) ttlMs() int64 {
 
 var (
 	a2aStoreScript = redis.NewScript(`
-redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[4])
 local ttl = tonumber(ARGV[3])
 if ttl > 0 then
   redis.call('PEXPIRE', KEYS[1], ttl)
@@ -107,7 +111,7 @@ return 1
 `)
 	a2aClaimScript = redis.NewScript(`
 local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
-redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[6])
 local ttl = tonumber(ARGV[3])
 if ttl > 0 then
   redis.call('PEXPIRE', KEYS[1], ttl)
@@ -129,8 +133,10 @@ if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('HGET', KEYS[1], 'state') =
   end
   return 0
 end
-if ARGV[4] ~= '' and redis.call('EXISTS', KEYS[2]) == 1 and redis.call('GET', KEYS[2]) ~= ARGV[4] then
-  return 0
+if ARGV[4] ~= '' then
+  if redis.call('GET', KEYS[2]) ~= ARGV[4] then
+    return -1
+  end
 end
 redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2])
 local ttl = tonumber(ARGV[3])
@@ -142,8 +148,25 @@ if ARGV[4] ~= '' and redis.call('GET', KEYS[2]) == ARGV[4] then
 end
 return 1
 `)
+	a2aGetOrFailAbandonedScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, '', '', ''} end
+local state = redis.call('HGET', KEYS[1], 'state') or ''
+local payload = redis.call('HGET', KEYS[1], 'payload') or ''
+local owner_org = redis.call('HGET', KEYS[1], 'owner_org') or ''
+local fence = tonumber(redis.call('HGET', KEYS[1], 'fence') or '0') or 0
+if state == 'working' and fence > 0 and redis.call('EXISTS', KEYS[2]) == 0 then
+  redis.call('HSET', KEYS[1], 'state', 'failed')
+  return {2, 'failed', payload, owner_org}
+end
+return {1, state, payload, owner_org}
+`)
 	a2aCancelScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
+local expected_org = ARGV[1]
+if expected_org ~= nil then
+  local owner_org = redis.call('HGET', KEYS[1], 'owner_org') or ''
+  if owner_org ~= expected_org then return {0, ''} end
+end
 local state = redis.call('HGET', KEYS[1], 'state') or ''
 local payload = redis.call('HGET', KEYS[1], 'payload') or ''
 if state == 'completed' then
@@ -169,6 +192,7 @@ func (r *redisTaskStore) store(task *Task) error {
 			task.Status.State,
 			string(payload),
 			r.ttlMs(),
+			task.owner.OrgID,
 		).Err()
 	})
 }
@@ -193,6 +217,7 @@ func (r *redisTaskStore) claimLease(task *Task, owner string, leaseTTL time.Dura
 			r.ttlMs(),
 			owner,
 			leaseTTL.Milliseconds(),
+			task.owner.OrgID,
 		).Int64()
 		if err != nil {
 			return err
@@ -239,15 +264,27 @@ func (r *redisTaskStore) storeUnlessCanceled(task *Task, lease taskLease) error 
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
-	return r.do("store_unless_canceled", func(rdb redis.UniversalClient) error {
-		return a2aStoreUnlessCanceledScript.Run(ctx, rdb,
+	var code int64
+	if err := r.do("store_unless_canceled", func(rdb redis.UniversalClient) error {
+		n, err := a2aStoreUnlessCanceledScript.Run(ctx, rdb,
 			[]string{r.taskKey(task.ID), r.leaseKey(task.ID)},
 			task.Status.State,
 			string(payload),
 			r.ttlMs(),
 			lease.token(),
-		).Err()
-	})
+		).Int64()
+		if err != nil {
+			return err
+		}
+		code = n
+		return nil
+	}); err != nil {
+		return err
+	}
+	if code == -1 {
+		return ErrLeaseLost
+	}
+	return nil
 }
 
 func (r *redisTaskStore) get(id string) (*Task, bool, error) {
@@ -257,17 +294,27 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 	var task *Task
 	var found bool
 	if err := r.do("get", func(rdb redis.UniversalClient) error {
-		fields, err := rdb.HGetAll(ctx, r.taskKey(id)).Result()
+		res, err := a2aGetOrFailAbandonedScript.Run(ctx, rdb,
+			[]string{r.taskKey(id), r.leaseKey(id)},
+		).Slice()
 		if err != nil {
 			return err
 		}
-		if len(fields) == 0 {
+		if len(res) < 4 {
 			return nil
 		}
-		decoded, err := decodeTask(fields["payload"], fields["state"])
+		code, _ := res[0].(int64)
+		if code == 0 {
+			return nil
+		}
+		state, _ := res[1].(string)
+		payload, _ := res[2].(string)
+		ownerOrg, _ := res[3].(string)
+		decoded, err := decodeTask(payload, state)
 		if err != nil {
 			return err
 		}
+		decoded.owner.OrgID = ownerOrg
 		task = decoded
 		found = true
 		return nil
@@ -278,14 +325,27 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 }
 
 func (r *redisTaskStore) cancelTask(id string) (*Task, bool, error) {
+	return r.cancelTaskWithOrg(id, nil)
+}
+
+func (r *redisTaskStore) cancelTaskForOrg(id, orgID string) (*Task, bool, error) {
+	return r.cancelTaskWithOrg(id, &orgID)
+}
+
+func (r *redisTaskStore) cancelTaskWithOrg(id string, orgID *string) (*Task, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
 	var code int64
 	var payload string
 	if err := r.do("cancel", func(rdb redis.UniversalClient) error {
+		var args []interface{}
+		if orgID != nil {
+			args = append(args, *orgID)
+		}
 		res, err := a2aCancelScript.Run(ctx, rdb,
 			[]string{r.taskKey(id), r.leaseKey(id)},
+			args...,
 		).Slice()
 		if err != nil {
 			return err
@@ -329,6 +389,11 @@ func decodeTask(payload, state string) (*Task, error) {
 		task.Status = TaskStatus{
 			State:   TaskStatusCanceled,
 			Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
+		}
+	} else if state == TaskStatusFailed && task.Status.State != TaskStatusFailed {
+		task.Status = TaskStatus{
+			State:   TaskStatusFailed,
+			Message: []MessagePart{{Type: "text", Text: "Task interrupted: worker lease expired"}},
 		}
 	}
 	return &task, nil

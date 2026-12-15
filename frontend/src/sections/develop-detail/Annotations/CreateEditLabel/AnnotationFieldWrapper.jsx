@@ -202,20 +202,23 @@ const AnnotationFieldWrapper = ({
                     action.action?.();
                     setActionsButtonsOpen(null);
                   }}
-                  sx={{
-                    display: "flex",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
                 >
-                  <SvgColor src={action.icon} sx={{ width: 16, height: 16 }} />
-                  <Typography
-                    typography={"s2_1"}
-                    fontWeight={"fontweightMedium"}
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "inline-flex",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 0.5,
+                      color: action.color,
+                    }}
                   >
+                    <SvgColor
+                      src={action.icon}
+                      sx={{ width: 16, height: 16 }}
+                    />
                     {action?.label}
-                  </Typography>
+                  </Box>
                 </MenuItem>
               ))}
             </CustomPopover>

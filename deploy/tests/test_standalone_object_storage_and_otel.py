@@ -33,7 +33,10 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
-        self.assertIn("chown -R objects:objects /data/objects", start_script)
+        self.assertIn(
+            "find /data/objects \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +",
+            start_script,
+        )
 
     def test_standalone_nginx_proxies_9005_and_blocks_cve_2026_40344_headers(self):
         main_nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(
@@ -44,11 +47,21 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("listen 9005;", nginx)
+        self.assertNotIn("listen 127.0.0.1:9005;", nginx)
+        self.assertNotIn("deny all;", nginx)
         self.assertIn("proxy_pass http://127.0.0.1:9007;", nginx)
         self.assertIn("STREAMING-UNSIGNED-PAYLOAD-TRAILER", nginx)
         self.assertIn("$http_x_amz_meta_snowball_auto_extract", nginx)
         self.assertIn("$arg_AWSAccessKeyId", nginx)
         self.assertIn("return 403;", nginx)
+
+    def test_standalone_dockerfile_hardens_object_storage_binary_boundary(self):
+        dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("chmod 0755 /usr/local/bin/minio", dockerfile)
+        self.assertIn("chmod u-s,g-s /usr/local/bin/minio", dockerfile)
+        self.assertIn("STORAGE_BACKEND=s3", dockerfile)
 
     def test_gateway_otel_example_and_compose_forward_project_and_fi_keys(self):
         example = (ROOT / "agentcc-gateway" / "config.example.yaml").read_text(

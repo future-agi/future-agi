@@ -10,6 +10,7 @@ import useDrawerForm from "./useDrawerForm";
 import { contactNumberError } from "./VoiceContact";
 import { toContactDigits } from "../../components/phoneNumber";
 import CountryCodeSelect from "../../components/CountryCodeSelect";
+import { SHOW_UI_ONLY_FLOWS } from "../../uiOnlyFeatures";
 import {
   Field,
   FormCard,
@@ -43,7 +44,6 @@ export default function PhoneForm({ onBusyChange }) {
       number: "",
       agentSpeaksFirst: false,
       instructions: "",
-      repoUrl: "",
       scenarioCount: DEFAULT_SCENARIOS,
     },
     { resetPreflight: () => resetBoth() },
@@ -56,7 +56,6 @@ export default function PhoneForm({ onBusyChange }) {
     number,
     agentSpeaksFirst,
     instructions,
-    repoUrl,
     scenarioCount,
   } = form;
   const outbound = direction === "outbound";
@@ -111,7 +110,6 @@ export default function PhoneForm({ onBusyChange }) {
     scenarioCount: Number(scenarioCount) || undefined,
     agentMode: "prompt",
     prompt: instructions.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     callDirection: "inbound",
     contact: {
       mode: "phone",
@@ -144,30 +142,32 @@ export default function PhoneForm({ onBusyChange }) {
       hint={missing}
       onBusyChange={onBusyChange}
     >
-      <Box>
-        <Label>Direction</Label>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.25}
-          sx={{ mt: 0.75 }}
-        >
-          <SegmentedToggle
-            label="Direction"
-            value={direction}
-            onChange={pickDirection}
-            options={[
-              { value: "inbound", label: "Inbound" },
-              { value: "outbound", label: "Outbound" },
-            ]}
-          />
-          <Typography sx={{ ...T12, color: "text.secondary" }}>
-            {outbound
-              ? "Your agent places the call. It dials our test number."
-              : "Your agent takes the call. A simulated customer dials its number."}
-          </Typography>
-        </Stack>
-      </Box>
+      {SHOW_UI_ONLY_FLOWS && (
+        <Box>
+          <Label>Direction</Label>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.25}
+            sx={{ mt: 0.75 }}
+          >
+            <SegmentedToggle
+              label="Direction"
+              value={direction}
+              onChange={pickDirection}
+              options={[
+                { value: "inbound", label: "Inbound" },
+                { value: "outbound", label: "Outbound" },
+              ]}
+            />
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              {outbound
+                ? "Your agent places the call. It dials our test number."
+                : "Your agent takes the call. A simulated customer dials its number."}
+            </Typography>
+          </Stack>
+        </Box>
+      )}
       <Box>
         <Label>{numberLabel}</Label>
         <Stack direction="row" spacing={1} sx={{ mt: 0.75 }}>
@@ -240,15 +240,17 @@ export default function PhoneForm({ onBusyChange }) {
           sx={{ mb: 0.75 }}
         >
           <Label>How it&apos;s written</Label>
-          <SegmentedToggle
-            label="How it's written"
-            value={shape}
-            onChange={set("shape")}
-            options={[
-              { value: "prompt", label: "One prompt" },
-              { value: "steps", label: "Steps" },
-            ]}
-          />
+          {SHOW_UI_ONLY_FLOWS && (
+            <SegmentedToggle
+              label="How it's written"
+              value={shape}
+              onChange={set("shape")}
+              options={[
+                { value: "prompt", label: "One prompt" },
+                { value: "steps", label: "Steps" },
+              ]}
+            />
+          )}
         </Stack>
         {bySteps ? (
           <PhoneSteps steps={steps} onChange={set("steps")} />
@@ -270,15 +272,6 @@ export default function PhoneForm({ onBusyChange }) {
           />
         )}
       </Box>
-      <Field
-        label="GitHub repo (optional)"
-        inputProps={{ id: PREFLIGHT_FIELD.repo }}
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
       <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
         <HintLine
           text="Test only. Improvements end in a suggested fix."

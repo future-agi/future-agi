@@ -134,9 +134,9 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at list rates (100 simulation
-              credits = $1.00; $0.01 per credit). Leave empty for no workspace
-              limit.
+              The most one simulation run can use at standard rates (100
+              simulation credits = $1.00; $0.01 per credit). Leave empty for no
+              workspace limit.
             </Typography>
             {policy.can_edit && parsedValue != null && !validationError && (
               <Typography

@@ -30,6 +30,12 @@ describe("stepOfStage", () => {
   it("starts a build that reads the agent at step 1 and an approved one at step 2", () => {
     expect(stepOfStage("queued").no).toBe(1);
     expect(stepOfStage("queued", { readsAgent: false }).no).toBe(2);
+    expect(
+      stepOfStage("awaiting_source_review", { readsAgent: false }).no,
+    ).toBe(2);
+    expect(
+      stepOfStage("source_review_dispatch_pending", { readsAgent: false }).no,
+    ).toBe(2);
   });
 
   it("gives the release checks and finalizing a step", () => {
@@ -75,6 +81,49 @@ describe("stoppedStep", () => {
       { outputs: [{ kind: "contract" }, { kind: "environment" }] },
     );
     expect(step.label).toBe("Generating scenarios");
+  });
+
+  const hold = {
+    agent_check_hold: { agent_version_id: "v2", version_label: "v2" },
+  };
+
+  it("says a build stopped while held never started, and runs no phase", () => {
+    const step = stoppedStep({ stage: "canceled" }, { metadata: hold });
+    expect(step.held).toBe("canceled");
+    const rows = phaseRows(step, { stopped: true, readsAgent: true });
+    expect(rows[0]).toMatchObject({
+      state: "stopped",
+      note: "Stopped before it started, while the agent version was being checked",
+    });
+    expect(rows.slice(1).map((row) => row.note)).toEqual(
+      rows.slice(1).map(() => "Not run"),
+    );
+    const waits = Object.values(tabWaits(step, { stopped: true }));
+    expect(waits.length).toBeGreaterThan(0);
+    waits.forEach((wait) => expect(wait.held).toBe(true));
+  });
+
+  it("says a build whose held check failed never started", () => {
+    const step = stoppedStep({
+      stage: "failed",
+      failure: {
+        stage: "waiting_for_agent_check",
+        code: "credentials_rejected",
+      },
+    });
+    expect(step.held).toBe("failed");
+    expect(phaseRows(step, { stopped: true, readsAgent: true })[0].note).toBe(
+      "Never started: the agent version failed its check",
+    );
+  });
+
+  it("places a cancel after the hold was released as before", () => {
+    const step = stoppedStep(
+      { stage: "canceled" },
+      { outputs: [{ kind: "contract" }], metadata: {} },
+    );
+    expect(step.held).toBeUndefined();
+    expect(step.label).toBe("Generating environment");
   });
 });
 
@@ -486,5 +535,35 @@ describe("tabWaits", () => {
     expect(stopSentence(status, step)).toBe(
       "Stopped: your agent started but returned no reply to the test message.",
     );
+  });
+
+  it("renders tool_not_bound wording instead of worldCheck during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const withPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+        person_message:
+          "We couldn't connect your agent's tools to the test world. verify_requester: factory-created",
+      },
+    };
+    expect(stopSentence(withPersonMessage, step)).toBe(
+      withPersonMessage.failure.person_message,
+    );
+    expect(stopSentence(withPersonMessage, step)).not.toContain(
+      "didn't answer truthfully",
+    );
+
+    const withoutPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+      },
+    };
+    const fallback = stopSentence(withoutPersonMessage, step);
+    expect(fallback).toContain("connect your agent's tools to the test world");
+    expect(fallback).not.toContain("didn't answer truthfully");
   });
 });

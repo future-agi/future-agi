@@ -19,7 +19,7 @@ def test_monitor_webhooks_encrypted_at_rest_and_migrated():
     org = Organization.objects.create(name="Webhook Enc Org")
 
     with override_settings(INTEGRATION_ENCRYPTION_KEY=fernet_key):
-        slack_url = "https://slack.example.test/webhook/chan-alpha"
+        slack_url = "https://hooks.slack.com/services/T000/B000/chan-alpha"
         hook_url = "https://alerts.example.test/hook?token=demo-val"
         monitor = UserAlertMonitor.objects.create(
             name="Encrypted Webhook Monitor",
@@ -49,7 +49,7 @@ def test_monitor_webhooks_encrypted_at_rest_and_migrated():
         assert reloaded.webhook_url == hook_url
 
         # Simulate a legacy pre-fix plaintext row and run the backfill command
-        legacy_slack = "https://slack.example.test/webhook/legacy-plain"
+        legacy_slack = "https://hooks.slack.com/services/T000/B000/legacy-plain"
         with connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE tracer_useralertmonitor SET slack_webhook_url = %s WHERE id = %s",
@@ -85,7 +85,7 @@ def test_post_migrate_automatically_encrypts_plaintext_and_preserves_ciphertext(
             organization=org,
             metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
             threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
-            slack_webhook_url="https://slack.example.test/webhook/already-enc",
+            slack_webhook_url="https://hooks.slack.com/services/T000/B000/already-enc",
             webhook_url="https://alerts.example.test/hook/already-enc",
         )
         legacy_monitor = UserAlertMonitor.objects.create(

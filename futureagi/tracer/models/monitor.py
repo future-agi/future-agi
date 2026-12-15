@@ -4,12 +4,13 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MinValueValidator, URLValidator
-from django.db import models
+from django.db import models, router, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+from tracer.validators import validate_slack_webhook_url
 
 ENCRYPTED_DELIVERY_PREFIX = "enc:v1:"
 
@@ -47,6 +48,8 @@ def encrypt_delivery_credential(value: str | None) -> str | None:
 
 
 def decrypt_delivery_credential(value: str | None) -> str | None:
+    if value is None or value == "":
+        return value
     return decrypt_delivery_value(value)
 
 
@@ -66,16 +69,36 @@ def mask_delivery_credential(value: str | None) -> str | None:
     return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
 
 
+def _is_ephemeral_delivery_key() -> bool:
+    import os
+
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+    )
+    return env_type == "local" and not has_persistent_key
+
+
 def backfill_encrypted_monitor_webhooks(using: str | None = None) -> int:
     """Idempotently encrypt any plaintext monitor webhook URLs in place.
 
     Preserves existing ``enc:v1:`` ciphertext byte-for-byte and skips empty or
-    NULL columns. Safe to invoke repeatedly during ``migrate`` or via the
-    ``encrypt_monitor_webhooks`` management command.
+    NULL columns. Never encrypts with an ephemeral per-process local key so
+    unconfigured local installations remain readable across restarts.
     """
     from django.db import DEFAULT_DB_ALIAS, connections
 
-    if _delivery_fernet() is None:
+    if _is_ephemeral_delivery_key() or _delivery_fernet() is None:
         return 0
 
     conn = connections[using or DEFAULT_DB_ALIAS]
@@ -185,12 +208,24 @@ class MonitorMetricTypeChoices(models.TextChoices):
     TOKEN_USAGE = "token_usage", "Token usage"
     DAILY_TOKENS_SPENT = "daily_tokens_spent", "Daily tokens spent"
     MONTHLY_TOKENS_SPENT = "monthly_tokens_spent", "Monthly tokens spent"
+    # Sum of span cost in USD over the trailing day.
+    DAILY_COST = "daily_cost", "Daily cost (USD)"
     # CREDIT_EXHAUSTION = "credit_exhaustion", "Credit exhaustion" # we don't have this data in the db yet, removed for now
 
     # Other metrics
     EVALUATION_METRICS = "evaluation_metrics", "Evaluation metrics"
     DERIVED_METRIC = "derived_metric", "Derived metric"
+    # Human and end-user scores on one annotation label of the project
+    # (``metric`` holds the label id): the share of thumbs-up, the average of a
+    # numeric or star label, or the share holding one categorical option.
+    ANNOTATION_SCORE = "annotation_score", "Feedback score"
     # RATE_LIMIT_ALERT = "rate_limit_alert", "Rate limit alert" # we don't have this data in the db yet, removed for now
+
+
+# The ``UserAlertMonitor.filters`` key that narrows a feedback-score monitor to
+# one score source (``human``, ``end_user``, ``api``, ...). Absent means every
+# source.
+SCORE_SOURCE_FILTER_KEY = "score_source"
 
 
 class ThresholdCalculationMethodChoices(models.TextChoices):
@@ -198,7 +233,14 @@ class ThresholdCalculationMethodChoices(models.TextChoices):
 
     STATIC = "static", "Static"
     PERCENTAGE_CHANGE = "percentage_change", "Percentage Change"
-    # ANOMALY_DETECTION = "anomaly_detection", "Anomaly Detection"
+    ANOMALY_DETECTION = "anomaly_detection", "Anomaly Detection"
+
+
+class ThresholdRuleChoices(models.TextChoices):
+    """How a monitor's saved thresholds are judged."""
+
+    EARLIER = "earlier", "Earlier"
+    CURRENT = "current", "Current"
 
 
 class UserAlertMonitor(BaseModel):
@@ -249,7 +291,7 @@ class UserAlertMonitor(BaseModel):
         max_length=50,
         choices=ThresholdCalculationMethodChoices,
         default=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE.value,
-        help_text="Method to set the threshold for the monitor (Static or Percentage change).",
+        help_text="Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     )
     threshold_metric_value = models.CharField(
         max_length=255,
@@ -274,6 +316,35 @@ class UserAlertMonitor(BaseModel):
         default=60 * 24 * 7,  # 1 week
         help_text="For auto-thresholding. The time window in minutes to calculate the historical mean",
     )
+    threshold_rule = models.CharField(
+        max_length=16,
+        choices=ThresholdRuleChoices,
+        default=ThresholdRuleChoices.CURRENT.value,
+        db_default=ThresholdRuleChoices.EARLIER.value,
+        help_text="How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    )
+    anomaly_std_multiplier = models.FloatField(
+        default=3.0,
+        db_default=3.0,
+        help_text="Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    )
+    anomaly_history_periods = models.PositiveIntegerField(
+        default=7,
+        db_default=7,
+        help_text="Anomaly detection: how many past evaluation periods form the baseline.",
+    )
+    last_evaluation_state = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    )
+    last_evaluation_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Anomaly detection: when the last check ran.",
+    )
     last_checked_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -287,6 +358,9 @@ class UserAlertMonitor(BaseModel):
     slack_webhook_url = EncryptedDeliveryField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
     webhook_url = EncryptedDeliveryField(null=True, blank=True)
+    pagerduty_routing_key = models.CharField(max_length=255, null=True, blank=True)
+    dynatrace_environment_url = models.URLField(null=True, blank=True)
+    dynatrace_api_token = models.CharField(max_length=255, null=True, blank=True)
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)
@@ -294,6 +368,63 @@ class UserAlertMonitor(BaseModel):
     logs: ArrayField = ArrayField(
         models.JSONField(default=dict), default=list, blank=True, null=True
     )
+
+    def clean(self):
+        super().clean()
+        validate_slack_webhook_url(self.slack_webhook_url)
+
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        using = using or router.db_for_write(type(self), instance=self)
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        kwargs = {
+            "force_insert": force_insert,
+            "force_update": force_update,
+            "using": using,
+            "update_fields": update_fields,
+        }
+        fields = {"slack_webhook_url", "is_mute", "deleted"}
+        written = fields if update_fields is None else fields & update_fields
+        if not written:
+            return super().save(**kwargs)
+        if self._state.adding:
+            if not (
+                isinstance(self.slack_webhook_url, str)
+                and self.slack_webhook_url.startswith(ENCRYPTED_DELIVERY_PREFIX)
+            ):
+                validate_slack_webhook_url(self.slack_webhook_url)
+            return super().save(**kwargs)
+
+        # Old destinations may remain on a rename, mute or soft delete. Check
+        # only a changed destination or a transition back to active delivery.
+        with transaction.atomic(using=using):
+            previous = (
+                type(self)
+                .all_objects.using(using)
+                .select_for_update(of=("self",))
+                .filter(pk=self.pk)
+                .only("slack_webhook_url", "is_mute", "deleted")
+                .first()
+            )
+            if previous is None:
+                validate_slack_webhook_url(self.slack_webhook_url)
+            else:
+                # Deferred fields and attributes omitted from a partial save
+                # keep the database value, not an unsaved value on the instance.
+                current = {field: getattr(previous, field) for field in fields}
+                for field in written.intersection(self.__dict__):
+                    current[field] = self.__dict__[field]
+                reactivating = (
+                    (previous.is_mute or previous.deleted)
+                    and not current["is_mute"]
+                    and not current["deleted"]
+                )
+                url = current["slack_webhook_url"]
+                if reactivating or url != previous.slack_webhook_url:
+                    validate_slack_webhook_url(url)
+            return super().save(**kwargs)
 
     def __str__(self):
         return self.name

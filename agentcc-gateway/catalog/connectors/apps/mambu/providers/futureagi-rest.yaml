@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "mambu"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mambu/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Mambu Core Banking API key"
+      help: "API credential from your Mambu Core Banking developer settings."
+      helpUrl: "https://api.mambu.com/"
+  verify:
+    tool: "list_mambu_clients"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.mambu.com/"
+    format: "openapi-3"
+    sha256: "589771ada39d05cce8cbe2565c0181b1e5a1f1089518ca18e7bc2b48cfb4f3fc"
+    licence: "Vendor API specification at mambu.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.mambu.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

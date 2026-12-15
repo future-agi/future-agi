@@ -10,6 +10,7 @@ from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
     SecretReferenceSerializer,
 )
+from simulate.serializers.requests.agent_definition import validate_storable_json_text
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 
 # The bounds a variable name has everywhere else it is saved
@@ -85,6 +86,21 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
 
     # -- Field-level validators --
 
+    def validate_contact_number(self, value):
+        """Allow blank/null to clear; validate E.164 format and dial policy when set."""
+        if value is None or not str(value).strip():
+            return value
+        from simulate.serializers.requests.agent_definition import (
+            validate_contact_number_value,
+        )
+
+        try:
+            return validate_contact_number_value(value)
+        except serializers.ValidationError as exc:
+            if isinstance(exc.detail, dict) and "contact_number" in exc.detail:
+                raise serializers.ValidationError(exc.detail["contact_number"]) from exc
+            raise
+
     def validate_agent_name(self, value):
         """Ensure agent_name is not empty or whitespace-only."""
         if value is not None and not value.strip():
@@ -116,6 +132,12 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
                         f"{', '.join(valid_languages)}"
                     )
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
 
 class AgentVersionSkillSelectorSerializer(serializers.Serializer):

@@ -15,7 +15,7 @@ const ESTIMATE_COST: HarnessRunCostEstimateApi = {
   per_call_high: 30.4,
   basis_runs: 3,
   assumptions: [
-    "From 3 earlier runs of this environment at list rates (lowest and highest per-call average of the last 3 runs).",
+    "From 3 earlier runs of this environment at standard rates (lowest and highest per-call average of the last 3 runs).",
     "Your agent's own model and voice-platform minutes aren't included.",
   ],
   max_allowed: 5000,
@@ -48,7 +48,7 @@ describe("RunCostSection", () => {
       "Covers ~164 of 240 calls",
     );
     expect(screen.getByTestId("run-cost-limit-note")).toHaveTextContent(
-      /Pending evaluations count toward the limit at list rates/,
+      /Pending evaluations count toward the limit at standard rates/,
     );
   });
 

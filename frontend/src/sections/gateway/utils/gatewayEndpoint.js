@@ -24,20 +24,8 @@
 // - Otherwise the placeholder (snippetBaseUrl's "placeholder" or
 //   "unavailable"), which the page labels as one. Hosted and unconfirmed
 //   deployments never derive an address.
+import { reportedBaseUrl } from "../overview/quickstart";
 import { snippetBaseUrl, trimBaseUrl } from "./snippetBaseUrl";
-
-export function reportedBaseUrl(baseUrl) {
-  const url = trimBaseUrl(baseUrl);
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return "";
-  }
-  if (!["http:", "https:"].includes(parsed.protocol)) return "";
-  if (parsed.hostname.toLowerCase() === "your_gateway_url") return "";
-  return url;
-}
 
 export const REPORTED_ENDPOINT_NOTE =
   "As reported by the gateway. It may answer only on the gateway's own machine or network; if your applications reach it at another address, use that one.";

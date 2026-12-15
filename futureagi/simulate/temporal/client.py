@@ -1197,3 +1197,33 @@ async def _hosted_harness_gateway_workflow_running_async(job_id: str) -> bool:
             return False
         raise
     return description.status == WorkflowExecutionStatus.RUNNING
+
+
+def workflow_running_by_id(workflow_id: str) -> bool:
+    """Return True if the named Temporal workflow is currently RUNNING.
+
+    Returns False only when Temporal confirms NOT_FOUND or a non-RUNNING status.
+    Any other RPC or transport error is re-raised so callers can fail safe.
+    """
+    return async_to_sync(_workflow_running_by_id_async)(workflow_id)
+
+
+async def _workflow_running_by_id_async(workflow_id: str) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(workflow_id)
+    try:
+        description = await handle.describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return description.status == WorkflowExecutionStatus.RUNNING
+
+
+def test_execution_workflow_running(test_execution_id: str) -> bool:
+    return workflow_running_by_id(f"test-execution-{test_execution_id}")

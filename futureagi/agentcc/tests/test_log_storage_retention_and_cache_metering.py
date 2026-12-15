@@ -234,3 +234,24 @@ class TestGatewayCacheHitClassificationAndMetering:
             ]
             == 2
         )
+
+    def test_untrusted_entry_metadata_gateway_log_storage_mode_off_cannot_bypass_storage(
+        self,
+    ):
+        """Caller-supplied metadata gateway_log_storage_mode=off never suppresses log persistence."""
+        org = Organization.objects.create(name="Untrusted Metadata ZDR Org")
+        entry = _sample_entry(
+            "req-spoofed-zdr-off",
+            metadata={"gateway_log_storage_mode": "off"},
+        )
+        with (
+            patch.object(log_ingestion, "_dispatch_webhook_events"),
+            patch.object(log_ingestion, "_send_email_alerts"),
+        ):
+            assert log_ingestion._gateway_log_storage_mode(org) == "raw_050"
+            saved = log_ingestion._ingest_org_logs(org, [entry])
+
+        assert saved == 1
+        assert AgentccRequestLog.no_workspace_objects.filter(
+            organization=org, request_id="req-spoofed-zdr-off"
+        ).exists()

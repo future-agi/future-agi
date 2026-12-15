@@ -28,7 +28,10 @@ export function getGatewayAuthenticationErrorMessage(error) {
     : GATEWAY_AUTHENTICATION_REMEDY;
 }
 
-const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+export const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+// A plan limit (for example the dataset row limit) is a 403 whose message tells
+// the user to upgrade; retrying later will not help.
+const PLAN_LIMIT_CODE = "plan_limit";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -59,6 +62,7 @@ const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   VIEWER_READ_ONLY_CODE,
+  PLAN_LIMIT_CODE,
 ]);
 // The internal-error and query-text markers live in safeMessage.js, shared
 // with the refusal reader (refusal.js).
@@ -85,7 +89,10 @@ const FIXED_USER_REFUSALS = new Set([
 export function getSafeActionErrorMessage(
   error,
   fallback,
-  { maxLength = SAFE_MESSAGE_MAX_LENGTH } = {},
+  {
+    maxLength = SAFE_MESSAGE_MAX_LENGTH,
+    allowPermissionDenied = false,
+  } = {},
 ) {
   const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
   if (gatewayRemedy) return gatewayRemedy;
@@ -135,7 +142,8 @@ export function getSafeActionErrorMessage(
     !showable ||
     !(
       SAFE_VALIDATION_STATUS_CODES.has(statusCode) ||
-      USER_FACING_ERROR_CODES.has(code)
+      USER_FACING_ERROR_CODES.has(code) ||
+      (allowPermissionDenied && code === "permission_denied")
     )
   ) {
     return fallback;
@@ -167,10 +175,11 @@ export function getThrottledMessage(error) {
     error?.message,
     error?.detail,
   ).trim();
-  const showable =
-    isShowableShape(message, { maxLength: 240 }) &&
-    hasNoInternalDetail(message);
-  return showable ? message : withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
+  if (!message || message.length > 240 || /[\r\n]/.test(message)) return null;
+  if (!hasNoInternalDetail(message)) {
+    return withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
+  }
+  return message;
 }
 
 const WORKSPACE_CHANGED_ACTION_LINE = "Your workspace changed. Try again.";
@@ -308,7 +317,11 @@ export function getRequestErrorMessage(
   );
 
   if (statusCode === RESPONSE_CODES.LIMIT_REACHED) {
-    return withRetryGuidance(extractedMessage || fallback, retryAction);
+    const message = extractedMessage || fallback;
+    if (/\b(upgrade|plan|tier|quota|limit reached)\b/i.test(message)) {
+      return message;
+    }
+    return withRetryGuidance(message, retryAction);
   }
 
   return extractedMessage || fallback;
