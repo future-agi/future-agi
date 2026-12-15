@@ -587,15 +587,15 @@ class APIKeyAuthentication(BaseAuthentication):
             try:
                 from ee.usage.middleware.rate_limit import check_org_api_rate_limit
             except ImportError:
-                check_org_api_rate_limit = None
-            if check_org_api_rate_limit is not None:
+                denied = None
+            else:
                 denied = check_org_api_rate_limit(request, organization)
-                if denied is not None:
-                    raise Throttled(
-                        wait=denied.retry_after,
-                        detail=denied.reason or "Rate limit exceeded",
-                        code="RATE_LIMITED",
-                    )
+            if denied is not None:
+                raise Throttled(
+                    wait=denied.retry_after,
+                    detail=denied.reason or "Rate limit exceeded",
+                    code="RATE_LIMITED",
+                )
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
