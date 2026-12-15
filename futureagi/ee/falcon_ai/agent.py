@@ -1172,7 +1172,7 @@ class AgentLoop:
                             type(result), result, result.__traceback__
                         ),
                     )
-                    result_text = f"Tool execution error: {str(result)}"
+                    result_text = self._sanitize_tool_exception(result).content
                     is_error = True
                 else:
                     result_text, is_error = result
