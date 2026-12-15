@@ -1131,11 +1131,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     )
                     return
         emitted_amount = float(billable_mins)
-        if (
-            emit is not None
-            and UsageEvent is not None
-            and BillingEventType is not None
-        ):
+        if emit is not None and UsageEvent is not None and BillingEventType is not None:
             emit(
                 UsageEvent(
                     event_id=voice_event_id,
