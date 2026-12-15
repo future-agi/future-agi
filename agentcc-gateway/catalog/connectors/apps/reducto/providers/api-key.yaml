@@ -1,0 +1,48 @@
+# Reducto's hosted MCP server (streamable HTTP) with an API key sent as a Bearer header. Pages cited (saved under /tmp/b19pages/reducto/):
+#   https://docs.reducto.ai/mcp-server/index.md
+#     sha256 91850bba0f76401f6aa19bc9e11742d9d326a3cac11f4ebd48ac04d6f58e586e  (2026-11-21)
+#   https://docs.reducto.ai/llms.txt
+#     sha256 9f59531193de179e8564bdeae31f36c5743d0ae20c5a3f43ece5213a7f9f6151  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: reducto
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.reducto.ai/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Reducto API key
+      help: "Create an API key in Reducto Studio under API keys and supply it without the Bearer prefix. Document processing consumes credits on your plan."
+      helpUrl: https://docs.reducto.ai/mcp-server/index.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.reducto.ai/mcp-server/index.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://docs.reducto.ai/mcp-server/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.reducto.ai/mcp-server/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.reducto.ai/mcp-server/index.md
+    fetchedAt: 2026-11-21

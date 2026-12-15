@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "esri-arcgis"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/esri-arcgis/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Esri ArcGIS API key"
+      help: "API credential from your Esri ArcGIS developer settings."
+      helpUrl: "https://developers.arcgis.com/rest/"
+  verify:
+    tool: "list_feature_layers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.arcgis.com/rest/"
+    format: "openapi-3"
+    sha256: "176267b4ae0608ac1877815d14c1dfff8e4fba873446545f45d92d873d7d6055"
+    licence: "Vendor API specification at arcgis.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.arcgis.com/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

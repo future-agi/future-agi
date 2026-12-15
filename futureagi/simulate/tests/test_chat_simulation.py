@@ -42,7 +42,10 @@ from simulate.pydantic_schemas.chat import (
     ChatRole,
 )
 from simulate.services.chat_sim import initiate_chat, send_message_to_chat
-from simulate.services.test_executor import text_call_usage_event_id
+from simulate.services.test_executor import (
+    TEXT_CALL_BILLED_TOKENS_KEY,
+    text_call_usage_event_id,
+)
 from simulate.services.types.chat import (
     CreateAssistantResult,
     CreateSessionResult,
@@ -2536,10 +2539,23 @@ def _store_message(call_execution, organization, workspace, *, tokens, at=None):
     return message
 
 
-def _assert_attempt_event_id(text_calls, call_execution):
+def _seed_billed_watermark(call_execution, tokens):
+    """The billed-tokens watermark an earlier attempt's charge left on the call."""
+    metadata = dict(
+        CallExecution.objects.values_list("call_metadata", flat=True).get(
+            id=call_execution.id
+        )
+        or {}
+    )
+    metadata[TEXT_CALL_BILLED_TOKENS_KEY] = tokens
+    CallExecution.objects.filter(id=call_execution.id).update(call_metadata=metadata)
+    call_execution.call_metadata = metadata
+
+
+def _assert_attempt_event_id(text_calls, call_execution, *, watermark: int = 0):
     """Every event emitted for the attempt carries the attempt's one id."""
     call_execution.refresh_from_db()
-    expected = text_call_usage_event_id(call_execution)
+    expected = text_call_usage_event_id(call_execution, watermark=watermark)
     assert text_calls
     assert {event.event_id for event in text_calls} == {expected}
 
@@ -2795,9 +2811,9 @@ class TestPromptChatTextCallUsageEvent:
         workspace,
     ):
         """A completed charge made outside this attempt's record (another
-        process, a dispatched store) is not seen, so the partial charge is
-        sent too; both carry the attempt's one event id, which the consumer
-        de-duplicates on."""
+        process, a dispatched store) moved the billed-tokens watermark, so
+        the partial charge finds nothing left to bill: the tokens are sent
+        once."""
         from simulate.services.test_executor import TestExecutor
 
         def charge_elsewhere(*, call_execution, **_):
@@ -2826,12 +2842,9 @@ class TestPromptChatTextCallUsageEvent:
 
         assert result is True
         text_calls = _text_call_events(usage_events)
-        assert len(text_calls) == 2
-        assert [event.properties["outcome"] for event in text_calls] == [
-            "completed",
-            "store_error",
-        ]
-        assert [event.amount for event in text_calls] == [42, 42]
+        assert len(text_calls) == 1
+        assert text_calls[0].properties["outcome"] == "completed"
+        assert text_calls[0].amount == 42
         _assert_attempt_event_id(text_calls, ongoing_call_execution)
 
     @pytest.fixture
@@ -3646,6 +3659,8 @@ class TestPromptChatTextCallUsageEvent:
             tokens=1000,
             at=registered_at - timedelta(minutes=10),
         )
+        # The earlier attempt's charge billed its 1000 tokens.
+        _seed_billed_watermark(ongoing_call_execution, 1000)
         ongoing_call_execution.started_at = registered_at
         ongoing_call_execution.save(update_fields=["started_at"])
         if ends == "completed":
@@ -3671,7 +3686,7 @@ class TestPromptChatTextCallUsageEvent:
         assert text_calls[0].amount == 2 * stored_tokens
         assert text_calls[0].properties["total_tokens"] == 2 * stored_tokens
         assert text_calls[0].properties["outcome"] == ends
-        _assert_attempt_event_id(text_calls, ongoing_call_execution)
+        _assert_attempt_event_id(text_calls, ongoing_call_execution, watermark=1000)
 
     def test_finalize_exit_rerun_is_charged_only_the_tokens_of_its_own_attempt(
         self,
@@ -3693,6 +3708,8 @@ class TestPromptChatTextCallUsageEvent:
             tokens=1000,
             at=registered_at - timedelta(minutes=10),
         )
+        # The earlier attempt's charge billed its 1000 tokens.
+        _seed_billed_watermark(ongoing_call_execution, 1000)
         ongoing_call_execution.started_at = registered_at
         ongoing_call_execution.save(update_fields=["started_at"])
         conversation.adapter.generate_response.side_effect = (
@@ -3714,7 +3731,7 @@ class TestPromptChatTextCallUsageEvent:
         assert text_calls[0].amount == 2 * stored_tokens
         assert text_calls[0].properties["total_tokens"] == 2 * stored_tokens
         assert text_calls[0].properties["outcome"] == "completed"
-        _assert_attempt_event_id(text_calls, ongoing_call_execution)
+        _assert_attempt_event_id(text_calls, ongoing_call_execution, watermark=1000)
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.services.chat_sim.run_prompt_based_conversation")
@@ -3771,8 +3788,9 @@ class TestPromptChatTextCallUsageEvent:
         organization,
         workspace,
     ):
-        """The earlier run's unbilled tokens are charged under its id; the
-        retry's own completed chat under the retry's id, without them."""
+        """The earlier run's unbilled tokens are charged from the watermark
+        it left (0); the retry's own completed chat from the watermark that
+        charge moved it to, without them."""
         earlier_start = timezone.now() - timedelta(minutes=10)
         ongoing_call_execution.started_at = earlier_start
         ongoing_call_execution.save(update_fields=["started_at"])
@@ -3796,11 +3814,12 @@ class TestPromptChatTextCallUsageEvent:
         assert earlier.amount == 30
         assert earlier.properties["outcome"] == "failed"
         assert earlier.event_id == text_call_usage_event_id(
-            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+            ongoing_call_execution, watermark=0
         )
         assert retry.amount == 2 * stored_tokens
         assert retry.properties["outcome"] == "completed"
-        _assert_attempt_event_id([retry], ongoing_call_execution)
+        assert retry.properties["watermark_from"] == 30
+        _assert_attempt_event_id([retry], ongoing_call_execution, watermark=30)
         assert earlier.event_id != retry.event_id
 
     @pytest.mark.parametrize(
@@ -3859,7 +3878,7 @@ class TestPromptChatTextCallUsageEvent:
         assert text_calls[0].amount == 30
         assert text_calls[0].properties["outcome"] == "failed"
         assert text_calls[0].event_id == text_call_usage_event_id(
-            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+            ongoing_call_execution, watermark=0
         )
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
@@ -3877,8 +3896,10 @@ class TestPromptChatTextCallUsageEvent:
         workspace,
     ):
         """A message stored after the retry read the call (a still-live run
-        wrote it, under a start this read did not see) is not charged under
-        the start the retry read."""
+        wrote it) is billed once: the catch-up charge moves the billed-tokens
+        watermark past it, so the live run's own charge sends nothing more."""
+        from simulate.services.test_executor import TestExecutor
+
         earlier_start = timezone.now() - timedelta(minutes=10)
         ongoing_call_execution.started_at = earlier_start
         ongoing_call_execution.save(update_fields=["started_at"])
@@ -3907,10 +3928,17 @@ class TestPromptChatTextCallUsageEvent:
         mock_conversation.assert_not_called()
         text_calls = _text_call_events(usage_events)
         assert len(text_calls) == 1
-        assert text_calls[0].amount == 30
+        assert text_calls[0].amount == 530
         assert text_calls[0].event_id == text_call_usage_event_id(
-            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+            ongoing_call_execution, watermark=0
         )
+        # The live run's charge of the same messages finds them billed.
+        with patch("simulate.services.test_executor.deduct_cost_for_request"):
+            TestExecutor._deduct_call_cost(
+                CallExecution.objects.get(id=ongoing_call_execution.id),
+                attempt_messages_only=True,
+            )
+        assert len(_text_call_events(usage_events)) == 1
 
     @pytest.mark.parametrize(
         "left_as",
@@ -3935,8 +3963,8 @@ class TestPromptChatTextCallUsageEvent:
     ):
         """The earlier run's chat-ended store or finalize step charged its
         completed chat, then the worker died before the activity returned.
-        The retry's catch-up charge carries that charge's event id, so the
-        consumer keeps one charge."""
+        That charge moved the billed-tokens watermark, so the retry's
+        catch-up finds nothing left to bill: one charge."""
         from simulate.services.test_executor import TestExecutor
 
         earlier_start = timezone.now() - timedelta(minutes=10)
@@ -3967,14 +3995,13 @@ class TestPromptChatTextCallUsageEvent:
         assert ongoing_call_execution.status == left_as
         assert ongoing_call_execution.started_at == earlier_start
         text_calls = _text_call_events(usage_events)
-        assert len(text_calls) == 2
-        completed, catch_up = text_calls
+        assert len(text_calls) == 1
+        [completed] = text_calls
         assert completed.properties["outcome"] == "completed"
         assert completed.event_id == text_call_usage_event_id(
-            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+            ongoing_call_execution, watermark=0
         )
-        assert catch_up.event_id == completed.event_id
-        assert catch_up.amount == completed.amount == 30
+        assert completed.amount == 30
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.services.chat_sim.run_prompt_based_conversation")
@@ -4177,15 +4204,17 @@ class TestPromptChatTextCallUsageEvent:
         assert len(text_calls) == 1
         assert text_calls[0].amount == 42
         assert text_calls[0].event_id == text_call_usage_event_id(
-            ongoing_call_execution
+            ongoing_call_execution, watermark=0
         )
 
 
 @pytest.mark.integration
 @requires_ee_usage
 class TestTextCallUsageEventId:
-    """Charging one chat attempt twice gives one event_id, which the billing
-    consumer de-duplicates on; a rerun attempt gets its own."""
+    """Each charge advances the call's billed-tokens watermark and is keyed on
+    the watermark it started from: charging the same tokens again sends
+    nothing, and a charge that repeats from the same watermark repeats its
+    event_id, which the billing consumer de-duplicates on."""
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
@@ -4224,12 +4253,19 @@ class TestTextCallUsageEventId:
             )
             assert result is True
 
+        # The repeated store finds the chat ended: it stores and charges
+        # nothing more.
         text_calls = _text_call_events(usage_events)
-        assert len(text_calls) == 2
-        assert text_calls[0].event_id == text_calls[1].event_id
+        assert len(text_calls) == 1
         uuid.UUID(text_calls[0].event_id)
         assert text_calls[0].event_id == text_call_usage_event_id(
-            ongoing_call_execution
+            ongoing_call_execution, watermark=0
+        )
+        assert (
+            ChatMessageModel.objects.filter(
+                call_execution=ongoing_call_execution
+            ).count()
+            == 2
         )
 
     @patch("simulate.services.test_executor.deduct_cost_for_request")
@@ -4256,11 +4292,13 @@ class TestTextCallUsageEventId:
             attempt_messages_only=True,
         )
 
+        # The second charge finds the 42 tokens already under the watermark.
         text_calls = _text_call_events(usage_events)
-        assert len(text_calls) == 2
-        assert text_calls[0].event_id == text_calls[1].event_id
-        assert [event.amount for event in text_calls] == [42, 42]
-        uuid.UUID(text_calls[0].event_id)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 42
+        assert text_calls[0].event_id == text_call_usage_event_id(
+            ongoing_call_execution, watermark=0
+        )
 
     @patch("simulate.services.test_executor.deduct_cost_for_request")
     def test_rerun_attempt_is_charged_only_its_own_messages(
@@ -4273,7 +4311,7 @@ class TestTextCallUsageEventId:
     ):
         """A rerun reuses the CallExecution row and keeps the earlier
         attempt's messages, but starts again: its charge has its own event id
-        and counts only the messages stored since its start."""
+        and bills only the tokens above the earlier charge's watermark."""
         from simulate.services.test_executor import TestExecutor
 
         first_start = timezone.now() - timedelta(hours=1)
@@ -4309,7 +4347,8 @@ class TestTextCallUsageEventId:
         assert text_calls[0].event_id != text_calls[1].event_id
         assert [event.amount for event in text_calls] == [1000, 42]
         assert text_calls[1].properties["total_tokens"] == 42
-        assert text_calls[1].properties["turns"] == 1
+        assert text_calls[1].properties["watermark_from"] == 1000
+        assert text_calls[1].properties["cumulative_tokens"] == 1042
 
     @patch("simulate.services.test_executor.deduct_cost_for_request")
     def test_without_attempt_scope_every_stored_message_is_charged(
@@ -4374,12 +4413,12 @@ class TestTextCallUsageEventId:
         organization,
         workspace,
     ):
-        """Without started_at the id falls back to one keyed on the call, so a
-        repeated charge is still de-duplicated."""
+        """Without started_at the id is still keyed on the call and its
+        watermark, and a repeated charge sends nothing more."""
         from simulate.services.test_executor import TestExecutor
 
         assert ongoing_call_execution.started_at is None
-        fallback_id = text_call_usage_event_id(ongoing_call_execution)
+        fallback_id = text_call_usage_event_id(ongoing_call_execution, watermark=0)
         uuid.UUID(fallback_id)
         _store_message(ongoing_call_execution, organization, workspace, tokens=42)
 
@@ -4389,8 +4428,8 @@ class TestTextCallUsageEventId:
         )
 
         text_calls = _text_call_events(usage_events)
-        assert len(text_calls) == 2
-        assert [event.event_id for event in text_calls] == [fallback_id, fallback_id]
+        assert [event.event_id for event in text_calls] == [fallback_id]
+        assert text_calls[0].amount == 42
 
 
 requires_cloud_billing = pytest.mark.skipif(
@@ -4488,7 +4527,7 @@ class TestTextCallChargedOnceByTheConsumer:
         row = UsageEventLog.objects.get(organization=organization)
         assert row.event_type == "text_call"
         assert row.event_id == uuid.UUID(
-            text_call_usage_event_id(ongoing_call_execution)
+            text_call_usage_event_id(ongoing_call_execution, watermark=0)
         )
         charged = usage()
         # Not vacuous: the first charge reached the summary.

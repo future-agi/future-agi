@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "reveal-co"
+version: "1.0.0"
+name: "Reveal"
+description: "Collaborative nearbound sales platform surfacing partner overlaps inside enterprise sales cycles."
+vendor:
+  name: "Reveal"
+  domains:
+    - "reveal.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "partner-ecosystem"
+  - "co-selling"
+  - "sales"
+tags:
+  - "co-selling"
+  - "account-mapping"
+  - "partners"
+  - "elg"
+docsUrl: "https://docs.reveal.co/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.reveal.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

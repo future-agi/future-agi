@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "paylocity"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/paylocity/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Paylocity API key"
+      help: "API credential from your Paylocity developer settings."
+      helpUrl: "https://developer.paylocity.com"
+  verify:
+    tool: "list_pcty_employees"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.paylocity.com"
+    format: "openapi-3"
+    sha256: "74ba8b5ba7b07a7045108cb6e856900d35219693d4ea3ec20f9ff8ea70b5d1c3"
+    licence: "Vendor API specification at paylocity.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.paylocity.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

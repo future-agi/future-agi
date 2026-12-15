@@ -1,0 +1,720 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidoc.smtp2go.com/documentation/",
+    "sha256": "df187f964115352b8eabe31c69437fc6cf68995d850b3f37fa0a0f3211bdc8b0"
+  },
+  "tools": [
+    {
+      "name": "list_smtp_templates",
+      "title": "List SMTP2GO smtp templates",
+      "description": "Retrieve a paginated list of smtp templates from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/template/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smtp templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smtp_template",
+      "title": "Get SMTP2GO smtp template",
+      "description": "Fetch full details for one SMTP2GO smtp template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/template/search/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SMTP2GO smtp template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smtp_template",
+      "title": "Create SMTP2GO smtp template",
+      "description": "Create a new smtp template record in SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/template/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Transactional template title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "html_body": {
+            "type": "string",
+            "description": "HTML content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "name",
+          "subject",
+          "html_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smtp_template",
+      "title": "Update SMTP2GO smtp template",
+      "description": "Update fields on an existing SMTP2GO smtp template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/template/search/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SMTP2GO smtp template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Transactional template title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "html_body": {
+            "type": "string",
+            "description": "HTML content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smtp_template",
+      "title": "Delete SMTP2GO smtp template",
+      "description": "Permanently delete a smtp template from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/template/search/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SMTP2GO smtp template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sender_domains",
+      "title": "List SMTP2GO sender domains",
+      "description": "Retrieve a paginated list of sender domains from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/domain/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sender domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sender_domain",
+      "title": "Get SMTP2GO sender domain",
+      "description": "Fetch full details for one SMTP2GO sender domain by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/domain/view/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "SMTP2GO sender domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sender_domain",
+      "title": "Create SMTP2GO sender domain",
+      "description": "Create a new sender domain record in SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/domain/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Verified sender domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sender_domain",
+      "title": "Delete SMTP2GO sender domain",
+      "description": "Permanently delete a sender domain from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/domain/view/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "SMTP2GO sender domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smtp_users",
+      "title": "List SMTP2GO smtp users",
+      "description": "Retrieve a paginated list of smtp users from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/smtp/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smtp users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smtp_user",
+      "title": "Get SMTP2GO smtp user",
+      "description": "Fetch full details for one SMTP2GO smtp user by username.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/smtp/view/{username}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "SMTP2GO smtp user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smtp_user",
+      "title": "Create SMTP2GO smtp user",
+      "description": "Create a new smtp user record in SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/users/smtp/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "SMTP credential login"
+          },
+          "description": {
+            "type": "string",
+            "description": "Service label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smtp_user",
+      "title": "Update SMTP2GO smtp user",
+      "description": "Update fields on an existing SMTP2GO smtp user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/users/smtp/view/{username}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "SMTP credential login"
+          },
+          "description": {
+            "type": "string",
+            "description": "Service label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smtp_user",
+      "title": "Delete SMTP2GO smtp user",
+      "description": "Permanently delete a smtp user from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/users/smtp/view/{username}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "SMTP2GO smtp user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smtp_webhooks",
+      "title": "List SMTP2GO smtp webhooks",
+      "description": "Retrieve a paginated list of smtp webhooks from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/webhook/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smtp webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smtp_webhook",
+      "title": "Get SMTP2GO smtp webhook",
+      "description": "Fetch full details for one SMTP2GO smtp webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/webhook/view/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "SMTP2GO smtp webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smtp_webhook",
+      "title": "Create SMTP2GO smtp webhook",
+      "description": "Create a new smtp webhook record in SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/webhook/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_url": {
+            "type": "string",
+            "description": "Event callback URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "delivered, bounce, or spam",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "webhook_url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smtp_webhook",
+      "title": "Delete SMTP2GO smtp webhook",
+      "description": "Permanently delete a smtp webhook from SMTP2GO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/webhook/view/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "SMTP2GO smtp webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_smtp2go_email",
+      "title": "Send transactional email via SMTP2GO",
+      "description": "Send a single or multi-recipient transactional email via SMTP2GO REST API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/email/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender": {
+            "type": "string",
+            "description": "Verified From address"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient email list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "html_body": {
+            "type": "string",
+            "description": "HTML content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "sender",
+          "to",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smtp2go_email_summary",
+      "title": "Get SMTP2GO bounce and send summary",
+      "description": "Retrieve aggregate email sends, bounces, rejects, and spam complaints.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/stats/email_summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smtp2go.com",
+        "required": [
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
