@@ -15,7 +15,7 @@ def _is_gateway_admin_token(request: HttpRequest) -> bool:
     """Verify the gateway admin token without touching the database."""
     from agentcc.permissions import IsAdminToken
 
-    return IsAdminToken().has_permission(request, None)
+    return bool(IsAdminToken().has_permission(request, None))
 
 
 class SchemaReadinessMiddleware:
