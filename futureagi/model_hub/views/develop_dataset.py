@@ -3275,7 +3275,7 @@ class GetDatasetTableView(APIView):
                     "file_processing_status", ""
                 )
 
-                if (
+                if _is_active_file_import_status(dataset_config) or (
                     len(column_config) == 0
                     and file_processing_status
                     and file_processing_status not in ["completed", "failed"]
@@ -3445,7 +3445,7 @@ class GetDatasetTableView(APIView):
             file_processing_status = dataset_config.get("file_processing_status", "")
             is_processing_data = False
 
-            if (
+            if _is_active_file_import_status(dataset_config) or (
                 len(column_config) == 0
                 and file_processing_status
                 and file_processing_status not in ["completed", "failed"]
@@ -5900,7 +5900,9 @@ class AddDataRowsView(APIView):
                                 for cell in row_data["cells"]
                                 if cell["column_name"] == column.name
                             )
-                            cell_value = cell_data.get("value", "")
+                            cell_value = _serialize_cell_value(
+                                column.data_type, cell_data.get("value", "")
+                            )
 
                             try:
                                 if (
@@ -5970,6 +5972,29 @@ class AddDataRowsView(APIView):
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_ADD_DATA_TO_ROWS")
             )
+
+
+_ACTIVE_FILE_PROCESSING_STATUSES = frozenset({"queued", "processing", "creating_cells"})
+
+
+def _is_active_file_import_status(dataset_config: Any) -> bool:
+    """Return True while a background file import has not finished writing cells."""
+    if not isinstance(dataset_config, dict):
+        return False
+    status_val = dataset_config.get("file_processing_status", "")
+    return isinstance(status_val, str) and (
+        status_val in _ACTIVE_FILE_PROCESSING_STATUSES
+    )
+
+
+def _serialize_cell_value(data_type: str, value: Any) -> Any:
+    """Encode native dict/list values as JSON strings for json/array TextField cells."""
+    if data_type in (
+        DataTypeChoices.JSON.value,
+        DataTypeChoices.ARRAY.value,
+    ) and isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return value
 
 
 class DatasetDeleteSerializer(serializers.Serializer):

@@ -267,6 +267,34 @@ def _check_overwrite(actor, organization, level, workspace_access, offer, recipi
     )
 
 
+def _pending_offers_for_account(queryset, organization, key, account):
+    """Return pending invites for ``key`` that do not belong to another account."""
+    qs = queryset.filter(
+        organization=organization,
+        target_email__iexact=key,
+        status=InviteStatus.PENDING,
+    )
+    other_users = User.objects.using("default").filter(email__iexact=key)
+    if account is not None:
+        other_users = other_users.exclude(pk=account.pk)
+        qs = qs.exclude(
+            accepted_by__isnull=False,
+        ) | qs.filter(accepted_by=account)
+    other_emails = list(other_users.values_list("email", flat=True))
+    if other_emails:
+        qs = qs.exclude(target_email__in=other_emails)
+    return qs.order_by("pk")
+
+
+def _select_pending_offer(queryset, organization, key, account):
+    """Prefer an exact-case pending invite before falling back to a case-twin."""
+    scoped = _pending_offers_for_account(queryset, organization, key, account)
+    exact = scoped.filter(target_email=key).first()
+    if exact is not None:
+        return exact
+    return scoped.first()
+
+
 def _pending_target_email(organization, email, account_id):
     """Locate the exact offer or the sole legacy spelling for this recipient."""
     if not email.isascii():
@@ -435,15 +463,11 @@ class InviteCreateAPIView(APIView):
                         user_id=str(account.pk),
                     )
                     raise _RemovedMembershipRefused
-                offer = (
-                    OrganizationInvite.objects.using("default")
-                    .filter(
-                        organization=organization,
-                        target_email__iexact=key,
-                        status=InviteStatus.PENDING,
-                    )
-                    .order_by("pk")
-                    .first()
+                offer = _select_pending_offer(
+                    OrganizationInvite.objects.using("default"),
+                    organization,
+                    key,
+                    account,
                 )
                 if offer:
                     _check_overwrite(
@@ -552,11 +576,9 @@ class InviteCreateAPIView(APIView):
             recipient.save(force_insert=True, using="default")
         allow_active_grant = recipient.email in (address, address.lower())
         offers = OrganizationInvite.objects.select_for_update()
-        offer_lookup = offers.filter(
-            organization=organization,
-            target_email__iexact=target_email,
-            status=InviteStatus.PENDING,
-        ).order_by("pk")
+        offer_lookup = _pending_offers_for_account(
+            offers, organization, target_email, recipient
+        )
         if (
             not new_account
             and not address.isascii()
@@ -641,7 +663,10 @@ class InviteCreateAPIView(APIView):
             # one consistent decision under the lock.
             lock_account_and_membership(organization, recipient)
 
-        existing_offer = offer_lookup.first()
+        existing_offer = (
+            offer_lookup.filter(target_email=target_email).first()
+            or offer_lookup.first()
+        )
         awaiting_accept = existing_offer is not None
 
         if below_admin and not new_account:
@@ -1060,9 +1085,8 @@ class InviteCancelAPIView(APIView):
                 .first()
             )
             if locked_invite is None or locked_invite.status != InviteStatus.PENDING:
-                return Response(
-                    {"status": False, "message": "This invite is no longer pending."},
-                    status=409,
+                return gm.custom_error_response(
+                    409, "This invite is no longer pending."
                 )
             invite = locked_invite
             invite.status = InviteStatus.CANCELLED

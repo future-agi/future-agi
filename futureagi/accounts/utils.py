@@ -430,7 +430,9 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
     organization = get_user_organization(user)
 
     if email:
-        user = User.objects.get(email=email)
+        # The stored address is the normalized one (an IDNA domain is kept in
+        # its ASCII form), so read the account back by its key.
+        user = User.objects.get(pk=user.pk)
         apiKeys = OrgApiKey.no_workspace_objects.filter(
             organization=organization, type="system", enabled=True
         )
@@ -707,28 +709,49 @@ def build_invite_links(invites):
         if pending_ids
         else {}
     )
-    offers = {
-        (
+    # An offer belongs to the account its address names exactly. Only an
+    # offer no account is named by exactly is matched on the database's
+    # Lower(), and only when that match is to one offer: two accounts whose
+    # addresses differ in case each keep their own offer.
+    exact_offers = {
+        (invite.organization_id, invite.target_email): invite for invite in pending
+    }
+    offers_by_lower: dict[tuple[object, str], list[OrganizationInvite]] = {}
+    for invite in pending:
+        key = (
             invite.organization_id,
             db_lower_by_pk.get(invite.pk, invite.target_email.lower()),
-        ): invite
-        for invite in pending
-    }
-    users = (
+        )
+        offers_by_lower.setdefault(key, []).append(invite)
+    users = list(
         User.objects.using("default")
         .annotate(email_lower=Lower("email"))
         .filter(
             ~User.ever_activated_q(),
-            email_lower__in=[email for _, email in offers],
+            email_lower__in=[email for _, email in offers_by_lower],
             is_active=False,
         )
     )
-    return {
-        offer.pk: build_invite_accept_link(user, offer=offer)
-        for user in users
-        if (offer := offers.get((user.organization_id, user.email_lower))) is not None
-        and offer.accepted_by_id in (None, user.pk)
-    }
+    named = {(user.organization_id, user.email) for user in users}
+    links = {}
+    for user in users:
+        offer = exact_offers.get((user.organization_id, user.email))
+        if offer is None:
+            unnamed = [
+                invite
+                for invite in offers_by_lower.get(
+                    (user.organization_id, user.email_lower), []
+                )
+                if (invite.organization_id, invite.target_email) not in named
+            ]
+            offer = unnamed[0] if len(unnamed) == 1 else None
+        if (
+            offer is not None
+            and offer.pk not in links
+            and offer.accepted_by_id in (None, user.pk)
+        ):
+            links[offer.pk] = build_invite_accept_link(user, offer=offer)
+    return links
 
 
 def build_password_reset_link(uidb64, token):

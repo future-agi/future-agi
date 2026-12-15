@@ -2170,7 +2170,7 @@ def evaluate(input, output, expected, context, **kwargs):
             payload["source"] = request_source
         evaluated_rows = []
 
-        def evaluate(runner, user, evaluated_row, *args):
+        def evaluate(runner, user, evaluated_row, *args, organization=None):
             evaluated_rows.append(evaluated_row.id)
             return {"row_id": str(evaluated_row.id)}
 

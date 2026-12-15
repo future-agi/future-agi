@@ -1734,8 +1734,83 @@ class AgentLoop:
             getattr(result, "one_time_display", None) if result else None,
         )
 
+    async def _execute_tool(self, tool, params):
+        """Execute a built-in tool, running pure network tools off the DB executor."""
+        if not getattr(tool, "uses_database", True):
+            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            if denial is not None:
+                return denial
+            return await asyncio.to_thread(
+                self._run_non_db_tool, tool, params, dispatch_context
+            )
+        return await self._execute_db_tool(tool, params)
+
     @database_sync_to_async
-    def _execute_tool(self, tool, params):
+    def _prepare_non_db_tool_context(self, tool):
+        """Run lightweight DB access checks before dispatching a non-DB tool off-executor."""
+        from accounts.models.user import User
+        from ee.falcon_ai._compat import background_tool_denial
+        from ee.falcon_ai.mcp_tools import MCPToolWrapper
+
+        context = self.tool_context
+        background_guard = getattr(context, "background_analysis", None)
+        if background_guard is not None:
+            context = background_guard.check()
+        denial = background_tool_denial(tool, context)
+        if denial is not None:
+            return None, denial
+        dispatch_context = context
+        if (
+            not getattr(context, "interactive_falcon_socket", False)
+            and not isinstance(tool, MCPToolWrapper)
+            and context.workspace is not None
+            and not workspace_access_allowed(context, context.workspace)
+        ):
+            from dataclasses import replace
+
+            dispatch_context = replace(context, workspace=None)
+        if getattr(
+            dispatch_context, "interactive_falcon_socket", False
+        ) and not isinstance(tool, MCPToolWrapper):
+            active_user = (
+                dispatch_context.user is not None
+                and User.objects.filter(
+                    pk=dispatch_context.user.pk, is_active=True
+                ).exists()
+            )
+            allowed = active_user and (
+                workspace_access_allowed(dispatch_context, dispatch_context.workspace)
+                if dispatch_context.workspace is not None
+                else acts_in_organization(
+                    dispatch_context.user, dispatch_context.organization
+                )
+            )
+            if not allowed:
+                return None, ToolResult.error(
+                    "Access to this workspace has been revoked.",
+                    error_code="workspace_access_revoked",
+                )
+        return dispatch_context, None
+
+    def _run_non_db_tool(self, tool, params, dispatch_context):
+        """Execute a non-DB tool outside Channels single-thread DB executor."""
+        try:
+            with authenticated_tool_scope(dispatch_context):
+                return tool.run(params, dispatch_context)
+        except Exception as e:
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                exc_info=True,
+            )
+            return ToolResult.error(
+                f"Tool {tool.name} failed: {e}",
+                error_code="tool_execution_error",
+            )
+
+    @database_sync_to_async
+    def _execute_db_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper
