@@ -333,7 +333,14 @@ def plan_write(
         ):
             return _copy_unstamped(plan, row, data.provider)
     elif not authored and not data.provider_was_provided:
-        if not (
+        vapi_carry_secret = bool(
+            copying
+            and provider == "vapi"
+            and row
+            and row.provider_type == "vapi"
+            and row.api_secret
+        )
+        if not vapi_carry_secret and not (
             row
             and proven
             and (copying or not row.agent_version_id)
@@ -584,6 +591,57 @@ def plan_write(
     config = (
         data.livekit_config_json if sent_config else (base.config_json if base else {})
     )
+    vapi_base = None
+    vapi_secret = ""
+    vapi_config: dict = {}
+    vapi_public_changed = False
+    if provider == "vapi":
+        vapi_base = (
+            base if (base is not None and base.provider_type == "vapi") else None
+        )
+        if (
+            vapi_base is None
+            and not moved_provider
+            and not target_moved
+            and row is not None
+            and row.provider_type == "vapi"
+        ):
+            own_pk = source.version.pk if source.version is not None else None
+            if (own_pk and row.agent_version_id == own_pk) or (
+                not copying
+                and row.agent_version_id is None
+                and row.agent_definition_id == source.agent.pk
+            ):
+                vapi_base = row
+        existing_vapi_secret = vapi_base.api_secret if vapi_base is not None else ""
+        existing_vapi_config = (
+            deepcopy(vapi_base.config_json)
+            if vapi_base is not None and isinstance(vapi_base.config_json, dict)
+            else {}
+        )
+        vapi_incoming = (data.vapi_public_key or "").strip()
+        if data.remove_vapi_public_key:
+            vapi_secret = ""
+            vapi_config = deepcopy(existing_vapi_config)
+            vapi_config.pop("public_api_key", None)
+            monitor_plan = vapi_config.get("monitorPlan")
+            monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
+            monitor_plan["controlAuthenticationEnabled"] = False
+            vapi_config["monitorPlan"] = monitor_plan
+            vapi_public_changed = True
+        elif vapi_incoming and not is_masked(vapi_incoming):
+            from simulate.services.agent_api_key_storage import encrypt_api_key
+
+            vapi_secret = encrypt_api_key(vapi_incoming) or ""
+            vapi_config = deepcopy(existing_vapi_config)
+            monitor_plan = vapi_config.get("monitorPlan")
+            monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
+            monitor_plan["controlAuthenticationEnabled"] = True
+            vapi_config["monitorPlan"] = monitor_plan
+            vapi_public_changed = True
+        else:
+            vapi_secret = existing_vapi_secret
+            vapi_config = existing_vapi_config
     concurrency = (
         data.livekit_max_concurrency
         or (base.max_concurrency if base else None)
@@ -593,6 +651,7 @@ def plan_write(
         base
         or raw_key
         or raw_secret
+        or (provider == "vapi" and (bool(vapi_secret) or vapi_public_changed))
         or (lk and (name or server or config))
         or concurrency != settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
         # A platform LiveKit agent keeps its settings row even when every field is
@@ -602,11 +661,11 @@ def plan_write(
         plan.row_values = {
             "provider_type": STORAGE[provider],
             "api_key": raw_key,
-            "api_secret": raw_secret,
+            "api_secret": raw_secret if lk else vapi_secret,
             "assistant_id": "" if lk else assistant,
             "agent_name": name if lk else "",
             "server_url": server if lk else "",
-            "config_json": config if lk else {},
+            "config_json": config if lk else vapi_config,
             "max_concurrency": concurrency,
         }
         if (
@@ -617,6 +676,7 @@ def plan_write(
                 (source.version and row.agent_version_id == source.version.pk)
                 or (proven and not row.agent_version_id)
                 or (legacy_compat and base is row)
+                or (provider == "vapi" and vapi_base is row)
             )
         ):
             plan.reuse = row

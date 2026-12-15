@@ -14,6 +14,7 @@ from simulate.constants.hosted_harness import (
 )
 from simulate.models import CallExecution
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.models.chat_simulator import SDKPromptChatSend
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.eval_result_store import ClearedVerdicts, Replacement
@@ -543,6 +544,7 @@ def clear_call_for_rerun(
         snapshot = call_snapshot(call_execution)
         snapshot.save()
         call_execution.transcripts.all().delete()
+        SDKPromptChatSend.objects.filter(call_execution=call_execution).delete()
         hide_earlier_call_logs([call_execution.id])
         call_execution.reset_to_default(save=False)
         call_execution.call_metadata = closed_attempt_metadata(

@@ -23,6 +23,7 @@ from simulate.services.agent_definition import (
     MASKED_VALUE,
     CredentialsNeedReentry,
     WebsocketFields,
+    has_vapi_public_key,
     is_masked,
     merge_websocket_secrets,
     scoped_knowledge_base_queryset,
@@ -87,7 +88,7 @@ def _extract_credentials_input(
         validated_data, validated_data, fallback_provider
     )
     for key in result.model_fields_set:
-        if key.startswith("livekit_"):
+        if key.startswith("livekit_") or key == "vapi_public_key":
             validated_data.pop(key, None)
     return result
 
@@ -146,7 +147,7 @@ def _edit_credentials(instance, values, submitted):
             workspace=scope_workspace(instance.workspace, instance.organization_id),
         ):
             for key in list(values):
-                if key.startswith("livekit_"):
+                if key.startswith("livekit_") or key == "vapi_public_key":
                     values.pop(key)
             yield
     except CredentialsNeedReentry as error:
@@ -216,6 +217,13 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     livekit_max_concurrency = serializers.IntegerField(
         write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    vapi_public_key = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
+    )
     websocket_url = WebsocketUrlField(
         max_length=500,
         required=False,
@@ -267,6 +275,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
         ]
         read_only_fields = [
             "id",
@@ -331,6 +340,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 "" if hide_keys else _mask_stored_api_key(data.get("api_key"))
             )
         data.pop("livekit_api_secret", None)
+        data["has_vapi_public_key"] = has_vapi_public_key(creds)
         return data
 
     def validate_agent_name(self, value):
@@ -697,6 +707,13 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
     livekit_max_concurrency = serializers.IntegerField(
         write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    vapi_public_key = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
+    )
 
     class Meta:
         model = AgentDefinition
@@ -721,6 +738,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
         ]
 
     def __init__(self, *args, **kwargs):

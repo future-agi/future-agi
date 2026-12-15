@@ -19,6 +19,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     UnavailableModelError,
 )
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.usage_step import (
+    UsageStep,
+    activity_workflow_run,
+    error_localizer_step,
+    step_event_id,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -338,6 +345,10 @@ def run_eval_func(
     org,
     model=ModelChoices.TURING_LARGE.value,
     *args,
+    # The step this run evaluates, when the caller knows it (a composite's
+    # child on a cell or an Observe entry): its usage events are keyed to it,
+    # so a step a worker runs again is billed once.
+    usage_step: UsageStep | None = None,
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
@@ -806,15 +817,17 @@ def run_eval_func(
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                step_id = step_event_id(usage_step)
                 billed = _emit_jev_usage_billed(
                     eval_instance,
                     org_id=str(org.id),
-                    run_id=str(api_call_log_row.log_id),
+                    run_id=step_id or str(api_call_log_row.log_id),
                 )
                 if billed is None:
                     billed = credits
                     emit(
                         UsageEvent(
+                            **usage_event_id_kwargs(step_id),
                             org_id=str(org.id),
                             event_type=_get_billing_event_type(
                                 api_call_type, model, evaluator=eval_instance
@@ -861,6 +874,11 @@ def run_eval_func(
                 mapping=mappings,
                 eval_explanation=response.get("reason"),
                 eval_config=config,
+                # Keyed to this run's step, so a retry that makes the task
+                # again is billed for its localization once.
+                usage_event_id=step_event_id(
+                    error_localizer_step(usage_step, "playground")
+                ),
             )
 
         return output
@@ -1171,6 +1189,23 @@ def process_eval_for_single_row(
         close_old_connections()
 
 
+def _eval_func_task_step(log_id, template_id, model) -> UsageStep | None:
+    """The step a run_eval_func_task runs, as its usage events are keyed: the
+    log it evaluates for, the task's workflow run, and the template with its
+    model. A retry of the task is billed once, a new task again. None without
+    a log id or outside an activity: the run then gets fresh event ids."""
+    if not log_id:
+        return None
+    run = activity_workflow_run()
+    if run is None:
+        return None
+    return {
+        "evaluated": ("eval_func_task", str(log_id)),
+        "run": run,
+        "evaluator": (str(template_id), model),
+    }
+
+
 def _logged_playground_call_id(log_id, org) -> str | None:
     """The simulation call an eval playground log names, if any.
 
@@ -1259,6 +1294,7 @@ def run_eval_func_task(
             kb_id=kb_id,
             workspace=workspace,
             input_data_types=input_data_types,
+            usage_step=_eval_func_task_step(log_id, template_id, model),
             playground_call_id=playground_call_id,
         )
 

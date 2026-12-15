@@ -1008,6 +1008,17 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+        from mcp_server.oauth_utils import is_canonical_oauth_token
+
+        # Cached metadata must not admit text the decrypt path would reject.
+        if not is_canonical_oauth_token(token):
+            return None
+
+        # Revocation is authoritative even when metadata survives in cache.
+        if await sync_to_async(MCPOAuthAccessRevocation.is_revoked)(token):
+            return None
+
         # No account check here: /revoke loads tokens through this method, and a
         # token that loads is a token it can delete. Requests to /mcp check the
         # account and revocation in mcp_app._authenticate_via_oauth.
@@ -1329,6 +1340,11 @@ class FutureAGIOAuthProvider:
                 await sync_to_async(_mark_grant_revoked)(
                     token.grant_id, token.expires_at
                 )
+            from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+
+            # Persist durable DB revocation before deleting cache entries so a
+            # cache flush or worker restart cannot re-admit this bearer.
+            await sync_to_async(MCPOAuthAccessRevocation.revoke)(token.token)
             # Mark before deleting: the token decrypts on its own, so without
             # the marker it would keep authenticating after its cached copy
             # is deleted.

@@ -14,6 +14,18 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
+def owned_connections(user, organization):
+    """Owner + tenant boundary, including legacy NULL-workspace rows.
+
+    Workspace compatibility/default-manager rules are not an ownership check.
+    Callers may further narrow this queryset, but may never omit either owner.
+    """
+    queryset = MCPConnection.no_workspace_objects.all()
+    if not user or not user.is_authenticated or not organization:
+        return queryset.none()
+    return queryset.filter(user=user, organization=organization, deleted=False)
+
+
 def get_or_create_connection(user, organization, workspace, *, connection_mode="stdio"):
     """Get or create an MCPConnection for the given user, organization, and workspace."""
     from django.db import IntegrityError, transaction

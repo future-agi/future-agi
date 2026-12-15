@@ -25815,6 +25815,8 @@ export interface AgentDefinitionCreateRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  /** @maxLength 500 */
+  vapi_public_key?: string;
 }
 
 export type AgentDefinitionResponseApiAgentType =
@@ -26034,6 +26036,7 @@ export interface AgentDefinitionResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  readonly has_vapi_public_key?: boolean;
   epoch_constraints?: AgentEpochConstraintsApi;
 }
 
@@ -26294,6 +26297,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly livekit_agent_name?: string;
   readonly livekit_config_json?: string;
   readonly livekit_max_concurrency?: string;
+  readonly has_vapi_public_key?: boolean;
   epoch_constraints?: AgentEpochConstraintsApi;
   readonly versions?: readonly string[];
   readonly active_version?: AgentDefinitionDetailResponseApiActiveVersion;
@@ -26471,6 +26475,8 @@ export interface AgentDefinitionEditRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  /** @maxLength 500 */
+  vapi_public_key?: string;
   epoch_constraints?: AgentEpochConstraintsPatchApi;
 }
 
@@ -27036,6 +27042,7 @@ export interface AgentVersionCreateRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  vapi_public_key?: string | null;
   source_version_id?: string;
   commit_message?: string;
   observability_enabled?: boolean;
@@ -28469,6 +28476,8 @@ export interface AgentDefinitionApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  /** @maxLength 500 */
+  vapi_public_key?: string;
 }
 
 /**
