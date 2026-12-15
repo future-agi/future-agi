@@ -28,6 +28,24 @@ from tracer.services.derived_metrics.pg_response_hooks import (
 
 
 class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
+    @classmethod
+    def normalize_email(cls, email):
+        """Normalize the email domain with IDNA and refuse ASCII-folding domains."""
+        email = email or ""
+        try:
+            email_name, domain_part = email.strip().rsplit("@", 1)
+        except ValueError:
+            return email
+        if domain_part.isascii():
+            return f"{email_name}@{domain_part.lower()}"
+        try:
+            ascii_domain = domain_part.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError("Invalid internationalized email domain") from exc
+        if "xn--" not in ascii_domain:
+            raise ValueError("Email domain contains disallowed folding characters")
+        return f"{email_name}@{ascii_domain}"
+
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")
@@ -222,6 +240,43 @@ class User(AbstractBaseUser, PermissionsMixin):
                 args = (*args[:3], update_fields, *args[4:])
             else:
                 kwargs["update_fields"] = update_fields
+
+        # Invalidate the account-level inviter fallback when an existing
+        # account's home organization changes without explicitly setting a new
+        # inviter, so the prior organization's inviter is not attributed to the
+        # new home organization.
+        if (
+            not self._state.adding
+            and not force_insert
+            and self.pk is not None
+            and "organization" not in deferred
+            and (
+                update_fields is None
+                or "organization" in update_fields
+                or "organization_id" in update_fields
+            )
+        ):
+            previous = (
+                type(self)
+                .objects.using(self._state.db)
+                .filter(pk=self.pk)
+                .values_list("organization_id", "invited_by_id")
+                .first()
+            )
+            if (
+                previous is not None
+                and previous[0] is not None
+                and previous[0] != self.organization_id
+                and self.invited_by_id == previous[1]
+                and self.invited_by_id is not None
+            ):
+                self.invited_by_id = None
+                if update_fields is not None:
+                    update_fields = frozenset((*update_fields, "invited_by"))
+                    if len(args) > 3:
+                        args = (*args[:3], update_fields, *args[4:])
+                    else:
+                        kwargs["update_fields"] = update_fields
 
         if self.is_active:
             # Stamp the first activation, and forget who turned the account off

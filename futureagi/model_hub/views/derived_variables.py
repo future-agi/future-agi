@@ -38,10 +38,13 @@ _gm = GeneralMethods()
 
 
 def _prompt_version_queryset(request, prompt_id):
+    organization = request_organization(request)
+    if organization is None:
+        return PromptVersion.no_workspace_objects.none()
     return PromptVersion.no_workspace_objects.filter(
         request_workspace_filter(request, field_name="original_template__workspace"),
         original_template_id=prompt_id,
-        original_template__organization=request_organization(request),
+        original_template__organization=organization,
         original_template__deleted=False,
     )
 

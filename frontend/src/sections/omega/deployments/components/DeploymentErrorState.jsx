@@ -8,6 +8,8 @@ import { OMEGA_STATE, isSignInUnconfirmed } from "src/sections/omega/shared";
 import { defaultMessage } from "src/sections/omega/shared/omegaStates";
 import { paths } from "src/routes/paths";
 
+import { useCanManageDeployments } from "../../code/manageRole";
+import { deploymentsOffHint } from "../lib/engineHint";
 import { isRateLimited } from "../lib/rateLimit";
 import StatePanel from "./StatePanel";
 
@@ -78,7 +80,7 @@ const signInCopy = (error, action) => ({
 
 export function errorCopy(
   error,
-  { notFoundTitle = "Deployment not found" } = {},
+  { notFoundTitle = "Deployment not found", canManage = false } = {},
 ) {
   const state = error?.state;
   const code = error?.code;
@@ -161,7 +163,9 @@ export function errorCopy(
       icon: "cloudOff",
       title: "Deployments aren't enabled here",
       description: message,
-      hint: "Self-hosted operators: provision a dedicated Omega EE deployment engine with the selfhost/deploy-host profile (OMEGA_DEPLOYMENTS_PREVIEW=accept, see Omega EE deploy/selfhost/README.md and Future AGI INSTALLATION.md).",
+      // The set-up step for owners and admins, whom to ask for anyone else
+      // (lib/engineHint.jsx).
+      hint: deploymentsOffHint(error, { canManage }),
     };
   }
   if (state === OMEGA_STATE.UNAVAILABLE) {
@@ -192,7 +196,8 @@ export default function DeploymentErrorState({
   compact,
 }) {
   const location = useLocation();
-  const copy = errorCopy(error, { notFoundTitle });
+  const canManage = useCanManageDeployments();
+  const copy = errorCopy(error, { notFoundTitle, canManage });
   const returnTo = `${location.pathname}${location.search}${location.hash}`;
   const signInHref = `${paths.auth.jwt.login}?returnTo=${encodeURIComponent(returnTo)}`;
   return (

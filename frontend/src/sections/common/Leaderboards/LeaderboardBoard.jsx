@@ -25,6 +25,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { styled } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { dsTypography } from "src/theme/ds-tokens";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -62,6 +63,18 @@ import {
 } from "./useLeaderboards";
 
 const BOARD_LINK_LABEL = "Copy link";
+
+// Multiline outlined action button for long unavailable-dataset labels on narrow screens.
+const WrappingActionButton = styled(Button)({
+  maxWidth: "100%",
+  height: "auto",
+  minHeight: 28,
+  paddingTop: 4,
+  paddingBottom: 4,
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
+  textAlign: "left",
+});
 
 export default function LeaderboardBoard({ id }) {
   const {
@@ -270,9 +283,8 @@ export default function LeaderboardBoard({ id }) {
       gap={2}
       data-testid="leaderboard-board"
       data-board-id={def.id}
-      // Capped and centred, so a wide window does not leave the right half
-      // of the page empty beside a table that fills the cap.
-      sx={{ pb: phone ? "96px" : 0, maxWidth: 1040, mx: "auto", width: 1 }}
+      // Full width, like the Datasets and Evaluations pages beside it.
+      sx={{ pb: phone ? "96px" : 0, width: 1 }}
     >
       {isError && (
         <Alert
@@ -491,28 +503,19 @@ export default function LeaderboardBoard({ id }) {
           )}
           <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
             {canRemoveSources && (
-              <Button
+              <WrappingActionButton
                 color="inherit"
                 size="small"
                 variant="outlined"
                 data-testid="leaderboard-remove-sources"
                 disabled={update.isPending}
                 onClick={removeSources}
-                sx={{
-                  maxWidth: "100%",
-                  height: "auto",
-                  minHeight: 28,
-                  py: "4px",
-                  whiteSpace: "normal",
-                  overflowWrap: "anywhere",
-                  textAlign: "left",
-                }}
               >
                 {update.isPending
                   ? "Removing…"
                   : unavailableCopy.removeLabel ??
                     "Remove from this leaderboard"}
-              </Button>
+              </WrappingActionButton>
             )}
             <EditDatasetsButton
               data-testid="leaderboard-edit-sources"

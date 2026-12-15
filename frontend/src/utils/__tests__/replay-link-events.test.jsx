@@ -345,4 +345,40 @@ describe("scrubBlockedUiBreadcrumb attribute-only block", () => {
     );
     expect(result.message).toBe("div");
   });
+
+  it("drops title attributes carrying user text from non-SafeLink click breadcrumbs", () => {
+    const sentinel = "SENTINEL_USER_PROJECT_TITLE_991";
+    const outerSentinel = "OUTER_USER_NOTE_442";
+    render(
+      <div title={outerSentinel}>
+        <button type="button" data-testid="doc-action" title={sentinel}>
+          Open
+        </button>
+      </div>,
+    );
+    const button = screen.getByTestId("doc-action");
+    const rawMessage = htmlTreeAsString(button, { maxStringLength: 80 });
+    expect(rawMessage).toContain(sentinel);
+
+    const result = scrubBlockedUiBreadcrumb(
+      { category: "ui.click", message: rawMessage },
+      { event: { target: button } },
+    );
+    expect(result.message).not.toContain(sentinel);
+    expect(result.message).not.toContain(outerSentinel);
+    expect(result.message).not.toContain("title=");
+    expect(result.message).toContain('button[type="button"]');
+  });
+
+  it("strips truncated and quoted title attributes in UI breadcrumbs", () => {
+    const truncated =
+      'div[title="User "quoted" note"] > span[title="TRUNCATED_USER_TEXT_773';
+    const result = scrubBlockedUiBreadcrumb({
+      category: "ui.click",
+      message: truncated,
+    });
+    expect(result.message).toBe("div > span");
+    expect(result.message).not.toContain("TRUNCATED_USER_TEXT_773");
+    expect(result.message).not.toContain("quoted");
+  });
 });

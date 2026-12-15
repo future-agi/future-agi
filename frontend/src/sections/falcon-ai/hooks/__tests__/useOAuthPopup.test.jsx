@@ -321,6 +321,110 @@ describe("useOAuthPopup when the popup closes without a callback", () => {
     expect(openSpy.mock.calls[1][0]).toBe(AUTH_URL);
     expect(view.result.current.notice).toBeNull();
   });
+
+  it("reports closed instead of success when closing a popup on an already-connected connector", async () => {
+    const isSignedIn = vi.fn().mockResolvedValue(true);
+    view = renderHook(() => useOAuthPopup({ onCallback, isSignedIn }));
+    act(() => {
+      view.result.current.startSignIn("c1", AUTH_URL, {
+        alreadyConnected: true,
+      });
+    });
+
+    popup.closed = true;
+
+    await waitFor(
+      () =>
+        expect(view.result.current.notice).toEqual({
+          connectorId: "c1",
+          reason: "closed",
+        }),
+      { timeout: 3000 },
+    );
+    expect(isSignedIn).not.toHaveBeenCalled();
+    expect(onCallback).not.toHaveBeenCalled();
+  });
+
+  it("preserves alreadyConnected across a blocked open and continueSignIn retry", async () => {
+    const isSignedIn = vi.fn().mockResolvedValue(true);
+    openSpy.mockReturnValueOnce(null).mockReturnValueOnce(popup);
+    view = renderHook(() => useOAuthPopup({ onCallback, isSignedIn }));
+    act(() => {
+      view.result.current.startSignIn("c1", AUTH_URL, {
+        alreadyConnected: true,
+      });
+    });
+    expect(view.result.current.notice).toEqual({
+      connectorId: "c1",
+      authUrl: AUTH_URL,
+      reason: "blocked",
+    });
+
+    act(() => {
+      view.result.current.continueSignIn();
+    });
+    popup.closed = true;
+
+    await waitFor(
+      () =>
+        expect(view.result.current.notice).toEqual({
+          connectorId: "c1",
+          reason: "closed",
+        }),
+      { timeout: 3000 },
+    );
+    expect(isSignedIn).not.toHaveBeenCalled();
+    expect(onCallback).not.toHaveBeenCalled();
+  });
+
+  it("ends an older pending attempt immediately when cancelPendingSignIn is called", async () => {
+    popup.close = vi.fn();
+    start(vi.fn().mockResolvedValue(true));
+
+    act(() => {
+      view.result.current.cancelPendingSignIn();
+    });
+    expect(popup.close).toHaveBeenCalledTimes(1);
+    expect(view.result.current.notice).toBeNull();
+
+    // A late callback from the cancelled popup is ignored.
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Late server error.",
+    });
+    expect(onCallback).not.toHaveBeenCalled();
+  });
+
+  it("ignores a callback message posted before any sign-in attempt", async () => {
+    view = renderHook(() => useOAuthPopup({ onCallback }));
+    await post(window, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Unexpected message",
+    });
+    expect(onCallback).not.toHaveBeenCalled();
+  });
+
+  it("ignores a callback message posted after a blocked popup open", async () => {
+    openSpy.mockReturnValue(null);
+    view = renderHook(() => useOAuthPopup({ onCallback }));
+    act(() => {
+      view.result.current.startSignIn("c1", AUTH_URL);
+    });
+    expect(view.result.current.notice).toEqual({
+      connectorId: "c1",
+      authUrl: AUTH_URL,
+      reason: "blocked",
+    });
+
+    await post(window, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Spoofed after block",
+    });
+    expect(onCallback).not.toHaveBeenCalled();
+  });
 });
 
 describe("repeatsStoredError", () => {
