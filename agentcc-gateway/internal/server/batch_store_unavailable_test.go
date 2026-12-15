@@ -17,7 +17,7 @@ import (
 // brokenBatchStore fails the calls the batch handlers make. Anything else would
 // panic through the nil embedded store, which the tests must not reach.
 type brokenBatchStore struct {
-	batch.SharedStore
+	batch.ReplicatedStore
 	err      error
 	createOK bool
 }
@@ -57,15 +57,20 @@ func TestBatchRoutesAnswer503WhenTheStoreIsUnavailable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := asyncNetworkTestServer(t, config.IPACLConfig{Enabled: true, Allow: []string{"192.0.2.10"}}, nil, nil, false)
-			proc := batch.NewSharedProcessor(nil, brokenBatchStore{err: tc.err, createOK: tc.createOK})
+			proc := batch.NewSharedProcessor(nil, brokenBatchStore{err: tc.err, createOK: tc.createOK}, batch.WithKeyStore(s.keyStore, true))
 			t.Cleanup(proc.Stop)
 			s.batchProcessor = proc
+			prepareBatch733(t, s)
 
 			call := func(method, path, body string, handler func(http.ResponseWriter, *http.Request)) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(method, path, strings.NewReader(body))
 				r.RemoteAddr = "192.0.2.10:1234"
-				r.Header.Set("Authorization", "Bearer synthetic-network-admin")
-				r.Header.Set(batchOwnerHeader, "org-a")
+				if method == "POST" && path == "/-/batches" {
+					signBatch733(s, r, body)
+				} else {
+					r.Header.Set("Authorization", "Bearer "+s.cfg.Admin.Token)
+					r.Header.Set(batchOwnerHeader, delegated733Org)
+				}
 				w := httptest.NewRecorder()
 				handler(w, r)
 				return w

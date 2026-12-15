@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lakefs-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lakefs-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "lakeFS API key"
+      help: "API credential from your lakeFS developer settings."
+      helpUrl: "https://docs.lakefs.io"
+  verify:
+    tool: "list_lake_repositories"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.lakefs.io"
+    format: "openapi-3"
+    sha256: "713dd9c3db5943ff7d9f547a3175816b094690e055922a49b9e7708d8e432f93"
+    licence: "Vendor API specification at lakefs.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.lakefs.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -77,7 +77,6 @@ on:
       - ".github/workflows/standalone-ci.yml"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/images-ci.yml"
-  merge_group:
   workflow_dispatch:
 
 permissions:

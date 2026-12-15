@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hashnode"
+version: "1.0.0"
+name: "Hashnode"
+description: "Headless developer blogging and engineering publication platform for Markdown articles and series."
+vendor:
+  name: "Hashnode"
+  domains:
+    - "hashnode.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "developer-blogging"
+  - "headless-cms"
+  - "publishing"
+tags:
+  - "dev-blogs"
+  - "markdown"
+  - "headless-cms"
+  - "series"
+docsUrl: "https://apidocs.hashnode.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.hashnode.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
