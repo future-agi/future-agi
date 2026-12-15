@@ -3522,11 +3522,11 @@ def _emit_attribution_side_effects(
                 "attribution": str(verdict.attribution),
                 "code": verdict.code,
                 "exit_code": str(exit_code) if exit_code is not None else "none",
+                "incident_ref": attempt.incident_ref,
             },
             extra={
                 "job_id": str(attempt.job_id),
                 "attempt_id": str(attempt.id),
-                "incident_ref": attempt.incident_ref,
             },
         )
 

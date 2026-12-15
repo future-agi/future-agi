@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import string
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -867,12 +868,36 @@ def test_reconcile_persists_attribution_incident_sentry_and_replays_usage(
     assert call_kwargs["tags"]["attribution"] == "platform_internal"
     assert call_kwargs["tags"]["code"] == "internal_error"
     assert call_kwargs["tags"]["exit_code"] == "2"
-    assert call_kwargs["extra"]["incident_ref"] == attempt.incident_ref
+    assert call_kwargs["tags"]["incident_ref"] == attempt.incident_ref
+    assert "incident_ref" not in call_kwargs["extra"]
+    assert call_kwargs["extra"]["job_id"] == str(attempt.job_id)
     assert call_kwargs["extra"]["attempt_id"] == str(attempt.id)
     assert "sk-my-anthropic-api-key-XXXXXXXX" not in call_args[0]
     assert "/work/source/x.py" not in call_args[0]
     assert "fi.alk.harness.foo" not in call_args[0]
     assert "Traceback" not in call_args[0]
+
+    from tfc.logging import sentry
+    from tfc.logging.sentry_payloads import PayloadBoundsIntegration
+    from tfc.tests.sentry_capture import sentry_capture
+
+    monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
+    with sentry_capture(
+        PayloadBoundsIntegration(),
+        event_scrubber=sentry._event_scrubber(),
+        attach_stacktrace=True,
+        include_local_variables=False,
+    ) as transport:
+        sentry.capture_message(*call_args, **call_kwargs)
+    [wire_event] = transport.events
+    assert wire_event["tags"]["attribution"] == "platform_internal"
+    assert wire_event["tags"]["code"] == "internal_error"
+    assert wire_event["tags"]["exit_code"] == "2"
+    assert wire_event["tags"]["incident_ref"] == attempt.incident_ref
+    assert wire_event["extra"] == {
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+    }
 
     mock_replay.assert_called_once()
     assert str(mock_replay.call_args[0][0].id) == str(attempt.id)
@@ -1944,3 +1969,70 @@ class TestDesignContinuableFailures:
         assert pub_dict["retryable"] is False
         dict_serializer = HarnessPublicFailureSerializer(data=pub_dict)
         assert dict_serializer.is_valid(), dict_serializer.errors
+
+
+class TestSentryCorrelationAllowlistContract:
+    def test_sentry_allowlist_stays_pinned_to_attribution_vocab(self):
+        from simulate.services.harness_failure_attribution import _CROCKFORD_BASE32
+        from tfc.logging import sentry
+
+        assert sentry._HARNESS_ATTRIBUTIONS == frozenset(Attribution.values)
+        assert sentry._HARNESS_PUBLIC_CODES == frozenset(COPY)
+        assert sentry._INCIDENT_REF.fullmatch(new_incident_ref())
+        assert {
+            c
+            for c in string.digits + string.ascii_uppercase
+            if sentry._INCIDENT_REF.fullmatch("HX-" + c * 8)
+        } == set(_CROCKFORD_BASE32)
+
+    def test_emit_attribution_side_effects_reaches_sentry_wire_intact(
+        self, monkeypatch
+    ):
+        from simulate.services.hosted_harness_gateway import (
+            _emit_attribution_side_effects,
+        )
+        from tfc.logging import sentry
+        from tfc.logging.sentry_payloads import PayloadBoundsIntegration
+        from tfc.tests.sentry_capture import sentry_capture
+
+        monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.transaction.on_commit",
+            lambda fn, **kw: None,
+        )
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            incident_ref=new_incident_ref(),
+            terminal_failure={"message": "Sandbox disappeared during build"},
+        )
+        verdict = attribute(
+            exit_code=2,
+            platform_cause="sandbox_lost",
+            guest=None,
+            preflight_reason=None,
+        )
+        with sentry_capture(
+            PayloadBoundsIntegration(),
+            event_scrubber=sentry._event_scrubber(),
+            attach_stacktrace=True,
+            include_local_variables=False,
+        ) as transport:
+            _emit_attribution_side_effects(attempt, verdict, exit_code=2)
+
+        [wire_event] = transport.events
+        assert wire_event["message"] == "Sandbox disappeared during build"
+        assert wire_event["fingerprint"] == [
+            "harness-platform-internal",
+            verdict.signature,
+        ]
+        assert wire_event["tags"] == {
+            "attribution": "platform_internal",
+            "code": "internal_error",
+            "exit_code": "2",
+            "incident_ref": attempt.incident_ref,
+        }
+        assert wire_event["extra"] == {
+            "job_id": str(attempt.job_id),
+            "attempt_id": str(attempt.id),
+        }
