@@ -27,8 +27,9 @@ const MetaRequestID = "request_id"
 
 // Processor manages batch lifecycle.
 type Processor struct {
-	batches   sync.Map // batch_id → *Batch
-	handler   BatchHandler
+	batches     sync.Map // batch_id → *Batch
+	expiredKeys sync.Map // batch_id → time.Time (expired keyed batches on local path)
+	handler     BatchHandler
 	retention time.Duration
 	stopCh    chan struct{}
 	stopOnce  sync.Once
@@ -183,18 +184,24 @@ func (p *Processor) cleanupLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			now := time.Now()
-			p.batches.Range(func(key, val any) bool {
-				b := val.(*Batch)
-				if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
-					p.batches.Delete(key)
-				}
-				return true
-			})
+			p.evictExpiredLocal(time.Now())
 		case <-p.stopCh:
 			return
 		}
 	}
+}
+
+func (p *Processor) evictExpiredLocal(now time.Time) {
+	p.batches.Range(func(key, val any) bool {
+		b := val.(*Batch)
+		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
+			if b.requestHash != "" {
+				p.expiredKeys.Store(b.ID, now)
+			}
+			p.batches.Delete(key)
+		}
+		return true
+	})
 }
 
 // Submit creates and starts processing a batch. Returns immediately.

@@ -762,7 +762,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
-		if req.Scope != nil {
+		if req.Scope != nil && strings.TrimSpace(*req.Scope) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
@@ -956,6 +956,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			}); updErr != nil {
@@ -1623,6 +1624,7 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			})
@@ -1687,6 +1689,7 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 		ts := now
 		cur.LastModelsSyncAt = &ts
 		cur.LastModelsSyncError = ""
+		cur.ReauthRequired = false
 		cur.UpdatedAt = now
 		return nil
 	})
