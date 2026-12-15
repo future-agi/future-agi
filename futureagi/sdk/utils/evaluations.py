@@ -305,10 +305,11 @@ def _run_composite_eval(
     except (EvaluationDenied, StandaloneEvalRequestError):
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "standalone_composite_eval_failed",
             user_id=str(user.id),
-            error=str(e),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise StandaloneEvaluationError(e) from e
 
@@ -451,6 +452,27 @@ def _run_eval(
     else:
         _engine_runtime_config = eval_config
 
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        validate_scoped_knowledge_bases,
+    )
+
+    try:
+        validate_scoped_knowledge_bases(
+            _engine_runtime_config,
+            organization_id=organization,
+            workspace_id=workspace,
+            kb_id=kb_id,
+            inputs=inputs,
+            detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+        )
+    except KnowledgeBaseUnavailable as exc:
+        raise StandaloneEvalRequestError(
+            400,
+            "knowledge_base_not_found",
+            str(exc),
+        ) from exc
+
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # --- Shared empty-input validation (must happen before cost
@@ -469,7 +491,9 @@ def _run_eval(
     except ValueError as exc:
         # Validation runs before metering/engine execution; expose the same
         # typed 400 as other invalid standalone inputs, not a retryable 500.
-        raise StandaloneEvaluationError(str(exc)) from exc
+        # Keep the exception instance as the first argument so both sync and
+        # async callers pass it through failed_evaluation_reason consistently.
+        raise StandaloneEvaluationError(exc) from exc
 
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
@@ -577,10 +601,11 @@ def _run_eval(
             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
             api_call_log_row.save()
     except Exception as e:
-        logger.exception(
+        logger.error(
             "standalone_eval_result_record_failed",
             user_id=str(user.id),
-            error=str(e),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         _mark_log_row_error(
             api_call_log_row, "The evaluation result could not be recorded."

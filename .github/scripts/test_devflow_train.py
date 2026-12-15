@@ -7550,5 +7550,75 @@ class RiskyBatchCapConfigTests(unittest.TestCase):
         self.assertEqual(len(mig_batches), 1)
         self.assertLessEqual(len(mig_batches[0]), train.MIGRATION_BATCH_CAP)
 
+
+
+class PathDisjointLanes(unittest.TestCase):
+    """Pure agentcc-gateway/ and fi-collector/ PRs partition into fast lanes."""
+
+    def test_pr_lane_classifies_gateway_and_collector_and_respects_cache_busters(self):
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/internal/proxy/handler.go",)}),
+            "gateway",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/pkg/auth/pgresolver.go",)}),
+            "collector",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("frontend/src/App.jsx",)}),
+            "frontend",
+        )
+        self.assertEqual(
+            train.pr_lane(
+                {"files": ("agentcc-gateway/internal/proxy/handler.go", "futureagi/a.py")}
+            ),
+            "backend",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/Dockerfile",)}),
+            "cache_buster",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/Dockerfile",)}),
+            "cache_buster",
+        )
+
+    def test_plan_batches_keeps_gateway_collector_frontend_and_backend_disjoint(self):
+        eligible = [
+            {"number": 1, "files": ("agentcc-gateway/a.go",)},
+            {"number": 2, "files": ("frontend/src/a.jsx",)},
+            {"number": 3, "files": ("fi-collector/pkg/a.go",)},
+            {"number": 4, "files": ("agentcc-gateway/b.go",)},
+            {"number": 5, "files": ("frontend/src/b.jsx",)},
+            {"number": 6, "files": ("fi-collector/pkg/b.go",)},
+            {"number": 7, "files": ("futureagi/a.py",)},
+            {"number": 8, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(eligible, slots=4, max_batch=4, min_batch=2)
+        grouped = [[m["number"] for m in b] for b in batches]
+        self.assertEqual(grouped, [[1, 4], [2, 5], [3, 6], [7, 8]])
+
+    def test_plan_batches_rescues_overdue_gateway_pr_across_lanes(self):
+        eligible = [
+            {"number": 10, "files": ("agentcc-gateway/only.go",)},
+            {"number": 11, "files": ("futureagi/a.py",)},
+            {"number": 12, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(
+            eligible, slots=1, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches), 1)
+        self.assertIn(10, [m["number"] for m in batches[0]])
+
+        eligible_donor = eligible + [{"number": 13, "files": ("futureagi/c.py",)}]
+        batches_donor = train.plan_batches(
+            eligible_donor, slots=2, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches_donor), 2)
+        self.assertTrue(
+            any(10 in [m["number"] for m in b] for b in batches_donor)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
