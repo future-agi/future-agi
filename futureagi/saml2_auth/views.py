@@ -60,6 +60,8 @@ from saml2_auth.oauth_state import (
     consume_oauth_login,
     cookie_path,
     cookie_secure,
+    saml_binder_cookie_name,
+    saml_binder_cookie_prefix,
 )
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
@@ -586,7 +588,7 @@ class CompleteView(APIView):
             attempt_ref = SamlLoginAttempt.objects.only("id").get(
                 id=candidate.attempt_id
             )
-            cookie_name = f"fai_saml_b_{attempt_ref.id.hex[:16]}"
+            cookie_name = saml_binder_cookie_name(attempt_ref.id)
             binder = request.COOKIES.get(cookie_name)
             if not binder:
                 raise SamlDenied("browser_unbound")
@@ -685,10 +687,11 @@ class IDPLoginView(APIView):
             idp = resolve_login_idp(user)
             if idp is None:
                 raise SamlDenied("idp_unavailable")
+            binder_prefix = saml_binder_cookie_prefix()
             cookie_names = [
                 name
                 for name in request.COOKIES
-                if name.startswith("fai_saml_b_") and name not in stale_cookie_names
+                if name.startswith(binder_prefix) and name not in stale_cookie_names
             ]
             # All live pending/claimed tabs keep their binders. At capacity the
             # browser must finish a login or wait for expiry; never evict a claim.
@@ -710,7 +713,7 @@ class IDPLoginView(APIView):
             )
             response = self._gm.success_response({"url": redirect_url})
             response.set_cookie(
-                f"fai_saml_b_{attempt.id.hex[:16]}",
+                saml_binder_cookie_name(attempt.id),
                 binder,
                 max_age=settings.SAML_ATTEMPT_TTL_SECONDS,
                 httponly=True,

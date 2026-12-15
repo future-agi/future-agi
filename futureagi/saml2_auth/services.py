@@ -283,12 +283,14 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     """
 
     from saml2_auth.models import SamlLoginAttempt
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
 
     now = timezone.now()
-    names = [name for name in cookies if name.startswith("fai_saml_b_")]
+    cookie_prefix = saml_binder_cookie_prefix()
+    names = [name for name in cookies if name.startswith(cookie_prefix)]
     stale = []
     for name in names[: settings.SAML_MAX_PENDING_COOKIES_PER_BROWSER]:
-        prefix = name.removeprefix("fai_saml_b_")
+        prefix = name.removeprefix(cookie_prefix)
         if len(prefix) != 16 or any(char not in "0123456789abcdef" for char in prefix):
             stale.append(name)
             continue
