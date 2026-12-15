@@ -109,7 +109,7 @@ class CustomUserAdminChangeForm(UserChangeForm):
     """Refuses deactivating an organization's last active Owner."""
 
     def clean(self):
-        cleaned_data = super().clean()
+        cleaned_data = super().clean() or {}
         if (
             self.instance.pk
             and self.instance.is_active
@@ -387,7 +387,7 @@ class OrgApiKeyAdminForm(forms.ModelForm):
         fields = "__all__"
 
     def clean(self):
-        cleaned_data = super().clean()
+        cleaned_data = super().clean() or {}
         deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
         if self.instance.pk and deleted.exists():
             raise forms.ValidationError(DELETED_WHILE_OPEN)
