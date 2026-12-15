@@ -2323,6 +2323,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from tracer.ee_boundary import NOT_BILLED, check_usage
+            from tracer.utils.usage_emit import emit_span_ingestion_usage
+
+            span_count = len(data_arr) if isinstance(data_arr, list) else 1
+            usage_check = check_usage(
+                str(organization_id),
+                "tracing_event",
+                amount=max(1, span_count),
+            )
+            if usage_check is not NOT_BILLED and not usage_check.allowed:
+                from rest_framework.response import Response
+
+                return Response(
+                    {
+                        "status": False,
+                        "message": usage_check.reason or "Usage limit exceeded",
+                        "error_code": "USAGE_LIMIT_EXCEEDED",
+                    },
+                    status=status.HTTP_402_PAYMENT_REQUIRED,
+                )
+
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
             # and from other attributes are scrubbed span by span after it.
@@ -2391,6 +2412,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(ID_REFUSAL)
             if len(parsed_spans) != len(data_arr):
                 return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
+            if created_span_ids:
+                distinct_traces = {
+                    str(p.get("trace")) for p in admitted if p.get("trace")
+                }
+                emit_span_ingestion_usage(
+                    organization_id=organization_id,
+                    num_traces=len(distinct_traces),
+                    num_spans=len(created_span_ids),
+                    payload_bytes=len(request.body or b""),
+                    source="create_otel_span",
+                )
             if created_span_ids and request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user, span=observation_span
