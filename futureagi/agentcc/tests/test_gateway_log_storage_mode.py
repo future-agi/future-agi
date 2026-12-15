@@ -33,8 +33,8 @@ KEY_ID = "key-storage-mode"
 MODE_CODES = {"off": 0, "raw_050": 1, "observe_100": 2}
 
 
-def _entry(request_id, **fields):
-    return {
+def _entry(organization, request_id, **fields):
+    entry = {
         "request_id": request_id,
         "auth_key_id": KEY_ID,
         "model": "gpt-4o-mini",
@@ -52,6 +52,9 @@ def _entry(request_id, **fields):
         "request_headers": {"authorization": "Bearer sk-test", "x-trace": "t1"},
         **fields,
     }
+    # Every gateway entry for a live key stamps the key's organization.
+    entry["metadata"] = {**entry["metadata"], "org_id": str(organization.id)}
+    return entry
 
 
 def _set_mode(organization, mode):
@@ -108,7 +111,9 @@ class TestLogStorageOff:
             is_active=True,
         )
 
-        stored = ingest_request_logs([_entry("off-1"), _entry("off-2")])
+        stored = ingest_request_logs(
+            [_entry(organization, "off-1"), _entry(organization, "off-2")]
+        )
 
         assert stored == 0
         assert not AgentccRequestLog.all_objects.filter(
@@ -130,7 +135,7 @@ class TestLogStorageOff:
 
     def test_off_counts_a_resent_batch_once(self, mock_emit, _is_oss, organization):
         _set_mode(organization, "off")
-        batch = [_entry("resend-1"), _entry("resend-2")]
+        batch = [_entry(organization, "resend-1"), _entry(organization, "resend-2")]
 
         ingest_request_logs(batch)
         ingest_request_logs(batch)
@@ -143,7 +148,7 @@ class TestLogStorageOff:
     def test_off_marks_the_key_used(self, mock_emit, _is_oss, organization):
         _set_mode(organization, "off")
 
-        ingest_request_logs([_entry("key-1")])
+        ingest_request_logs([_entry(organization, "key-1")])
 
         key = AgentccAPIKey.objects.get(gateway_key_id=KEY_ID)
         assert key.last_used_at is not None
@@ -154,7 +159,7 @@ class TestLogStorageOff:
         totals = []
         for index, mode in enumerate(["off", "off", "raw_050", "off", "raw_050"]):
             _set_mode(organization, mode)
-            ingest_request_logs([_entry(f"probe-{index}")])
+            ingest_request_logs([_entry(organization, f"probe-{index}")])
             totals.append(_overview(organization)["total_requests"]["value"])
 
         assert totals == [1, 2, 3, 4, 5]
@@ -173,9 +178,14 @@ class TestLogStorageOff:
         self, mock_emit, _is_oss, organization
     ):
         _set_mode(organization, "off")
-        ingest_request_logs([_entry("ts-1"), _entry("ts-2", status_code=500)])
+        ingest_request_logs(
+            [
+                _entry(organization, "ts-1"),
+                _entry(organization, "ts-2", status_code=500),
+            ]
+        )
         _set_mode(organization, "raw_050")
-        ingest_request_logs([_entry("ts-3")])
+        ingest_request_logs([_entry(organization, "ts-3")])
 
         now = datetime.now(UTC)
         result = analytics.get_usage_timeseries(
@@ -207,7 +217,7 @@ class TestModeLookup:
             ),
             capture_logs() as logs,
         ):
-            stored = ingest_request_logs([_entry("lookup-fails")])
+            stored = ingest_request_logs([_entry(organization, "lookup-fails")])
 
         assert stored == 0
         assert not AgentccRequestLog.all_objects.filter(
@@ -219,7 +229,7 @@ class TestModeLookup:
 
     def test_no_setting_keeps_storing(self, organization):
         assert _gateway_log_storage_mode(organization) == "raw_050"
-        assert ingest_request_logs([_entry("default-1")]) == 1
+        assert ingest_request_logs([_entry(organization, "default-1")]) == 1
 
     @pytest.mark.parametrize(
         ("value_int", "value_bool", "mode"),
@@ -250,11 +260,13 @@ class TestModeLookup:
             privacy={"gateway_log_storage_mode": "zdr"},
         )
         assert _gateway_log_storage_mode(organization) == "off"
-        assert ingest_request_logs([_entry("config-off")]) == 0
+        assert ingest_request_logs([_entry(organization, "config-off")]) == 0
 
     def test_caller_metadata_cannot_turn_storage_off(self, organization):
         _set_mode(organization, "raw_050")
-        entry = _entry("caller-off", metadata={"gateway_log_storage_mode": "off"})
+        entry = _entry(
+            organization, "caller-off", metadata={"gateway_log_storage_mode": "off"}
+        )
         assert ingest_request_logs([entry]) == 1
 
 
@@ -271,7 +283,10 @@ class TestStoredBytesMetering:
         large = {"messages": [{"role": "user", "content": "x" * (MAX_BODY_SIZE + 10)}]}
 
         stored = ingest_request_logs(
-            [_entry("bytes-1"), _entry("bytes-2", request_body=large)]
+            [
+                _entry(organization, "bytes-1"),
+                _entry(organization, "bytes-2", request_body=large),
+            ]
         )
 
         assert stored == 2
@@ -294,7 +309,7 @@ class TestStoredBytesMetering:
         self, mock_emit, _is_oss, organization
     ):
         _set_mode(organization, "raw_050")
-        batch = [_entry("again-1")]
+        batch = [_entry(organization, "again-1")]
 
         ingest_request_logs(batch)
         ingest_request_logs(batch)
@@ -303,7 +318,7 @@ class TestStoredBytesMetering:
 
     def test_stored_bytes_count_masked_headers(self, mock_emit, _is_oss, organization):
         _set_mode(organization, "raw_050")
-        ingest_request_logs([_entry("masked-1")])
+        ingest_request_logs([_entry(organization, "masked-1")])
 
         row = AgentccRequestLog.no_workspace_objects.get(request_id="masked-1")
         assert row.request_headers["authorization"] == "***"
@@ -319,9 +334,11 @@ class TestAnalyticsEndpoints:
         self, auth_client, organization
     ):
         _set_mode(organization, "off")
-        ingest_request_logs([_entry("api-1"), _entry("api-2")])
+        ingest_request_logs(
+            [_entry(organization, "api-1"), _entry(organization, "api-2")]
+        )
         _set_mode(organization, "raw_050")
-        ingest_request_logs([_entry("api-3")])
+        ingest_request_logs([_entry(organization, "api-3")])
 
         response = auth_client.get("/agentcc/analytics/overview/")
         assert response.status_code == 200
@@ -340,7 +357,7 @@ class TestAnalyticsEndpoints:
         self, auth_client, organization
     ):
         _set_mode(organization, "off")
-        ingest_request_logs([_entry("api-ts-1")])
+        ingest_request_logs([_entry(organization, "api-ts-1")])
 
         response = auth_client.get("/agentcc/analytics/usage-timeseries/")
         assert response.status_code == 200
@@ -357,7 +374,7 @@ class TestAnalyticsEndpoints:
             gateway_key_id="key-other-org", name="other", organization=other
         )
         _set_mode(other, "off")
-        ingest_request_logs([_entry("other-org-1", auth_key_id="key-other-org")])
+        ingest_request_logs([_entry(other, "other-org-1", auth_key_id="key-other-org")])
 
         response = auth_client.get("/agentcc/analytics/overview/")
         assert response.json()["result"]["total_requests"]["value"] == 0

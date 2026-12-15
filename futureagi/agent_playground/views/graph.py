@@ -60,6 +60,7 @@ from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from tfc.routers import primary_required
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -132,19 +133,36 @@ class GraphViewSet(ModelViewSet):
                 return Graph.no_workspace_objects.none()
             return Graph.no_workspace_objects.filter(is_template=True)
 
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
 
-        queryset = (
-            Graph.no_workspace_objects.filter(
-                organization=organization, is_template=False
+        if organization is None:
+            queryset = Graph.no_workspace_objects.none()
+        elif workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                queryset = Graph.no_workspace_objects.none()
+            else:
+                queryset = (
+                    Graph.no_workspace_objects.filter(
+                        organization=organization,
+                        workspace=workspace,
+                        is_template=False,
+                    )
+                    .select_related("created_by")
+                    .prefetch_related("collaborators")
+                )
+        elif reads_every_workspace_of(self.request, organization):
+            queryset = (
+                Graph.no_workspace_objects.filter(
+                    organization=organization, is_template=False
+                )
+                .select_related("created_by")
+                .prefetch_related("collaborators")
             )
-            .select_related("created_by")
-            .prefetch_related("collaborators")
-        )
-
-        if workspace:
-            queryset = queryset.filter(workspace=workspace)
+        else:
+            queryset = Graph.no_workspace_objects.none()
 
         if (
             self.action == "retrieve_version"
@@ -525,10 +543,11 @@ class GraphViewSet(ModelViewSet):
                     or 0
                 )
 
-                version = GraphVersion.no_workspace_objects.create(
+                # Content creation takes the prompt locks before inserting the version.
+                version = GraphVersion(
                     graph=graph,
                     version_number=max_version + 1,
-                    status=GraphVersionStatus.DRAFT,  # Always DRAFT; promotion handled by update_version_content
+                    status=GraphVersionStatus.DRAFT,
                     commit_message=serializer.validated_data.get("commit_message"),
                 )
 
@@ -556,6 +575,8 @@ class GraphViewSet(ModelViewSet):
                         organization=request.organization,
                         workspace=request.workspace,
                     )
+                else:
+                    version.save(force_insert=True)
 
             # Refresh and return
             version.refresh_from_db()
@@ -749,12 +770,16 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             current_graph = self.get_object()
-            workspace_id = getattr(request.workspace, "pk", None)
-            if (
-                not current_graph.is_template
-                and current_graph.workspace_id != workspace_id
-            ):
-                raise Graph.DoesNotExist
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "pk", None)
+            if not current_graph.is_template:
+                if workspace is not None:
+                    if current_graph.workspace_id != workspace_id:
+                        raise Graph.DoesNotExist
+                elif not reads_every_workspace_of(
+                    request, getattr(request, "organization", None)
+                ):
+                    raise Graph.DoesNotExist
 
             # Use the same live version scope as saving a reference. Templates
             # can reference other system templates, never private graphs.
@@ -803,8 +828,11 @@ class GraphViewSet(ModelViewSet):
             for candidate in valid_candidates:
                 all_version_ids.extend([v.id for v in candidate.non_draft_versions])
 
-            # Batch-fetch exposed ports for all versions
-            exposed_ports_map = get_exposed_ports_for_versions(all_version_ids)
+            # Batch-fetch exposed ports for all versions. A port a candidate
+            # mirrors from a graph it may not use is left out.
+            exposed_ports_map = get_exposed_ports_for_versions(
+                all_version_ids, usable_only=True
+            )
 
             # Build response with all versions
             for candidate in valid_candidates:

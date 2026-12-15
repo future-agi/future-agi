@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cratedb-cloud"
+version: "1.0.0"
+name: "CrateDB Cloud"
+description: "Manage CrateDB Cloud distributed SQL clusters, organizations, backups, and SQL execution endpoints."
+vendor:
+  name: "Crate.io"
+  domains:
+    - "cratedb.com"
+    - "cratedb.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "distributed-sql"
+  - "time-series"
+  - "databases"
+tags:
+  - "cratedb"
+  - "iot-db"
+  - "sql"
+  - "clusters"
+docsUrl: "https://cratedb.com/docs/cloud/en/latest/reference/api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cratedb.com/docs/cloud/en/latest/reference/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -378,7 +378,7 @@ class Persona(BaseModel):
         constraints = [
             # System personas should not have organization or workspace
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(
                         persona_type="system",
                         organization__isnull=True,
@@ -390,7 +390,7 @@ class Persona(BaseModel):
             ),
             # Workspace personas must have organization
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(persona_type="workspace", organization__isnull=False)
                     | models.Q(persona_type="system")
                 ),

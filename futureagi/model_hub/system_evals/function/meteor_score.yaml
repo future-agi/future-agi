@@ -1,5 +1,6 @@
 eval_id: 140
 name: meteor_score
+display_name: "Meteor Score"
 description: Computes METEOR score between reference and hypothesis. Uses unigram matching with exact and stem matching, penalizing
   fragmentation. More correlated with human judgment than BLEU for many tasks.
 criteria: Measures translation/generation quality using unigram precision and recall with stemming and fragmentation penalty.

@@ -21,12 +21,17 @@ func nativeRunnerSpan(scopeName, scopeVersion string) ptrace.Traces {
 	return td
 }
 
-func TestUnqualifiedNativeProducerKeepsLegacySession(t *testing.T) {
+func TestUnqualifiedNativeProducerUsesConversationSessionWithoutProfile(t *testing.T) {
+	wantSession := detid.TraceSessionID(orProjectID, "native-session").String()
 	for _, scope := range [][2]string{{"", ""}, {"ordinary", "13.3.0"}, {"com.anthropic.sdk.csharp", "13.3.1"}} {
 		t.Run(scope[0]+"/"+scope[1], func(t *testing.T) {
 			row := convertOne(t, nativeRunnerSpan(scope[0], scope[1]))
-			if row["trace_session_id"] != nil {
-				t.Fatalf("unknown producer must not gain a session, session=%v", row["trace_session_id"])
+			if row["trace_session_id"] != wantSession {
+				t.Fatalf("generic OTel gen_ai.conversation.id must map to session, got=%v want=%s", row["trace_session_id"], wantSession)
+			}
+			attrsStr, _ := row["attrs_string"].(map[string]string)
+			if attrsStr["fi.normalization.profile"] != "" {
+				t.Fatalf("unqualified producer must not gain a normalization profile, got=%q", attrsStr["fi.normalization.profile"])
 			}
 		})
 	}

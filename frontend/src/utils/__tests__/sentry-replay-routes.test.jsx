@@ -60,6 +60,13 @@ describe("pages Sentry Replay does not record", () => {
     "https://app.invalid/saml2_auth",
     "https://app.invalid/saml2_auth/acs/?SAMLResponse=x",
     "https://app.invalid/dashboard/insights/p1/ask?split=a",
+    "/dashboard/studio",
+    "/dashboard/studio/",
+    "/dashboard/console/remix/abc123",
+    "/Dashboard/Console?tab=runs",
+    "/dashboard/omega/studio/p1",
+    "/dashboard/omega/console#t=x",
+    "https://app.invalid/dashboard/console/remix/abc123",
   ])("excludes %s", (path) => {
     expect(isReplayExcludedPath(path)).toBe(true);
     expect(isReplayExcludedPath({ pathname: path })).toBe(true);
@@ -71,6 +78,9 @@ describe("pages Sentry Replay does not record", () => {
     "/auth/jwt/login",
     "/",
     "https://app.invalid/dashboard/projects?saml2_auth=1",
+    "/dashboard/studios",
+    "/dashboard/consoles/x",
+    "/dashboard/projects?next=/dashboard/console",
   ])("records %s", (path) => {
     expect(isReplayExcludedPath(path)).toBe(false);
   });
@@ -92,6 +102,15 @@ describe("the recording filter", () => {
   it.each(FRAMES)("drops a type $type frame on a sign-in path", (frame) => {
     expect(dropOnExcludedPage(frame, () => "/saml2_auth/acs/")).toBe(null);
   });
+
+  it.each(FRAMES)(
+    "drops a type $type frame on an Omega frame page",
+    (frame) => {
+      expect(
+        dropOnExcludedPage(frame, () => "/dashboard/console/remix/t1"),
+      ).toBe(null);
+    },
+  );
 
   it("keeps a frame on any other page", () => {
     const frame = FRAMES[1];
@@ -179,6 +198,16 @@ describe("the route rule", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("stops Replay on an Omega frame page and buffers again once it is left", async () => {
+    const replay = fakeReplay();
+    await applyReplayRouteRule("/dashboard/console", replay);
+    await applyReplayRouteRule("/dashboard/console/remix/t1", replay);
+    expect(replay.stop).toHaveBeenCalledOnce();
+    expect(replay.startBuffering).not.toHaveBeenCalled();
+    await applyReplayRouteRule("/dashboard/projects", replay);
+    expect(replay.startBuffering).toHaveBeenCalledOnce();
+  });
+
   it("never starts a replay it did not stop", async () => {
     const replay = fakeReplay();
     await applyReplayRouteRule("/dashboard/projects", replay);
@@ -232,6 +261,14 @@ function flushingReplay() {
 }
 
 describe("a session on excluded routes", () => {
+  it("sends no segment that lists an Omega frame page", async () => {
+    const { sent, record, replay } = flushingReplay();
+    record("/dashboard/projects");
+    record("/dashboard/console/remix/t1");
+    replay.flush();
+    expect(sent).toEqual([]);
+  });
+
   it("sends no segment from a first load straight onto an Insights page", async () => {
     // Replay is added first and records the page (meta href with the query)
     // before the route rule stops it, as AfterFirstPaint does.

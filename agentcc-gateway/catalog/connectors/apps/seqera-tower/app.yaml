@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "seqera-tower"
+version: "1.0.0"
+name: "Seqera Platform"
+description: "Orchestrate Nextflow and nf-core genomics pipelines across AWS Batch, GCP, and Slurm via Seqera."
+vendor:
+  name: "Seqera Labs"
+  domains:
+    - "seqera.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bioinformatics"
+  - "genomics"
+  - "pipelines"
+tags:
+  - "nextflow"
+  - "seqera"
+  - "nf-core"
+  - "hpc"
+docsUrl: "https://docs.seqera.io/platform/latest/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.seqera.io/platform/latest/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

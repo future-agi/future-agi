@@ -27,7 +27,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
+from simulate.pydantic_schemas.agent_fix import variations_per_case_for
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -442,7 +442,8 @@ def _launch_cases(
     suite = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=environment.suite_version_id
     ).count()
-    require_variation_room(suite + len(added), _variation_cases(len(keys)))
+    for failing_count in _variation_case_counts(len(keys)):
+        require_variation_room(suite + len(added), failing_count)
     return added, keys
 
 
@@ -468,10 +469,10 @@ def _check_baseline_tree(
     return check_tree(baseline_tree(environment))
 
 
-def _variation_cases(scenarios: int) -> int:
-    """The most failing cases an epoch from ``scenarios`` writes variations of: it
-    writes them only below the floor of failing cases."""
-    return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+def _variation_case_counts(scenarios: int) -> range:
+    """Failing case counts from ``scenarios`` that would launch and write variations."""
+    upper = min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+    return range(fewest_failing_cases(), upper + 1)
 
 
 def _not_in_review() -> HostedHarnessError:
@@ -669,13 +670,13 @@ def _run(
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
-        if blocked := tree_check.blocker(baseline_tree(environment)):
-            raise blocked
         organization_id = str(environment.organization_id)
         require_agent_fix_usage(organization_id)
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
             requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
@@ -715,9 +716,16 @@ def _run(
                 suite = HarnessSuiteMember.no_workspace_objects.filter(
                     suite_version_id=environment.suite_version_id
                 ).count()
+                floor = settings.AGENT_FIX_MIN_FAILING_CASES
                 # Every scenario of the suite is the epoch's to check, with variations of
-                # the most failing ones it can write them of.
-                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                # whichever failing count below the floor would add the most variations.
+                variations = max(
+                    (
+                        failing_count * variations_per_case_for(failing_count, floor)
+                        for failing_count in _variation_case_counts(len(keys))
+                    ),
+                    default=0,
+                )
                 resolved_minutes = default_max_minutes(suite + variations)
             launch = launch.model_copy(update={"max_minutes": resolved_minutes})
         if launch.diagnosis_override is None:
@@ -868,6 +876,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

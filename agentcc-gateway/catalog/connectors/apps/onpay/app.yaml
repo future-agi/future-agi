@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onpay"
+version: "1.0.0"
+name: "OnPay"
+description: "Full-service SMB payroll, W-2/1099 tax filings, and HR self-onboarding MCP."
+vendor:
+  name: "OnPay"
+  domains:
+    - "onpay.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "smb-payroll"
+  - "hr-admin"
+  - "benefits"
+tags:
+  - "onpay"
+  - "payroll"
+  - "w2"
+  - "onboarding"
+docsUrl: "https://docs.onpay.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.onpay.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

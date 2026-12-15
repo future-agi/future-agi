@@ -87,20 +87,22 @@ def _bucket_key(entry, parse_datetime, key_id):
     )
 
 
-def summarize(entries, *, parse_datetime, compute_cost, key_id_of):
-    """Sum entries into per-minute counters keyed by (minute, key, model, provider)."""
+def summarize(entries, *, parse_datetime, compute_cost, key_id_of, is_error_of):
+    """Sum entries into per-minute counters keyed by (minute, key, model, provider).
+
+    An entry is an error by ``is_error_of``, the rule stored rows use, so a
+    client-cancelled request is not counted as one.
+    """
     totals: defaultdict[tuple, dict[str, Any]] = defaultdict(
         lambda: dict.fromkeys(_COUNTERS, 0)
     )
     for entry in entries:
         try:
             key = _bucket_key(entry, parse_datetime, key_id_of(entry))
-            status_code = _int(entry.get("status_code"))
+            is_error = bool(is_error_of(entry))
             row = totals[key]
             row["request_count"] += 1
-            row["error_count"] += int(
-                bool(entry.get("is_error", False)) or status_code >= 400
-            )
+            row["error_count"] += int(is_error)
             row["cache_hit_count"] += int(bool(entry.get("cache_hit", False)))
             row["input_tokens"] += _int(
                 entry.get("prompt_tokens") or entry.get("input_tokens")
@@ -151,7 +153,9 @@ def add_to_buckets(org, totals):
         cursor.execute(sql, params)
 
 
-def record_unstored_requests(org, entries, *, parse_datetime, compute_cost, key_id_of):
+def record_unstored_requests(
+    org, entries, *, parse_datetime, compute_cost, key_id_of, is_error_of
+):
     """Count requests the organization does not store; never raises."""
     if not entries:
         return
@@ -163,6 +167,7 @@ def record_unstored_requests(org, entries, *, parse_datetime, compute_cost, key_
                 parse_datetime=parse_datetime,
                 compute_cost=compute_cost,
                 key_id_of=key_id_of,
+                is_error_of=is_error_of,
             ),
         )
     except Exception:

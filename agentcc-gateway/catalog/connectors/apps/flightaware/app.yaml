@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flightaware"
+version: "1.0.0"
+name: "FlightAware AeroAPI"
+description: "Track live ADS-B flight positions, gate delays, ground stops, and tail numbers via FlightAware."
+vendor:
+  name: "Collins Aerospace FlightAware"
+  domains:
+    - "flightaware.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "aviation"
+  - "travel"
+  - "flight-tracking"
+tags:
+  - "flightaware"
+  - "ads-b"
+  - "aeroapi"
+  - "airports"
+docsUrl: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

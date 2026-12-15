@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-cache-redis"
+version: "1.0.0"
+name: "Azure Cache for Redis"
+description: "Provision Azure Cache for Redis instances, firewall rules, geo-links, and access policies."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "in-memory"
+  - "cache"
+  - "azure"
+tags:
+  - "azure"
+  - "redis"
+  - "enterprise-cache"
+  - "geo-replication"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/redis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/redis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

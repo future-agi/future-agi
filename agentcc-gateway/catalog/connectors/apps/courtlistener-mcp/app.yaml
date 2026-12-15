@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "courtlistener-mcp"
+version: "1.0.0"
+name: "CourtListener Case Law MCP"
+description: "Local stdio MCP server searching millions of US court opinions, RECAP dockets, and oral arguments."
+vendor:
+  name: "Free Law Project"
+  domains:
+    - "courtlistener.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "case-law"
+  - "court-data"
+  - "open-source"
+tags:
+  - "courtlistener"
+  - "recap"
+  - "opinions"
+  - "citations"
+docsUrl: "https://www.courtlistener.com/help/api/rest/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.courtlistener.com/help/api/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
