@@ -50,7 +50,7 @@ def test_password_step_records_last_login_only_when_signin_completes(user):
     user.refresh_from_db()
     assert user.last_login is None
 
-    device.delete()
+    UserTOTPDevice.objects.filter(pk=device.pk).update(confirmed=False)
     user = User.objects.get(pk=user.pk)
     with patch("accounts.services.token_service.cache.set"):
         tokens = _finish_password_step(user, remember_me=False)
