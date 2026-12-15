@@ -165,6 +165,7 @@ export function versionedCellEdit({
   datasetId,
   fallback,
   mediaPending = false,
+  classicWrites,
 }) {
   return (params) => {
     if (params?.type === "cellValueChanged" && params?.source === undefined)
@@ -176,7 +177,8 @@ export function versionedCellEdit({
     // L1 (the capability contract): the real backend has no versions. Every edit,
     // media included, goes to `fallback` (the immediate update_cell_value
     // writer) after the same number check; nothing is staged.
-    if (gridWritesClassic()) {
+    const isClassic = classicWrites ?? gridWritesClassic();
+    if (isClassic) {
       if (!isMediaEdit(newValue, dataType)) {
         const checked = numberCellEdit(
           newValue,

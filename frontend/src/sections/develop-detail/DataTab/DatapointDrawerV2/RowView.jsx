@@ -5,6 +5,10 @@ import React, {
   useRef,
   useState,
 } from "react";
+import {
+  isDevelopEndpointOffered,
+  usesClassicDatasetWrites,
+} from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
 import { Box, Chip, useMediaQuery } from "@mui/material";
@@ -216,7 +220,11 @@ const RowView = ({ grid, suppressed = false }) => {
     { eval_type: "user" },
     "dataset",
   );
-  const { data: splitData } = useDatasetSplitList(open ? datasetId : undefined);
+  const { data: splitData } = useDatasetSplitList(
+    open && isDevelopEndpointOffered(endpoints?.develop?.splits?.list)
+      ? datasetId
+      : undefined,
+  );
   // L6 launch switch: no row runs / comments reads where they are hidden
   // (dataset.rowExtras.runs, dataset.collab.comments: no dev endpoint).
   const rowRunsShown = isSurfaceShown("dataset.rowExtras.runs");
@@ -227,7 +235,11 @@ const RowView = ({ grid, suppressed = false }) => {
     datasetId,
     rowId,
     {},
-    rowRunsShown && !runsOff ? {} : { enabled: false },
+    rowRunsShown &&
+      !runsOff &&
+      isDevelopEndpointOffered(endpoints?.develop?.datasetRows?.runs)
+      ? {}
+      : { enabled: false },
   );
   const changeSet = useChangeSet(datasetId);
   const { kind: datasetKind, dataset } = useDatasetKind(datasetId);
@@ -256,7 +268,10 @@ const RowView = ({ grid, suppressed = false }) => {
     ...(isSurfaceShown("dataset.collab.comments") ? {} : { enabled: false }),
   });
   const { data: versions } = useDatasetVersions(datasetId, {
-    enabled: Boolean(datasetId) && isImported,
+    enabled:
+      Boolean(datasetId) &&
+      isImported &&
+      isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
   });
   const draftVersion = (latestOf(versions)?.number ?? 0) + 1;
   // `New row 3` = its place among the pending rows (no row number yet).
@@ -328,7 +343,7 @@ const RowView = ({ grid, suppressed = false }) => {
   const actions = useRowActions({ datasetId, rowId, row, columns, changeSet });
   // L1 (the capability contract): on the real backend a field edit is written at
   // once (update_cell_value); there is no change-set to hold it.
-  const classic = gridWritesClassic();
+  const classic = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
   const queryClient = useQueryClient();
   const { refreshGrid } = useDevelopDetailContext();
   const writeNow = (columnId, value) =>
@@ -375,6 +390,7 @@ const RowView = ({ grid, suppressed = false }) => {
     return all.find((f) => f.column.id === colId)?.original ?? "";
   };
   const edit = {
+    classic,
     canEdit,
     editingId,
     applyRef,
@@ -466,7 +482,13 @@ const RowView = ({ grid, suppressed = false }) => {
   // the interface contract (DV-06): a row deleted after the viewed version (or by it) opens
   // read-only from the as-of read; `Restore this row…` brings it back with
   // its id (N2 restore_rows). Absent for viewers.
-  const asOfInfo = useAsOfVersion(datasetId);
+  const versionsOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.versions?.list,
+  );
+  const asOfInfo = useAsOfVersion(
+    datasetId,
+    ...(versionsOffered ? [] : [{ enabled: false }]),
+  );
   const rowChange = asOf ? row?.row_meta?.change ?? null : null;
   const restoreReq =
     asOf && row ? restorableRows([row], Number(versionParam)) : null;

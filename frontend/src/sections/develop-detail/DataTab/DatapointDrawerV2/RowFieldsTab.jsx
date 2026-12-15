@@ -291,7 +291,7 @@ const RowFieldsTab = ({
           formSchema && edit.canEdit && datasetId && row?.row_id
             ? (value) => {
                 // L1: the real backend writes the field at once.
-                if (gridWritesClassic()) {
+                if (edit.classic ?? gridWritesClassic()) {
                   edit.apply(id, value);
                   return;
                 }

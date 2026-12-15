@@ -5,6 +5,8 @@
 // via useAgColumnShaping) and the toolbar (View menu → Columns, `C`) call
 // this hook with the same dataset, so they share one layout store.
 import { useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { isPrototypeMode } from "src/utils/prototype";
 import { useQuery } from "@tanstack/react-query";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
@@ -112,7 +114,10 @@ export default function useDataGridLayout(
   const { data } = useQuery(
     getDatasetQueryOptions(datasetId, 0, [], [], "", { enabled: false }),
   );
-  const { data: splitData } = useDatasetSplits(datasetId, { enabled });
+  const { data: splitData } = useDatasetSplits(datasetId, {
+    enabled:
+      Boolean(enabled) && isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
+  });
   const config = data?.data?.result?.column_config;
   const hasSplits = (splitData?.splits?.length ?? 0) > 0;
   const hasTags = datasetHasTags(data?.data?.result?.metadata);

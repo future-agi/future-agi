@@ -1,4 +1,6 @@
 import React from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Button, Typography } from "@mui/material";
 import { create } from "src/utils/zustand";
@@ -34,7 +36,12 @@ export const useRestoreDialog = create((set) => ({
 const RestoreVersionDialog = ({ datasetId }) => {
   const version = useRestoreDialog((s) => s.version);
   const close = useRestoreDialog((s) => s.close);
-  const history = useAsOfVersion(datasetId);
+  const history = useAsOfVersion(
+    datasetId,
+    ...(isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? []
+      : [{ enabled: false }]),
+  );
   const { latest } = history;
   const { viewVersion } = useVersionUrl();
   const cs = useChangeSet(datasetId);
@@ -53,7 +60,9 @@ const RestoreVersionDialog = ({ datasetId }) => {
   // Bind the comparison (and its cache key) to the same immutable base as the save.
   const since = useVersionChanges(datasetId, version?.id, {
     against: latest?.id,
-    enabled: Boolean(version && historyKnown),
+    enabled:
+      Boolean(version && historyKnown) &&
+      isDevelopEndpointOffered(endpoints?.develop?.versions?.changes),
   });
   const save = useSaveDatasetVersion(datasetId);
   if (!version) return null;

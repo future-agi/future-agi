@@ -1,4 +1,6 @@
 import React, { useCallback } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
@@ -76,7 +78,9 @@ export function useOpenSaveVersion(datasetIdArg) {
 
 const GateDialog = ({ gate, onClose, onSaveFirst }) => {
   const cs = useChangeSet(gate.datasetId);
-  const { data: versions } = useDatasetVersions(gate.datasetId);
+  const { data: versions } = useDatasetVersions(gate.datasetId, {
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
+  });
   const latest = latestOf(versions);
   const { refreshGrid } = useDevelopDetailContext();
   const total = pendingTotal(cs.counts);

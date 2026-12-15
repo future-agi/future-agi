@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -294,7 +295,15 @@ const RowRunsTab = ({
   // or, when they are not all in one experiment, in the dataset's Compare
   // Data.
   const compareOffered = surfaceOffered("exp.compare");
-  const q = useRowRuns(datasetId, rowId, { scope, sort });
+  const rowRunsOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRows?.runs,
+  );
+  const q = useRowRuns(
+    datasetId,
+    rowId,
+    { scope, sort },
+    ...(rowRunsOffered ? [] : [{ enabled: false }]),
+  );
   const data = q.data;
   const [boxRef, width] = useWidth();
   // A1-25: the panel's width decides (never a mode).
@@ -347,7 +356,10 @@ const RowRunsTab = ({
     );
   const datasetCatalog = useDatasetRuns(datasetId, {
     ...catalogRead,
-    enabled: compareOffered && acrossExperiments,
+    enabled:
+      compareOffered &&
+      acrossExperiments &&
+      isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
   });
   const catalogReads = [
     [anchorExperiment, anchorCatalog, "runs"],
@@ -411,7 +423,7 @@ const RowRunsTab = ({
   if (!data?.summary?.runs)
     return (
       <EmptyState
-        icon="material-symbols:science-outline"
+        icon="solar:test-tube-linear"
         title={
           unrecordedEmpty
             ? "No recorded run includes this row."

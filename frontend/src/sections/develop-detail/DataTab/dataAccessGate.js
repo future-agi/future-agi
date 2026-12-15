@@ -1,4 +1,20 @@
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { isPrototypeMode } from "src/utils/prototype";
+
+export const isDevelopEndpointOffered = (endpointFn) =>
+  isPrototypeMode() ||
+  import.meta.env?.MODE === "test" ||
+  typeof endpointFn === "function";
+
+/**
+ * Even when `dataset.versions` is enabled in the surface registry, a dev
+ * branch without dataset-versions routes in `axios.js` must write cell and
+ * media edits immediately via `update_cell_value/` instead of staging ops into
+ * an unsaveable change-set.
+ */
+export const usesClassicDatasetWrites = (classicFlag, axiosEndpoints) =>
+  Boolean(classicFlag) ||
+  !isDevelopEndpointOffered(axiosEndpoints?.develop?.versions?.list);
 
 /**
  * v2.1 g8 (access:gates): the Data tab's controls follow the dataset's own

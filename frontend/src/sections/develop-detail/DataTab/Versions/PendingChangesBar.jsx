@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import { useParams } from "react-router-dom";
 import {
@@ -53,7 +54,9 @@ const PendingChangesBarInner = () => {
   const { dataset: datasetId } = useParams();
   const cs = useChangeSet(datasetId);
   const { data: versions } = useDatasetVersions(datasetId, {
-    enabled: Boolean(datasetId && cs.hasPending),
+    enabled:
+      Boolean(datasetId && cs.hasPending) &&
+      isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
   });
   const latest = latestOf(versions);
   const openSave = useOpenSaveVersion(datasetId);

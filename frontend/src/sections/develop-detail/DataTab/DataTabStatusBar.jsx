@@ -1,4 +1,6 @@
 import { Box, Link, Typography } from "@mui/material";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -73,7 +75,9 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   // Latest from the versions list (refetched after Save version); the
   // page-0 table read below can be an idle, stale cache entry.
   const { data: versions } = useDatasetVersions(
-    versioned ? datasetId : undefined,
+    versioned && isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? datasetId
+      : undefined,
   );
   const { selectAll, toggledNodes } = useDevelopSelectedRowsStoreShallow(
     (s) => ({

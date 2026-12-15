@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -181,7 +183,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
   const { open, setOpen } = useManageSplitsStore();
   const { data, isPending, isError, isFetching, refetch } = useDatasetSplits(
     datasetId,
-    { enabled: open },
+    { enabled: open && isDevelopEndpointOffered(endpoints?.develop?.splits?.list) },
   );
   const catalogUnavailable = isPending || isError;
   const { mutate: update } = useUpdateSplit(datasetId);

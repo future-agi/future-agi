@@ -1,4 +1,9 @@
 import { formatExactMoney } from "src/sections/common/format/money";
+import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
+import {
+  isDevelopEndpointOffered,
+  usesClassicDatasetWrites,
+} from "src/sections/develop-detail/DataTab/dataAccessGate";
 import React, {
   useCallback,
   useEffect,
@@ -946,7 +951,10 @@ const DevelopDataV2 = ({
     (s) => s.selectAll || s.toggledNodes.length > 0,
   );
   const { data: splitData } = useDatasetSplits(dataset, {
-    enabled: versioned && isSurfaceShown("dataset.splits"),
+    enabled:
+      versioned &&
+      isSurfaceShown("dataset.splits") &&
+      isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
   });
   useDataGridUrlSync(dataset, splitData?.splits, { enabled: versioned });
   const sourceTrace = useSourceTraceStore((s) => s.trace);
@@ -1202,8 +1210,19 @@ const DevelopDataV2 = ({
   const asOf = useAsOfGrid({ versioned });
   // The processing refresh reads live pages: held while a `?version=` link
   // resolves or is unavailable. Scenario grids never read versions.
+  const versionsOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.versions?.list,
+  );
+  const classicWrites = usesClassicDatasetWrites(
+    gridWritesClassic(),
+    endpoints,
+  );
   const asOfLink = useAsOfVersion(dataset, {
-    enabled: versioned && Boolean(dataset) && searchParams.has("version"),
+    enabled:
+      versioned &&
+      Boolean(dataset) &&
+      searchParams.has("version") &&
+      versionsOffered,
   });
   const liveRowsHeld = versioned && asOfLink.liveRowsHeld;
   const columnConfig = useMemo(() => {
@@ -1246,6 +1265,7 @@ const DevelopDataV2 = ({
         // v2.1 g8 (stage:multimodal-data): a media save on the dataset page
         // is one pending change, never also an immediate update_cell_value.
         mediaPending: true,
+        classicWrites,
       });
 
   const columnDefs = useMemo(() => {

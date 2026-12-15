@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -60,7 +62,9 @@ const AssignSplitsMenu = ({
   const theme = useTheme();
   const [query, setQuery] = useState("");
   const { data, isPending, isError, isFetching, refetch } =
-    useDatasetSplits(datasetId);
+    useDatasetSplits(datasetId, {
+      enabled: isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
+    });
   const catalogUnavailable = isPending || isError;
   const { refreshGrid } = useDevelopDetailContext();
   const { mutateAsync: assign, isPending: saving } = useAssignSplits(datasetId);

@@ -49,7 +49,9 @@ export function tableRequestFor({
     ...(change ? { compare: compare ?? "since", change } : {}),
   };
   return {
-    url: endpoints.develop.versions.table(datasetId, versionId),
+    url:
+      endpoints.develop?.versions?.table?.(datasetId, versionId) ??
+      endpoints.develop.getDatasetDetail(datasetId),
     params: { ...params, ...narrowing },
     asOf: true,
     ...(compare !== "in" && change === "added" ? { latestView: true } : {}),

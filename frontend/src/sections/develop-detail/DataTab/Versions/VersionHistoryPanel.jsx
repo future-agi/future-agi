@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -58,7 +60,12 @@ const History = ({ datasetId, onClose }) => {
     isFetching,
     isError,
     refetch,
-  } = useAsOfVersion(datasetId);
+  } = useAsOfVersion(
+    datasetId,
+    ...(isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? []
+      : [{ enabled: false }]),
+  );
   const { viewVersion, update: updateUrl } = useVersionUrl();
   // W3-9: opening the history reads it fresh, so a re-test started since
   // the versions were last read shows on its version.

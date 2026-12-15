@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -110,7 +112,7 @@ const VersionChangesDialog = ({
   }, [open, versionId, against]);
   const { data, isLoading, isError } = useVersionChanges(datasetId, versionId, {
     against,
-    enabled: open,
+    enabled: open && isDevelopEndpointOffered(endpoints?.develop?.versions?.changes),
   });
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const splitDefs = useMemo(
