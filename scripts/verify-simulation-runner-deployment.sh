@@ -43,8 +43,11 @@ Every problem is reported together; a value of only whitespace counts as missing
                     org), HOSTED_RUNNER_MAX_DURATION_SECONDS (retired)
   optional          HOSTED_RUNNER_PARENT_SLACK_SECONDS (integer, default 600),
                     HOSTED_RUNNER_LEASED_ROOM_REUSE (default false; turn on only
-                    once a reuse-capable runner kit is deployed). Assigned-but-
-                    empty is refused: int("") kills the worker at import.
+                    once a reuse-capable runner kit is deployed), and the
+                    HOSTED_SANDBOX_* admission control settings (keep identical
+                    in shared backend common env across API, default worker, and
+                    simulation_runner pods). Assigned-but-empty is refused:
+                    int("") kills the worker at import.
   glued lines       a value containing one of these names followed by "=" is two
                     assignments joined by an append with no trailing newline.
 USAGE
@@ -238,6 +241,12 @@ contract_names='LIVEKIT_URL|LIVEKIT_API_KEY|LIVEKIT_API_SECRET|LIVEKIT_OUTBOUND_
 contract_names+='|INTERNAL_API_SECRET|ALK_RUNNER_API_URL|FI_BASE_URL|PSTN_CALLER_NUMBER'
 contract_names+='|ALK_SIM_SLOT_LEASE_SCRIPT|SIM_SLOT_LEASE_STORE'
 contract_names+='|HOSTED_RUNNER_PARENT_SLACK_SECONDS|HOSTED_RUNNER_LEASED_ROOM_REUSE'
+contract_names+='|HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT|HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT'
+contract_names+='|HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT'
+contract_names+='|HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS'
+contract_names+='|HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS|HOSTED_SANDBOX_MAX_WAIT_SECONDS'
+contract_names+='|HOSTED_SANDBOX_ALERT_QUEUE_LENGTH|HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS'
+contract_names+='|HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS'
 contract_names+='|HOSTED_RUNNER_MAX_DURATION_SECONDS|FI_API_KEY|FI_SECRET_KEY'
 glued_pattern="($contract_names)="
 
@@ -343,6 +352,42 @@ verify_runner_env() {
                     "(anything else reads as false; empty is refused)"
                 ;;
         esac
+    fi
+    local opt_int
+    for opt_int in \
+        HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT \
+        HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT \
+        HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS \
+        HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS \
+        HOSTED_SANDBOX_MAX_WAIT_SECONDS \
+        HOSTED_SANDBOX_ALERT_QUEUE_LENGTH \
+        HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS \
+        HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS; do
+        if runner_env_assigned "$opt_int"; then
+            value=$(runner_env_value "$opt_int")
+            [[ "$value" =~ ^[1-9][0-9]*$ ]] || \
+                contract_fail "$opt_int must be a positive integer (empty assignment kills startup)"
+        fi
+    done
+    if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS || \
+        runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS; then
+        local poll_min=5 poll_max=15
+        if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS; then
+            poll_min=$(runner_env_value HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS)
+        fi
+        if runner_env_assigned HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS; then
+            poll_max=$(runner_env_value HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS)
+        fi
+        if [[ "$poll_min" =~ ^[1-9][0-9]*$ && "$poll_max" =~ ^[1-9][0-9]*$ ]] && \
+            ((poll_max < poll_min)); then
+            contract_fail "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS ($poll_max) must be >=" \
+                "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS ($poll_min)"
+        fi
+    fi
+    if runner_env_assigned HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT; then
+        value=$(runner_env_value HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT)
+        [[ "$value" =~ ^[0-9]+$ ]] && ((value >= 0 && value <= 50)) || \
+            contract_fail "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT must be an integer 0..50"
     fi
     if ((${#contract_failures[@]} > 0)); then
         local failure
@@ -763,8 +808,23 @@ for region in eu us; do
         "$region runner activity concurrency default is not 4"
     [[ "$child_concurrency" == "$activity_concurrency" ]] || die "$region runner concurrency caps differ"
 
-    assert_rendered_env_value "$rendered_worker" TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS 4 \
-        "$region runner workflow-task concurrency is not 4"
+    workflow_concurrency=$(rendered_env_value TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS "$rendered_worker")
+    [[ "$workflow_concurrency" == "4" || "$workflow_concurrency" == "32" ]] || \
+        die "$region runner workflow-task concurrency is neither 4 nor 32 (got: $workflow_concurrency)"
+    launch_queue=$(rendered_env_value SIMULATION_RUNNER_LAUNCH_TASK_QUEUE "$rendered_worker")
+    poll_queue=$(rendered_env_value SIMULATION_RUNNER_POLL_TASK_QUEUE "$rendered_worker")
+    if [[ -n "$launch_queue" && "$launch_queue" != "simulation_runner" && "$launch_queue" != "simulation_runner_launch" ]]; then
+        die "$region runner SIMULATION_RUNNER_LAUNCH_TASK_QUEUE is invalid ($launch_queue)"
+    fi
+    if [[ -n "$poll_queue" && "$poll_queue" != "simulation_runner" && "$poll_queue" != "simulation_runner_poll" ]]; then
+        die "$region runner SIMULATION_RUNNER_POLL_TASK_QUEUE is invalid ($poll_queue)"
+    fi
+    if [[ "$launch_queue" == "simulation_runner_launch" && ! -f "$chart_dir/templates/temporal-worker-simulation-runner-launch.yaml" ]]; then
+        die "$region routes launches to simulation_runner_launch without a launch worker template"
+    fi
+    if [[ "$poll_queue" == "simulation_runner_poll" && ! -f "$chart_dir/templates/temporal-worker-simulation-runner-poll.yaml" ]]; then
+        die "$region routes polls to simulation_runner_poll without a poll worker template"
+    fi
     assert_rendered_env_value "$rendered_worker" TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT 4200 \
         "$region runner graceful shutdown timeout is not 4200"
     assert_rendered_env_value "$rendered_worker" HOSTED_RUNNER_VOICE_ENABLED false \

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "campfire-erp"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/campfire-erp/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Campfire ERP API key"
+      help: "API credential from your Campfire ERP developer settings."
+      helpUrl: "https://docs.meetcampfire.com/api"
+  verify:
+    tool: "list_cf_erp_journals"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.meetcampfire.com/api"
+    format: "openapi-3"
+    sha256: "58cdf231f84cb2ba60ad3d282df806f94aa8229a8e5ec20291e114f7cd0b8768"
+    licence: "Vendor API specification at meetcampfire.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.meetcampfire.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

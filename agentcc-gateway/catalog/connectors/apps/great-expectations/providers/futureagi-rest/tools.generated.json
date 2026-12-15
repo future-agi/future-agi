@@ -1,0 +1,628 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.greatexpectations.io",
+    "sha256": "c32c81835f0e502072428821beb89d122f0598e185675d5d0f7931033b6d364d"
+  },
+  "tools": [
+    {
+      "name": "list_expectation_suites",
+      "title": "List Great Expectations expectation suites",
+      "description": "Retrieve a paginated list of expectation suites from Great Expectations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expectation-suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum expectation suites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_expectation_suite",
+      "title": "Get Great Expectations expectation suite",
+      "description": "Fetch full details for one Great Expectations expectation suite by expectation_suite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expectation-suites/{expectation_suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expectation_suite_id": {
+            "type": "string",
+            "description": "Great Expectations expectation suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "expectation_suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_expectation_suite",
+      "title": "Create Great Expectations expectation suite",
+      "description": "Create a new expectation suite record in Great Expectations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expectation-suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Suite name"
+          },
+          "expectations": {
+            "type": "array",
+            "description": "Expectation rule objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "name",
+          "expectations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_expectation_suite",
+      "title": "Update Great Expectations expectation suite",
+      "description": "Update fields on an existing Great Expectations expectation suite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expectation-suites/{expectation_suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expectation_suite_id": {
+            "type": "string",
+            "description": "Great Expectations expectation suite identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Suite name"
+          },
+          "expectations": {
+            "type": "array",
+            "description": "Expectation rule objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "expectation_suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_expectation_suite",
+      "title": "Delete Great Expectations expectation suite",
+      "description": "Permanently delete a expectation suite from Great Expectations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/expectation-suites/{expectation_suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expectation_suite_id": {
+            "type": "string",
+            "description": "Great Expectations expectation suite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "expectation_suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gx_checkpoints",
+      "title": "List Great Expectations gx checkpoints",
+      "description": "Retrieve a paginated list of gx checkpoints from Great Expectations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checkpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gx checkpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gx_checkpoint",
+      "title": "Get Great Expectations gx checkpoint",
+      "description": "Fetch full details for one Great Expectations gx checkpoint by gx_checkpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checkpoints/{gx_checkpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gx_checkpoint_id": {
+            "type": "string",
+            "description": "Great Expectations gx checkpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "gx_checkpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gx_checkpoint",
+      "title": "Create Great Expectations gx checkpoint",
+      "description": "Create a new gx checkpoint record in Great Expectations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checkpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Checkpoint name"
+          },
+          "suite_id": {
+            "type": "string",
+            "description": "Expectation suite ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Data asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "name",
+          "suite_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gx_checkpoint",
+      "title": "Update Great Expectations gx checkpoint",
+      "description": "Update fields on an existing Great Expectations gx checkpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/checkpoints/{gx_checkpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gx_checkpoint_id": {
+            "type": "string",
+            "description": "Great Expectations gx checkpoint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checkpoint name"
+          },
+          "suite_id": {
+            "type": "string",
+            "description": "Expectation suite ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Data asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "gx_checkpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_validation_results",
+      "title": "List Great Expectations validation results",
+      "description": "Retrieve a paginated list of validation results from Great Expectations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/validation-results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "Checkpoint ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum validation results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_validation_result",
+      "title": "Get Great Expectations validation result",
+      "description": "Fetch full details for one Great Expectations validation result by validation_result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/validation-results/{validation_result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "Checkpoint ID"
+          },
+          "validation_result_id": {
+            "type": "string",
+            "description": "Great Expectations validation result identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "validation_result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_validation_results",
+      "title": "Search Great Expectations validation results",
+      "description": "Search and filter Great Expectations validation results by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/validation-results/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "Checkpoint ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for validation results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gx_data_assets",
+      "title": "List Great Expectations gx data assets",
+      "description": "Retrieve a paginated list of gx data assets from Great Expectations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gx data assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gx_data_asset",
+      "title": "Get Great Expectations gx data asset",
+      "description": "Fetch full details for one Great Expectations gx data asset by gx_data_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-assets/{gx_data_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gx_data_asset_id": {
+            "type": "string",
+            "description": "Great Expectations gx data asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "gx_data_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gx_data_asset",
+      "title": "Create Great Expectations gx data asset",
+      "description": "Create a new gx data asset record in Great Expectations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data asset name"
+          },
+          "datasource_name": {
+            "type": "string",
+            "description": "Datasource name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "name",
+          "datasource_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_gx_checkpoint",
+      "title": "Run Great Expectations checkpoint",
+      "description": "Validate a batch of warehouse or file data against expectations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checkpoints/{checkpoint_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "Checkpoint ID"
+          },
+          "batch_parameters": {
+            "type": "object",
+            "description": "Partition or query params"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "checkpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "build_data_docs",
+      "title": "Rebuild GX Data Docs",
+      "description": "Regenerate static validation report documentation sites.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-docs/build"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "description": "Data Docs site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greatexpectations.io",
+        "required": [
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

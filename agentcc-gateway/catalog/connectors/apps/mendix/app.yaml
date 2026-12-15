@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mendix"
+version: "1.0.0"
+name: "Mendix"
+description: "Enterprise low-code development platform exposing visual workflows and microflows."
+vendor:
+  name: "Siemens"
+  domains:
+    - "mendix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "low-code"
+  - "bpm"
+  - "enterprise-workflows"
+tags:
+  - "mendix"
+  - "microflows"
+  - "workflows"
+  - "siemens"
+docsUrl: "https://docs.mendix.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mendix.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

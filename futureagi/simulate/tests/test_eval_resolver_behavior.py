@@ -3694,3 +3694,228 @@ def test_audio_signal_metrics_saved_mapping_responses(
     assert response.data["result"]["eval"]["mapping"] == {"input_audio": expected}
     ec.refresh_from_db()
     assert ec.mapping == {"input_audio": "voice_recording"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runner,target",
+    [
+        pytest.param(
+            _run,
+            "simulate.services.test_executor.run_eval_func",
+            id="test_executor",
+        ),
+        pytest.param(
+            _run_xl,
+            "model_hub.views.utils.evals.run_eval_func",
+            id="xl",
+        ),
+    ],
+)
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_graders_tolerate_scenario_with_null_dataset(
+    runner,
+    target,
+    organization,
+    workspace,
+    agent_definition,
+    run_test,
+    test_execution,
+    call_execution,
+    transcript_data,
+    eval_template,
+):
+    datasetless = Scenarios.objects.create(
+        name="Datasetless Scenario",
+        description="Scenario with no dataset attached",
+        source="manual",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        dataset=None,
+        agent_definition=agent_definition,
+        status=StatusType.COMPLETED.value,
+    )
+    test_execution.scenario_ids = [str(datasetless.id)]
+    test_execution.save(update_fields=["scenario_ids"])
+    ec = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+
+    with patch(target, return_value=_SUCCESS_STUB) as mock_run:
+        runner(ec, call_execution, transcript_data)
+
+    assert mock_run.call_args.kwargs["mappings"]["conversation"] == (
+        "Hello. Yes, order 123 shipped."
+    )
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec.id)]["output"] == "8"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runner,target",
+    [
+        pytest.param(
+            _run,
+            "simulate.services.test_executor.run_eval_func",
+            id="test_executor",
+        ),
+        pytest.param(
+            _run_xl,
+            "model_hub.views.utils.evals.run_eval_func",
+            id="xl",
+        ),
+    ],
+)
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_graders_resolve_dataset_column_from_call_row_id_when_metadata_empty(
+    runner,
+    target,
+    dataset_for_scenario,
+    run_test,
+    call_execution,
+    transcript_data,
+    eval_template,
+):
+    col_id = dataset_for_scenario.column_order[0]
+    row = Row.objects.filter(dataset=dataset_for_scenario).first()
+    call_execution.row_id = row.id
+    call_execution.save(update_fields=["row_id"])
+    call_execution.call_metadata = None
+    ec = _make_eval({"situation": col_id}, run_test, eval_template)
+
+    with patch(target, return_value=_SUCCESS_STUB) as mock_run:
+        runner(ec, call_execution, transcript_data)
+
+    assert mock_run.call_args.kwargs["mappings"]["situation"] == "row value"
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+def test_executor_failure_records_fixed_reason_and_preserves_provider_key_rejected(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+    from tfc.utils.error_codes import get_error_message
+
+    key_err = ProviderKeyRejectedError("openai")
+    ec_key = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        side_effect=key_err,
+    ):
+        with pytest.raises(ProviderKeyRejectedError):
+            _run(ec_key, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec_key.id)]["reason"] == str(key_err)
+    assert "Settings > AI Providers" in str(key_err)
+
+    ec_empty = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        side_effect=ValueError(""),
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_empty, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        call_execution.eval_outputs[str(ec_empty.id)]["reason"]
+        == EVALUATION_FAILED_REASON
+    )
+
+    secret_body = "SECRET_PROVIDER_BODY_99182"
+    ec_leak = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with (
+        patch(
+            "simulate.services.test_executor.run_eval_func",
+            side_effect=ValueError(f"provider replied 500: {secret_body}"),
+        ),
+        capture_logs() as logs,
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_leak, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        call_execution.eval_outputs[str(ec_leak.id)]["reason"]
+        == EVALUATION_FAILED_REASON
+    )
+    assert all(secret_body not in str(entry) for entry in logs)
+
+    ec_mismatch = _make_eval({"x": str(uuid.uuid4())}, run_test, eval_template)
+    with pytest.raises(ValueError):
+        _run(ec_mismatch, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        "Column mapping mismatch"
+        in call_execution.eval_outputs[str(ec_mismatch.id)]["reason"]
+    )
+
+    ec_credits = _make_eval(
+        {"conversation": "call.transcript"}, run_test, eval_template
+    )
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        return_value="insufficient_credits: private tail text",
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_credits, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec_credits.id)]["reason"] == (
+        get_error_message("INSUFFICIENT_CREDITS")
+    )
+    assert (
+        "private tail text"
+        not in call_execution.eval_outputs[str(ec_credits.id)]["reason"]
+    )
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+def test_concurrent_single_eval_writes_do_not_clobber_sibling_eval_output(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from model_hub.utils.eval_input_validation import MissingEvalInputError
+    from simulate.services.evaluation_denials import record_evaluation_denial
+    from simulate.utils.processing_outcomes import record_missing_eval_input
+    from tfc.utils.evaluation_denials import EvaluationRateLimited
+
+    ec_one = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_two = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_denied = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_missing = _make_eval(
+        {"conversation": "call.transcript"}, run_test, eval_template
+    )
+    ec_harness = _make_eval({}, run_test, eval_template)
+
+    stale_two = CallExecution.objects.get(id=call_execution.id)
+    stale_denied = CallExecution.objects.get(id=call_execution.id)
+    stale_missing = CallExecution.objects.get(id=call_execution.id)
+    stale_harness = CallExecution.objects.get(id=call_execution.id)
+
+    with patch(
+        "simulate.services.test_executor.run_eval_func", return_value=_SUCCESS_STUB
+    ):
+        _run(ec_one, call_execution, transcript_data)
+        _run(ec_two, stale_two, transcript_data)
+
+    record_evaluation_denial(stale_denied, ec_denied, EvaluationRateLimited())
+    returned = record_missing_eval_input(
+        stale_missing,
+        ec_missing,
+        MissingEvalInputError("empty input", fields=["context"]),
+    )
+    assert returned is not None
+    TestExecutor(initialize_voice_service=False)._mark_eval_left_to_the_harness(
+        stale_harness, ec_harness
+    )
+
+    call_execution.refresh_from_db()
+    assert str(ec_one.id) in call_execution.eval_outputs
+    assert str(ec_two.id) in call_execution.eval_outputs
+    assert str(ec_denied.id) in call_execution.eval_outputs
+    assert str(ec_missing.id) in call_execution.eval_outputs
+    assert str(ec_harness.id) in call_execution.eval_outputs

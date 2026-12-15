@@ -1,0 +1,72 @@
+# LlamaIndex's hosted MCP server for LlamaParse (streamable HTTP). Pages cited
+# (saved under /tmp/b18pages/llamaindex/):
+#   https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+#     sha256 b4be27eab8d0478119fabf422769ba2b93b33e59a3cdc022bd141493f3e66063  (2026-11-21)
+#   https://mcp.llamaindex.ai/.well-known/oauth-protected-resource
+#     sha256 677245ee3a36e88a111044861b43279554b181e9f1e91fac0cb55b51ab7f0623  (2026-11-21)
+#   https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+#     sha256 c71076683c41666906d7593be9b50dc26731a429db91ca107ec5658f7da184b8  (2026-11-21)
+# The docs also allow a LlamaCloud API key as the bearer token; only the OAuth
+# sign-in is modelled. Its authorization server advertises a registration
+# endpoint, so clients register dynamically. EE reads a pre-registered client
+# from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: llamaindex
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.llamaindex.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://login.llamaindex.ai/oauth2/authorize
+    tokenUrl: https://login.llamaindex.ai/oauth2/token
+    scopes: [openid, profile, email, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.llamaindex.ai/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.llamaindex.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

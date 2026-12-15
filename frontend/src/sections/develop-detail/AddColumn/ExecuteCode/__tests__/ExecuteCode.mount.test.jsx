@@ -63,29 +63,28 @@ describe("ExecuteCode drawer mounting", () => {
     monaco.mounts = 0;
   });
 
-  it("does not mount the code editor while the drawer has never been opened", () => {
+  it("does not mount the drawer panel while the drawer has never been opened", () => {
     renderExecuteCode();
 
     expect(Editor).not.toHaveBeenCalled();
     expect(screen.queryByTestId("monaco-editor")).toBeNull();
-    expect(screen.queryByText("Execute Custom Code")).toBeNull();
+    expect(screen.queryByTestId("execute-code-disabled")).toBeNull();
+    expect(screen.queryByText("Custom Python code")).toBeNull();
   });
 
-  it("mounts the editor on first open and keeps it mounted across close and reopen", () => {
+  it("mounts the panel on first open and keeps it mounted across close and reopen", () => {
     renderExecuteCode();
 
     setOpen(true);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(screen.getByText("Execute Custom Code")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.getByTestId("execute-code-disabled")).toBeInTheDocument();
+    expect(screen.getByText("Custom Python code")).toBeInTheDocument();
+    expect(monaco.mounts).toBe(0);
 
-    // Closing hides the drawer but keeps the form, so a draft is not lost.
+    // Closing hides the drawer but keeps the panel mounted.
     setOpen(false);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.getByTestId("execute-code-disabled")).toBeInTheDocument();
 
     setOpen(true);
-    expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
-    expect(monaco.mounts).toBe(1);
+    expect(screen.getByTestId("execute-code-disabled")).toBeInTheDocument();
   });
 });

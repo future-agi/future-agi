@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "looker"
+version: "1.0.0"
+name: "Looker"
+description: "Enterprise BI platform powered by LookML semantic models, Looks, and dashboards."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "looker.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "semantic-layer"
+  - "dashboards"
+tags:
+  - "looker"
+  - "lookml"
+  - "explores"
+  - "bi"
+docsUrl: "https://cloud.google.com/looker/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/looker/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

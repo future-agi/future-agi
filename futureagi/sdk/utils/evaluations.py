@@ -1,20 +1,16 @@
 import json
+import time
 import uuid
 from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
-from tfc.utils.safe_traceback import sanitized_exception_traceback
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -22,10 +18,15 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _is_deterministic_code_eval,
     _without_unconfigured_jev_label,
 )
-from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
+from tracer.utils.inline_evals import trigger_inline_eval
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -238,6 +239,143 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
+def _run_composite_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    organization=None,
+):
+    """Execute a composite eval template via the shared synchronous composite runner.
+
+    Children are metered and billed individually inside ``execute_composite_children_sync``
+    while the parent writes no duplicate parent charge. Returns the same dict shape as
+    ``_run_eval`` so both sync and async SDK evaluation paths work uniformly.
+    """
+    from model_hub.models.evals_metric import CompositeEvalChild
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        prepare_composite_child,
+    )
+
+    organization = _evaluation_organization(user, organization)
+    child_links = list(
+        CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
+        .select_related("child", "pinned_version")
+        .order_by("order")
+    )
+    if not child_links:
+        raise StandaloneEvalRequestError(
+            400,
+            "composite_eval_empty",
+            "Composite eval has no children.",
+        )
+
+    prepared_children = {
+        str(link.child_id): prepare_composite_child(link, org=organization)
+        for link in child_links
+    }
+    _engine_runtime_config: dict[str, Any] = {}
+    if isinstance(eval_config, dict):
+        _params = eval_config.get("params") or {}
+        if isinstance(_params, dict) and _params:
+            _engine_runtime_config = {
+                **eval_config,
+                **{k: v for k, v in _params.items() if k != "params"},
+            }
+        else:
+            _engine_runtime_config = dict(eval_config)
+
+    start_time = time.time()
+    try:
+        outcome = execute_composite_children_sync(
+            parent=eval_template,
+            child_links=child_links,
+            mapping=dict(inputs) if inputs else {},
+            config=_engine_runtime_config,
+            org=organization,
+            workspace=workspace,
+            model=model,
+            source="standalone_v2",
+            prepared_children=prepared_children,
+        )
+    except (EvaluationDenied, StandaloneEvalRequestError):
+        raise
+    except Exception as e:
+        logger.exception(
+            "standalone_composite_eval_failed",
+            user_id=str(user.id),
+            error=str(e),
+        )
+        raise StandaloneEvaluationError(e) from e
+
+    runtime_ms = int((time.time() - start_time) * 1000)
+    if (
+        getattr(eval_template, "aggregation_enabled", True)
+        and outcome.aggregate_score is not None
+    ):
+        value: Any = outcome.aggregate_score
+        output_type = "score"
+        failure = outcome.aggregate_pass is False
+    else:
+        value = outcome.summary or ""
+        output_type = (eval_template.config or {}).get("output", "text")
+        failure = bool(outcome.child_results) and all(
+            cr.status == "failed" for cr in outcome.child_results
+        )
+
+    data: dict[str, Any] = {
+        "aggregate_score": outcome.aggregate_score,
+        "aggregate_pass": outcome.aggregate_pass,
+        "summary": outcome.summary,
+        "children": [cr.model_dump() for cr in outcome.child_results],
+    }
+    jury_report = getattr(outcome, "jury_report", None)
+    if jury_report is not None:
+        data["jury"] = jury_report
+
+    logger.info("standalone_composite_eval_completed", user_id=str(user.id))
+    return {
+        "data": data,
+        "failure": failure,
+        "reason": outcome.summary or "",
+        "runtime": runtime_ms,
+        "model": model,
+        "metrics": None,
+        "metadata": None,
+        "output": output_type,
+        "value": value,
+    }
+
+
+def _claim_standalone_eval_charge(evaluation_id: str | None) -> bool:
+    """Atomically claim the per-evaluation charge marker; return False if already charged."""
+    if not evaluation_id:
+        return True
+    from django.db import transaction
+
+    from model_hub.models.evaluation import Evaluation
+
+    with transaction.atomic():
+        row = (
+            Evaluation.no_workspace_objects.select_for_update()
+            .filter(id=evaluation_id)
+            .first()
+        )
+        if row is None:
+            return True
+        meta = dict(row.metadata) if isinstance(row.metadata, dict) else {}
+        if meta.get("_charged") is True:
+            return False
+        meta["_charged"] = True
+        row.metadata = meta
+        row.save(update_fields=["metadata"])
+        return True
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -247,6 +385,7 @@ def _run_eval(
     eval_config=None,
     *,
     organization=None,
+    evaluation_id: str | None = None,
 ):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
@@ -259,6 +398,16 @@ def _run_eval(
     from tfc.constants.api_calls import APICallTypeChoices
 
     organization = _evaluation_organization(user, organization)
+    if getattr(eval_template, "template_type", None) == "composite":
+        return _run_composite_eval(
+            eval_template,
+            inputs,
+            model,
+            user,
+            workspace,
+            eval_config=eval_config,
+            organization=organization,
+        )
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, organization=organization
@@ -333,16 +482,21 @@ def _run_eval(
     )
 
     # --- Cost tracking (caller-side, before engine call) ---
-    api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
-        user,
-        eval_template,
-        futureagi_eval,
-        gt_inputs,
-        model=model,
-        kb_id=kb_id,
-        workspace=workspace,
-        runtime_config=_engine_runtime_config,
-        organization=organization,
+    should_charge = _claim_standalone_eval_charge(evaluation_id)
+    api_call_log_row = (
+        _log_and_deduct_cost_for_standalone_eval(
+            user,
+            eval_template,
+            futureagi_eval,
+            gt_inputs,
+            model=model,
+            kb_id=kb_id,
+            workspace=workspace,
+            runtime_config=_engine_runtime_config,
+            organization=organization,
+        )
+        if should_charge
+        else None
     )
 
     # --- Run eval via unified engine ---
@@ -458,7 +612,7 @@ def _run_eval(
         billing_config = None
         if BillingConfig is not None:
             billing_config = BillingConfig.get()
-        if billing_config is not None:
+        if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             llm_cost = eval_cost.get("total_cost", 0)
@@ -484,31 +638,46 @@ def _run_eval(
                     ),
                 )
             ):
-                emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=_get_billing_event_type(
-                            api_call_type,
-                            # The caller's model counts only while the run
-                            # keeps its Jev label.
-                            model
-                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                            else None,
-                            getattr(result, "model_used", None),
-                            evaluator=evaluator,
-                        ),
-                        amount=credits,
-                        properties={
-                            "source": "standalone_v2",
-                            "source_id": str(eval_template.id),
-                            "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id)
-                            if api_call_log_row
-                            else None,
-                            **token_usage_properties(token_usage),
-                        },
-                    )
+                event_type = _get_billing_event_type(
+                    api_call_type,
+                    # The caller's model counts only while the run
+                    # keeps its Jev label.
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
+                    getattr(result, "model_used", None),
+                    evaluator=evaluator,
+                    eval_template=eval_template,
                 )
+                # Deterministic hosted code checks emit 1 completed check count
+                # (rated at $0.0005/check in Pricing V2), not fractional credit
+                # quantities on a judge meter.
+                is_code_check = _is_deterministic_code_eval(
+                    eval_template=eval_template,
+                    evaluator=evaluator,
+                    model=model,
+                    model_used=getattr(result, "model_used", None),
+                )
+                usage_event_kwargs: dict[str, Any] = {
+                    "org_id": str(organization.id),
+                    "event_type": event_type,
+                    "amount": 1,
+                    "properties": {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        "unit": "check" if is_code_check else "run",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        "raw_cost_usd": str(actual_cost),
+                        "log_id": str(api_call_log_row.log_id)
+                        if api_call_log_row
+                        else None,
+                        **token_usage_properties(token_usage),
+                    },
+                }
+                if evaluation_id:
+                    usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
+                emit(UsageEvent(**usage_event_kwargs))
 
     except Exception:
         pass  # Metering failure must not break the action
@@ -540,6 +709,9 @@ def _format_standalone_eval_result(
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    data = eval_result.get("data")
+    if isinstance(data, dict) and "children" in data:
+        result["data"] = data
     if skipped_step is not None:
         result[SKIPPED_STEP_KEY] = skipped_step
 
@@ -559,6 +731,7 @@ def _create_evaluation(
     *,
     workspace=None,
     on_created=None,
+    workspace_unpinned: bool = False,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
@@ -572,6 +745,11 @@ def _create_evaluation(
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
+    trace_data: dict[str, Any] | None = None
+    if trace_eval:
+        trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
     # The request's organization and workspace, as the async path stores: the
     # span check, result lookup and inline eval all use them.
@@ -592,11 +770,7 @@ def _create_evaluation(
         value=result.get("value"),
         status=status,
         error_localizer_enabled=error_localizer_enabled,
-        trace_data=(
-            {"span_id": span_id, "custom_eval_name": custom_eval_name}
-            if trace_eval
-            else None
-        ),
+        trace_data=trace_data,
     )
     if on_created is not None:
         on_created(evaluation)
@@ -637,6 +811,7 @@ def _run_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     result = _run_eval(
         eval_template,
@@ -666,6 +841,7 @@ def _run_standalone_eval(
             span_id,
             workspace=workspace,
             on_created=on_evaluation_created,
+            workspace_unpinned=workspace_unpinned,
         )
     except Exception:
         logger.exception(
@@ -735,6 +911,7 @@ def _run_batched_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -744,7 +921,7 @@ def _run_batched_standalone_eval(
     num_items = len(inputs[keys[0]])
     # Only passed when set, so callers without an Idempotency-Key see the
     # same call as before.
-    hook = {
+    hook: dict[str, Any] = {
         name: callback
         for name, callback in (
             ("on_evaluation_created", on_evaluation_created),
@@ -752,6 +929,8 @@ def _run_batched_standalone_eval(
         )
         if callback is not None
     }
+    if workspace_unpinned:
+        hook["workspace_unpinned"] = True
 
     for i in range(num_items):
         try:
@@ -964,10 +1143,13 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": "standalone_v2",
                                 "source_id": str(eval_template.id),
+                                "unit": "check",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(token_usage),
                             },
