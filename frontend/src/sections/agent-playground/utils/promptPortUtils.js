@@ -1,4 +1,5 @@
 import { PORT_DIRECTION, PORT_KEYS } from "./constants";
+import { resolveResponsePortSchema } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
 
 function getPromptConfiguration(config) {
   return config?.payload?.promptConfig?.[0]?.configuration || {};
@@ -21,7 +22,9 @@ export function getPromptResponseDataSchema(config) {
     "string";
 
   if (outputFormat !== "json") {
-    return { type: "string" };
+    // Follow the response format, as the backend does: the selected schema
+    // for a custom response schema, an object for JSON, otherwise a string.
+    return resolveResponsePortSchema(config?.modelConfig);
   }
 
   return (

@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getsphere.com/api-reference",
+    "sha256": "df35f581457f7ec27d45cbcc1f2e796da81efd896abea014343a165e926d14c8"
+  },
+  "tools": [
+    {
+      "name": "list_sphere_tax_calcs",
+      "title": "List Sphere Tax sphere tax calcs",
+      "description": "Retrieve a paginated list of sphere tax calcs from Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tax/calculations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sphere tax calcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sphere_tax_calc",
+      "title": "Get Sphere Tax sphere tax calc",
+      "description": "Fetch full details for one Sphere Tax sphere tax calc by sphere_tax_calc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tax/calculations/{sphere_tax_calc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "sphere_tax_calc_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere tax calc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_tax_calc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sphere_tax_calc",
+      "title": "Create Sphere Tax sphere tax calc",
+      "description": "Create a new sphere tax calc record in Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tax/calculations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "customer_location": {
+            "type": "object",
+            "description": "Country/state/postal"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Digital or physical lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "currency",
+          "customer_location",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sphere_tax_calc",
+      "title": "Update Sphere Tax sphere tax calc",
+      "description": "Update fields on an existing Sphere Tax sphere tax calc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tax/calculations/{sphere_tax_calc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "sphere_tax_calc_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere tax calc identifier"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "customer_location": {
+            "type": "object",
+            "description": "Country/state/postal"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Digital or physical lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_tax_calc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sphere_registrations",
+      "title": "List Sphere Tax sphere registrations",
+      "description": "Retrieve a paginated list of sphere registrations from Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/DEREGISTERED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sphere registrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sphere_registration",
+      "title": "Get Sphere Tax sphere registration",
+      "description": "Fetch full details for one Sphere Tax sphere registration by sphere_registration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/registrations/{sphere_registration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/DEREGISTERED"
+          },
+          "sphere_registration_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere registration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_registration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sphere_registration",
+      "title": "Create Sphere Tax sphere registration",
+      "description": "Create a new sphere registration record in Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/DEREGISTERED"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "tax_id": {
+            "type": "string",
+            "description": "Local VAT/GST number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "country",
+          "tax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sphere_registration",
+      "title": "Update Sphere Tax sphere registration",
+      "description": "Update fields on an existing Sphere Tax sphere registration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/registrations/{sphere_registration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/DEREGISTERED"
+          },
+          "sphere_registration_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere registration identifier"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "tax_id": {
+            "type": "string",
+            "description": "Local VAT/GST number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_registration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sphere_filings",
+      "title": "List Sphere Tax sphere filings",
+      "description": "Retrieve a paginated list of sphere filings from Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/filings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "UPCOMING/FILED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sphere filings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sphere_filing",
+      "title": "Get Sphere Tax sphere filing",
+      "description": "Fetch full details for one Sphere Tax sphere filing by sphere_filing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/filings/{sphere_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "UPCOMING/FILED/PAID"
+          },
+          "sphere_filing_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere filing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sphere_filings",
+      "title": "Search Sphere Tax sphere filings",
+      "description": "Search and filter Sphere Tax sphere filings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/filings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "UPCOMING/FILED/PAID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sphere filings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sphere_exemptions",
+      "title": "List Sphere Tax sphere exemptions",
+      "description": "Retrieve a paginated list of sphere exemptions from Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exemptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter validated IDs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sphere exemptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sphere_exemption",
+      "title": "Get Sphere Tax sphere exemption",
+      "description": "Fetch full details for one Sphere Tax sphere exemption by sphere_exemption_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exemptions/{sphere_exemption_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter validated IDs"
+          },
+          "sphere_exemption_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere exemption identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_exemption_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sphere_exemption",
+      "title": "Create Sphere Tax sphere exemption",
+      "description": "Create a new sphere exemption record in Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exemptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter validated IDs"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "tax_id": {
+            "type": "string",
+            "description": "Buyer VAT or resale cert"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "customer_id",
+          "tax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sphere_exemption",
+      "title": "Delete Sphere Tax sphere exemption",
+      "description": "Permanently delete a sphere exemption from Sphere Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/exemptions/{sphere_exemption_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "description": "Filter validated IDs"
+          },
+          "sphere_exemption_id": {
+            "type": "string",
+            "description": "Sphere Tax sphere exemption identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "sphere_exemption_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_sphere_vat_id",
+      "title": "Validate Global Tax/VAT ID",
+      "description": "Verify real-time EU VIES, UK, and international VAT/GST numbers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tax-ids/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tax_id": {
+            "type": "string",
+            "description": "VAT or GST number"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "tax_id",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "commit_sphere_tax_tx",
+      "title": "Commit Sphere Tax Ledger Entry",
+      "description": "Record a finalized invoice into Sphere's statutory tax filing ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tax/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calculation_id": {
+            "type": "string",
+            "description": "Sphere calculation UUID"
+          },
+          "invoice_reference": {
+            "type": "string",
+            "description": "Invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getsphere.com",
+        "required": [
+          "calculation_id",
+          "invoice_reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

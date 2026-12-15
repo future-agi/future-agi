@@ -9,6 +9,7 @@ import logger from "src/utils/logger";
 import { API_NODE_TYPES, NODE_TYPES } from "../../utils/constants";
 import { useSaveDraftContext } from "../saveDraftContext";
 import { buildPatchPayload } from "../NodeDrawer/forms/promptNodeFormUtils";
+import { resolveResponseFormatForApi } from "../NodeDrawer/nodeFormUtils";
 import { normalizePromptOutputPorts } from "../../utils/promptPortUtils";
 
 /**
@@ -28,6 +29,8 @@ function buildPromptTemplatePayload(config) {
   return {
     prompt_template_id: config?.prompt_template_id ?? null,
     prompt_version_id: config?.prompt_version_id ?? null,
+    template_format: config?.templateFormat ?? null,
+    response_format: resolveResponseFormatForApi(config?.modelConfig),
     messages: [
       {
         id: crypto.randomUUID(),

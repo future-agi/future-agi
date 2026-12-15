@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jirav"
+version: "1.0.0"
+name: "Jirav"
+description: "Driver-based FP&A and rolling forecast software built for startups and outsourced CFO firms."
+vendor:
+  name: "Jirav"
+  domains:
+    - "jirav.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "accounting-advisory"
+  - "finance"
+tags:
+  - "jirav"
+  - "rolling-forecast"
+  - "driver-based"
+  - "cfo"
+docsUrl: "https://docs.jirav.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.jirav.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

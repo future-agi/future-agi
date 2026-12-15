@@ -205,9 +205,9 @@ function buildPromptTemplateForApi(formConfig) {
       formConfig.modelConfig?.toolChoice ??
       "",
     template_format:
-      configuration?.templateFormat ??
-      configuration?.template_format ??
-      formConfig.templateFormat ??
+      configuration?.templateFormat ||
+      configuration?.template_format ||
+      formConfig.templateFormat ||
       "mustache",
     save_prompt_version: false,
   };

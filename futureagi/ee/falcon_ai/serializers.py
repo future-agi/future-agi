@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from ee.falcon_ai.models import Conversation, Message
 from ee.falcon_ai.saved_key_masking import mask_message
+from ee.falcon_ai.snapshot_results import scrub_message_tool_calls
 from tracer.serializers.filters import StrictInputSerializer
 
 
@@ -29,8 +30,25 @@ class MessageSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def to_representation(self, instance):
-        # Older rows can hold a full API key pair from create_api_key.
-        return mask_message(super().to_representation(instance))
+        data = super().to_representation(instance)
+        data["tool_calls"] = scrub_message_tool_calls(data.get("tool_calls"))
+        # Older rows can hold a full API key pair from create_api_key or raw storage URLs.
+        data = mask_message(data)
+        files = data.get("files")
+        if isinstance(files, list):
+            sanitized_files = []
+            for entry in files:
+                if isinstance(entry, dict) and entry.get("id"):
+                    sanitized_files.append(
+                        {
+                            **entry,
+                            "url": f"/falcon-ai/files/{entry['id']}/",
+                        }
+                    )
+                else:
+                    sanitized_files.append(entry)
+            data["files"] = sanitized_files
+        return data
 
 
 class ConversationListSerializer(serializers.ModelSerializer):

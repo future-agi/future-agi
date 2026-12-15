@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "creatomate"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/creatomate/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Creatomate API key"
+      help: "API credential from your Creatomate developer settings."
+      helpUrl: "https://creatomate.com/docs/api/introduction"
+  verify:
+    tool: "list_cm_renders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://creatomate.com/docs/api/introduction"
+    format: "openapi-3"
+    sha256: "55a469f02f5113cdf7abb98a51940ba375e96806e5142527e46b9e1acc706a0c"
+    licence: "Vendor API specification at creatomate.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://creatomate.com/docs/api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

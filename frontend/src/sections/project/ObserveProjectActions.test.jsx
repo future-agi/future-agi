@@ -1,6 +1,6 @@
 import { HelmetProvider } from "react-helmet-async";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import ObserveListView from "./ObserveListView";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import ProjectWrapperView from "./ProjectWrapperView";
@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   organizationRole: null,
   workspaceRole: "workspace_viewer",
   ready: true,
+  mutate: vi.fn(),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({
@@ -28,7 +29,7 @@ vi.mock("@tanstack/react-query", async (original) => ({
   ...(await original()),
   useQuery: () => ({ data: { totalRows: 1 } }),
   useQueryClient: () => ({}),
-  useMutation: () => ({ mutate: vi.fn() }),
+  useMutation: () => ({ mutate: state.mutate }),
 }));
 vi.mock("src/api/project/project-detail", () => {
   const data = { id: "project", name: "Example", sampling_rate: 0.5 };
@@ -37,6 +38,11 @@ vi.mock("src/api/project/project-detail", () => {
 vi.mock("./RightSection/ProjectRightSection", () => ({ default: () => null }));
 vi.mock("./ExperimentListView", () => ({ default: () => null }));
 vi.mock("./ProjectFtux", () => ({ default: () => null }));
+// The OTLP forwarding section reads the signed-in user's role from the auth
+// context, which these tests do not render.
+vi.mock("../project-detail/OtlpForwardingSettings", () => ({
+  default: () => null,
+}));
 vi.mock("../projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
@@ -56,6 +62,7 @@ beforeEach(() => {
   state.organizationRole = null;
   state.workspaceRole = "workspace_viewer";
   state.ready = true;
+  state.mutate.mockClear();
 });
 
 // The project grid is stubbed, so select a row the way the grid reports one.
@@ -122,6 +129,35 @@ describe("Observe project settings", () => {
     expect(
       screen.getByText("Ask a workspace admin for edit access."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps Update off for a viewer once the settings are valid", async () => {
+    openSettings();
+    // The form checks its values after the first render; until then Update is
+    // off for anyone. Wait past that, so only the role can keep it off.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    const update = screen.getByRole("button", { name: "update-project" });
+    expect(update).toBeDisabled();
+    fireEvent.click(update);
+    // The form validates before it submits; let that finish before checking.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(state.mutate).not.toHaveBeenCalled();
+  });
+
+  it("lets a member save the same settings", async () => {
+    state.workspaceRole = "workspace_member";
+    openSettings();
+
+    const update = screen.getByRole("button", { name: "update-project" });
+    await waitFor(() => expect(update).toBeEnabled());
+    fireEvent.click(update);
+
+    await waitFor(() =>
+      expect(state.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: "project", name: "Example" }),
+      ),
+    );
   });
 
   it("lets a member rename the project but not delete it", () => {

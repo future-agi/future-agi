@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "twilio"
+version: "1.0.0"
+name: "Twilio"
+description: "Send and inspect SMS/MMS messages, initiate voice calls, and manage phone numbers via Twilio."
+vendor:
+  name: "Twilio"
+  domains:
+    - "twilio.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "communication"
+  - "messaging"
+tags:
+  - "communication"
+  - "marketing"
+  - "messaging"
+docsUrl: "https://www.twilio.com/docs/usage/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.twilio.com/docs/usage/api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.twilio.com/docs/usage/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
