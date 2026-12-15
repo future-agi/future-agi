@@ -114,7 +114,7 @@ const LeftSection = ({
   const [edit, setEdit] = useState(false);
   const controllerRef = useRef(null);
   const websocketRef = useRef(null);
-  const promptStreamUrl = usePromptStreamUrl();
+  const getPromptStreamUrl = usePromptStreamUrl();
 
   // Helper function to update streamed text
   const setStreamedText = (updater) => {
@@ -172,23 +172,27 @@ const LeftSection = ({
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
       mutationFn: async (formData) => {
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
         let resolvedUrl;
         try {
           resolvedUrl =
-            typeof promptStreamUrl === "function"
-              ? await promptStreamUrl()
-              : promptStreamUrl;
+            typeof getPromptStreamUrl === "function"
+              ? await getPromptStreamUrl()
+              : getPromptStreamUrl;
         } catch (err) {
-          setIsGenerateVisible(false);
-          setStreamedText("");
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
+          resetImprovementState();
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
           throw err;
         }
         if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
-          setIsGenerateVisible(false);
-          setStreamedText("");
+          resetImprovementState();
           const err = new Error("Prompt stream WebSocket URL is unavailable");
           enqueueSnackbar("Failed to connect. Please try again.", {
             variant: "error",
@@ -202,10 +206,6 @@ const LeftSection = ({
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
