@@ -2927,6 +2927,374 @@ def test_source_scan_implies_the_key_an_sdk_call_does_not_pass(files, expected):
     assert detect_source_api_key_reads(_source_tarball(files)) == expected
 
 
+def test_source_scan_treats_multi_provider_sdk_file_as_model_provider_choice():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/core/llm.py": (
+                "def get_model(provider):\n"
+                '    if provider == "anthropic":\n'
+                '        return ChatAnthropic(model="claude-sonnet-4-20250514")\n'
+                '    if provider == "azure":\n'
+                '        return AzureChatOpenAI(azure_deployment="gpt-4o")\n'
+                '    if provider == "google":\n'
+                '        return ChatGoogleGenerativeAI(model="gemini-2.5-flash")\n'
+                '    if provider == "groq":\n'
+                '        return ChatGroq(model="llama-3.3-70b-versatile")\n'
+                '    return ChatOpenAI(model="gpt-4o")\n'
+            )
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    expected_keys = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    assert required == expected_keys
+    assert optional == []
+    assert nullable_required == expected_keys
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [[key] for key in expected_keys],
+        }
+    ]
+
+
+def test_multi_provider_selector_with_one_hard_provider_elsewhere_requires_only_hard_key():
+    """Wave 2 (agent-service-toolkit shape): src/core/llm.py selects across 5 providers
+    while helper files unconditionally build OpenAI(). Preflight must require ONLY
+    OPENAI_API_KEY and keep the other 4 selector providers optional."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/core/llm.py": (
+                "def get_model(provider):\n"
+                '    if provider == "anthropic":\n'
+                '        return ChatAnthropic(model="claude-sonnet-4-20250514")\n'
+                '    if provider == "azure":\n'
+                '        return AzureChatOpenAI(azure_deployment="gpt-4o")\n'
+                '    if provider == "google":\n'
+                '        return ChatGoogleGenerativeAI(model="gemini-2.5-flash")\n'
+                '    if provider == "groq":\n'
+                '        return ChatGroq(model="llama-3.3-70b-versatile")\n'
+                '    return ChatOpenAI(model="gpt-4o")\n'
+            ),
+            "src/voice/providers/openai_stt.py": "client = OpenAI()\n",
+            "src/voice/providers/openai_tts.py": "client = OpenAI()\n",
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    assert optional == []
+    assert nullable_required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+    ]
+
+    with_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert with_openai["missing"] == []
+    req_by_name = {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in with_openai["report"]["requirements"]
+        if item["environment_name"] in required
+    }
+    assert req_by_name == {
+        "ANTHROPIC_API_KEY": (False, "optional"),
+        "AZURE_OPENAI_API_KEY": (False, "optional"),
+        "GOOGLE_API_KEY": (False, "optional"),
+        "GROQ_API_KEY": (False, "optional"),
+        "OPENAI_API_KEY": (True, "configured"),
+    }
+
+    without_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert without_openai["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_source_scan_keeps_single_provider_sdk_file_hard_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    single_file = _source_tarball(
+        {"agent.py": 'llm = ChatAnthropic(model="claude-sonnet-4-20250514")\n'}
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(single_file)
+    assert (required, optional, nullable_required) == (["ANTHROPIC_API_KEY"], [], [])
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == ["ANTHROPIC_API_KEY"]
+    assert readiness["report"].get("credential_choices") in (None, [])
+
+    # Two separate files each implying one provider stay hard-required.
+    split_files = _source_tarball(
+        {
+            "a.py": 'llm = ChatAnthropic(model="claude-sonnet-4-20250514")\n',
+            "b.py": 'llm = ChatOpenAI(model="gpt-4o")\n',
+        }
+    )
+    assert detect_source_api_key_reads(split_files) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+    # Always-on paired clients inside a single function with no branching stay hard.
+    paired_in_fn = _source_tarball(
+        {
+            "agent.py": (
+                "def build():\n"
+                "    llm = OpenAI()\n"
+                "    judge = Anthropic()\n"
+                "    return llm, judge\n"
+            )
+        }
+    )
+    assert detect_source_api_key_reads(paired_in_fn) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+    # Always-on paired clients across separate methods of a class stay hard.
+    paired_methods = _source_tarball(
+        {
+            "agent.py": (
+                "class Agent:\n"
+                "    def __init__(self):\n"
+                "        self.llm = OpenAI()\n"
+                "    def judge(self):\n"
+                "        return Anthropic()\n"
+            )
+        }
+    )
+    assert detect_source_api_key_reads(paired_methods) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+    # Deeply nested Python expressions never crash preflight with RecursionError.
+    deep_expr = _source_tarball(
+        {
+            "agent.py": (
+                f"llm = OpenAI()\njudge = Anthropic()\nx = {'(' * 1500}1{')' * 1500}\n"
+            )
+        }
+    )
+    assert detect_source_api_key_reads(deep_expr) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+    # Same-vendor Google keys (GEMINI_API_KEY + GOOGLE_API_KEY) do not form an OR choice.
+    same_vendor_google = _source_tarball(
+        {
+            "agent.py": (
+                "def make_google(mode):\n"
+                '    if mode == "sdk":\n'
+                "        return genai.Client()\n"
+                '    return ChatGoogleGenerativeAI(model="gemini-2.5-flash")\n'
+            )
+        }
+    )
+    assert detect_source_api_key_reads(same_vendor_google) == (
+        ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+        [],
+        [],
+    )
+
+    # Guard clause returning None before a paired return must stay hard-required.
+    guard_then_paired_return = _source_tarball(
+        {
+            "agent.py": (
+                "def build(x):\n"
+                "    if not x:\n"
+                "        return None\n"
+                "    return OpenAI(), Anthropic()\n"
+            )
+        }
+    )
+    assert detect_source_api_key_reads(guard_then_paired_return) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+    # Unrelated `if`, `else`, `??`, ternaries, or `export default` in JS must NOT
+    # downgrade always-on clients (with or without semicolons).
+    for js_always_on in (
+        (
+            "const x = maybe ?? 3\n"
+            "const mode = flag ? 'a' : 'b'\n"
+            "const llm = new OpenAI()\n"
+            "const judge = new Anthropic()\n"
+            "if (process.argv[2]) main()\n"
+        ),
+        (
+            "class A {\n"
+            "  constructor() {\n"
+            "    if (debug) log('init')\n"
+            "    this.o = new OpenAI()\n"
+            "    this.a = new Anthropic()\n"
+            "  }\n"
+            "}\n"
+        ),
+        ("if (debug) log('x')\nopenai = new OpenAI()\nanthropic = new Anthropic()\n"),
+        ("this.m = o.c ? 'a' : 'b'\nthis.o = new OpenAI()\nthis.a = new Anthropic()\n"),
+        ("init(flag ? 1 : 2)\nnew OpenAI()\nnew Anthropic()\n"),
+        (
+            "const clients = { model: FAST ? 'mini' : 'gpt-4o', "
+            "openai: new OpenAI(), anthropic: new Anthropic() };\n"
+        ),
+        ("createAgent(fast ? 'a' : 'b', new OpenAI(), new Anthropic());\n"),
+        ("if (a) x()\nelse y()\nthis.o = new OpenAI()\nthis.a = new Anthropic()\n"),
+        ("export default new Agent(new OpenAI(), new Anthropic());\n"),
+        (
+            "class Agent {\n"
+            "  constructor() {\n"
+            "    // TODO: retries?\n"
+            "    this.openai = new OpenAI()\n"
+            "    this.anthropic = new Anthropic()\n"
+            "  }\n"
+            "}\n"
+        ),
+        (
+            "function setup() {\n"
+            "  // which model?\n"
+            "  openai = new OpenAI()\n"
+            "  anthropic = new Anthropic()\n"
+            "}\n"
+        ),
+        ("/* maybe? */\nthis.o = new OpenAI()\nthis.c = new Anthropic()\n"),
+        ("// what?\nthis.o = new OpenAI()\nthis.c = new Anthropic()\n"),
+    ):
+        assert detect_source_api_key_reads(
+            _source_tarball({"agent.ts": js_always_on})
+        ) == (
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+            [],
+            [],
+        )
+        from simulate.services.hosted_harness_gateway import _split_js_sdk_implied_keys
+
+        assert _split_js_sdk_implied_keys(
+            js_always_on, {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+        ) == ({"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}, set())
+
+    # Branched JS provider selectors (if/return and spaced ternary) form a choice.
+    js_selector = _source_tarball(
+        {
+            "llm.ts": (
+                "export function getModel(provider: string) {\n"
+                '  if (provider === "anthropic") return new ChatAnthropic();\n'
+                "  return new ChatOpenAI();\n"
+                "}\n"
+            )
+        }
+    )
+    assert detect_source_api_key_reads(js_selector) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+    js_ternary = _source_tarball(
+        {"llm.ts": "export const llm = useClaude ? new Anthropic() : new OpenAI();\n"}
+    )
+    assert detect_source_api_key_reads(js_ternary) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    # Vertex mode stripping Google from a branched selector leaves one provider -> stays hard.
+    vertex_and_openai = _source_tarball(
+        {
+            "agent.py": (
+                'GOOGLE_GENAI_USE_VERTEXAI = "true"\n'
+                "def get_model(provider):\n"
+                '    if provider == "google":\n'
+                "        return genai.Client()\n"
+                '    return ChatOpenAI(model="gpt-4o")\n'
+            )
+        }
+    )
+    assert detect_source_api_key_reads(vertex_and_openai) == (
+        ["OPENAI_API_KEY"],
+        [],
+        [],
+    )
+
+
 def test_sdk_key_scan_reads_only_the_call_arguments():
     from simulate.services.hosted_harness_gateway import (
         _JS_CALL_KEY_ARG_PASSED,
@@ -4765,8 +5133,11 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
         "platform.example.com",
     }
     # Controlled egress: the harness points the agent at a proxy that refuses every host outside this list.
-    allowed = dispatched["metadata"].get("egress_allowed_hosts")
+    # Unrestricted egress explicitly writes None so ALK does not fall back to security.allowed_egress_domains.
+    assert "egress_allowed_hosts" in dispatched["metadata"]
+    allowed = dispatched["metadata"]["egress_allowed_hosts"]
     assert allowed == (None if unrestricted else sorted(client.params.allowed_domains))
+    assert "egress_allowed_hosts" not in (job.payload.get("metadata") or {})
 
 
 @pytest.mark.django_db
@@ -12905,6 +13276,17 @@ def test_with_egress_allowed_hosts_excludes_remote_browser_provider_hosts_only()
         "agent.example.com",
         "api.browserbase.com",
     ]
+
+
+def test_with_egress_allowed_hosts_none_sets_explicit_null_without_mutating_payload():
+    original = _payload()
+    original["metadata"] = {"keep": "yes"}
+    unrestricted_doc = _with_egress_allowed_hosts(original, None)
+
+    assert "egress_allowed_hosts" in unrestricted_doc["metadata"]
+    assert unrestricted_doc["metadata"]["egress_allowed_hosts"] is None
+    assert unrestricted_doc["metadata"]["keep"] == "yes"
+    assert "egress_allowed_hosts" not in original["metadata"]
 
 
 @pytest.mark.django_db

@@ -24,6 +24,7 @@ from simulate.services.harness_failure_attribution import (
     new_incident_ref,
     parse_guest_failure_record,
     public_failure,
+    public_failure_for_dict,
     sanitize_public_text,
     validate_public_fields,
 )
@@ -2036,3 +2037,356 @@ class TestSentryCorrelationAllowlistContract:
             "job_id": str(attempt.job_id),
             "attempt_id": str(attempt.id),
         }
+
+
+class TestAgentDomainAndEgressAttribution:
+    """P1 & P2: guest domain='agent', harness_failure.{domain,code}, egress_blocked,
+    and chat_ingress_* attribution and security invariants."""
+
+    def test_agent_domain_without_code_attributes_user_actionable_no_incident(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": "We couldn't run this agent version in its environment",
+            "details": {
+                "harness_failure": {"domain": "agent", "code": None},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "agent_crashed_on_start"
+        assert pub["actions"] == ["edit_source", "retry"]
+        assert pub["incident_ref"] is None
+        assert pub["charge_waived"] is False
+
+    def test_harness_domain_is_never_trusted_and_stays_platform_internal(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "harness", "code": None},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    def test_harness_owned_beats_agent_domain_and_guest_code(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "code": "egress_blocked",
+                    "process": "tool-proxy",
+                },
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    def test_exit_code_2_stays_platform_internal_even_with_agent_domain(self):
+        verdict = attribute(
+            exit_code=2,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            agent_domain=True,
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        "code",
+        ["agent_reading_crashed", "agent_reading_timed_out", "held_build_expired"],
+    )
+    def test_platform_top_level_agent_domain_stays_platform_internal(self, code: str):
+        """Platform steps (reading sandbox, held builds, design review) write top-level
+        domain='agent' without details.harness_failure; they must NOT blame the user."""
+        failure = {
+            "domain": "agent",
+            "stage": "understanding_agent",
+            "code": code,
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    def test_harness_domain_with_egress_code_stays_platform_internal(self):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "harness", "code": "egress_blocked"},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        ("hf_code", "expected_public_code"),
+        [
+            ("egress_blocked", "egress_blocked"),
+            ("chat_ingress_failed", "agent_crashed_on_start"),
+            ("chat_ingress_configuration_invalid", "agent_crashed_on_start"),
+            ("agent_crashed_on_start", "agent_crashed_on_start"),
+        ],
+    )
+    def test_harness_failure_code_maps_precisely(
+        self, hf_code: str, expected_public_code: str
+    ):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "agent", "code": hf_code},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == expected_public_code
+        assert pub["actions"] == ["edit_source", "retry"]
+        assert pub["incident_ref"] is None
+        assert pub["charge_waived"] is False
+        if expected_public_code == "egress_blocked":
+            assert pub["message"] == COPY["egress_blocked"]
+
+    @pytest.mark.parametrize(
+        ("cause", "expected_public_code"),
+        [
+            ("egress_blocked", "egress_blocked"),
+            ("chat_ingress_failed", "agent_crashed_on_start"),
+            ("chat_ingress_configuration_invalid", "agent_crashed_on_start"),
+        ],
+    )
+    def test_egress_and_chat_ingress_map_via_platform_and_guest_v1(
+        self, cause: str, expected_public_code: str
+    ):
+        plat = attribute(
+            exit_code=None,
+            platform_cause=cause,
+            guest=None,
+            preflight_reason=None,
+        )
+        assert plat.attribution == Attribution.USER_ACTIONABLE
+        assert plat.code == expected_public_code
+
+        guest_verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause=cause),
+            preflight_reason=None,
+        )
+        assert guest_verdict.attribution == Attribution.USER_ACTIONABLE
+        assert guest_verdict.code == expected_public_code
+        assert guest_verdict.evidence_source == "guest"
+
+    def test_apply_failure_attribution_honors_harness_failure_domain_and_code(
+        self, settings
+    ):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+
+        # 1. domain="agent", code=None -> USER_ACTIONABLE / agent_crashed_on_start, no HX ref
+        attempt_agent = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure={
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "We couldn't run this agent version in its environment",
+                "details": {
+                    "harness_failure": {"domain": "agent", "code": None},
+                },
+            },
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt_agent,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+        assert verdict.evidence_source == "guest"
+        assert attempt_agent.failure_attribution == Attribution.USER_ACTIONABLE
+        assert attempt_agent.incident_ref is None
+        assert attempt_agent.terminal_failure["public_code"] == "agent_crashed_on_start"
+
+        # 2. domain="agent", code="egress_blocked" -> USER_ACTIONABLE / egress_blocked
+        attempt_egress = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure={
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {
+                    "harness_failure": {"domain": "agent", "code": "egress_blocked"},
+                },
+            },
+        )
+        egress_verdict, _ = _apply_failure_attribution(
+            attempt_egress,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert egress_verdict is not None
+        assert egress_verdict.attribution == Attribution.USER_ACTIONABLE
+        assert egress_verdict.code == "egress_blocked"
+        assert attempt_egress.incident_ref is None
+        assert attempt_egress.terminal_failure["public_code"] == "egress_blocked"
+
+        # 3. domain="harness", code=None -> PLATFORM_INTERNAL + incident_ref
+        attempt_harness = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure={
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {
+                    "harness_failure": {"domain": "harness", "code": None},
+                },
+            },
+        )
+        harness_verdict, _ = _apply_failure_attribution(
+            attempt_harness,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert harness_verdict is not None
+        assert harness_verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert harness_verdict.code == "internal_error"
+        assert harness_verdict.evidence_source == "guest"
+        assert attempt_harness.incident_ref is not None
+        assert attempt_harness.incident_ref.startswith("HX-")
+
+    @pytest.mark.parametrize(
+        ("hf_record", "expected_attr", "expected_code"),
+        [
+            (
+                {"domain": "agent", "code": "chat_ingress_configuration_invalid"},
+                Attribution.USER_ACTIONABLE,
+                "agent_crashed_on_start",
+            ),
+            (
+                {"domain": "agent", "code": "egress_blocked"},
+                Attribution.USER_ACTIONABLE,
+                "egress_blocked",
+            ),
+            (
+                {"domain": "agent", "code": None},
+                Attribution.USER_ACTIONABLE,
+                "agent_crashed_on_start",
+            ),
+            (
+                {"domain": "harness", "code": "chat_ingress_configuration_invalid"},
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+            ),
+            (
+                {
+                    "domain": "agent",
+                    "code": "chat_ingress_configuration_invalid",
+                    "process": "tool-proxy",
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+            ),
+            (
+                None,
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+            ),
+        ],
+    )
+    def test_repair_exhausted_honors_agent_domain_and_specific_code(
+        self, settings, hf_record, expected_attr, expected_code
+    ):
+        """Wave 2 (ambient-expense shape): generic guest reason_code='repair_exhausted'
+        with details.harness_failure.domain=='agent' attributes to USER_ACTIONABLE
+        (using the specific code if present, else agent_crashed_on_start), while
+        repair_exhausted without agent_domain or with harness_owned stays PI."""
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        details = {"harness_failure": hf_record} if hf_record is not None else {}
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "reason_code": "repair_exhausted",
+            "details": details,
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown", reason_code="repair_exhausted"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == expected_attr
+        assert verdict.code == expected_code
+        assert verdict.evidence_source == "guest"
+        if expected_attr == Attribution.USER_ACTIONABLE:
+            assert attempt.incident_ref is None
+        else:
+            assert attempt.incident_ref is not None
+            assert attempt.incident_ref.startswith("HX-")
+
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == expected_attr
+        assert pub["code"] == expected_code
+        assert pub["charge_waived"] is False

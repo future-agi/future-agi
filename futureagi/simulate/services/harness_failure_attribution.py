@@ -225,6 +225,11 @@ COPY: Mapping[str, str] = {
     "design_unfinished": (
         "The design ran out of time. Continue it from where it stopped."
     ),
+    "egress_blocked": (
+        "Your agent tried to reach a host that isn't allowed in the sandbox. "
+        "Add the required host to allowed egress domains (or configure it via "
+        "a *_BASE_URL credential) and retry."
+    ),
     "internal_error": "",
 }
 
@@ -357,6 +362,12 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
@@ -384,6 +395,12 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
@@ -916,6 +933,77 @@ def _language_from_guest(guest: GuestFailureRecord) -> str | None:
     return None
 
 
+def _harness_failure_dict(failure: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if not isinstance(failure, Mapping):
+        return {}
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_hf = details.get("harness_failure")
+    return raw_hf if isinstance(raw_hf, Mapping) else {}
+
+
+def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``details.harness_failure`` explicitly reports
+    ``domain == "agent"``. Never reads top-level ``failure.domain`` (which
+    platform steps use for e.g. ``agent_reading_crashed``) and never trusts
+    ``domain == "harness"``."""
+    harness_failure = _harness_failure_dict(failure)
+    return str(harness_failure.get("domain") or "").strip() == "agent"
+
+
+def enrich_guest_from_failure_dict(
+    guest: GuestFailureRecord | None,
+    failure: Mapping[str, Any] | None,
+) -> GuestFailureRecord | None:
+    """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
+    when ``guest`` has no already-mapped reason or v1 cause, unless the record
+    explicitly attributes the failure to a non-agent domain (e.g. ``harness``)."""
+    harness_failure = _harness_failure_dict(failure)
+    if str(harness_failure.get("domain") or "").strip() != "agent":
+        return guest
+    hf_code = str(harness_failure.get("code") or "").strip() or None
+    if not hf_code:
+        return guest
+    if guest is not None and (
+        (
+            guest.reason_code
+            and guest.reason_code != "repair_exhausted"
+            and guest.reason_code in REASON_ATTRIBUTION
+        )
+        or (guest.reason_code is None and guest.cause in _GUEST_V1_CAUSE_MAP)
+    ):
+        return guest
+    if hf_code in REASON_ATTRIBUTION:
+        if guest is None:
+            return GuestFailureRecord(cause="unknown", reason_code=hf_code)
+        return GuestFailureRecord(
+            cause=guest.cause,
+            reason_code=hf_code,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    if hf_code in _GUEST_V1_CAUSE_MAP:
+        if guest is None:
+            return GuestFailureRecord(cause=hf_code)
+        return GuestFailureRecord(
+            cause=hf_code,
+            reason_code=None,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    return guest
+
+
 def attribute(
     *,
     exit_code: int | None,
@@ -926,6 +1014,7 @@ def attribute(
     message: str | None = None,
     log_tail: str | None = None,
     harness_owned: bool = False,
+    agent_domain: bool = False,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
     ``message`` (and optional ``log_tail``) is an authoring validation failure's
@@ -962,6 +1051,7 @@ def attribute(
         and guest is None
         and platform_cause is None
         and preflight_reason is None
+        and not agent_domain
     ):
         return FailureVerdict(
             attribution=Attribution.PLATFORM_INTERNAL,
@@ -1033,7 +1123,15 @@ def attribute(
 
     # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
     if guest is not None:
-        if guest.reason_code and guest.reason_code in REASON_ATTRIBUTION:
+        if (
+            guest.reason_code
+            and guest.reason_code in REASON_ATTRIBUTION
+            and not (
+                guest.reason_code == "repair_exhausted"
+                and agent_domain
+                and not harness_owned
+            )
+        ):
             return FailureVerdict(
                 attribution=REASON_ATTRIBUTION[guest.reason_code],
                 code=PUBLIC_CODE_FOR_REASON[guest.reason_code],
@@ -1052,6 +1150,17 @@ def attribute(
                 signature=signature,
                 language=_language_from_guest(guest),
             )
+
+    # 4b. Guest failure record explicitly reporting domain="agent" (never trusts
+    # domain="harness", and never overrides harness_owned from step 3a).
+    if agent_domain and not harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.USER_ACTIONABLE,
+            code="agent_crashed_on_start",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
 
     # 5. Anything else -> platform_internal (D1).
     # Never waive charges on an unclassified fallback (D3).
@@ -1266,6 +1375,7 @@ def _verdict_from_failure_dict(
     raw_details = safe_failure.get("details")
     details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
     is_harness_owned = harness_owned_failure(safe_failure)
+    is_agent_domain = agent_domain_failure(safe_failure)
     is_authoring_validation = raw_code == AUTHORING_VALIDATION_FAILED
 
     guest: GuestFailureRecord | None = None
@@ -1314,6 +1424,8 @@ def _verdict_from_failure_dict(
     elif safe_failure.get("domain") == "infrastructure":
         platform_cause = raw_code if raw_code in _PLATFORM_INFRA_CAUSES else None
 
+    guest = enrich_guest_from_failure_dict(guest, safe_failure)
+
     return attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
@@ -1329,6 +1441,7 @@ def _verdict_from_failure_dict(
             else None
         ),
         harness_owned=is_harness_owned,
+        agent_domain=is_agent_domain,
     )
 
 

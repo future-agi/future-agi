@@ -2024,6 +2024,16 @@ def _connector_credential_readiness(
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
+    elif not remote:
+        # When at least one model provider key is unconditionally required
+        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
+        # other model-provider keys that appeared only via nullable alternatives
+        # (e.g. a multi-provider selector file) remain optional rather than required.
+        required_api_keys -= (
+            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
+            - strict_model_keys
+            - safe_scan_required
+        )
     api_keys = (
         []
         if remote
@@ -3500,6 +3510,7 @@ def _rerun_credentials_agent(
         changed_set_runnable,
         own_credential_set,
         preflight_agent_version,
+        preflight_failure_attribution,
         public_preflight_report,
     )
     from simulate.services.harness_versioning.versions import pins_runs
@@ -3554,6 +3565,7 @@ def _rerun_credentials_agent(
             "The changed credentials didn't pass their check, so nothing was rerun",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(version.id),
                 "preflight_report": public_preflight_report(result.report),
             },

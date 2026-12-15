@@ -481,6 +481,7 @@ def test_harness_correlation_fields_survive_full_capture_pipeline(monkeypatch):
         ("attribution", "platform_internal"),
         ("code", "internal_error"),
         ("code", "agent_crashed_on_start"),
+        ("code", "egress_blocked"),
         ("code", "tool_not_bound"),
         ("code", "voice_transport_unsupported"),
         ("exit_code", "none"),
