@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "databox"
+version: "1.0.0"
+name: "Databox"
+description: "Executive KPI scorecards, custom metric push API, and goal tracking boards."
+vendor:
+  name: "Databox"
+  domains:
+    - "databox.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "kpi-dashboards"
+  - "reporting"
+  - "metrics"
+tags:
+  - "databox"
+  - "databoards"
+  - "kpis"
+  - "scorecards"
+docsUrl: "https://developers.databox.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.databox.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

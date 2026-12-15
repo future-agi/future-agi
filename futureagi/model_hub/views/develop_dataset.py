@@ -320,7 +320,10 @@ from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_limit_reached_response,
+)
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
     get_recommendations,
@@ -328,7 +331,11 @@ from model_hub.views.utils.utils import (
     validate_file_url,
 )
 from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    APICallStatusChoices,
+    APICallTypeChoices,
+)
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
@@ -1178,7 +1185,7 @@ class AddRowsFromFile(CreateAPIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---
@@ -1273,7 +1280,7 @@ class CloneDatasetView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
@@ -1497,7 +1504,9 @@ class AddAsNewDataset(APIView):
                         or call_log_row.status
                         == APICallStatusChoices.RESOURCE_LIMIT.value
                     ):
-                        return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                        return dataset_row_limit_reached_response(
+                            ROW_LIMIT_REACHED_MESSAGE
+                        )
                     call_log_row.status = APICallStatusChoices.SUCCESS.value
                     call_log_row.save()
             # ---------------------------------------------------------
@@ -1879,8 +1888,11 @@ class ColumnConfigView(APIView):
         responses={200: ColumnConfigResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, column_id):
+        from model_hub.utils.workspace_scope import request_workspace_filter
+
         column = get_object_or_404(
             Column,
+            request_workspace_filter(request, field_name="dataset__workspace"),
             id=column_id,
             dataset__organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -3263,7 +3275,7 @@ class GetDatasetTableView(APIView):
                     "file_processing_status", ""
                 )
 
-                if (
+                if _is_active_file_import_status(dataset_config) or (
                     len(column_config) == 0
                     and file_processing_status
                     and file_processing_status not in ["completed", "failed"]
@@ -3433,7 +3445,7 @@ class GetDatasetTableView(APIView):
             file_processing_status = dataset_config.get("file_processing_status", "")
             is_processing_data = False
 
-            if (
+            if _is_active_file_import_status(dataset_config) or (
                 len(column_config) == 0
                 and file_processing_status
                 and file_processing_status not in ["completed", "failed"]
@@ -3489,7 +3501,7 @@ class GetDatasetTableView(APIView):
             )
             if synthetic_error and synthetic_error not in error_messages:
                 error_messages.append(synthetic_error)
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3522,14 +3534,54 @@ class GetDatasetTableView(APIView):
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
-                response_data["synthetic_dataset_percentage"] = (
-                    task_manager.get_progress(dataset_id=dataset.id, request_uuid=None)
-                )
+                task_info = task_manager.get_task_info(str(dataset.id))
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
+                    )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
-                        op="get", dataset_id=dataset.id
+                        op="get", dataset_id=str(dataset.id)
                     )
                 )
+                if dataset.synthetic_dataset_config:
+                    task_failed = (
+                        isinstance(task_info, dict)
+                        and task_info.get("status") == "failed"
+                    )
+                    config_failed = (
+                        dataset_config.get("synthetic_generation_status") == "failed"
+                    )
+                    dataset_failed = (
+                        getattr(dataset, "status", None) == StatusType.FAILED.value
+                    )
+                    if task_failed or config_failed or dataset_failed:
+                        response_data["synthetic_dataset_status"] = "failed"
+                        response_data["synthetic_dataset_error"] = (
+                            (
+                                task_info.get("error")
+                                if isinstance(task_info, dict)
+                                else None
+                            )
+                            or dataset_config.get("synthetic_generation_error")
+                            or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
+                        )
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
+                        response_data["synthetic_dataset_status"] = "completed"
+                        response_data["synthetic_dataset_error"] = None
+                    else:
+                        response_data["synthetic_dataset_status"] = "running"
+                        response_data["synthetic_dataset_error"] = None
 
             exact_checkpoint()
             if snapshot_bound:
@@ -4341,6 +4393,23 @@ class GetExperimentDatasetTableView(APIView):
             )
 
 
+def _resolve_source_choice(raw_source: str | None) -> str | None:
+    """Resolve a column source query/body param against both SourceChoices values
+    (e.g. ``run_prompt``, ``others``) and enum member names (e.g. ``RUN_PROMPT``,
+    ``OTHERS``), returning the canonical stored value or ``None`` if unknown."""
+    if not isinstance(raw_source, str):
+        return None
+    normalized = raw_source.strip()
+    if not normalized:
+        return None
+    lower = normalized.lower()
+    upper = normalized.upper()
+    for choice in SourceChoices:
+        if choice.value.lower() == lower or choice.name.upper() == upper:
+            return choice.value
+    return None
+
+
 class GetColumnDetailView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4368,10 +4437,13 @@ class GetColumnDetailView(APIView):
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source and getattr(SourceChoices, source, None):
-                    sources = [source]
+                if source is not None and str(source).strip() != "":
+                    resolved_source = _resolve_source_choice(source)
+                    if resolved_source is None:
+                        return self._gm.bad_request(f"Invalid source: {source}")
+                    sources = [resolved_source]
                 else:
-                    if not include_prompt or include_prompt.lower() == "false":
+                    if not include_prompt or str(include_prompt).lower() == "false":
                         sources = [SourceChoices.OTHERS.value]
                     else:
                         sources = [
@@ -4851,9 +4923,13 @@ class GetCellDataView(APIView):
             # Get dataset
             # dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             # Get cells for specified rows and columns
             cells = Cell.objects.filter(
-                # dataset=dataset,
+                request_workspace_filter(
+                    request, field_name="column__dataset__workspace"
+                ),
                 row_id__in=row_ids,
                 column_id__in=column_ids,
                 deleted=False,
@@ -4946,9 +5022,7 @@ class AddStaticColumnView(APIView):
                     name=new_column_name,
                     data_type=column_type,
                     source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
                 )
@@ -4983,6 +5057,8 @@ class AddStaticColumnView(APIView):
 
             return self._gm.success_response("Column added successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding static column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5051,9 +5127,7 @@ class AddMultipleStaticColumnsView(APIView):
                     new_column_names.append(new_column_name)
                     column_types.append(column_type)
                     sources.append(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     )
 
                 # Check for duplicate names in the request
@@ -5334,6 +5408,8 @@ class DeleteRowView(APIView):
 
             return self._gm.success_response("Row deleted successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the row: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5384,7 +5460,7 @@ class AddEmptyRowsView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
@@ -5426,6 +5502,8 @@ class AddEmptyRowsView(APIView):
                 f"Successfully added {num_rows} empty row(s)"
             )
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding empty rows: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5482,7 +5560,7 @@ class AddSDKRowsView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---
@@ -5608,7 +5686,7 @@ class ManuallyCreateDatasetView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
@@ -5732,6 +5810,29 @@ class AddDataRowsView(APIView):
                         f"{', '.join(unknown)}. Create the columns before adding rows."
                     )
 
+            # Support idempotent retries when callers supply stable row IDs.
+            # Only rows already present in this exact dataset are skipped;
+            # identical cell values without matching IDs still create new rows.
+            provided_ids = [row_data["id"] for row_data in rows if row_data.get("id")]
+            existing_in_dataset = (
+                set(
+                    Row.objects.filter(
+                        dataset=dataset, id__in=provided_ids, deleted=False
+                    ).values_list("id", flat=True)
+                )
+                if provided_ids
+                else set()
+            )
+            rows_to_insert = [
+                row_data
+                for row_data in rows
+                if not (row_data.get("id") and row_data["id"] in existing_in_dataset)
+            ]
+            if not rows_to_insert:
+                return self._gm.success_response(
+                    {"message": get_error_message("ROW_ADDED_SUCCESSFULLY")}
+                )
+
             # Validate row limit
             organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -5739,7 +5840,7 @@ class AddDataRowsView(APIView):
             existing_rows_count = Row.objects.filter(
                 dataset=dataset, deleted=False
             ).count()
-            new_rows_count = len(rows)
+            new_rows_count = len(rows_to_insert)
             prospective_total = existing_rows_count + new_rows_count
 
             if log_and_deduct_cost_for_resource_request is not None:
@@ -5753,7 +5854,7 @@ class AddDataRowsView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
@@ -5766,8 +5867,21 @@ class AddDataRowsView(APIView):
                 max_order = -1
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
+                # Re-check inside the transaction in case a timed-out first
+                # attempt committed concurrently with this retry.
+                if provided_ids:
+                    committed_ids = set(
+                        Row.objects.filter(
+                            dataset=dataset, id__in=provided_ids, deleted=False
+                        ).values_list("id", flat=True)
+                    )
+                    rows_to_insert = [
+                        row_data
+                        for row_data in rows_to_insert
+                        if not (row_data.get("id") and row_data["id"] in committed_ids)
+                    ]
                 # Create rows and cells
-                for index, row_data in enumerate(rows):
+                for index, row_data in enumerate(rows_to_insert):
                     new_row = Row.objects.create(
                         id=row_data.get("id", str(uuid.uuid4())),
                         dataset=dataset,
@@ -5792,7 +5906,9 @@ class AddDataRowsView(APIView):
                                 for cell in row_data["cells"]
                                 if cell["column_name"] == column.name
                             )
-                            cell_value = cell_data.get("value", "")
+                            cell_value = _serialize_cell_value(
+                                column.data_type, cell_data.get("value", "")
+                            )
 
                             try:
                                 if (
@@ -5862,6 +5978,29 @@ class AddDataRowsView(APIView):
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_ADD_DATA_TO_ROWS")
             )
+
+
+_ACTIVE_FILE_PROCESSING_STATUSES = frozenset({"queued", "processing", "creating_cells"})
+
+
+def _is_active_file_import_status(dataset_config: Any) -> bool:
+    """Return True while a background file import has not finished writing cells."""
+    if not isinstance(dataset_config, dict):
+        return False
+    status_val = dataset_config.get("file_processing_status", "")
+    return isinstance(status_val, str) and (
+        status_val in _ACTIVE_FILE_PROCESSING_STATUSES
+    )
+
+
+def _serialize_cell_value(data_type: str, value: Any) -> Any:
+    """Encode native dict/list values as JSON strings for json/array TextField cells."""
+    if data_type in (
+        DataTypeChoices.JSON.value,
+        DataTypeChoices.ARRAY.value,
+    ) and isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return value
 
 
 class DatasetDeleteSerializer(serializers.Serializer):
@@ -5982,6 +6121,8 @@ class UpdateColumnNameView(APIView):
 
             return self._gm.success_response("Column name updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating column name: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6145,6 +6286,8 @@ class EditDatasetBehaviorView(APIView):
 
             return self._gm.success_response("Dataset behavior updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in editing the dataset behavior: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6248,12 +6391,11 @@ class UpdateCellValueView(APIView):
             payload = request.validated_data
             row_id = payload.get("row_id")
             column_id = payload.get("column_id")
-            new_value = payload.get("new_value", "")
-
-            if not all([row_id, column_id]):
+            if not all([row_id, column_id]) or "new_value" not in payload:
                 return self._gm.bad_request(
                     get_error_message("MISSING_ROW_ID_COLUMN_ID_AND_NEW_VALUE")
                 )
+            new_value = payload.get("new_value")
 
             dataset_pk = (
                 _request_dataset_queryset(request)
@@ -6602,6 +6744,8 @@ class UpdateCellValueView(APIView):
             # insert_embeddings_task.delay(cell_id=cell.id)
             return self._gm.success_response("Cell value updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating the cell value: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -8991,17 +9135,16 @@ class EditAndRunUserEvalView(APIView):
                 # The knowledge base is checked before the template copy and
                 # swap below, so a refusal writes nothing.
                 new_kb_id = request_data.get("kb_id")
-                kb_organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    new_kb_id
-                    and str(new_kb_id) != str(eval_metric.kb_id or "")
-                    and not KnowledgeBaseFile.no_workspace_objects.filter(
-                        id=new_kb_id, organization=kb_organization
-                    ).exists()
-                ):
-                    raise ValueError("Knowledge base not found")
+                if new_kb_id and str(new_kb_id) != str(eval_metric.kb_id or ""):
+                    from model_hub.utils.eval_knowledge_base import (
+                        resolve_eval_knowledge_base,
+                    )
+
+                    resolve_eval_knowledge_base(
+                        new_kb_id,
+                        organization=getattr(request, "organization", None),
+                        workspace=getattr(request, "workspace", None),
+                    )
 
                 if save_as_template:
                     template = eval_metric.template
@@ -10057,7 +10200,9 @@ class PreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
                 protect_flash=protect_flash,
@@ -10094,6 +10239,7 @@ class PreviewRunEvalView(APIView):
                         dataset_id,
                         model,
                         runtime_config,
+                        organization=_request_organization(request),
                     )
                     futures.append(future)
 
@@ -10148,6 +10294,11 @@ class GetProviderStatusView(APIView):
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
+                if (
+                    provider_id == LiteLlmModelProvider.PALM.value
+                    and provider_id not in existing_keys_dict
+                ):
+                    continue
                 key_info = existing_keys_dict.get(provider_id, {})
                 provider_status.append(
                     {
@@ -11148,7 +11299,15 @@ class AddApiColumnView(APIView):
                 return redirect_message(response.status_code), {
                     "response_status": response.status_code
                 }
-            response.raise_for_status()
+            if response.status_code >= 400:
+                reason = (getattr(response, "reason", None) or "").strip()
+                detail = f" ({reason})" if reason else ""
+                message = (
+                    f"API request failed with status {response.status_code}{detail}."
+                )
+                if raise_errors:
+                    raise ApiColumnError(message)
+                return message, {"response_status": response.status_code}
             text = response_text(response)
 
             # Process response based on output_type
@@ -11939,7 +12098,14 @@ class AddVectorDBColumnView(APIView):
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
-            embedding_config = config.get("embedding_config", {})
+            from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+            raw_embedding_config = (
+                config.get("embedding_config") if isinstance(config, dict) else None
+            )
+            if _invalid_embedding_config(raw_embedding_config):
+                raise ValueError("Invalid embedding_config")
+            embedding_config = raw_embedding_config or {}
             embedding_type = embedding_config.get("type", "")
             if embedding_type == "openai":
                 embedding_vector = model_manager.get_embeddings(
@@ -12185,7 +12351,14 @@ class AddVectorDBColumnView(APIView):
         weaviate = load_extra("weaviate", "vectordb")
         AuthApiKey = weaviate.AuthApiKey
 
-        embedding_config = config.get("embedding_config", {})
+        from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+        raw_embedding_config = (
+            config.get("embedding_config") if isinstance(config, dict) else None
+        )
+        if _invalid_embedding_config(raw_embedding_config):
+            raise ValueError("Invalid embedding_config")
+        embedding_config = raw_embedding_config or {}
         embedding_type = embedding_config.get("type", "")
         key = None
         if embedding_type:
@@ -13710,7 +13883,7 @@ class DuplicateRowsView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             source_cells = Cell.objects.filter(
@@ -13820,18 +13993,32 @@ class DuplicateDatasetView(APIView):
                     return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
             source_row_count = source_rows.count()
 
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
                     workspace=request.workspace,
                 )
                 refusal = dataset_add_refusal(call_log_row_entry)
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
+
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    organization=organization,
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": source_row_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
 
             # Create new dataset with copied attributes
             new_dataset = Dataset.objects.create(
@@ -13852,6 +14039,12 @@ class DuplicateDatasetView(APIView):
                 user=request.user,
                 workspace=getattr(request, "workspace", None),
             )
+            if call_log_row_entry is not None:
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
+            if call_log_row is not None:
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Copy columns
             column_id_mapping = {}  # Map old column IDs to new ones
@@ -13901,22 +14094,6 @@ class DuplicateDatasetView(APIView):
 
             new_rows = []
             new_cells = []
-
-            if log_and_deduct_cost_for_resource_request is not None:
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    api_call_type=APICallTypeChoices.ROW_ADD.value,
-                    config={"total_rows": source_row_count},
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
             # Process in batches of 1000 rows
             batch_size = 1000
             for i in range(0, source_rows.count(), batch_size):
@@ -14024,6 +14201,49 @@ class MergeDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Source dataset not found")
+            if source_dataset.id == target_dataset.id:
+                return self._gm.bad_request(
+                    "Source and target datasets cannot be the same"
+                )
+
+            if selected_all_rows:
+                if row_ids and len(row_ids) > 0:
+                    source_rows = Row.objects.exclude(id__in=row_ids).filter(
+                        dataset=source_dataset, deleted=False
+                    )
+                else:
+                    source_rows = Row.objects.filter(
+                        dataset=source_dataset, deleted=False
+                    )
+            else:
+                source_rows = Row.objects.filter(
+                    id__in=row_ids, dataset=source_dataset, deleted=False
+                )
+                if source_rows.count() != len(row_ids):
+                    return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
+
+            new_rows_count = source_rows.count()
+            existing_rows_count = Row.objects.filter(
+                dataset=target_dataset, deleted=False
+            ).count()
+            if (
+                new_rows_count > 0
+                and log_and_deduct_cost_for_resource_request is not None
+            ):
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": existing_rows_count + new_rows_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Get max order of target dataset to append rows at the end
             last_row = (
@@ -14126,25 +14346,10 @@ class MergeDatasetView(APIView):
                 target_dataset.save()
 
             # Copy rows and cells in batches
-            if selected_all_rows:
-                if row_ids and len(row_ids) > 0:
-                    source_rows = Row.objects.exclude(id__in=row_ids).filter(
-                        dataset=source_dataset, deleted=False
-                    )
-                else:
-                    source_rows = Row.objects.filter(
-                        dataset=source_dataset, deleted=False
-                    )
-            else:
-                source_rows = Row.objects.filter(
-                    id__in=row_ids, dataset=source_dataset, deleted=False
-                )
-                if source_rows.count() != len(row_ids):
-                    return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
             batch_size = 1000
             current_order = max_order + 1
 
-            for i in range(0, source_rows.count(), batch_size):
+            for i in range(0, new_rows_count, batch_size):
                 batch_rows = source_rows[i : i + batch_size]
                 new_rows = []
                 new_cells = []
@@ -14197,7 +14402,7 @@ class MergeDatasetView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Datasets merged successfully",
-                    "rows_added": source_rows.count(),
+                    "rows_added": new_rows_count,
                     "new_columns_created": len(new_columns),
                     "columns_mapped": len(column_mapping) - len(new_columns),
                 }
@@ -16525,7 +16730,9 @@ class ComparePreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
             )
@@ -17611,30 +17818,44 @@ class ExistingKnowledgeBaseView(APIView):
                 if error is not None:
                     table_rows[-1]["error"] = error
 
+            kb_obj = kb.first()
+            active_kb_files = kb_obj.files.filter(deleted=False)
+            processing_files = active_kb_files.filter(
+                status=StatusType.PROCESSING.value
+            ).count()
+            deleting_files = active_kb_files.filter(
+                status=StatusType.DELETING.value
+            ).count()
+            failed_files = active_kb_files.filter(
+                status__in=[StatusType.FAILED.value, StatusType.ERROR.value]
+            ).count()
+            completed_files = active_kb_files.filter(
+                status=StatusType.COMPLETED.value
+            ).count()
+
             count = 0
-            kb_status = StatusType.COMPLETED.value
-            processing_files = (
-                kb.first()
-                .files.filter(status=StatusType.PROCESSING.value, deleted=False)
-                .all()
-                .count()
-            )
-            deleting_files = (
-                kb.first()
-                .files.filter(status=StatusType.DELETING.value, deleted=False)
-                .all()
-                .count()
-            )
-            if processing_files > 0:
-                count = processing_files
-                kb_status = StatusType.PROCESSING.value
             if deleting_files > 0:
                 count = deleting_files
                 kb_status = StatusType.DELETING.value
+            elif processing_files > 0:
+                count = processing_files
+                kb_status = StatusType.PROCESSING.value
+            elif failed_files > 0 and completed_files == 0:
+                count = failed_files
+                kb_status = StatusType.FAILED.value
+            elif failed_files > 0 and completed_files > 0:
+                count = failed_files
+                kb_status = StatusType.PARTIAL_COMPLETED.value
+            elif completed_files > 0:
+                kb_status = StatusType.COMPLETED.value
+            else:
+                kb_status = (
+                    kb_obj.status if kb_obj is not None else None
+                ) or StatusType.NOT_STARTED.value
 
             response = {
                 "table_data": table_rows,
-                "last_updated": kb.first().updated_at,
+                "last_updated": kb_obj.updated_at,
                 "status": kb_status,
                 "status_count": count,
                 "total_rows": len(data),
@@ -18127,3 +18348,6 @@ class KnowledgeBaseRetryIndexingView(APIView):
                 "detail": "Re-indexing started",
             }
         )
+
+
+ExistingKnowledgeBaseView.post._read_query_post = True

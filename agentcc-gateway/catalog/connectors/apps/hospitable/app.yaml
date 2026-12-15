@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hospitable"
+version: "1.0.0"
+name: "Hospitable"
+description: "Automate rental guest messaging, calendar availability, reviews, and payouts via Hospitable."
+vendor:
+  name: "Hospitable"
+  domains:
+    - "hospitable.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "short-term-rentals"
+  - "hospitality"
+  - "automation"
+tags:
+  - "hospitable"
+  - "guest-messaging"
+  - "smart-locks"
+  - "calendar"
+docsUrl: "https://developer.hospitable.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.hospitable.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

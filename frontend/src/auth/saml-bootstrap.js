@@ -1,4 +1,5 @@
 import axios from "src/utils/axios";
+import { clearRefreshCredential } from "src/auth/context/jwt/refresh-credential";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -53,7 +54,7 @@ export function bootstrapSamlSession() {
   localStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
 
   localStorage.setItem("accessToken", token);
-  localStorage.removeItem("refreshToken");
+  clearRefreshCredential();
   localStorage.removeItem("rememberMe");
   localStorage.removeItem("sosMode");
   localStorage.removeItem("redirectUrl");

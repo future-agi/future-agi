@@ -13,12 +13,16 @@ Flow:
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 import aiohttp
 from livekit import rtc
 
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
 from tracer.services.simulation_mark import simulation_provider_metadata
+
+if TYPE_CHECKING:
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
 
 logger = logging.getLogger(__name__)
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gupshup"
+version: "1.0.0"
+name: "Gupshup"
+description: "Conversational messaging CPaaS powering WhatsApp Business, RCS, Instagram DM, and SMS bots."
+vendor:
+  name: "Gupshup"
+  domains:
+    - "gupshup.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "conversational-messaging"
+  - "whatsapp-api"
+  - "cpaas"
+tags:
+  - "whatsapp"
+  - "rcs"
+  - "bots"
+  - "messaging"
+docsUrl: "https://docs.gupshup.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gupshup.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

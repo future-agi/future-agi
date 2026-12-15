@@ -1,0 +1,70 @@
+# Ramp's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. A connection acts as the Ramp user who signs in. Ramp requires a custom client's exact redirect URI to be allowlisted first, and connections expire after 30 days. The scopes are the ones the
+# server advertises. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: ramp
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.ramp.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.ramp.com/oauth/authorize?auth_level=auto
+    tokenUrl: https://api.ramp.com/developer/v1/token/pkce
+    scopes: [transactions:read, cards:read, bills:read, reimbursements:read, approvals:read, vendors:read, users:read, accounting:read, reporting:read, ask_ramp]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://api.ramp.com/developer/v1/token/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: ramp-mcp
+  help: "Ask Ramp to allow this callback URL first; connections expire after 30 days."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://agents.ramp.com/docs/guides/connecting
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://agents.ramp.com/docs/guides/connecting
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://agents.ramp.com/docs/guides/connecting
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.ramp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.ramp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.ramp.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.ramp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.ramp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.ramp.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }
