@@ -16,10 +16,14 @@ caller writes only with write access to the context's workspace.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Q
 
 from ai_tools.base import ToolContext, ToolResult
+
+if TYPE_CHECKING:
+    from tracer.models.project import Project
 
 
 def caller_reads_organization_without_workspace(context: ToolContext | None) -> bool:
@@ -80,3 +84,80 @@ def write_refusal(context: ToolContext) -> ToolResult | None:
     if user is None or workspace is None or not user.can_write_to_workspace(workspace):
         return ToolResult.permission_denied("Workspace write access is required.")
     return None
+
+
+def resolve_ch_trace_project(
+    trace_id: object,
+    context: ToolContext,
+    *,
+    reader: Any | None = None,
+    preferred_project_id: str | None = None,
+) -> tuple[Project | None, str | None]:
+    """Resolve a ClickHouse-only trace's authorized PG ``Project``.
+
+    Collector traces write spans directly to ClickHouse without creating a
+    PostgreSQL ``Trace`` row. This resolves the trace strictly within the
+    caller's authorized project scope using the span reader's ``project_ids``
+    filter, refusing cross-workspace projects as not found and refusing
+    ambiguous multi-project trace IDs when no ``preferred_project_id`` pins
+    the project.
+
+    Returns ``(project, error_message)``. When ``project`` is ``None`` and
+    ``error_message`` is ``None``, the trace does not exist in scope.
+    """
+    from contextlib import nullcontext
+
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2 import get_reader
+
+    trace_id_str = str(trace_id)
+    scoped_projects = Project.no_workspace_objects.filter(
+        project_scope_q(context, project_prefix="")
+    )
+    scoped_project_ids: list[str] = [
+        str(pk) for pk in scoped_projects.values_list("id", flat=True)
+    ]
+    if not scoped_project_ids:
+        return None, None
+
+    reader_cm = nullcontext(reader) if reader is not None else get_reader()
+    with reader_cm as ch_reader:
+        root = None
+        pinned = False
+        if preferred_project_id and str(preferred_project_id) in scoped_project_ids:
+            roots = ch_reader.root_ids_by_trace_ids(
+                [trace_id_str], project_ids=[str(preferred_project_id)]
+            )
+            root = roots.get(trace_id_str)
+            pinned = root is not None
+        if root is None:
+            roots = ch_reader.root_ids_by_trace_ids(
+                [trace_id_str], project_ids=scoped_project_ids
+            )
+            root = roots.get(trace_id_str)
+        project_id = root[1] if root else None
+        if not project_id:
+            return None, None
+        project = scoped_projects.filter(id=project_id).first()
+        if project is None:
+            return None, None
+        if not pinned:
+            resolved_project_id = str(project.id)
+            other_project_ids = [
+                pid for pid in scoped_project_ids if pid != resolved_project_id
+            ]
+            if other_project_ids:
+                extra_roots = ch_reader.root_ids_by_trace_ids(
+                    [trace_id_str], project_ids=other_project_ids
+                )
+                extra_root = extra_roots.get(trace_id_str)
+                extra_project_id = extra_root[1] if extra_root else None
+                if extra_project_id and extra_project_id in other_project_ids:
+                    return (
+                        None,
+                        (
+                            f"Trace `{trace_id_str}` exists in more than one project "
+                            "in this workspace, so its project cannot be resolved."
+                        ),
+                    )
+        return project, None

@@ -581,7 +581,6 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -7026,17 +7025,20 @@ class TestExecutor:
 
                 except Exception as e:
                     logger.error(
-                        f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                        "simulate_tool_evaluation_failed",
+                        call_execution_id=str(call_execution.id),
+                        tool_call_index=idx + 1,
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
 
-                    # Store error result for this tool call with status "error"
+                    # Store error result for this tool call with status "failed"
                     if idx in tool_eval_ids_map:
                         tool_eval_id = tool_eval_ids_map[idx]["tool_eval_id"]
                         tool_name = tool_eval_ids_map[idx]["tool_name"]
                         call_execution.tool_outputs[tool_eval_id] = {
                             "value": "",
-                            "reason": get_specific_error_message(str(e)),
+                            "reason": failed_evaluation_reason(e),
                             "type": "Pass/Fail",
                             "name": f"{tool_name} #{idx + 1}",
                             "error": True,
