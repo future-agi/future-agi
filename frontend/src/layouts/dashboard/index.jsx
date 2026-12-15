@@ -20,6 +20,7 @@ import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
+import NoWorkspaceAccessBanner from "src/components/no-workspace-access/NoWorkspaceAccessBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
 import { IconButton, Stack, Typography } from "@mui/material";
 import { addIcon } from "@iconify/react";
@@ -119,6 +120,7 @@ export default function DashboardLayout({ children }) {
         </Stack>
       )}
       <TwoFactorBanner />
+      <NoWorkspaceAccessBanner />
       <CreateWorkspaceModal />
       <ShowComponent condition={isSOSMode}>
         <Box

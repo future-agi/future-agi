@@ -127,20 +127,16 @@ class WorkspaceAccessGate:
         )
 
     async def resolve_org_for_stop(self) -> str | None:
-        """Best-effort org resolution for stop handlers.
+        """Resolve the organization for stop handlers after verifying workspace access.
 
-        Stop is idempotent and best-effort — unlike :meth:`resolve`, this
-        skips the access check entirely and just reports the org if the
-        workspace exists, letting the caller decide how to handle a miss.
+        Enforces the same SAML organization-scope and ``can_access_workspace``
+        checks as :meth:`resolve` (with ``require_write=False``) so callers
+        cannot interrupt streams in workspaces or organizations they cannot access.
         """
-        workspace = await self.fetch_workspace()
-        if (
-            workspace is not None
-            and self.auth_scope is not None
-            and str(workspace.organization_id) != str(self.auth_scope.org_id)
-        ):
+        result = await self.resolve(require_write=False)
+        if not result.ok:
             return None
-        return workspace.organization_id if workspace else None
+        return result.org_id
 
 
 @database_sync_to_async

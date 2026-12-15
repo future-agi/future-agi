@@ -111,6 +111,11 @@ const avoidRedirect = [
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
 const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 
+// The backend's code for a member below organization Admin who has no seat in
+// any workspace of the active organization (futureagi/accounts/no_workspace_access.py).
+const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
+export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -200,6 +205,18 @@ axiosInstance.interceptors.response.use(
     ) {
       window.dispatchEvent(
         new CustomEvent("2fa-enforcement-block", {
+          detail: error.response.data,
+        }),
+      );
+    }
+
+    // Handle 403 with no_workspace_access code — user has no workspace seat
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(NO_WORKSPACE_ACCESS_EVENT, {
           detail: error.response.data,
         }),
       );
@@ -357,10 +374,16 @@ axiosInstance.interceptors.response.use(
       url?.includes("/accounts/user-info/") &&
       error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
 
+    // A member with no workspace seat stays signed in so the dashboard can
+    // render the workspace-access state instead of looping back to login.
+    const refusesNoWorkspaceAccess =
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
-      !refusesOnlyTabSelection;
+      !refusesOnlyTabSelection &&
+      !refusesNoWorkspaceAccess;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (

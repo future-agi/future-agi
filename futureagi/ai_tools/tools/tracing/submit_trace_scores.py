@@ -155,14 +155,24 @@ class SubmitTraceScoresTool(BaseTool):
             if analysis is None:
                 return ToolResult.not_found("Analysis", str(params.analysis_id))
         else:
-            # Fallback: get the most recent analysis for this trace in its project
-            analysis = (
-                TraceErrorAnalysis.objects.filter(
-                    trace_id=params.trace_id, project=project
-                )
-                .order_by("-analysis_date")
-                .first()
+            run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
+                (str(project.id), str(params.trace_id))
             )
+            if run_analysis_id is not None:
+                analysis = TraceErrorAnalysis.objects.filter(
+                    id=run_analysis_id,
+                    trace_id=params.trace_id,
+                    project=project,
+                ).first()
+            if analysis is None:
+                # Fallback: get the most recent analysis for this trace in its project
+                analysis = (
+                    TraceErrorAnalysis.objects.filter(
+                        trace_id=params.trace_id, project=project
+                    )
+                    .order_by("-analysis_date")
+                    .first()
+                )
 
             # If still no analysis, create one (scores-only, no findings)
             if analysis is None:

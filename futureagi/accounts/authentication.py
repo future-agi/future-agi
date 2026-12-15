@@ -452,8 +452,14 @@ class APIKeyAuthentication(BaseAuthentication):
         """
         if org_api_key.is_expired:
             if org_api_key.enabled:
-                org_api_key.enabled = False
-                org_api_key.save(update_fields=["enabled"])
+                updated = OrgApiKey.no_workspace_objects.filter(
+                    pk=org_api_key.pk,
+                    enabled=True,
+                    deleted=False,
+                    expires_at=org_api_key.expires_at,
+                ).update(enabled=False)
+                if updated:
+                    org_api_key.enabled = False
             raise AuthenticationFailed(
                 get_error_message("API_KEY_EXPIRED"),
                 code=ApiErrorCode.API_KEY_EXPIRED,
@@ -997,9 +1003,9 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
-        existing_ws_membership = workspace_grants.first()
-        if existing_ws_membership:
-            return existing_ws_membership.workspace
+        for existing_ws_membership in workspace_grants:
+            if user.can_access_workspace(existing_ws_membership.workspace):
+                return existing_ws_membership.workspace
 
         # Only org Admins and Owners can bootstrap a missing seat.
         if require_active_membership:
@@ -1012,9 +1018,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 if membership is None or not membership.is_active:
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
-                existing_ws_membership = workspace_grants.first()
-                if existing_ws_membership:
-                    return existing_ws_membership.workspace
+                for existing_ws_membership in workspace_grants:
+                    if user.can_access_workspace(existing_ws_membership.workspace):
+                        return existing_ws_membership.workspace
                 return self._get_or_create_default_workspace(
                     user, organization, locked_membership=membership
                 )
@@ -1023,19 +1029,16 @@ class APIKeyAuthentication(BaseAuthentication):
     def _get_scoped_default_workspace(self, user, organization):
         """Resolve a bound-org workspace without consulting mutable user config."""
 
-        membership = (
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=user,
-                workspace__organization=organization,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                is_active=True,
-            )
-            .select_related("workspace")
-            .first()
-        )
-        if membership:
-            return membership.workspace
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).select_related("workspace")
+        for membership in memberships:
+            if user.can_access_workspace(membership.workspace):
+                return membership.workspace
         workspace = Workspace.objects.filter(
             organization=organization, is_default=True, is_active=True
         ).first()
