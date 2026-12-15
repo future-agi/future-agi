@@ -17,6 +17,9 @@ type ProviderPreset struct {
 // https://global.api-route.com/v1 (https://www.api-route.com/integrations).
 // The host and the /v1 prefix are stored separately, as with the other
 // OpenAI-compatible presets, so the prefix is applied once.
+//
+// nodecode is Nodecode's OpenAI-compatible API. The public base URL is
+// https://api.nodecode.ai/v1 (https://nodecode.ai/cyber).
 var KnownProviders = map[string]ProviderPreset{
 	"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
 	"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
@@ -32,6 +35,7 @@ var KnownProviders = map[string]ProviderPreset{
 	"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
 	"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
 	"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
+	"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"azure":       {APIFormat: "azure"},
 }
 

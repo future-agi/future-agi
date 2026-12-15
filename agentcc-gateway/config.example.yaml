@@ -361,6 +361,12 @@ providers:
   #     - openai/gpt-4o
   #     - anthropic/claude-3.5-sonnet
 
+  # nodecode:  # https://nodecode.ai/cyber (https://api.nodecode.ai/v1)
+  #   api_key: "${NODECODE_API_KEY}"
+  #   type: "nodecode"
+  #   models:
+  #     - nodecode-cyber-v1
+
   # telnyx:
   #   api_key: "${TELNYX_API_KEY}"
   #   type: "telnyx"
