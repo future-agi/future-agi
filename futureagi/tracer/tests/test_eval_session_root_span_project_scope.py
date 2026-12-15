@@ -172,7 +172,7 @@ def test_other_project_earlier_root_span_does_not_reorder_session_traces(
     assert _resolve_session_path(session, "traces.0.input") == {"q": FIRST_MARKER}
     assert _resolve_session_path(session, "traces.1.input") == {"q": SECOND_MARKER}
 
-    for transcript_field in ("transcript", "full_transcript"):
+    for transcript_field in ("transcript", "transcript_full"):
         rendered = _resolve_session_path(session, transcript_field)
         assert FIRST_MARKER in rendered
         assert SECOND_MARKER in rendered
