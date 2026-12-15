@@ -116,8 +116,7 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        # The password was checked by the caller of this step.
-        result = issue_tokens(user, interactive=True)
+        result = issue_tokens(user)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)

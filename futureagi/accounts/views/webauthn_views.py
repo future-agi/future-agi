@@ -308,8 +308,8 @@ class PasskeyAuthenticateVerifyView(APIView):
             # Clean up challenge
             cache.delete(f"webauthn_auth_challenge:{session_id}")
 
-            # Issue tokens: the passkey was just verified.
-            tokens = issue_tokens(user, interactive=True)
+            # Issue tokens
+            tokens = issue_tokens(user)
             return Response(tokens)
 
         except WebAuthnCredential.DoesNotExist:
