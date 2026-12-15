@@ -8,6 +8,7 @@ the inviter sent them. Every other invitee stays, with the link cleared.
 """
 
 from contextvars import ContextVar
+from functools import partial
 
 import structlog
 from django.core.cache import cache
@@ -97,6 +98,6 @@ def invalidate_org_cached_tokens(sender, instance, using=None, **kwargs):
         return
     cache_keys = [f"access_token_{tid}" for tid in token_ids]
     transaction.on_commit(
-        lambda keys=cache_keys: cache.delete_many(keys),
+        partial(cache.delete_many, cache_keys),
         using=db_alias,
     )
