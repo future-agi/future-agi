@@ -275,9 +275,7 @@ export default function LivePlaygroundPanel({ deployment }) {
               )}
             </Box>
             {run?.spans?.length > 0 ? (
-              <Box
-                sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
-              >
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
                 {run.spans.map((span) => (
                   <Box
                     key={span.name}
