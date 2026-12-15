@@ -11,20 +11,31 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { safeInAppPath } from "src/utils/safeInAppPath";
+import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
+
+// The one definition of the deployment-info entry: every observer of the key
+// (this hook, useSdkUrls) caches the same response and reads it the same way.
+export const deploymentInfoQueryOptions = () => ({
+  queryKey: ["deployment-info"],
+  queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+  select: (res) => res.data?.result,
+  staleTime: Infinity,
+  retry: 1,
+});
 
 export function useDeploymentMode() {
-  const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ["deployment-info"],
-    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
-    select: (res) => res.data?.result?.mode || "oss",
-    staleTime: Infinity,
-    retry: 1,
-  });
+  const { data, isLoading, isSuccess } = useQuery(deploymentInfoQueryOptions());
 
-  const mode = data || "oss";
+  const mode = data?.mode || "oss";
 
   return {
     mode,
+    hostUpdateStatus: data?.host_update_status === true,
+    totalSpendBudgetsEnforced: data?.total_spend_budgets_enforced === true,
+    budgetNoticesDelivered: data?.budget_notices_delivered === true,
+    accountExists: data?.account_exists === true,
+    publicSignupOpen: data?.public_signup_open === true,
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",
@@ -36,7 +47,8 @@ export function useDeploymentMode() {
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
 
-  const returnTo = localStorage.getItem("redirectUrl");
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
   if (returnTo) return returnTo;
+  if (isOmegaConsoleEnabled()) return paths.dashboard.omegaLanding;
   return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 }

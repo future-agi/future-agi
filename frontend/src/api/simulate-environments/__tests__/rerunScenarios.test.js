@@ -24,8 +24,10 @@ const { enqueueSnackbar } = await import("notistack");
 const { handleError } = await import("src/utils/queryErrorHandler");
 const {
   listMatchingCalls,
+  trialCallIds,
   uniqueScenarioKeys,
   useRerunCallsInRun,
+  useRerunEvalsInRun,
   useResumeRun,
 } = await import("../rerunScenarios");
 const { runSummaryKey } = await import("../runCalls");
@@ -40,6 +42,18 @@ describe("uniqueScenarioKeys", () => {
         { sourceScenarioKey: null },
       ]),
     ).toEqual(["refund", "escalate"]);
+  });
+});
+
+describe("trialCallIds", () => {
+  it("re-makes every trial of a scenario row, and a row without trials as itself", () => {
+    expect(
+      trialCallIds([
+        { id: "c1", trialIds: ["c1", "c2", "c3"] },
+        { id: "c4", trialIds: [] },
+        { id: "c5" },
+      ]),
+    ).toEqual(["c1", "c2", "c3", "c4", "c5"]);
   });
 });
 
@@ -73,9 +87,9 @@ describe("listMatchingCalls", () => {
     ]);
 
     expect(calls).toEqual([
-      { id: "c1", sourceScenarioKey: "refund" },
-      { id: "c2", sourceScenarioKey: "refund" },
-      { id: "c4", sourceScenarioKey: "timeout" },
+      { id: "c1", sourceScenarioKey: "refund", trialIds: [] },
+      { id: "c2", sourceScenarioKey: "refund", trialIds: [] },
+      { id: "c4", sourceScenarioKey: "timeout", trialIds: [] },
     ]);
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(axios.get).toHaveBeenNthCalledWith(
@@ -84,13 +98,58 @@ describe("listMatchingCalls", () => {
       {
         params: {
           page: 1,
-          page_size: 500,
+          page_size: 50,
           search: "",
           filters: JSON.stringify({ status: ["failed"] }),
+          rows: "scenarios",
         },
       },
     );
     expect(axios.get.mock.calls[1][1].params.page).toBe(2);
+  });
+
+  it("reads one row per scenario, as the table lists them, under the result filter", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        rows: "scenarios",
+        total_pages: 1,
+        results: [
+          { id: "c1", source_scenario_key: "refund" },
+          { id: "c2", source_scenario_key: "refund" },
+          { id: "c3", source_scenario_key: "escalate" },
+        ],
+        scenarios: [
+          {
+            scenario_key: "refund",
+            result: "flaky",
+            trials: [
+              { trial_index: 1, outcome: "passed", call_execution_id: "c1" },
+              { trial_index: 2, outcome: "failed", call_execution_id: "c2" },
+            ],
+          },
+          {
+            scenario_key: "escalate",
+            result: "flaky",
+            trials: [
+              { trial_index: 1, outcome: "failed", call_execution_id: "c3" },
+            ],
+          },
+        ],
+      },
+    });
+
+    const calls = await listMatchingCalls(
+      "ex1",
+      { scenario_result: ["flaky"] },
+      ["c3"],
+    );
+
+    expect(calls).toEqual([
+      { id: "c1", sourceScenarioKey: "refund", trialIds: ["c1", "c2"] },
+    ]);
+    expect(axios.get.mock.calls[0][1].params.filters).toBe(
+      JSON.stringify({ result: ["flaky"] }),
+    );
   });
 });
 
@@ -127,6 +186,55 @@ describe("useRerunCallsInRun", () => {
       "this run is still running or grading; re-run its calls once it finishes",
       { variant: "error" },
     );
+  });
+});
+
+describe("useRerunEvalsInRun", () => {
+  beforeEach(() => {
+    vi.mocked(enqueueSnackbar).mockReset();
+    axios.post.mockReset();
+  });
+
+  const renderRegrade = () => {
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    return renderHook(() => useRerunEvalsInRun("ex1"), { wrapper });
+  };
+
+  it("asks for an eval-only re-run of exactly these calls", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 2 } });
+    const { result } = renderRegrade();
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1", "c2"]);
+    });
+
+    expect(axios.post).toHaveBeenCalledWith(
+      endpoints.testExecutions.rerunExecution("ex1"),
+      { rerun_type: "eval_only", call_execution_ids: ["c1", "c2"] },
+    );
+  });
+
+  it("tells the user once why the run refused the eval re-run", async () => {
+    axios.post.mockRejectedValueOnce({
+      error: "rerun_in_progress",
+      message: "this run is still grading",
+      statusCode: 409,
+    });
+    const { result } = renderRegrade();
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1"]).catch(() => {});
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("this run is still grading", {
+      variant: "error",
+    });
   });
 });
 

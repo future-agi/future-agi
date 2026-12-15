@@ -1,6 +1,6 @@
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from rest_framework import status
@@ -13,6 +13,10 @@ from accounts.authentication import (
     workspace_read_only,
 )
 from tfc.constants.levels import Level
+
+_DASHBOARD_ROUTE = "/tracer/dashboard/00000000-0000-0000-0000-000000000704/"
+_WIDGETS_ROUTE = f"{_DASHBOARD_ROUTE}widgets/"
+_WIDGET_ROUTE = f"{_WIDGETS_ROUTE}00000000-0000-0000-0000-000000000705/"
 
 READ_POST_PATHS = (
     "/tracer/dashboard/metrics/",
@@ -29,6 +33,9 @@ READ_POST_PATHS = (
     "/tracer/observation-span/get_trace_id_by_index_spans_as_base/",
     "/tracer/observation-span/get_trace_id_by_index_spans_as_observe/",
     "/tracer/trace/agent_graph/",
+    # Chart data for an ad-hoc query and for a saved widget.
+    "/tracer/dashboard/query/",
+    f"{_WIDGET_ROUTE}query/",
 )
 
 
@@ -48,11 +55,20 @@ def reader_auth(monkeypatch):
     monkeypatch.setattr(
         user, "get_workspace_role", lambda _: OrganizationRoles.WORKSPACE_VIEWER
     )
+    monkeypatch.setattr(user, "get_membership_level", lambda _: Level.VIEWER)
     auth = APIKeyAuthentication()
     monkeypatch.setattr(auth, "_resolve_organization", lambda *_: organization)
     monkeypatch.setattr(auth, "_get_requested_workspace", lambda *_: workspace)
     monkeypatch.setattr(
         "accounts.authentication.decode_token", lambda _: (user, "fixture-token", None)
+    )
+    monkeypatch.setattr(
+        "accounts.middleware.require_2fa.enforce_org_2fa_for_request",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+        lambda *a, **kw: None,
     )
     clear_workspace_context()
     yield auth, user, workspace, access
@@ -77,12 +93,16 @@ def test_reader_real_authentication_get_post_parity(reader_auth, path):
 
     auth, user, workspace, access = reader_auth
     assert user.can_write_to_workspace(workspace) is False
-    for method in ("GET", "POST"):
-        request = _read_auth_request(path, method)
-        assert auth.authenticate(request) == (user, "fixture-token")
-        assert request.workspace is workspace
-        assert request.organization is workspace.organization
-        assert get_current_workspace() is workspace
+    with patch(
+        "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+        return_value=None,
+    ):
+        for method in ("GET", "POST"):
+            request = _read_auth_request(path, method)
+            assert auth.authenticate(request) == (user, "fixture-token")
+            assert request.workspace is workspace
+            assert request.organization is workspace.organization
+            assert get_current_workspace() is workspace
     access.assert_called_with(workspace)
 
 
@@ -93,6 +113,17 @@ def test_reader_real_authentication_get_post_parity(reader_auth, path):
         ("PUT", "/tracer/trace/fixture/"),
         ("PATCH", "/tracer/trace/fixture/"),
         ("DELETE", "/tracer/trace/fixture/"),
+        # Only the two chart-data reads are open to readers; every other
+        # dashboard write is still refused.
+        ("POST", "/tracer/dashboard/"),
+        ("PATCH", _DASHBOARD_ROUTE),
+        ("POST", _WIDGETS_ROUTE),
+        ("POST", f"{_WIDGETS_ROUTE}preview/"),
+        ("POST", f"{_WIDGETS_ROUTE}reorder/"),
+        ("PUT", _WIDGET_ROUTE),
+        ("PATCH", _WIDGET_ROUTE),
+        ("DELETE", _WIDGET_ROUTE),
+        ("POST", f"{_WIDGET_ROUTE}duplicate/"),
     ],
 )
 def test_reader_mutating_routes_still_denied(reader_auth, method, path):

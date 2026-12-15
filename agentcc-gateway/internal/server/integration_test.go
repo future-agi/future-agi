@@ -21,7 +21,7 @@ import (
 func createRealServer(t *testing.T) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 
 	// OpenAI
 	if key := os.Getenv("OPENAI_API_KEY"); key != "" {
@@ -73,6 +73,7 @@ func createRealServer(t *testing.T) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }

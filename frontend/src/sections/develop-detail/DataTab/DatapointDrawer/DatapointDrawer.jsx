@@ -15,6 +15,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import DatapointCard from "../../../common/DatapointCard";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";
 import { useMutation } from "@tanstack/react-query";
@@ -33,6 +34,8 @@ import CellMarkdown from "src/sections/common/CellMarkdown";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { canonicalEntries } from "src/utils/utils";
 import {
+  buildDatasetRowAdjacencyPayload,
+  getDatasetGridSort,
   readDatasetCellRow,
   readDatasetRowAdjacency,
   runDatasetPointReadAction,
@@ -70,7 +73,7 @@ const StatusCellRenderer = (data) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "13px",
+          fontSize: "12px",
         }}
       >
         Error
@@ -211,6 +214,9 @@ const DatapointDrawerChild = ({
   rowIndex,
   setRunEval,
   runEval,
+  validatedFilters,
+  searchQuery,
+  gridApiRef,
   setActiveRow,
   totalCount,
   currentColumn,
@@ -233,7 +239,8 @@ const DatapointDrawerChild = ({
 
   useEffect(() => {
     setLoading(true);
-    setTimeout(() => setLoading(false), 300);
+    const timeout = setTimeout(() => setLoading(false), 300);
+    return () => clearTimeout(timeout);
   }, [datapoint]);
 
   const audioColumnIds = allColumns
@@ -450,10 +457,6 @@ const DatapointDrawerChild = ({
   const isPending = isLoadingCellData || isLoadingNextRows;
 
   const loadDatapoint = async (direction) => {
-    // const payload = {
-    //   row_id: datapoint?.rowData?.rowId,
-    //   filters: validatedFilters,
-    // };
     setNextAction(direction === "next");
     setNavigationError(null);
     setRetryDirection(null);
@@ -474,7 +477,12 @@ const DatapointDrawerChild = ({
           continuationRowId
         ) {
           adjacency = await setNextItem({
-            payload: { row_id: continuationRowId },
+            payload: buildDatasetRowAdjacencyPayload({
+              rowId: continuationRowId,
+              filters: validatedFilters,
+              searchQuery,
+              sort: getDatasetGridSort(gridApiRef?.current?.api),
+            }),
             signal: actionSignal,
           });
         }
@@ -645,13 +653,13 @@ const DatapointDrawerChild = ({
                 marginBottom: "25px",
               }}
             >
-              <Typography fontWeight={500} fontSize={13} color="text.primary">
+              <Typography fontWeight={500} fontSize={12} color="text.primary">
                 Score
               </Typography>
               <Box>
                 {runEval?.status === "error" ? (
                   <Box
-                    sx={{ color: theme.palette.error.main, fontSize: "13px" }}
+                    sx={{ color: theme.palette.error.main, fontSize: "12px" }}
                   >
                     Error
                   </Box>
@@ -733,7 +741,7 @@ const DatapointDrawerChild = ({
                 overflowWrap: "break-word",
               }}
             >
-              <Typography fontWeight={500} fontSize={13} color="text.primary">
+              <Typography fontWeight={500} fontSize={12} color="text.primary">
                 Explanation
               </Typography>
               <Box
@@ -1081,6 +1089,8 @@ DatapointDrawerChild.propTypes = {
   rowIndex: PropTypes.number,
   setRunEval: PropTypes.func,
   validatedFilters: PropTypes.array,
+  searchQuery: PropTypes.string,
+  gridApiRef: PropTypes.object,
   setActiveRow: PropTypes.func,
   totalCount: PropTypes.number,
   runEval: PropTypes.object,
@@ -1101,6 +1111,8 @@ const DatapointDrawer = ({
   setEvalDrawer,
   evalDrawer,
   validatedFilters,
+  searchQuery,
+  gridApiRef,
   setActiveRow,
   totalCount,
   rowNewData,
@@ -1160,6 +1172,8 @@ const DatapointDrawer = ({
         runEval={runEval}
         setDataPointDrawerData={setDataPointDrawerData}
         validatedFilters={validatedFilters}
+        searchQuery={searchQuery}
+        gridApiRef={gridApiRef}
         setActiveRow={setActiveRow}
         totalCount={totalCount}
         rowNewData={rowNewData}
@@ -1193,6 +1207,8 @@ DatapointDrawer.propTypes = {
   setEvalDrawer: PropTypes.func,
   evalDrawer: PropTypes.bool,
   validatedFilters: PropTypes.array,
+  searchQuery: PropTypes.string,
+  gridApiRef: PropTypes.object,
   setActiveRow: PropTypes.func,
   totalCount: PropTypes.number,
   rowNewData: PropTypes.object,

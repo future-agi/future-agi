@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rapid7-insightvm"
+version: "1.0.0"
+name: "Rapid7 InsightVM"
+description: "Live vulnerability risk management and remediation tracking across on-prem and cloud assets."
+vendor:
+  name: "Rapid7"
+  domains:
+    - "rapid7.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "vulnerability-mgmt"
+  - "security"
+  - "exposure"
+tags:
+  - "rapid7"
+  - "insightvm"
+  - "nexpose"
+  - "remediation"
+docsUrl: "https://help.rapid7.com/insightvm/en-us/api/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.rapid7.com/insightvm/en-us/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

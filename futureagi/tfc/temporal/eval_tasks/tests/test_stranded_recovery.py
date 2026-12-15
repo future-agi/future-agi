@@ -359,3 +359,95 @@ class TestContinuousRestartReapsClaimsThatAge:
         await sync_to_async(close_old_connections)()
         assert reaped
         assert status_while_draining == EvalTaskStatus.RUNNING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("no_leftover_workflow")
+class TestLiveContinuousRunReapsPeriodically:
+    async def test_a_claim_stranded_mid_run_is_reaped_without_the_floor(
+        self, temporal_env, eval_task, make_pending_entries, monkeypatch
+    ):
+        """A run started without a confirmed stop reaps at the ninety-minute
+        floor. Between batches it has nothing in flight, so its periodic reap
+        waives the floor for rows stamped since the run started: an entry left
+        RUNNING mid-run is reclaimed and run. An entry stamped 1,000 s before
+        the run started may belong to an execution that left an activity
+        queued, so it keeps the floor and stays RUNNING.
+
+        The threshold for the run's own rows (``ReapInput``'s 600 s) is cut to
+        1 s here, and the interval to 2 s, so the test does not wait minutes."""
+        from tfc.temporal.eval_tasks import workflows
+        from tfc.temporal.eval_tasks.search_attributes import PHASE_SLEEPING
+        from tfc.temporal.eval_tasks.types import ContinuousDrainState
+        from tracer.services.eval_tasks import reaper
+
+        real_effective = reaper.effective_stale_seconds
+
+        def effective(requested, *, workflow_confirmed_stopped=False, **kwargs):
+            if kwargs.get("no_dispatch_in_flight"):
+                return 1
+            return real_effective(
+                requested, workflow_confirmed_stopped=workflow_confirmed_stopped
+            )
+
+        @sync_to_async
+        def entry(entry_id):
+            return (
+                EvalLogger.all_objects.filter(id=entry_id)
+                .values_list("status", "attempts")
+                .get()
+            )
+
+        env = temporal_env
+        _patch_noop_reconcile(monkeypatch)
+        _patch_completing_run_entry(monkeypatch)
+        monkeypatch.setattr(workflows, "_PERIODIC_REAP_INTERVAL", timedelta(seconds=2))
+        monkeypatch.setattr(reaper, "effective_stale_seconds", effective)
+        task_id = str(eval_task.id)
+        [inherited] = await sync_to_async(make_pending_entries)(
+            eval_task, 1, status=EvalEntryStatus.RUNNING
+        )
+        await _set_task(
+            task_id, status=EvalTaskStatus.RUNNING, run_type=RunType.CONTINUOUS
+        )
+        await _age([inherited.id], 1_000)
+        queue = f"eval-task-test-{uuid.uuid4().hex[:8]}"
+
+        async with _worker(env, queue):
+            handle = await env.client.start_workflow(
+                workflows.ContinuousEvalTaskWorkflow.run,
+                ContinuousDrainState(
+                    task_id=task_id, task_queue=queue, poll_interval_seconds=1
+                ),
+                id=f"eval-task-{task_id}",
+                task_queue=queue,
+            )
+
+            async def _idle():
+                return await handle.query("phase") == PHASE_SLEEPING
+
+            # The run has started, reaped at the floor and found nothing to claim.
+            assert await _wait_for(_idle)
+            # Left RUNNING under a claim stamped after the run started, with
+            # nothing in flight for it.
+            [stranded] = await sync_to_async(make_pending_entries)(
+                eval_task, 1, status=EvalEntryStatus.RUNNING
+            )
+
+            async def _reclaimed():
+                return await entry(stranded.id) == (EvalEntryStatus.COMPLETED, 1)
+
+            reaped = await _wait_for(_reclaimed)
+            inherited_after = await entry(inherited.id)
+            status_while_draining = await _task_status(task_id)
+            await handle.cancel()
+            try:
+                await handle.result()
+            except Exception:
+                pass
+
+        await asyncio.sleep(0.2)
+        await sync_to_async(close_old_connections)()
+        assert reaped
+        assert inherited_after == (EvalEntryStatus.RUNNING, 0)
+        assert status_while_draining == EvalTaskStatus.RUNNING

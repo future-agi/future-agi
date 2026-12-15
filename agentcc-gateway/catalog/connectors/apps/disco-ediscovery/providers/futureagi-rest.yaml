@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "disco-ediscovery"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/disco-ediscovery/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "CS DISCO API key"
+      help: "API credential from your CS DISCO developer settings."
+      helpUrl: "https://docs.csdisco.com/"
+  verify:
+    tool: "list_disco_matters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.csdisco.com/"
+    format: "openapi-3"
+    sha256: "52380ee797af2f52b57d240255793270df2d94fab0ca3e499d7ca9abf2b03f30"
+    licence: "Vendor API specification at csdisco.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.csdisco.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

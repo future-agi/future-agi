@@ -85,14 +85,14 @@ const MoveItem = ({ id, open, onClose, name, folderId }) => {
       >
         <Typography
           typography={"s2"}
-          color={"text.disabled"}
+          color={"text.tertiary"}
           fontWeight={"fontWeightRegular"}
         >
           Current location
         </Typography>
         <Typography
           color="text.primary"
-          fontSize={13}
+          fontSize={12}
           lineHeight="20px"
           fontWeight={"fontWeightMedium"}
         >

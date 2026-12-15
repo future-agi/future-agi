@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dialpad"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dialpad/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dialpad API key"
+      help: "API credential from your Dialpad developer settings."
+      helpUrl: "https://developers.dialpad.com/reference"
+  verify:
+    tool: "list_dp_calls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.dialpad.com/reference"
+    format: "openapi-3"
+    sha256: "c64248c2d7ab62d7e393ba512aeda8779c29523a5d06d741dc1767ac09bf4eb1"
+    licence: "Vendor API specification at dialpad.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.dialpad.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

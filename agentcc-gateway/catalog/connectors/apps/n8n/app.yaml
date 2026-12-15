@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "n8n"
+version: "1.0.0"
+name: "n8n"
+description: "Fair-code workflow automation engine managing node graphs, runs, and credentials."
+vendor:
+  name: "n8n"
+  domains:
+    - "n8n.io"
+    - "n8n.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "workflow-automation"
+  - "open-source-ipaas"
+  - "ai-workflows"
+tags:
+  - "n8n"
+  - "workflows"
+  - "nodes"
+  - "executions"
+docsUrl: "https://docs.n8n.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.n8n.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

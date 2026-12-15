@@ -20,6 +20,8 @@
 # with sslMode require works), and Memorystore with in-transit encryption for
 # the LLM gateway (it has no Redis TLS: keep Memorystore's TLS off, or run the
 # gateway with one replica).
+networkPolicy:
+  enabled: true
 global:
   # Balanced persistent disks for anything the chart itself stores.
   storageClass: premium-rwo

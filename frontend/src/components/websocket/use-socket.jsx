@@ -1,3 +1,4 @@
+import { HOST_API } from "src/config-global";
 import PropTypes from "prop-types";
 import React, {
   createContext,
@@ -7,10 +8,52 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { useNavigate } from "react-router";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
-import { HOST_API } from "src/config-global";
 import logger from "src/utils/logger";
+import {
+  AUTH_REJECTED_CLOSE_CODE,
+  MAX_AUTH_FAILURES,
+  getCurrentAccessToken,
+  refreshRejectedSocketToken,
+} from "./socket-auth";
+import {
+  useSocketResume,
+  useSocketSessionToken,
+  withSocketTicketRetry,
+} from "./socket-recovery";
+
+export async function requestWebSocketUrl(token, path, query = {}) {
+  if (!token || !["/ws/connect/", "/ws/simulation-updates/", "/ws/prompt-stream/", "/ws/falcon-ai/"].includes(path)) {
+    throw new Error("Socket ticket refused");
+  }
+  return withSocketTicketRetry(token, async () => {
+    const base = HOST_API.replace(/\/+$/, "");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`${base}/accounts/handoff/ws-ticket/`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ path, query }),
+        cache: "no-store",
+        // The site's own cookies only: an edge that authenticates by cookie (staging IAP) then passes this
+        // request on, and the ticket view still authenticates by the Authorization bearer alone.
+        credentials: "same-origin",
+        redirect: "error",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw Object.assign(new Error("Socket ticket refused"), { status: response.status });
+      const { ticket } = await response.json();
+      if (typeof ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
+        throw new Error("Socket ticket refused");
+      }
+      const socketBase = base.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+      return `${socketBase}${path}?ticket=${encodeURIComponent(ticket)}`;
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+}
 
 export const WebSocketContext = createContext();
 
@@ -19,17 +62,39 @@ const MAX_RECONNECT_DELAY = 30000; // 30 seconds max delay
 const MAX_RECONNECT_ATTEMPTS = 10; // Give up after this many consecutive failures
 const HEARTBEAT_INTERVAL = 10000;
 
+// Close codes the server sends when this credential or organization no longer
+// authorizes the socket (sockets/consumer.py, sockets/membership.py,
+// tfc/middleware/jwt_auth.py). The same credential would be refused again, so
+// these never reconnect; a new token or organization opens a fresh socket.
+// Any other code, including 1011 when the server could not complete
+// authentication (database or cache unavailable), reconnects with backoff.
+const AUTHORIZATION_CLOSE_CODES = new Set([4001, 4002]);
+// The server accepts the handshake before closing with this code, so the
+// open does not count as a successful connection for the retry backoff.
+const AUTHENTICATION_UNAVAILABLE_CLOSE_CODE = 1011;
+// Once the retry budget is spent during such an outage, keep retrying at this
+// slow, fixed interval: the credential was never refused.
+const AUTHENTICATION_UNAVAILABLE_RETRY_DELAY = 60000;
+
 export const WebSocketProvider = ({ children }) => {
   const { user, authenticated } = useSafeAuthContext();
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState(null);
   const reconnectAttempts = useRef(0);
-  const navigate = useNavigate();
+  const authenticationUnavailableRef = useRef(false);
 
   const socketRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
   const heartbeatIntervalRef = useRef(null);
   const accessToken = useRef(null);
+  const sessionToken = useSocketSessionToken(user?.accessToken);
+  const organizationId = user?.organization?.id;
+  const requiresOrgSetup = Boolean(user?.requires_org_setup);
+  const refusedCredentialRef = useRef(null);
+  const authFailuresRef = useRef(0);
+  const socketIdRef = useRef(0);
+  const pendingRef = useRef(false);
+  const refreshingRef = useRef(null);
   const createWebSocketConnectionRef = useRef(null);
   const messageListenersRef = useRef(new Set());
 
@@ -97,8 +162,18 @@ export const WebSocketProvider = ({ children }) => {
   }, [authenticated, closeConnection]);
 
   const attemptReconnect = useCallback(() => {
+    if (
+      !accessToken.current ||
+      authFailuresRef.current >= MAX_AUTH_FAILURES ||
+      refusedCredentialRef.current?.token ===
+        getCurrentAccessToken(accessToken.current)
+    ) {
+      return;
+    }
+
     // Don't attempt to reconnect if already trying or if connection is already open
     if (
+      refreshingRef.current ||
       reconnectTimeoutRef.current ||
       socketRef.current?.readyState === WebSocket.OPEN ||
       socketRef.current?.readyState === WebSocket.CONNECTING
@@ -106,10 +181,13 @@ export const WebSocketProvider = ({ children }) => {
       return;
     }
 
+    const exhausted = reconnectAttempts.current >= MAX_RECONNECT_ATTEMPTS;
+
     // Reconnection permanently exhausted — stop retrying. The single actionable
     // exception is emitted from errorHandler once this cap is reached; here we
-    // just stop the loop so transient drops don't retry forever.
-    if (reconnectAttempts.current >= MAX_RECONNECT_ATTEMPTS) {
+    // just stop the loop so transient drops don't retry forever. While the
+    // server cannot authenticate the socket (1011) it keeps retrying slowly.
+    if (exhausted && !authenticationUnavailableRef.current) {
       logger.addBreadcrumb({
         category: "websocket",
         level: "warning",
@@ -119,17 +197,22 @@ export const WebSocketProvider = ({ children }) => {
     }
 
     // Use exponential backoff with a maximum delay
-    const backoffTime = Math.min(
-      RECONNECT_INTERVAL * Math.pow(2, reconnectAttempts.current),
-      MAX_RECONNECT_DELAY,
-    );
+    const backoffTime = exhausted
+      ? AUTHENTICATION_UNAVAILABLE_RETRY_DELAY
+      : Math.min(
+          RECONNECT_INTERVAL * Math.pow(2, reconnectAttempts.current),
+          MAX_RECONNECT_DELAY,
+        );
 
     logger.debug(
       `Attempting WebSocket reconnect in ${backoffTime}ms (attempt ${reconnectAttempts.current + 1})...`,
     );
 
     reconnectTimeoutRef.current = setTimeout(() => {
-      reconnectAttempts.current++;
+      reconnectAttempts.current = Math.min(
+        reconnectAttempts.current + 1,
+        MAX_RECONNECT_ATTEMPTS,
+      );
       // Use ref to avoid circular dependency
       if (createWebSocketConnectionRef.current) {
         createWebSocketConnectionRef.current();
@@ -139,8 +222,52 @@ export const WebSocketProvider = ({ children }) => {
     }, backoffTime);
   }, []);
 
-  const createWebSocketConnection = useCallback(() => {
-    if (!accessToken.current) {
+  // After the server rejects a token, make sure the next attempt carries a
+  // current one before reconnecting.
+  const refreshTokenThenReconnect = useCallback(
+    async (rejectedToken, socketId) => {
+      if (refreshingRef.current === socketId) return;
+
+      refreshingRef.current = socketId;
+      let canRetry;
+      try {
+        canRetry = await refreshRejectedSocketToken(
+          rejectedToken,
+          accessToken.current,
+          () => socketIdRef.current === socketId,
+          reconnectTimeoutRef,
+        );
+      } finally {
+        if (refreshingRef.current === socketId) refreshingRef.current = null;
+      }
+
+      // A newer socket was opened while refreshing (for example by a retry
+      // scheduled earlier); its own close decides whether to reconnect.
+      if (socketIdRef.current !== socketId) return;
+
+      if (!canRetry) {
+        // Nothing to refresh with; a new sign-in brings a new token.
+        authFailuresRef.current = MAX_AUTH_FAILURES;
+        return;
+      }
+
+      attemptReconnect();
+    },
+    [attemptReconnect],
+  );
+
+  const createWebSocketConnection = useCallback(async () => {
+    if (!accessToken.current || pendingRef.current) return;
+    const token = getCurrentAccessToken(accessToken.current);
+    const refused = refusedCredentialRef.current;
+    if (
+      refused &&
+      refused.token === token &&
+      refused.organizationId === organizationId
+    )
+      return;
+    refusedCredentialRef.current = null;
+    if (!token) {
       logger.debug("No access token found, skipping WebSocket connection.");
       return;
     }
@@ -148,24 +275,45 @@ export const WebSocketProvider = ({ children }) => {
     // Close any existing connection before creating a new one
     closeConnection();
 
-    const isSecure = HOST_API.includes("https");
-    const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    const protocol = isSecure ? "wss" : "ws";
-    const wsUrl = `${protocol}://${wsHost}/ws/connect/?token=${accessToken.current}`;
-
-    const socket = new WebSocket(wsUrl);
+    socketIdRef.current += 1;
+    const socketId = socketIdRef.current;
+    pendingRef.current = true;
+    let socket;
+    try {
+      const query = organizationId
+        ? { organization_id: String(organizationId) }
+        : {};
+      const url = await requestWebSocketUrl(token, "/ws/connect/", query);
+      if (socketIdRef.current !== socketId) return;
+      socket = new WebSocket(url);
+    } catch (err) {
+      if (socketIdRef.current === socketId) {
+        if (err?.retryable === false) {
+          refusedCredentialRef.current = { token, organizationId };
+          return;
+        }
+        attemptReconnect();
+      }
+      return;
+    } finally {
+      if (socketIdRef.current === socketId) pendingRef.current = false;
+    }
     socketRef.current = socket;
 
     // Create and store event handlers
     const openHandler = () => {
       setIsConnected(true);
       setError(null);
-      reconnectAttempts.current = 0; // Reset reconnect attempts on successful connection
+      // The handshake is accepted before the server validates the token.
       logger.debug("WebSocket connected");
       startHeartbeat();
     };
 
     const messageHandler = (event) => {
+      // A server frame confirms authentication and restores both retry budgets.
+      authenticationUnavailableRef.current = false;
+      reconnectAttempts.current = 0;
+      authFailuresRef.current = 0;
       let message = event.data;
       try {
         message = JSON.parse(event.data);
@@ -195,8 +343,7 @@ export const WebSocketProvider = ({ children }) => {
 
       const errorContext = {
         readyState: ws ? readyStateMap[ws.readyState] || ws.readyState : "null",
-        url: ws?.url ? ws.url.replace(/token=[^&]+/, "token=***") : "unknown",
-        protocol: ws?.protocol || "none",
+        path: "/ws/connect/",
         reconnectAttempts: reconnectAttempts.current,
       };
 
@@ -222,6 +369,9 @@ export const WebSocketProvider = ({ children }) => {
       }
       setError("WebSocket connection error");
       setIsConnected(false);
+      // A failure other than 1011 ends the slow retries for unavailable
+      // authentication; the normal retry limit applies again.
+      authenticationUnavailableRef.current = false;
 
       if (
         socketRef.current?.readyState !== WebSocket.OPEN &&
@@ -232,24 +382,57 @@ export const WebSocketProvider = ({ children }) => {
     };
 
     const closeHandler = (event) => {
+      if (socketRef.current !== socket) return;
       setIsConnected(false);
-      socketRef.current?.close?.();
       socketRef.current = null;
       stopHeartbeat();
 
-      if (event.code === 1006) {
-        logger.debug("WebSocket closed with 1006 - skipping reconnect");
+      if (
+        AUTHORIZATION_CLOSE_CODES.has(event.code) ||
+        event.code === AUTH_REJECTED_CLOSE_CODE
+      ) {
+        refusedCredentialRef.current = { token, organizationId };
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+      }
+
+      if (AUTHORIZATION_CLOSE_CODES.has(event.code)) {
+        logger.addBreadcrumb({
+          category: "websocket",
+          level: "info",
+          message: `WebSocket closed by the server (${event.code}); not reconnecting`,
+        });
         return;
       }
 
-      logger.debug("WebSocket closed:", event);
+      if (event.code === AUTHENTICATION_UNAVAILABLE_CLOSE_CODE) {
+        // Keep backing off while the server cannot authenticate the socket.
+        authenticationUnavailableRef.current = true;
+      } else {
+        authenticationUnavailableRef.current = false;
+      }
 
-      // if (event.code === 4003) {
-      //     console.warn('WebSocket closed with 4003 - forcing logout');
-      //     setSession(null);
-      //     resetUser();
-      //     navigate('/auth/jwt/login');
-      // } else
+      logger.debug("WebSocket closed:", { code: event.code });
+
+      if (event.code === AUTH_REJECTED_CLOSE_CODE) {
+        authFailuresRef.current += 1;
+        if (authFailuresRef.current >= MAX_AUTH_FAILURES) {
+          logger.addBreadcrumb({
+            category: "websocket",
+            level: "warning",
+            message: `WebSocket token rejected ${authFailuresRef.current} times; not reconnecting`,
+          });
+          return;
+        }
+        if (authenticated) {
+          reconnectAttempts.current = authFailuresRef.current - 1;
+          refreshTokenThenReconnect(token, socketId);
+        }
+        return;
+      }
+
       if (authenticated) {
         attemptReconnect();
       }
@@ -270,11 +453,12 @@ export const WebSocketProvider = ({ children }) => {
     socket.addEventListener("close", closeHandler);
   }, [
     authenticated,
+    organizationId,
     closeConnection,
-    navigate,
     startHeartbeat,
     stopHeartbeat,
     attemptReconnect,
+    refreshTokenThenReconnect,
   ]);
 
   const sendMessage = useCallback(
@@ -303,24 +487,48 @@ export const WebSocketProvider = ({ children }) => {
     };
   }, []);
 
+  useSocketResume(() => {
+    if (
+      !authenticated ||
+      !accessToken.current ||
+      requiresOrgSetup ||
+      pendingRef.current ||
+      socketRef.current?.readyState === WebSocket.OPEN
+    ) {
+      return;
+    }
+    clearTimeout(reconnectTimeoutRef.current);
+    reconnectTimeoutRef.current = null;
+    refusedCredentialRef.current = null;
+    reconnectAttempts.current = 0;
+    createWebSocketConnection();
+  });
+
   // Consolidated authentication state handling
   useEffect(() => {
-    if (authenticated && user?.accessToken) {
-      accessToken.current = user?.accessToken;
-
-      if (
-        !socketRef.current ||
-        socketRef.current.readyState !== WebSocket.OPEN
-      ) {
-        createWebSocketConnection();
-      }
-    } else {
-      accessToken.current = null;
-      closeConnection();
+    if (authenticated && sessionToken && !requiresOrgSetup) {
+      accessToken.current = sessionToken;
+      createWebSocketConnection();
     }
+
+    // A retry or refresh belongs only to this credential and organization.
+    return () => {
+      accessToken.current = null;
+      socketIdRef.current += 1;
+      pendingRef.current = false;
+      refreshingRef.current = null;
+      authFailuresRef.current = 0;
+      reconnectAttempts.current = 0;
+      authenticationUnavailableRef.current = false;
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+      closeConnection();
+    };
   }, [
     authenticated,
-    user?.accessToken,
+    sessionToken,
+    organizationId,
+    requiresOrgSetup,
     createWebSocketConnection,
     closeConnection,
   ]);

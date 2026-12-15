@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { act, render, screen, userEvent } from "src/utils/test-utils";
 
 import VoiceLeftPanel from "../VoiceLeftPanel";
+import useVoiceAudioStore, { VoiceAudioScope } from "../voiceAudioStore";
+
+// The waveform player needs a real browser; the panel's layout is what's tested.
+vi.mock("../VoiceAudioBridge", () => ({ default: () => null }));
 
 // A simulate call with an execution id: the case that shows Checklist and Graph.
 const data = {
@@ -27,7 +32,57 @@ describe("VoiceLeftPanel path tabs", () => {
   });
 });
 
+describe("VoiceLeftPanel recording without a transcript", () => {
+  it("labels the recording and says there is no transcript", () => {
+    render(<VoiceLeftPanel data={{ ...data, audio_url: "https://x/a.wav" }} />);
+    expect(screen.getByText("Recording")).toBeInTheDocument();
+    expect(
+      screen.getByText("No transcript was recorded for this call."),
+    ).toBeInTheDocument();
+  });
+});
+
+// Stands for a panel the reader opened something in.
+function Expandable() {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" aria-pressed={open} onClick={() => setOpen(true)}>
+      expand row
+    </button>
+  );
+}
+
 describe("VoiceLeftPanel extra tabs", () => {
+  it("keeps a tab that asks for it mounted, hidden, while another tab shows", async () => {
+    const user = userEvent.setup();
+    render(
+      <VoiceLeftPanel
+        data={data}
+        hidePathTabs
+        extraTabs={[
+          {
+            label: "Participants",
+            value: "workers",
+            keepMounted: true,
+            content: <Expandable />,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "expand row" })).toBeNull();
+
+    await user.click(screen.getByText("Participants"));
+    await user.click(screen.getByRole("button", { name: "expand row" }));
+    await user.click(screen.getByText("Transcript"));
+    expect(screen.queryByRole("button", { name: "expand row" })).toBeNull();
+    await user.click(screen.getByText("Participants"));
+
+    expect(screen.getByRole("button", { name: "expand row" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
   it("adds a host's tab after Transcript and shows its content when picked", async () => {
     const user = userEvent.setup();
     render(
@@ -49,6 +104,31 @@ describe("VoiceLeftPanel extra tabs", () => {
 
     await user.click(screen.getByText("Traces"));
 
+    expect(screen.getByTestId("traces-content")).toBeInTheDocument();
+  });
+
+  it("follows a tab its host holds, and asks the host to change it", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    render(
+      <VoiceLeftPanel
+        data={data}
+        hidePathTabs
+        tab="traces"
+        onTabChange={onTabChange}
+        extraTabs={[
+          {
+            label: "Traces",
+            value: "traces",
+            content: <div data-testid="traces-content" />,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("traces-content")).toBeInTheDocument();
+    await user.click(screen.getByText("Transcript"));
+    expect(onTabChange).toHaveBeenCalledWith("transcript");
     expect(screen.getByTestId("traces-content")).toBeInTheDocument();
   });
 
@@ -79,5 +159,50 @@ describe("VoiceLeftPanel when the selected tab goes away", () => {
       "aria-selected",
       "true",
     );
+  });
+});
+
+describe("VoiceLeftPanel queued seek cleanup on drawer close", () => {
+  it("clears a queued seek when unmounted so reopening the same call does not seek", () => {
+    let storeState;
+    const Probe = () => {
+      storeState = useVoiceAudioStore((s) => s);
+      return null;
+    };
+
+    const { rerender } = render(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.seekTo(14);
+    });
+    expect(storeState.pendingSeek).toEqual({ time: 14, callId: data.id });
+
+    // Closing the drawer unmounts VoiceLeftPanel.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+      </VoiceAudioScope>,
+    );
+    expect(storeState.pendingSeek).toBeNull();
+
+    // Reopening on the same call and hydrating a player must not invoke setTime.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+    const player = { setTime: vi.fn() };
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.setInstance({ multitrack: player, wavesurfers: [] });
+    });
+    expect(player.setTime).not.toHaveBeenCalled();
   });
 });

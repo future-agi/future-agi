@@ -1,5 +1,6 @@
 eval_id: 102
 name: rouge_score
+display_name: "ROUGE Score"
 description: Computes a rouge score between the expected gold answer and the model output.
 criteria: Check if the generated caption or description is similar to the reference caption or description. If the generated
   caption or description is not similar to the reference caption or description then return Failed else return Passed

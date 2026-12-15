@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +18,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
+
+// ErrAuthStoreUnavailable indicates a transient backend error (such as a Redis
+// timeout or open circuit breaker) while verifying key revocation state. Callers
+// must fail closed with HTTP 503 + Retry-After rather than 401 invalid_api_key.
+var ErrAuthStoreUnavailable = errors.New("auth store unavailable")
 
 // USDToMicros converts a USD float to microdollars (millionths of a dollar).
 func USDToMicros(usd float64) int64 {
@@ -28,31 +36,69 @@ func MicrosToUSD(micros int64) float64 {
 
 // APIKey represents a virtual API key.
 type APIKey struct {
-	ID               string            `json:"id"`
-	KeyHash          string            `json:"-"`
-	KeyPrefix        string            `json:"key_prefix"`
-	Name             string            `json:"name"`
-	Owner            string            `json:"owner"`
-	Status           string            `json:"status"`   // active, revoked, expired
-	KeyType          string            `json:"key_type"` // "byok" or "managed"
-	Source           string            `json:"source"`   // "config" (from config.yaml) or "sync" (from control plane)
-	AllowedModels    []string          `json:"allowed_models,omitempty"`
-	AllowedProviders []string          `json:"allowed_providers,omitempty"`
-	AllowedIPs       []string          `json:"allowed_ips,omitempty"`
-	AllowedTools     []string          `json:"allowed_tools,omitempty"`
-	DeniedTools      []string          `json:"denied_tools,omitempty"`
-	RateLimitRPM     int               `json:"rate_limit_rpm,omitempty"`
-	RateLimitTPM     int               `json:"rate_limit_tpm,omitempty"`
-	Metadata         map[string]string `json:"metadata,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
+	MetadataEnforcement string            `json:"metadata_enforcement"`
+	ID                  string            `json:"id"`
+	KeyHash             string            `json:"-"`
+	KeyPrefix           string            `json:"key_prefix"`
+	Name                string            `json:"name"`
+	Owner               string            `json:"owner"`
+	Status              string            `json:"status"`   // active, revoked, expired
+	KeyType             string            `json:"key_type"` // "byok" or "managed"
+	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	AllowedModels       []string          `json:"allowed_models,omitempty"`
+	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
+	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
+	AllowedTools        []string          `json:"allowed_tools,omitempty"`
+	DeniedTools         []string          `json:"denied_tools,omitempty"`
+	MCPAllowedTools     []string          `json:"mcp_allowed_tools,omitempty"` // MCP only (bug 23): read through MCPToolLists
+	MCPDeniedTools      []string          `json:"mcp_denied_tools,omitempty"`  // MCP only (bug 23): read through MCPToolLists
+	RateLimitRPM        int               `json:"rate_limit_rpm,omitempty"`
+	RateLimitTPM        int               `json:"rate_limit_tpm,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
+	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
+
+	// addedSeq and addedAt mark a key this process added with Create or
+	// LoadFromHashes: the store's add sequence and its monotonic clock at the
+	// insert. Both are zero for a key from config.yaml or from a full key
+	// sync. Unlike CreatedAt, a sync never resets them.
+	addedSeq uint64
+	addedAt  time.Duration
 
 	// lastUsedAt is updated atomically on every Authenticate call.
 	lastUsedAt atomic.Pointer[time.Time] `json:"-"`
 
 	// creditBalance stores microdollars (1 USD = 1,000,000) for managed keys.
 	creditBalance atomic.Int64 `json:"-"`
+
+	// mintedAt is when Create or an additive import first installed this key,
+	// until a key sync lists it or it is revoked; zero for other keys.
+	// CreatedAt cannot serve: sync rebuilds keys and stamps its own time.
+	// Guarded by KeyStore.mu.
+	mintedAt time.Time
+
+	// createdExpiresAt is the expiry the admin API set when it created this
+	// key (CreateExpiring); nil for other keys. A key sync that rebuilds the
+	// key keeps it: a list that carries no expiry for the key, or a later
+	// one, never lengthens the key's life past it. Guarded by KeyStore.mu.
+	createdExpiresAt *time.Time
+}
+
+// MCPToolLists returns the allow and deny lists the MCP path applies: the
+// key's MCP lists, or, only when both are absent, allowed_tools and
+// denied_tools as before, so an older key keeps its MCP filtering
+// (NewKeyStore logs that deprecated fallback once per key). An empty
+// mcp_allowed_tools list counts as set, which ends the fallback.
+func (k *APIKey) MCPToolLists() (allowed, denied []string) {
+	if k.mcpListsFallBack() {
+		return k.AllowedTools, k.DeniedTools
+	}
+	return k.MCPAllowedTools, k.MCPDeniedTools
+}
+
+func (k *APIKey) mcpListsFallBack() bool {
+	return k.MCPAllowedTools == nil && k.MCPDeniedTools == nil && (len(k.AllowedTools) > 0 || len(k.DeniedTools) > 0)
 }
 
 // BalanceUSD returns the current credit balance in USD.
@@ -134,17 +180,117 @@ func (k *APIKey) GetLastUsedAt() *time.Time {
 
 // KeyStore manages API keys.
 type KeyStore struct {
-	mu      sync.RWMutex
-	byHash  map[string]*APIKey // SHA-256 hash → key
-	byID    map[string]*APIKey // key ID → key
-	counter int
+	mu         sync.RWMutex
+	byHash     map[string]*APIKey // SHA-256 hash → key
+	byID       map[string]*APIKey // key ID → key
+	counter    int
+	delegation delegatedEligibility
+	revocation *keyRevocationCheck // guarded by mu; nil only in single-instance mode
+
+	// syncGrace is how long a key Create made survives key syncs whose list
+	// lacks it (see SetSyncGrace). Guarded by mu.
+	syncGrace time.Duration
+	// lastListFetchedAt is when the key list last applied by a sync was
+	// fetched; a list fetched before it is older and is ignored. Guarded by mu.
+	lastListFetchedAt time.Time
+	// now is the clock behind Create, the key sync's grace window and the
+	// startup sync window; tests replace it via SetClock before using the store.
+	now func() time.Time
+	// createdAt is when this store was created on ks.now, bounding how long
+	// KeySyncPending answers 503 gateway_starting. Guarded by mu.
+	createdAt time.Time
+	// listLoaded is set once a key list from the control plane has been
+	// applied (syncFromList), and never cleared. See KeyListLoaded.
+	listLoaded atomic.Bool
+	// listApplied is set once any control-plane key list has been applied
+	// (syncFromList), even one that has not yet settled config-seed conflicts.
+	// It only decides KeySyncPending (unknown keys get 401 after it); readiness
+	// and config seeds keep using listLoaded.
+	listApplied atomic.Bool
+	// startupWindowExpiredLogged records that the startup 503 window expiry
+	// was logged once when no key list loaded in time.
+	startupWindowExpiredLogged atomic.Bool
+	// appHasNoKeyTable is whether the control plane's latest answer to a key
+	// sync was 503 migrations_pending. See AppHasNoKeyTable.
+	appHasNoKeyTable atomic.Bool
+
+	// Immutable mode; the remaining fields are guarded by mu.
+	controlPlane  bool
+	configSeeds   map[string]string // original hash -> id, even after refusal
+	blockedHashes map[string]bool   // negative knowledge survives empty lists
+	configRefused map[string]int
+	// latched733 is the 733 latch: set once a 733 answer (one
+	// carrying the snapshot, KeySyncState.personKeysOnly) has been applied,
+	// and never cleared, even when a later answer lacks the snapshot. From
+	// then on, in control-plane mode, a synced key needs user_id on every
+	// list and every additive push, every list drops each held synced key
+	// without one (dropUnownedSyncedLocked), however non-authoritative it is,
+	// and only an answer carrying config_conflicts settles the seeds
+	// (conflictsAnsweredLocked). Before it, a pre-733 Django's list and push
+	// load its org keys, as before 733. A push before any list needs no
+	// owner either: that admits no more than a push already could (the admin
+	// token that authorizes one can name any user_id, and a 733 Django never
+	// pushes an unowned key), and the first list, if it is a 733 one, drops
+	// what it pushed without an owner.
+	latched733 bool
+	// pre733 is whether, in control-plane mode, a pre-733 answer (no
+	// snapshot) was applied before any 733 answer: the control plane is
+	// pre-733 until the latch (ControlPlanePre733). Logged once.
+	pre733 bool
+	// latchHeldLogged is whether an answer without the snapshot after the
+	// latch has been logged; once is enough.
+	latchHeldLogged bool
+
+	// Key sync ordering, guarded by mu. addSeq counts the keys added with
+	// Create or LoadFromHashes; pullSeq numbers key sync pulls as they start;
+	// appliedPullSeq is the latest pull whose response was applied.
+	addSeq         uint64
+	pullSeq        uint64
+	appliedPullSeq uint64
+
+	// newKeyGrace is how long a key added before a pull started is kept
+	// through that pull's complete, empty response.
+	newKeyGrace time.Duration
+
+	// monoNow reads the store's monotonic clock. Tests replace it.
+	monoNow func() time.Duration
+	// legacyConfigIDs holds the key_N id each managed config key had before
+	// config keys moved to cfg_N. Fixed once NewKeyStore returns.
+	legacyConfigIDs map[string]bool
+	// legacyBalanceHeld reports whether a credit balance is still stored under
+	// one of those ids. Nil when there is no shared credit store.
+	legacyBalanceHeld func(id string) bool
+
+	// revocationCheck optionally checks a shared store (e.g. Redis) for live
+	// revocation state outside ks.mu. Returning a non-nil error causes
+	// AuthenticateContext to return ErrAuthStoreUnavailable (503), never a
+	// false 401 unknown_api_key.
+	revocationCheck func(ctx context.Context, key *APIKey) (revoked bool, err error)
+}
+
+// SetRevocationChecker registers an optional external revocation check invoked
+// by AuthenticateContext without holding ks.mu.
+func (ks *KeyStore) SetRevocationChecker(fn func(ctx context.Context, key *APIKey) (revoked bool, err error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.revocationCheck = fn
 }
 
 // NewKeyStore creates a KeyStore from config.
-func NewKeyStore(cfg config.AuthConfig) *KeyStore {
+func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
+	start := time.Now()
 	ks := &KeyStore{
-		byHash: make(map[string]*APIKey),
-		byID:   make(map[string]*APIKey),
+		byHash:        make(map[string]*APIKey),
+		byID:          make(map[string]*APIKey),
+		syncGrace:     config.DefaultKeySyncGrace,
+		now:           time.Now,
+		createdAt:     time.Now(),
+		controlPlane:  len(controlPlane) > 0 && controlPlane[0],
+		configSeeds:   make(map[string]string),
+		blockedHashes: make(map[string]bool),
+		configRefused: make(map[string]int),
+		newKeyGrace:   keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		monoNow:       func() time.Duration { return time.Since(start) },
 	}
 
 	for _, keyCfg := range cfg.Keys {
@@ -156,32 +302,58 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 		prefix := keyPrefix(keyCfg.Key)
 
 		ks.counter++
-		id := fmt.Sprintf("key_%d", ks.counter)
+		legacyID := fmt.Sprintf("key_%d", ks.counter)
+		id := fmt.Sprintf("cfg_%d", ks.counter)
 
 		keyType := keyCfg.KeyType
 		if keyType == "" {
 			keyType = "byok"
 		}
+		if keyType == "managed" {
+			if ks.legacyConfigIDs == nil {
+				ks.legacyConfigIDs = make(map[string]bool)
+			}
+			ks.legacyConfigIDs[legacyID] = true
+		}
+
+		if ks.controlPlane {
+			_, hasOrg := keyCfg.Metadata["org_id"]
+			_, hasUser := keyCfg.Metadata["user_id"]
+			if keyType != "internal" || hasOrg || hasUser {
+				ks.configRefused["not_deployment_identity"]++
+				slog.Error("config key refused", "id", id, "reason", "not_deployment_identity")
+				continue
+			}
+			if len(ks.configSeeds) >= 32 {
+				ks.configRefused["seed_limit"]++
+				slog.Error("config key refused", "id", id, "reason", "seed_limit")
+				continue
+			}
+			ks.configSeeds[hash] = id
+		}
 
 		key := &APIKey{
-			ID:               id,
-			KeyHash:          hash,
-			KeyPrefix:        prefix,
-			Name:             keyCfg.Name,
-			Owner:            keyCfg.Owner,
-			Status:           "active",
-			KeyType:          keyType,
-			Source:           "config",
-			AllowedModels:    keyCfg.Models,
-			AllowedProviders: keyCfg.Providers,
-			AllowedIPs:       keyCfg.AllowedIPs,
-			AllowedTools:     keyCfg.AllowedTools,
-			DeniedTools:      keyCfg.DeniedTools,
-			RateLimitRPM:     keyCfg.RateLimitRPM,
-			RateLimitTPM:     keyCfg.RateLimitTPM,
-			Metadata:         keyCfg.Metadata,
-			CreatedAt:        time.Now(),
-			UpdatedAt:        time.Now(),
+			ID:                  id,
+			KeyHash:             hash,
+			KeyPrefix:           prefix,
+			Name:                keyCfg.Name,
+			Owner:               keyCfg.Owner,
+			Status:              "active",
+			KeyType:             keyType,
+			Source:              "config",
+			AllowedModels:       keyCfg.Models,
+			AllowedProviders:    keyCfg.Providers,
+			AllowedIPs:          keyCfg.AllowedIPs,
+			AllowedTools:        keyCfg.AllowedTools,
+			DeniedTools:         keyCfg.DeniedTools,
+			MCPAllowedTools:     keyCfg.MCPAllowedTools,
+			MCPDeniedTools:      keyCfg.MCPDeniedTools,
+			RateLimitRPM:        keyCfg.RateLimitRPM,
+			RateLimitTPM:        keyCfg.RateLimitTPM,
+			Metadata:            keyCfg.Metadata,
+			MetadataEnforcement: metadataEnforcementOrOff(keyCfg.MetadataEnforcement),
+			CreatedAt:           time.Now(),
+			UpdatedAt:           time.Now(),
 		}
 		if keyType == "managed" && keyCfg.CreditBalance > 0 {
 			key.creditBalance.Store(USDToMicros(keyCfg.CreditBalance))
@@ -197,33 +369,147 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 		ks.byID[id] = key
 
 		slog.Info("api key loaded", "name", key.Name, "prefix", key.KeyPrefix, "id", id)
+		if key.mcpListsFallBack() {
+			slog.Warn("api key: allowed_tools and denied_tools also filter its MCP tools; set mcp_allowed_tools or mcp_denied_tools instead (deprecated fallback)",
+				"name", key.Name, "id", id)
+		}
 	}
 
 	return ks
 }
 
 // Authenticate looks up a key by its raw value (hashes it first).
-// Returns the APIKey if found, nil otherwise.
+// Returns the canonical APIKey if found, nil otherwise. Read mutable fields
+// through Snapshot, Peek, Identity or MetadataOf, not directly on this pointer.
 // Uses direct map lookup on the SHA-256 hash — safe because SHA-256 is a
 // one-way function and timing on hash comparisons doesn't leak the raw key.
 func (ks *KeyStore) Authenticate(rawKey string) *APIKey {
-	hash := HashKey(rawKey)
-
-	ks.mu.RLock()
-	key, ok := ks.byHash[hash]
-	ks.mu.RUnlock()
-
-	if !ok || !key.IsActive() {
+	key, err := ks.AuthenticateContext(context.Background(), rawKey)
+	if err != nil {
 		return nil
 	}
-	// Best-effort last-used timestamp — atomic pointer swap, no write lock needed.
-	now := time.Now()
-	key.lastUsedAt.Store(&now)
 	return key
 }
 
-// Lookup finds a key by its raw value without updating last-used metadata.
-// Use this for read-only peeks (e.g., extracting org_id before full auth).
+// AuthenticateContext verifies rawKey against the store and any configured
+// revocation authority, returning ErrAuthStoreUnavailable on transient store errors.
+func (ks *KeyStore) AuthenticateContext(ctx context.Context, rawKey string) (*APIKey, error) {
+	key, _, err := ks.activeWithRevocationCtx(ctx, HashKey(rawKey), true)
+	return key, err
+}
+
+// Identity is what a request may rely on about the key it authenticated with:
+// a copy taken under the store lock, so a later Update cannot change it or race
+// a reader of it.
+type Identity struct {
+	KeyID  string
+	OrgID  string // the key's metadata org_id; "" for a key with no org
+	UserID string // canonical person id from trusted issuance only; never an Owner label
+}
+
+// Identity returns key's identity, read under the store lock. It does not
+// authenticate the key: callers must first apply status, expiry and revocation.
+// Admin-token-authenticated Create and hash sync both count as control-plane
+// issuance in standalone as well as control-plane mode: that transport may set
+// reserved user_id. Config seeds never confer person identity in either mode.
+func (ks *KeyStore) Identity(key *APIKey) Identity {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"]}
+	// Only the control-plane transport and verified in-process delegation
+	// write authority metadata. Config seeds (including standalone ones) and
+	// keys of unknown provenance never identify a person. The same canonical
+	// UUID syntax as fe1 is exactly str(Django User.pk); do not normalize input.
+	if key.Source == "sync" || key.Source == "delegated" {
+		if user := key.Metadata["user_id"]; uuidRE.MatchString(user) {
+			id.UserID = user
+		}
+	}
+	return id
+}
+
+// KeyPeek is what the early key peek reads about a key (the server's
+// peekKeyOrgID), copied under the store lock, so an Update in flight never
+// races it. Update replaces the metadata map and the allowed lists whole and
+// never writes into them, so the copies keep the values they were read with.
+type KeyPeek struct {
+	KeyType          string
+	AllowedModels    []string
+	AllowedProviders []string
+	Metadata         map[string]string
+}
+
+// Peek returns key's KeyPeek, read under the store lock.
+func (ks *KeyStore) Peek(key *APIKey) KeyPeek {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	return KeyPeek{
+		KeyType:          key.KeyType,
+		AllowedModels:    key.AllowedModels,
+		AllowedProviders: key.AllowedProviders,
+		Metadata:         key.Metadata,
+	}
+}
+
+// Snapshot returns a read-only view of key under the store lock, or nil.
+// Maps and slices must not be modified: Update replaces them rather than
+// mutating their contents. No atomic is copied after use; only its value is
+// loaded into the new view. Credit mutations must use the canonical key from
+// Get/Authenticate, never this detached view, so concurrent Update cannot lose
+// deductions. Delegated principals are immutable and need no snapshot.
+func (ks *KeyStore) Snapshot(key *APIKey) *APIKey {
+	if key == nil {
+		return nil
+	}
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	view := &APIKey{
+		ID:               key.ID,
+		KeyHash:          key.KeyHash,
+		KeyPrefix:        key.KeyPrefix,
+		Name:             key.Name,
+		Owner:            key.Owner,
+		Status:           key.Status,
+		KeyType:          key.KeyType,
+		Source:           key.Source,
+		AllowedModels:    key.AllowedModels,
+		AllowedProviders: key.AllowedProviders,
+		AllowedIPs:       key.AllowedIPs,
+		AllowedTools:     key.AllowedTools,
+		DeniedTools:      key.DeniedTools,
+		MCPAllowedTools:  key.MCPAllowedTools,
+		MCPDeniedTools:   key.MCPDeniedTools,
+		RateLimitRPM:     key.RateLimitRPM,
+		RateLimitTPM:     key.RateLimitTPM,
+		Metadata:         key.Metadata,
+		CreatedAt:        key.CreatedAt,
+		UpdatedAt:        key.UpdatedAt,
+		ExpiresAt:        key.ExpiresAt,
+	}
+	view.lastUsedAt.Store(key.lastUsedAt.Load())
+	view.creditBalance.Store(key.creditBalance.Load())
+	return view
+}
+
+// MetadataOf returns key's metadata map, read under the store lock. Update
+// swaps in a new map rather than writing into this one, so the caller may
+// read it without the lock afterwards; it must never write to it.
+func (ks *KeyStore) MetadataOf(key *APIKey) map[string]string {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	return key.Metadata
+}
+
+// LookupActive finds an active key by its raw value, with its metadata read
+// under the store lock, without counting it as used: for a route that does
+// not accept keys but must recognise a scoped one (keyscope). nil when the
+// key is unknown, revoked or expired.
+func (ks *KeyStore) LookupActive(rawKey string) (*APIKey, map[string]string) {
+	return ks.activeWithRevocation(HashKey(rawKey), false)
+}
+
+// Lookup finds a canonical key by its raw value without updating last-used
+// metadata. Use Snapshot or a locked accessor before reading mutable fields.
 func (ks *KeyStore) Lookup(rawKey string) *APIKey {
 	hash := HashKey(rawKey)
 
@@ -234,14 +520,15 @@ func (ks *KeyStore) Lookup(rawKey string) *APIKey {
 	return key
 }
 
-// Get returns a key by ID.
+// Get returns the canonical key by ID, including its live credit balance.
+// Use Snapshot or a locked accessor before reading mutable fields.
 func (ks *KeyStore) Get(id string) *APIKey {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
 	return ks.byID[id]
 }
 
-// List returns all keys.
+// List returns all canonical keys. Snapshot each before reading mutable fields.
 func (ks *KeyStore) List() []*APIKey {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
@@ -253,8 +540,45 @@ func (ks *KeyStore) List() []*APIKey {
 	return keys
 }
 
+// SetSyncGrace sets how long a newly created or additively imported key survives
+// a sync whose list may predate its positive control-plane row. A committed
+// personal key is PENDING during its hash import, then becomes ACTIVE. Older
+// callers create here before committing the control-plane row. Either list can
+// miss the new key. A d of 0 or less is ignored; the default is
+// config.DefaultKeySyncGrace. Main sets config's EffectiveKeySyncGrace.
+func (ks *KeyStore) SetSyncGrace(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	ks.mu.Lock()
+	ks.syncGrace = d
+	ks.mu.Unlock()
+}
+
 // Create adds a new key. Returns the APIKey and the raw key value.
-func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string) (*APIKey, string) {
+func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, string) {
+	enforcementMode := ""
+	if len(enforcement) > 0 {
+		enforcementMode = enforcement[0]
+	}
+	return ks.create(name, owner, models, providers, metadata, enforcementMode, nil)
+}
+
+// CreateExpiring is Create for a key that authenticates only until expiresAt
+// (nil: no expiry). The key is stored with its expiry already set, so it is
+// never usable without it, and a later key sync keeps that expiry (see
+// APIKey.createdExpiresAt). The caller checks that expiresAt is in the future.
+func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []string, metadata map[string]string, enforcement string, expiresAt *time.Time) (*APIKey, string) {
+	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
+}
+
+func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
+	// Own the authority map: the caller cannot mutate it after Create.
+	ownedMetadata := make(map[string]string, len(metadata))
+	for name, value := range metadata {
+		ownedMetadata[name] = value
+	}
+	metadata = ownedMetadata
 	rawKey := generateKey()
 	hash := HashKey(rawKey)
 	prefix := keyPrefix(rawKey)
@@ -262,11 +586,19 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
+	// In control-plane mode, require org_id and user_id unless the store has
+	// applied a pre-733 key list and has not yet latched 733 semantics.
+	// Checked under ks.mu so a concurrent 733 sync cannot race with Create.
+	if ks.controlPlane && (!ks.pre733 || ks.latched733) && !personMetadata(metadata) {
+		return nil, ""
+	}
+
 	id := newKeyID()
 	for ks.byID[id] != nil {
 		id = newKeyID()
 	}
 
+	now := ks.now()
 	key := &APIKey{
 		ID:               id,
 		KeyHash:          hash,
@@ -278,41 +610,243 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		mintedAt:         now, // a sync that misses it inside the grace window keeps it
 	}
+	if expiresAt != nil {
+		expires := *expiresAt
+		key.ExpiresAt = &expires
+		key.createdExpiresAt = &expires
+	}
+	ks.markAddedLocked(key)
 
+	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
 	return key, rawKey
 }
 
-// Revoke marks a key as revoked.
-func (ks *KeyStore) Revoke(id string) bool {
-	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
-	key, ok := ks.byID[id]
-	if !ok {
-		return false
-	}
-
-	key.Status = "revoked"
-	key.UpdatedAt = time.Now()
-	return true
+// markAddedLocked gives a key being added with Create or LoadFromHashes the
+// next add sequence and the current monotonic time. The caller holds ks.mu.
+func (ks *KeyStore) markAddedLocked(key *APIKey) {
+	ks.addSeq++
+	key.addedSeq = ks.addSeq
+	key.addedAt = ks.monoNow()
 }
 
-// Update modifies key metadata.
-func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string) (*APIKey, bool) {
+// keySyncNewKeyGrace converts the configured new-key grace. Config validation
+// refuses an out-of-range value; a config built in code that skips it gets
+// no grace rather than one nobody chose.
+func keySyncNewKeyGrace(seconds *int) time.Duration {
+	if seconds == nil {
+		return config.DefaultKeySyncNewKeyGraceSeconds * time.Second
+	}
+	if *seconds < 0 || *seconds > config.MaxKeySyncNewKeyGraceSeconds {
+		slog.Warn("key sync: new-key grace is out of range, using none",
+			"setting", config.EnvKeySyncNewKeyGraceSeconds,
+			"max_seconds", config.MaxKeySyncNewKeyGraceSeconds)
+		return 0
+	}
+	return time.Duration(*seconds) * time.Second
+}
+
+// Revoke marks a key as revoked. It also ends the key's sync grace window,
+// so the next sync whose list lacks the key removes it.
+func (ks *KeyStore) Revoke(id string) bool {
+	revoked, _ := ks.RevokeWithIdentity(id)
+	return revoked
+}
+
+// ErrKeyNotFound is returned by Update for an unknown key ID.
+var ErrKeyNotFound = errors.New("key not found")
+
+// reservedMetadataKeys are the key metadata names a tenant may never set. The
+// auth plugin copies a key's metadata into the request as "key_<name>", so a
+// name is reserved when the gateway reads key_<name> as authority, or when
+// key_<name> would stand in for one of the key's own fields:
+//   - authority (authorityMetadataKeys): org_id picks the org whose config,
+//     provider credentials, budgets and guardrails the key uses; access_groups
+//     grants model access groups; role is the RBAC role; team picks the RBAC
+//     team (its role, member roles and model list) and the team budget the
+//     key's spend counts against; allow_policy_override lets a request choose
+//     its guardrail policy; workspace_id is the workspace the per-workspace
+//     managed-tools switch applies to.
+//   - the key's own fields: "type" would replace key_type, which decides
+//     whether a managed key pays for its requests and whether a request is
+//     logged at all; key_type goes with it. id, name and owner would read as
+//     the key's identity (key_id, key_name, key_owner) in the request log,
+//     next to the real auth_key_id, auth_key_name and auth_key_owner.
+//
+// The platform sets the authority entries when a key is created and they never
+// change afterwards. Django rejects the same list
+// (RESERVED_KEY_METADATA in futureagi/agentcc/validators.py); a Django test
+// parses this map literal, so keep its shape.
+var reservedMetadataKeys = map[string]struct{}{
+	"org_id":                {},
+	"user_id":               {},
+	"access_groups":         {},
+	"type":                  {},
+	"key_type":              {},
+	"role":                  {},
+	"allow_policy_override": {},
+	"team":                  {},
+	"id":                    {},
+	"name":                  {},
+	"owner":                 {},
+	"workspace_id":          {}, // the workspace a key is issued for: authority for the per-workspace managed-tools switch
+	"mcp_personal":          {}, // MCP personal key (reserved); only the MCP credential flow sets it, with a server-owned user id
+	// The key may act for the org's end users (X-Agentcc-End-User): only the
+	// control plane sets it, never a tenant's metadata.
+	"end_users": {},
+	// A platform-minted key's scope and spend budget (internal/keyscope):
+	// only the control plane sets them, from records no tenant can write.
+	"scopes":           {},
+	"budget_limit_usd": {},
+	"budget_period":    {},
+	// A platform-minted key's billing (billing: platform_funded): only the
+	// control plane sets it, for keys the platform pays for itself.
+	"billing": {},
+	// Privileged account-pool / proxy markers: tenants may never set them on
+	// customer API keys (Security P0-1).
+	"is_admin":         {},
+	"internal_service": {},
+}
+
+// authorityMetadataKeys are the reserved entries the gateway reads as
+// authority. The auth plugin writes each to the request as key_<name> from the
+// key's own metadata, after the labels, and drops every other reserved name.
+var authorityMetadataKeys = []string{"org_id", "user_id", "access_groups", "role", "team", "allow_policy_override", "workspace_id"}
+
+// IsReservedMetadataKey reports whether name is a reserved key metadata name:
+// one a tenant may not set, and that the auth plugin never copies as a label.
+func IsReservedMetadataKey(name string) bool {
+	_, reserved := reservedMetadataKeys[name]
+	return reserved
+}
+
+// ReservedMetadataKeys returns every reserved key metadata name, sorted.
+func ReservedMetadataKeys() []string {
+	names := make([]string, 0, len(reservedMetadataKeys))
+	for name := range reservedMetadataKeys {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// AuthorityMetadataKeys returns the reserved metadata entries the gateway reads
+// as authority, in a new slice.
+func AuthorityMetadataKeys() []string {
+	return append([]string(nil), authorityMetadataKeys...)
+}
+
+// platformSetMetadataKeys are the reserved names a key takes from the admin
+// API (POST /-/keys) and from the key sync: the platform binds org_id to every
+// key it creates or syncs, and sets allow_policy_override on its own
+// guardrail playground key. A platform-minted key may also carry its scope
+// and spend budget (scopes, budget_limit_usd, budget_period; see
+// internal/keyscope) and, on a key the platform pays for itself, its billing
+// (billing: platform_funded; see models.PlatformFunded). No platform mint in
+// this build sets them, so Django sends none of them; a mint that does must
+// take them from records no tenant can write and send them on the create and
+// on every sync, since they only narrow a key and the sync rebuilds each key
+// from its payload.
+// The other reserved names never come from the platform (Django drops them
+// before it calls the gateway): access_groups, role and team are authority a
+// config-file key may hold, type, key_type, id, name and owner would stand in
+// for the key's own fields, and mcp_personal is set only by the per-user connect flow, which this
+// build does not have. Kept apart from reservedMetadataKeys, whose literal a
+// Django parity test parses.
+var platformSetMetadataKeys = map[string]struct{}{
+	"org_id":                {},
+	"workspace_id":          {},
+	"user_id":               {},
+	"allow_policy_override": {},
+	"scopes":                {},
+	"budget_limit_usd":      {},
+	"budget_period":         {},
+	"billing":               {},
+	"end_users":             {},
+}
+
+// NotPlatformSetMetadata returns the reserved names in metadata that the
+// admin API and the key sync never take (every reserved name but org_id,
+// allow_policy_override and an EE agent key's scopes, budget_limit_usd and
+// budget_period), in order.
+func NotPlatformSetMetadata(metadata map[string]string) []string {
+	var names []string
+	for k := range metadata {
+		if _, settable := platformSetMetadataKeys[k]; IsReservedMetadataKey(k) && !settable {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// withoutNotPlatformSetMetadata is metadata without the reserved names the
+// key sync never takes: metadata itself when it holds none, else a copy.
+func withoutNotPlatformSetMetadata(metadata map[string]string) map[string]string {
+	if len(NotPlatformSetMetadata(metadata)) == 0 {
+		return metadata
+	}
+	kept := make(map[string]string, len(metadata))
+	for k, v := range metadata {
+		if _, settable := platformSetMetadataKeys[k]; !IsReservedMetadataKey(k) || settable {
+			kept[k] = v
+		}
+	}
+	return kept
+}
+
+// ReservedMetadataError is returned by Update for a metadata change to a
+// reserved entry. Keys lists them in order.
+type ReservedMetadataError struct {
+	Keys []string
+}
+
+func (e *ReservedMetadataError) Error() string {
+	return fmt.Sprintf("metadata %s cannot be changed on an existing key: it is set when the key is created",
+		strings.Join(e.Keys, ", "))
+}
+
+// reservedChanges returns the reserved entries metadata would change on key,
+// in order. Setting one to the value it already has is not a change.
+func reservedChanges(key *APIKey, metadata map[string]string) []string {
+	var changed []string
+	for k, v := range metadata {
+		if !IsReservedMetadataKey(k) {
+			continue
+		}
+		if current, set := key.Metadata[k]; !set || current != v {
+			changed = append(changed, k)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+// Update modifies a key. Metadata is merged into a copy of the key's own, which
+// then replaces it; a change to a reserved entry fails with a
+// *ReservedMetadataError and changes nothing, so an update can never move a key
+// to another org.
+func (ks *KeyStore) Update(id string, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
 	key, ok := ks.byID[id]
 	if !ok {
-		return nil, false
+		return nil, ErrKeyNotFound
+	}
+	if changed := reservedChanges(key, metadata); len(changed) > 0 {
+		return nil, &ReservedMetadataError{Keys: changed}
 	}
 
+	if len(enforcement) > 0 && enforcement[0] != "" {
+		key.MetadataEnforcement = metadataEnforcementOrOff(enforcement[0])
+	}
 	if name != nil {
 		key.Name = *name
 	}
@@ -326,16 +860,22 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 		key.AllowedProviders = providers
 	}
 	if metadata != nil {
-		if key.Metadata == nil {
-			key.Metadata = make(map[string]string)
+		// Copy on write: in-flight requests range over key.Metadata without
+		// ks.mu (the auth plugin copies it into the request), and a write into
+		// that map aborts the whole process with "concurrent map iteration and
+		// map write". Readers keep the map they loaded; it never changes.
+		merged := make(map[string]string, len(key.Metadata)+len(metadata))
+		for k, v := range key.Metadata {
+			merged[k] = v
 		}
 		for k, v := range metadata {
-			key.Metadata[k] = v
+			merged[k] = v
 		}
+		key.Metadata = merged
 	}
-	key.UpdatedAt = time.Now()
+	key.UpdatedAt = ks.now()
 
-	return key, true
+	return key, nil
 }
 
 // AddCredits adds USD credits to a managed key. Returns the new balance and true, or 0 and false if not found.
@@ -364,15 +904,17 @@ func (ks *KeyStore) Count() int {
 // It carries the pre-computed SHA-256 hash (the raw key is never sent over the
 // wire). SyncedKeyFromContract builds it from the wire shape.
 type SyncedKey struct {
-	ID        string
-	Name      string
-	Owner     string
-	KeyHash   string
-	KeyPrefix string
-	Models    []string
-	Providers []string
-	Metadata  map[string]string
-	ExpiresAt *time.Time
+	MetadataEnforcement string
+	ID                  string
+	Name                string
+	Owner               string
+	KeyHash             string
+	KeyPrefix           string
+	Models              []string
+	Providers           []string
+	Metadata            map[string]string
+	CreatedAt           *time.Time
+	ExpiresAt           *time.Time
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -382,12 +924,18 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 	if k == nil || k.ID == "" || !isSHA256Hex(k.KeyHash) {
 		return SyncedKey{}, errors.New("id and a hex SHA-256 key_hash are required")
 	}
+	if k.MetadataEnforcement != nil && !config.ValidMetadataEnforcement(*k.MetadataEnforcement) {
+		return SyncedKey{}, errors.New("invalid metadata_enforcement")
+	}
 	key := SyncedKey{
 		ID:        k.ID,
-		KeyHash:   k.KeyHash,
+		KeyHash:   strings.ToLower(k.KeyHash),
 		Models:    k.Models,
 		Providers: k.Providers,
 		Metadata:  k.Metadata,
+	}
+	if k.MetadataEnforcement != nil {
+		key.MetadataEnforcement = *k.MetadataEnforcement
 	}
 	if k.Name != nil {
 		key.Name = *k.Name
@@ -397,6 +945,16 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 	}
 	if k.KeyPrefix != nil {
 		key.KeyPrefix = *k.KeyPrefix
+	}
+	if k.CreatedAt != nil && strings.TrimSpace(*k.CreatedAt) != "" {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*k.CreatedAt))
+		if err != nil {
+			t, err = time.Parse(time.RFC3339, strings.TrimSpace(*k.CreatedAt))
+			if err != nil {
+				return SyncedKey{}, fmt.Errorf("created_at: %w", err)
+			}
+		}
+		key.CreatedAt = &t
 	}
 	if k.ExpiresAt != nil {
 		t, err := time.Parse(time.RFC3339, *k.ExpiresAt)
@@ -419,37 +977,48 @@ func isSHA256Hex(s string) bool {
 // syncedKeyToAPIKey is the single construction site for both sync paths, so a
 // field can't be wired into one and missed in the other.
 func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
+	now := time.Now()
+	createdAt := now
+	if sk.CreatedAt != nil && !sk.CreatedAt.IsZero() {
+		createdAt = *sk.CreatedAt
+	}
 	return &APIKey{
-		ID:               id,
-		KeyHash:          sk.KeyHash,
-		KeyPrefix:        sk.KeyPrefix,
-		Name:             sk.Name,
-		Owner:            sk.Owner,
-		Status:           "active",
-		KeyType:          "byok",
-		Source:           "sync",
-		AllowedModels:    sk.Models,
-		AllowedProviders: sk.Providers,
-		Metadata:         sk.Metadata,
-		ExpiresAt:        sk.ExpiresAt,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		ID:                  id,
+		KeyHash:             sk.KeyHash,
+		KeyPrefix:           sk.KeyPrefix,
+		Name:                sk.Name,
+		Owner:               sk.Owner,
+		Status:              "active",
+		KeyType:             "byok",
+		Source:              "sync",
+		AllowedModels:       sk.Models,
+		AllowedProviders:    sk.Providers,
+		Metadata:            withoutNotPlatformSetMetadata(sk.Metadata),
+		MetadataEnforcement: metadataEnforcementOrOff(sk.MetadataEnforcement),
+		ExpiresAt:           sk.ExpiresAt,
+		CreatedAt:           createdAt,
+		UpdatedAt:           now,
 	}
 }
 
 // LoadFromHashes merges control-plane keys (identified by pre-computed hashes)
 // into the store. Keys whose hash already exists are skipped (config.yaml wins).
+// Newly added hashes receive the same sync grace as Create. Duplicates do not
+// renew that window, and retirement/revocation facts always override it.
 // Returns the number of new keys added.
 func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
-	ks.mu.Lock()
-	defer ks.mu.Unlock()
+	refused := ks.legacyBalanceRefusals(keys)
 
+	ks.mu.Lock()
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	added := 0
 	for _, sk := range keys {
-		if sk.KeyHash == "" {
+		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
 		}
-		// Skip if hash already in store (config.yaml seed keys take precedence).
+		if ks.refuseSyncedHash(sk, ks.latched733) || ks.blockedHashes[sk.KeyHash] {
+			continue
+		}
 		if _, exists := ks.byHash[sk.KeyHash]; exists {
 			continue
 		}
@@ -463,12 +1032,19 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		// Additive imports include committed personal-key creation. A pull
+		// fetched before this import (or during local PENDING) can omit it.
+		// Reuse Create's bounded grace; explicit negative facts still clear it.
+		key.mintedAt = ks.now()
+		ks.markAddedLocked(key)
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		added++
 	}
+	ks.mu.Unlock()
 
+	logLegacyBalanceRefusals(newlyRefused)
 	return added
 }
 
@@ -476,46 +1052,280 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // Keys loaded from config.yaml (Source="config") are preserved. Keys from a
 // previous sync that are no longer present in the incoming set are removed,
 // ensuring revoked keys in Django don't persist in the Go gateway forever.
-// Returns the number of keys loaded from the incoming set.
+// The one exception is a key created or additively imported within the sync
+// grace window (see SetSyncGrace) measured at fetch start, taken here as now:
+// Django may not list it as ACTIVE yet. A revoked key stays revoked when its hash
+// comes back: the control plane never re-activates a key, so a set that still
+// lists it was read before the revoke reached it (Django revokes a key here
+// before it drops the key from the set). A key the admin API created with an
+// expiry keeps that expiry when the set lists it with none or a later one. A
+// set fetched before the last one applied is older than what the store holds
+// and is ignored. An empty set loads
+// nothing and keeps the keys in both indexes (it still counts as an applied
+// list); under the 733 latch it drops synced keys without user_id. Returns the
+// number of keys loaded from the incoming set. A key sync pull applies its
+// response with ApplyPulledKeys or applyPulledList instead.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
-	// Guard: refuse to wipe all keys when the control plane returns an
-	// empty set. This protects against transient errors (DB timeout,
-	// partial response) that would otherwise cause a full blackout.
-	if len(keys) == 0 {
-		ks.mu.RLock()
-		hasSynced := false
-		for _, key := range ks.byHash {
-			if key.Source == "sync" {
-				hasSynced = true
-				break
-			}
-		}
-		ks.mu.RUnlock()
-		if hasSynced {
-			slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-			return 0
-		}
+	return ks.syncFromList(keys, ks.now())
+}
+
+// syncFromList is SyncFromHashes for a set fetched at fetchedAt.
+func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states ...KeySyncState) int {
+	refused := ks.legacyBalanceRefusals(keys)
+
+	ks.mu.Lock()
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
+	var state KeySyncState
+	if len(states) > 0 {
+		state = states[0]
 	}
 
+	loaded, _ := ks.syncFromListLocked(keys, fetchedAt, state, refused)
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
+	return loaded
+}
+
+// KeySyncPull is what a key sync pull records when it starts, before its
+// request is sent. The pull hands it back with its response, so the store
+// can tell which keys were added while the request was out and which pulls
+// started after it.
+type KeySyncPull struct {
+	seq     uint64        // the pull's place in start order
+	addSeq  uint64        // the store's add sequence when the pull started
+	started time.Duration // the store's monotonic clock when the pull started
+}
+
+// BeginKeySyncPull starts a key sync pull. Call it before the request is
+// sent, and pass the result to ApplyPulledKeys or ApplyCompleteEmptyPull.
+func (ks *KeyStore) BeginKeySyncPull() KeySyncPull {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	// Remove all previously synced keys (not from config).
+	ks.pullSeq++
+	return KeySyncPull{seq: ks.pullSeq, addSeq: ks.addSeq, started: ks.monoNow()}
+}
+
+// pullSupersededLocked reports whether a pull that started after p has
+// already been applied, or p was never started. The caller holds ks.mu.
+func (ks *KeyStore) pullSupersededLocked(p KeySyncPull) bool {
+	return p.seq == 0 || p.seq <= ks.appliedPullSeq
+}
+
+// ApplyPulledKeys applies a pull's key set directly, under the same lock as
+// the check that no later pull has been applied. ok is false when one has,
+// and then the store is left as it is. An empty set the guard refuses does
+// not count as applied.
+func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int, ok bool) {
+	refused := ks.legacyBalanceRefusals(keys)
+
+	ks.mu.Lock()
+	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
+		return 0, false
+	}
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
+	loaded, replaced, skippedEmpty := ks.syncFromHashesLocked(keys, refused, &p)
+	if replaced {
+		ks.appliedPullSeq = p.seq
+	}
+	ks.mu.Unlock()
+
+	if skippedEmpty {
+		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
+	}
+	logLegacyBalanceRefusals(newlyRefused)
+	return loaded, true
+}
+
+// applyPulledList applies a control-plane pull's key set with full list
+// semantics (grace window, 733 latch, negative facts) and pull ordering.
+func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt time.Time, state KeySyncState) (loaded int, ok bool) {
+	refused := ks.legacyBalanceRefusals(keys)
+
+	ks.mu.Lock()
+	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
+		return 0, false
+	}
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
+	loaded, replaced := ks.syncFromListLocked(keys, fetchedAt, state, refused)
+	if replaced {
+		ks.appliedPullSeq = p.seq
+	}
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
+	return loaded, true
+}
+
+// syncFromHashesLocked replaces synced keys, preserving keys added after the
+// pull started or within the new-key grace window when pull is non-nil.
+// The caller holds ks.mu.
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool, skippedEmpty bool) {
+	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
+		return 0, false, true
+	}
+
+	for id, key := range ks.byID {
+		if key.Source == "sync" && ks.byHash[key.KeyHash] != key {
+			delete(ks.byID, id)
+		}
+	}
+	// Remove all previously synced keys (not from config), preserving keys
+	// added after the pull started or within the new-key grace window so a
+	// newly minted key is not dropped before the control plane persists it.
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
-			delete(ks.byHash, hash)
+		if key.Source != "sync" {
+			continue
+		}
+		if pull != nil && ks.keptThroughPullLocked(key, *pull) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
 			delete(ks.byID, key.ID)
 		}
 	}
 
-	// Load the new set from the control plane.
-	loaded := 0
 	for _, sk := range keys {
-		if sk.KeyHash == "" {
+		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
 		}
-		// Skip if hash belongs to a config key (config.yaml wins).
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		existing, exists := ks.byHash[sk.KeyHash]
+		if exists && existing.Source == "config" {
+			continue
+		}
+		id := sk.ID
+		if id == "" {
+			id = newKeyID()
+		}
+		if idTaken(ks.byID, id, sk) {
+			continue
+		}
+		if exists && existing.Source == "sync" && existing.ID != id {
+			if byIDKey, ok := ks.byID[existing.ID]; ok && byIDKey == existing {
+				delete(ks.byID, existing.ID)
+			}
+		}
+		key := syncedKeyToAPIKey(sk, id)
+		ks.byHash[sk.KeyHash] = key
+		ks.byID[id] = key
+		loaded++
+	}
+	return loaded, true, false
+}
+
+// syncFromListLocked applies a control-plane key list under ks.mu.
+func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, state KeySyncState, refused map[string]bool) (int, bool) {
+	// Syncs can overlap (at boot the startup sync retries next to the periodic
+	// one). A set whose fetch began before the last applied one's is older: it
+	// could drop a key the newer set listed, which no longer has a grace
+	// window, or bring back a key revoked since.
+	if fetchedAt.Before(ks.lastListFetchedAt) {
+		slog.Info("key sync: ignoring a key list fetched before the one already applied",
+			"fetched_earlier_by", ks.lastListFetchedAt.Sub(fetchedAt).String())
+		return 0, false
+	}
+	ks.lastListFetchedAt = fetchedAt
+	// Only an answer this sync applies latches: an older one ignored above
+	// never does.
+	ks.noteAnswerGenerationLocked(state)
+
+	// Negative facts precede every positive list, including legacy empty lists.
+	ks.applyNegativeSync(state)
+	defer ks.listApplied.Store(true)
+	if !ks.controlPlane || len(ks.configSeeds) == 0 || ks.conflictsAnsweredLocked(state) {
+		defer ks.listLoaded.Store(true)
+	}
+	// Under the latch no list, not even an empty non-authoritative one that
+	// keeps the keys held, keeps an unowned synced key.
+	if ks.controlPlane && ks.latched733 {
+		ks.dropUnownedSyncedLocked()
+	}
+	if len(keys) == 0 && !state.authoritative() {
+		// Today's guard: only a store holding an unrevoked synced key has
+		// anything to keep, so an app with no keys yet is not a WARN on every
+		// sync, and revoked-only synced keys can still be cleared.
+		if ks.hasUnrevokedSyncedLocked() {
+			slog.Warn("key sync: non-authoritative empty list; keeping unlisted keys")
+			return 0, false
+		}
+	}
+
+	// One set can list a hash twice: the later entry takes the byHash slot and
+	// the earlier ID stays in byID alone. Drop each synced entry that is no
+	// longer the key at its own hash, so a replacement reusing its ID loads.
+	// Config keys and synced keys still at their hash are handled below.
+	for id, key := range ks.byID {
+		if key.Source == "sync" && ks.byHash[key.KeyHash] != key {
+			delete(ks.byID, id)
+		}
+	}
+
+	// A key Create made is kept only while the set lists neither its hash nor
+	// its ID: a listed key goes through the load below, as every synced key.
+	listedHash := make(map[string]bool, len(keys))
+	listedID := make(map[string]bool, len(keys))
+	for _, sk := range keys {
+		if sk.KeyHash != "" {
+			listedHash[sk.KeyHash] = true
+			listedID[sk.ID] = true
+		}
+	}
+
+	// Remove all previously synced keys (not from config), except keys made
+	// here that the set may predate, remembering which of them were revoked
+	// and their original CreatedAt so re-syncs never reset creation time.
+	// Revoke ends a key's grace window, so a kept key is never a revoked one.
+	revoked := make(map[string]bool)
+	prevCreatedAt := make(map[string]time.Time)
+	// The expiry the admin API set on a key it created: the reloaded key keeps
+	// it whatever the list says (see APIKey.createdExpiresAt).
+	createdExpiry := make(map[string]time.Time)
+	for hash, key := range ks.byHash {
+		if key.Source != "sync" {
+			continue
+		}
+		if !key.CreatedAt.IsZero() {
+			prevCreatedAt[hash] = key.CreatedAt
+		}
+		if key.createdExpiresAt != nil {
+			createdExpiry[hash] = *key.createdExpiresAt
+		}
+		if !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
+			age := fetchedAt.Sub(key.mintedAt)
+			if age < ks.syncGrace {
+				slog.Info("key sync: keeping a key created here that the control plane does not list yet",
+					"id", key.ID, "name", key.Name, "age", age.Round(time.Second).String(),
+					"grace", ks.syncGrace.String())
+				continue
+			}
+			slog.Warn("key sync: removing a key created here that the control plane never listed",
+				"id", key.ID, "name", key.Name, "age", age.Round(time.Second).String(),
+				"grace", ks.syncGrace.String())
+		}
+		if key.Status == "revoked" {
+			revoked[hash] = true
+		}
+		delete(ks.byHash, hash)
+		delete(ks.byID, key.ID)
+	}
+
+	// Load the new set from the control plane.
+	requireOwner := ks.latched733
+	loaded := 0
+	for _, sk := range keys {
+		if sk.KeyHash == "" || refused[sk.ID] {
+			continue
+		}
+		if ks.refuseSyncedHash(sk, requireOwner) {
+			continue
+		}
+		// Standalone config keys retain their operator-owned precedence.
+		existing, exists := ks.byHash[sk.KeyHash]
+		if exists && existing.Source == "config" {
 			continue
 		}
 
@@ -527,14 +1337,227 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 			continue
 		}
 
+		// If a preserved newly added key is now present in the control-plane
+		// snapshot under a different ID, remove the stale local ID entry.
+		if exists && existing.Source == "sync" && existing.ID != id {
+			if byIDKey, ok := ks.byID[existing.ID]; ok && byIDKey == existing {
+				delete(ks.byID, existing.ID)
+			}
+		}
+
 		key := syncedKeyToAPIKey(sk, id)
+		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
+			key.CreatedAt = prevCreatedAt[sk.KeyHash]
+		}
+		if expires, held := createdExpiry[sk.KeyHash]; held {
+			key.createdExpiresAt = &expires
+			if key.ExpiresAt == nil || expires.Before(*key.ExpiresAt) {
+				key.ExpiresAt = &expires
+			}
+		}
+		if revoked[sk.KeyHash] || ks.blockedHashes[sk.KeyHash] {
+			key.Status = "revoked"
+		}
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		loaded++
 	}
 
-	return loaded
+	return loaded, true
+}
+
+// hasUnrevokedSyncedLocked reports whether a control-plane key that is not
+// revoked is in the store. The caller holds ks.mu.
+func (ks *KeyStore) hasUnrevokedSyncedLocked() bool {
+	for _, key := range ks.byHash {
+		if key.Source == "sync" && key.Status != "revoked" {
+			return true
+		}
+	}
+	for _, key := range ks.byID {
+		if key.Source == "sync" && key.Status != "revoked" {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyCompleteEmptyPull applies pull p's response saying the control plane
+// holds no keys at all; an empty set that does not say so goes through
+// ApplyPulledKeys and its guard. Under one lock it checks that no later pull
+// has been applied (ok is false, and nothing changes, when one has), then
+// drops control-plane keys (Source="sync") from both indexes and keeps
+// config.yaml keys. A synced key that is not revoked stays when it was added
+// with Create or LoadFromHashes after p started, or within the new-key grace
+// before p started: the control plane may not have stored it yet. A revoked
+// key always goes. Each index entry is judged by itself, so an entry of
+// another source is never removed through a shared hash or ID. Returns the
+// number of synced keys removed and kept, counted in the ID index.
+func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	if ks.pullSupersededLocked(p) {
+		return 0, 0, false
+	}
+	ks.appliedPullSeq = p.seq
+	removed, kept = ks.clearCompleteEmptyLocked(p)
+	return removed, kept, true
+}
+
+// applyCompleteEmptyPull applies a complete empty pull from the control plane,
+// recording list generation, negative facts, and readiness state alongside the
+// pull ordering and grace rules of ApplyCompleteEmptyPull.
+func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, state KeySyncState) (removed, kept int, ok bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	if ks.pullSupersededLocked(p) || fetchedAt.Before(ks.lastListFetchedAt) {
+		return 0, 0, false
+	}
+	ks.appliedPullSeq = p.seq
+	ks.lastListFetchedAt = fetchedAt
+	ks.noteAnswerGenerationLocked(state)
+	ks.applyNegativeSync(state)
+	ks.listApplied.Store(true)
+	if !ks.controlPlane || len(ks.configSeeds) == 0 || ks.conflictsAnsweredLocked(state) {
+		ks.listLoaded.Store(true)
+	}
+	if ks.controlPlane && ks.latched733 {
+		ks.dropUnownedSyncedLocked()
+	}
+	removed, kept = ks.clearCompleteEmptyLocked(p)
+	return removed, kept, true
+}
+
+func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
+	for hash, key := range ks.byHash {
+		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
+			delete(ks.byHash, hash)
+		}
+	}
+	for id, key := range ks.byID {
+		if key.Source != "sync" {
+			continue
+		}
+		if ks.keptThroughPullLocked(key, p) {
+			kept++
+			continue
+		}
+		delete(ks.byID, id)
+		removed++
+	}
+	return removed, kept
+}
+
+// keptThroughPullLocked reports whether a synced key stays through pull
+// p's complete, empty response. A key with no add mark came from the control
+// plane, which no longer lists it. The caller holds ks.mu.
+func (ks *KeyStore) keptThroughPullLocked(key *APIKey, p KeySyncPull) bool {
+	if key.Status == "revoked" || key.addedSeq == 0 {
+		return false
+	}
+	if key.addedSeq > p.addSeq {
+		return true // added while the pull's request was out
+	}
+	return p.started-key.addedAt < ks.newKeyGrace
+}
+
+// SetLegacyConfigBalanceCheck sets how the store learns whether a credit
+// balance is still stored under a managed config key's legacy key_N id. Set it
+// before the first sync.
+func (ks *KeyStore) SetLegacyConfigBalanceCheck(held func(id string) bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.legacyBalanceHeld = held
+}
+
+func (ks *KeyStore) legacyBalanceRefusals(keys []SyncedKey) map[string]bool {
+	if len(ks.legacyConfigIDs) == 0 {
+		return nil
+	}
+	ks.mu.RLock()
+	held := ks.legacyBalanceHeld
+	ks.mu.RUnlock()
+	if held == nil {
+		return nil
+	}
+
+	var refused map[string]bool
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !held(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", sk.ID)
+	}
+	return refused
+}
+
+// recheckLegacyBalanceLocked re-evaluates legacyBalanceHeld under ks.mu for
+// any legacy config ID not already refused in the pre-lock scan so a balance
+// written concurrently cannot slip past refusal. Caller holds ks.mu.
+func (ks *KeyStore) recheckLegacyBalanceLocked(keys []SyncedKey, refused map[string]bool) (map[string]bool, []string) {
+	if len(ks.legacyConfigIDs) == 0 || ks.legacyBalanceHeld == nil {
+		return refused, nil
+	}
+	var newlyRefused []string
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || refused[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !ks.legacyBalanceHeld(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		newlyRefused = append(newlyRefused, sk.ID)
+	}
+	return refused, newlyRefused
+}
+
+func logLegacyBalanceRefusals(ids []string) {
+	for _, id := range ids {
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", id)
+	}
+}
+
+// KeyListLoaded reports whether a key list from the control plane has been
+// applied since the store was made: until then the store holds only its
+// config keys, the keys made here and keys pushed to it one by one, so a key
+// made in the app is not known yet. A gateway whose control plane syncs keys
+// is not ready before this (Server's /readyz). An empty first list counts:
+// the app lists no key until one is made.
+func (ks *KeyStore) KeyListLoaded() bool {
+	return ks.listLoaded.Load()
+}
+
+// AppHasNoKeyTable reports whether the control plane answered the latest key
+// sync with 503 migrations_pending (ErrAppNotMigrated): its database has no
+// key table yet, as on a new install before its bootstrap job has migrated it,
+// so no key has been made in the app. The store then knows every key the app
+// has, as after an empty first list, but holds no list: any other answer, a
+// failure or a list, clears it, and keys already loaded stay. Server's /readyz
+// counts it in place of a loaded list, so that `helm install --wait`, which
+// runs the chart's post-install bootstrap job only once the gateway is ready,
+// can finish an install with bundled datastores.
+func (ks *KeyStore) AppHasNoKeyTable() bool {
+	return ks.appHasNoKeyTable.Load()
 }
 
 // idTaken reports whether id already belongs to a different key, and logs it.
@@ -583,4 +1606,21 @@ func generateKey() string {
 		panic(fmt.Sprintf("crypto/rand.Read failed: %v", err))
 	}
 	return "sk-agentcc-" + hex.EncodeToString(b)
+}
+
+// AllowsEndUsers reports whether key carries the end_users permission: its
+// reserved end_users metadata entry is "true". Only the control plane sets it
+// (a tenant's metadata write is refused, as for every reserved name).
+func (ks *KeyStore) AllowsEndUsers(key *APIKey) bool {
+	if key == nil {
+		return false
+	}
+	return ks.MetadataOf(key)["end_users"] == "true"
+}
+
+func metadataEnforcementOrOff(value string) string {
+	if value == "" {
+		return "off"
+	}
+	return value
 }

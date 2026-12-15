@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -305,6 +307,80 @@ func TestTasksCancel(t *testing.T) {
 	}
 }
 
+func TestListAgentsConcurrentWithFetchCards(t *testing.T) {
+	cardSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(AgentCard{Name: "travel", Version: "1.0"})
+	}))
+	defer cardSrv.Close()
+
+	reg := NewRegistry(map[string]AgentConfig{
+		"travel": {URL: cardSrv.URL, Description: "Travel agent"},
+	})
+	s := NewServer(CardConfig{Name: "test"}, reg)
+	defer s.Close()
+	listSrv := httptest.NewServer(http.HandlerFunc(s.ListAgents))
+	defer listSrv.Close()
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var sawCard atomic.Bool
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			type agentInfo struct {
+				Name string     `json:"name"`
+				Card *AgentCard `json:"card"`
+			}
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					resp, err := listSrv.Client().Get(listSrv.URL + "/v1/agents")
+					if err != nil {
+						t.Errorf("list agents: %v", err)
+						return
+					}
+					var result []agentInfo
+					err = json.NewDecoder(resp.Body).Decode(&result)
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusOK {
+						t.Errorf("expected 200, got %d", resp.StatusCode)
+						return
+					}
+					if err != nil {
+						t.Errorf("decode: %v", err)
+						return
+					}
+					for _, info := range result {
+						if info.Card != nil {
+							sawCard.Store(true)
+						}
+					}
+				}
+			}
+		}()
+	}
+
+	for i := 0; i < 20; i++ {
+		reg.FetchCards(context.Background())
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !sawCard.Load() {
+		if time.Now().After(deadline) {
+			close(stop)
+			wg.Wait()
+			t.Fatal("timed out waiting for card in GET /v1/agents")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	close(stop)
+	wg.Wait()
+}
+
 // newPipelineTestA2AServer returns a server that takes the pipeline path, with
 // model calls going to executor.
 func newPipelineTestA2AServer(t *testing.T, executor ChatCompletionExecutor) *Server {
@@ -316,9 +392,9 @@ func newPipelineTestA2AServer(t *testing.T, executor ChatCompletionExecutor) *Se
 	return s
 }
 
-// sendReturnImmediately starts a returnImmediately task and returns the task
+// sendReturnImmediatelyWithMetadata starts a returnImmediately task and returns the task
 // from the message/send response.
-func sendReturnImmediately(t *testing.T, s *Server, metadata string) Task {
+func sendReturnImmediatelyWithMetadata(t *testing.T, s *Server, metadata string) Task {
 	t.Helper()
 	params := MessageSendParams{
 		Message:       Message{Role: "user", Parts: []MessagePart{{Type: "text", Text: "Hello"}}},
@@ -389,7 +465,7 @@ func TestReturnImmediatelyResponseDoesNotShareTaskWithWorker(t *testing.T) {
 		return nil, nil
 	})
 
-	sent := sendReturnImmediately(t, s, "")
+	sent := sendReturnImmediatelyWithMetadata(t, s, "")
 	if sent.Status.State != TaskStatusWorking {
 		t.Fatalf("message/send state = %q, want %q", sent.Status.State, TaskStatusWorking)
 	}
@@ -408,7 +484,7 @@ func TestTasksCancelWhileReturnImmediatelyTaskRuns(t *testing.T) {
 		return nil, ctx.Err()
 	})
 
-	sent := sendReturnImmediately(t, s, `{"model":"test-model"}`)
+	sent := sendReturnImmediatelyWithMetadata(t, s, `{"model":"test-model"}`)
 	<-started
 
 	// The worker wakes as soon as the cancel func runs and records the
@@ -434,7 +510,7 @@ func TestTasksCancelIsNotOverwrittenByLateResult(t *testing.T) {
 		}}}, nil
 	})
 
-	sent := sendReturnImmediately(t, s, `{"model":"test-model"}`)
+	sent := sendReturnImmediatelyWithMetadata(t, s, `{"model":"test-model"}`)
 	<-started
 
 	if got := callTaskMethod(t, s, MethodTasksCancel, sent.ID); got.Status.State != TaskStatusCanceled {

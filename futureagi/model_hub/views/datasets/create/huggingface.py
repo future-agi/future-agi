@@ -35,7 +35,10 @@ from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_limit_reached_response,
+)
 from model_hub.views.utils.hugginface import (
     get_huggingface_dataset_info,
     process_huggingface_dataset,
@@ -48,6 +51,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
 try:
     from ee.usage.utils.usage_entries import (
         ROW_LIMIT_REACHED_MESSAGE,
@@ -234,7 +238,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             or call_log_row.status
                             == APICallStatusChoices.RESOURCE_LIMIT.value
                         ):
-                            return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                            return dataset_row_limit_reached_response(
+                                ROW_LIMIT_REACHED_MESSAGE
+                            )
                         call_log_row.status = APICallStatusChoices.SUCCESS.value
                         call_log_row.save()
 

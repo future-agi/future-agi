@@ -1,5 +1,8 @@
-import { test as base, expect, request as pwRequest } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { request as pwRequest } from '@playwright/test';
+import { test as base, expect } from './backend-request';
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
+import { firstHopOptions } from './backend-transport';
 import { ApiClient, Tokens } from './api-client';
 import { authInitScript } from './auth';
 import { E2E } from './env';
@@ -37,16 +40,18 @@ export class ScopeActors {
   private readonly requests = new Map<string, APIRequestContext>();
   private readonly contexts = new Set<BrowserContext>();
 
-  constructor(readonly prefix: string) {
+  constructor(readonly prefix: string, readonly provisionOwner = provisionActor,
+    readonly invitationFromLocalMail?: (email: string) => Promise<string>) {
     // This fixture is approved for the owned local stack only.
     for (const endpoint of [E2E.apiUrl, E2E.appUrl]) {
       if (new URL(endpoint).hostname !== 'localhost') throw new Error('H1 requires localhost endpoints');
     }
   }
 
-  headers(actor: ScopeActor): Record<string, string> {
-    return { Authorization: `Bearer ${actor.tokens.access}`,
-      'X-Organization-Id': actor.organizationId, 'X-Workspace-Id': actor.workspaceId };
+  headers(actor?: ScopeActor): Record<string, string> {
+    const headers: Record<string, string> = actor ? { Authorization: `Bearer ${actor.tokens.access}`,
+      'X-Organization-Id': actor.organizationId, 'X-Workspace-Id': actor.workspaceId } : {};
+    return firstHopOptions(E2E.apiUrl, E2E.apiUrl, { headers }).headers;
   }
 
   withWorkspace(actor: ScopeActor, workspaceId: string): ScopeActor {
@@ -65,7 +70,7 @@ export class ScopeActors {
     actor?: ScopeActor, params?: Record<string, string | number>): Promise<ScopeResponse<T>> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('H1 needs a relative public API path');
     const response = await req.fetch(`${E2E.apiUrl}${path}`, {
-      method, data, params, headers: actor ? this.headers(actor) : {}, maxRedirects: 0,
+      method, data, params, headers: this.headers(actor), maxRedirects: 0,
     });
     this.receipts.push({ method, path: path.replace(/accept-invitation\/.+/, 'accept-invitation/<redacted>/'),
       status: response.status(), organizationId: actor?.organizationId ?? null,
@@ -79,19 +84,18 @@ export class ScopeActors {
     return req;
   }
 
-  private async owner(label: string): Promise<ScopeActor> {
+  private async owner(label: string): Promise<{ actor: ScopeActor; owner: TestActor }> {
     const req = await this.newRequest(label);
-    const owner = await provisionActor(req, label);
+    const owner = await this.provisionOwner(req, label);
     this.requests.delete(label);
     this.requests.set(owner.email, req);
-    this.owners.push(owner);
     const actor: ScopeActor = { userId: '', email: owner.email, tokens: owner.tokens,
       organizationId: owner.organizationId, workspaceId: owner.workspaceId, api: owner.api };
     const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
     expect(info.status).toBe(200);
     expect(info.body.organization.id).toBe(actor.organizationId);
     actor.userId = info.body.id;
-    return actor;
+    return { actor, owner };
   }
 
   private async invite(label: string, level: 1 | 3, workspaceIds: string[]): Promise<ScopeActor> {
@@ -106,13 +110,13 @@ export class ScopeActors {
     expect(invited.status).toBe(200);
     expect(invited.body.result.invited).toEqual([email]);
     const links = invited.body.result.invites?.filter(item => item.email === email);
-    if (links?.length !== 1) throw new Error('H1 blocked: public OSS invite link missing; no SQL/mail shortcut');
+    if (links?.length !== 1 && !this.invitationFromLocalMail) throw new Error('H1 blocked: public OSS invite link missing; no SQL/mail shortcut');
     // accounts/utils.py:394 supplies this public link; never derive tokens.
     // Only its route parameters are used against E2E.apiUrl, never its origin.
     // The current local stack has APP_URL=None, yielding the literal prefix
     // "None/auth/...". Retain that direct-navigation defect as evidence, while
     // using the public response's unchanged token on the public API endpoint.
-    const link = links[0].invite_link;
+    const link = links?.length === 1 ? links[0].invite_link : await this.invitationFromLocalMail!(email);
     if (link.startsWith('None/auth/')) this.limitations.push('APP_URL unset: public invite link starts None/auth/; direct link navigation not qualified');
     const match = new URL(link.startsWith('None/auth/') ? link.slice(4) : link, E2E.appUrl).pathname
       .match(/^\/auth\/jwt\/invitation\/accept\/([^/]+)\/([^/]+)\/?$/);
@@ -123,7 +127,9 @@ export class ScopeActors {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ valid: true, email });
     // accounts/serializers/contracts.py:414; views/signup.py:724,806.
-    const password = `H1-${this.prefix}-${label}!`;
+    // Accepting checks the password against the invited account and refuses
+    // one that resembles its email, so it is random, not built from the email.
+    const password = `H1!${randomUUID()}`;
     const accepted = await this.sendOn<Tokens>(req, 'POST', path,
       { new_password: password, repeat_password: password });
     expect(accepted.status).toBe(200);
@@ -141,8 +147,20 @@ export class ScopeActors {
   }
 
   async provision(): Promise<void> {
-    this.ownerA = await this.owner(`${this.prefix}-a`);
-    this.ownerB = await this.owner(`${this.prefix}-b`);
+    const settlePair = async <A, B>(pair: [Promise<A>, Promise<B>]): Promise<[A, B]> => {
+      const [first, second] = await Promise.allSettled(pair);
+      if (first.status === 'rejected') throw first.reason;
+      if (second.status === 'rejected') throw second.reason;
+      return [first.value, second.value];
+    };
+    const [firstOwner, secondOwner] = await settlePair([
+      this.owner(`${this.prefix}-a`),
+      this.owner(`${this.prefix}-b`),
+    ]);
+    // Keep deterministic [ownerA, ownerB] order for specs indexing scopeActors.owners[0|1].
+    this.owners.push(firstOwner.owner, secondOwner.owner);
+    this.ownerA = firstOwner.actor;
+    this.ownerB = secondOwner.actor;
     expect(this.ownerA.organizationId).not.toBe(this.ownerB.organizationId);
     // accounts/serializers/contracts.py:423; views/workspace.py:428.
     const created = await this.send<{ result: { workspace: ScopeWorkspace;
@@ -152,12 +170,21 @@ export class ScopeActors {
     expect(created.body.result.failed_users).toEqual([]);
     expect(created.body.result.other_org_users).toEqual([]);
     this.emptyWorkspace = created.body.result.workspace;
-    this.member = await this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]);
-    this.viewer = await this.invite('viewer', 1, [this.ownerA.workspaceId]);
+    [this.member, this.viewer] = await settlePair([
+      this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]),
+      this.invite('viewer', 1, [this.ownerA.workspaceId]),
+    ]);
+  }
+
+  /** Additional non-admin members in owner A's default workspace. */
+  async inviteMember(label: string): Promise<ScopeActor> {
+    return this.invite(label, 3, [this.ownerA.workspaceId]);
   }
 
   async openContext(browser: Browser, actor: ScopeActor): Promise<BrowserContext> {
-    const context = await browser.newContext({ baseURL: E2E.appUrl });
+    // These flows exercise API writes and use page.route for transport-failure
+    // checks. A service worker can bypass Playwright's routing entirely.
+    const context = await browser.newContext({ baseURL: E2E.appUrl, serviceWorkers: 'block' });
     this.contexts.add(context);
     context.on('close', () => this.contexts.delete(context));
     await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,

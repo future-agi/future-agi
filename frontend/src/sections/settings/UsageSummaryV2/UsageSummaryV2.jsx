@@ -34,6 +34,8 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
+import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 
@@ -242,7 +244,15 @@ UsageGauge.propTypes = {
 
 function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const theme = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  // Open "How this was billed" by default when the meter actually billed
+  // something, so users can see which tier they are in without a click.
+  const hasBillableBreakdown =
+    Array.isArray(dim.tier_breakdown) &&
+    dim.tier_breakdown.length > 0 &&
+    (Number(dim.estimated_cost || 0) > 0 ||
+      (Number(dim.free_allowance || 0) > 0 &&
+        Number(dim.current_usage || 0) > Number(dim.free_allowance || 0)));
+  const [expanded, setExpanded] = useState(hasBillableBreakdown);
   const config = DIMENSION_CONFIG[dim.key] || {};
   const color = dimensionColor(theme, config) || theme.palette.primary.main;
   const periodFreeAllowance = getPeriodAllowance(
@@ -695,6 +705,7 @@ export default function UsageSummaryV2() {
     await queryClient.invalidateQueries({
       queryKey: ["v2-workspace-breakdown"],
     });
+    await queryClient.invalidateQueries({ queryKey: runPolicyKey });
     setIsRefreshing(false);
   }, [queryClient]);
 
@@ -720,12 +731,20 @@ export default function UsageSummaryV2() {
 
   // Derived values
   const planLabel = useMemo(() => {
-    if (!overview) return "";
+    if (!overview || !overview.plan) return "—";
     if (overview.plan === "free") return "Free";
     if (overview.plan === "payg") return "Pay-as-you-go";
+    if (
+      overview.plan_display_name &&
+      ["developer", "team", "business", "enterprise", "startup"].includes(
+        String(overview.plan || "").toLowerCase(),
+      )
+    ) {
+      return overview.plan_display_name;
+    }
     if (overview.plan_display_name)
       return `Pay-as-you-go + ${overview.plan_display_name}`;
-    return overview.plan;
+    return overview.plan || "—";
   }, [overview]);
 
   const daysRemaining = useMemo(() => {
@@ -779,6 +798,18 @@ export default function UsageSummaryV2() {
       </Box>
     );
   }
+
+  const addonFeesUsd =
+    typeof overview?.addon_fees_usd === "number"
+      ? overview.addon_fees_usd
+      : typeof overview?.addon_fee_usd === "number"
+        ? overview.addon_fee_usd
+        : 0;
+  const planAndAddonFeeTotal = Number(
+    overview?.platform_fee ?? addonFeesUsd ?? 0,
+  );
+  const showPlanAndAddonFeesRow =
+    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
@@ -861,8 +892,22 @@ export default function UsageSummaryV2() {
               color: "text.primary",
             }}
           >
-            {fCurrency(overview?.total_with_platform || 0)}
+            {overview?.total_with_platform == null
+              ? "—"
+              : fCurrency(overview.total_with_platform)}
           </Typography>
+          {typeof overview?.projected_total_usd === "number" &&
+            Number.isFinite(overview.projected_total_usd) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mt={0.5}
+                data-testid="usage-projected-total"
+              >
+                Projected {fCurrency(overview.projected_total_usd)}
+              </Typography>
+            )}
           {overview?.platform_fee > 0 && (
             <Typography
               variant="caption"
@@ -871,6 +916,17 @@ export default function UsageSummaryV2() {
               mt={0.5}
             >
               Includes {fCurrency(overview.platform_fee)} platform fee
+            </Typography>
+          )}
+          {addonFeesUsd > 0 && (
+            <Typography
+              variant="caption"
+              color="text.disabled"
+              display="block"
+              mt={0.25}
+              data-testid="usage-addon-fee"
+            >
+              Includes {fCurrency(addonFeesUsd)} add-on fees
             </Typography>
           )}
         </Box>
@@ -980,6 +1036,62 @@ export default function UsageSummaryV2() {
             periodMonthCount={periodMonthCount}
           />
         ))}
+        {showPlanAndAddonFeesRow && (
+          <Section
+            variant="panel"
+            sx={{ p: 2.5 }}
+            data-testid="usage-plan-and-addon-fees-row"
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={2}
+            >
+              <Box>
+                <Typography variant="subtitle1" fontWeight={600}>
+                  Plan &amp; add-on fees
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {[
+                    overview?.plan_minimum_usd > 0
+                      ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
+                          overview?.plan_minimum_prorated ? " (prorated)" : ""
+                        }`
+                      : null,
+                    addonFeesUsd > 0
+                      ? Array.isArray(overview?.addons) &&
+                        overview.addons.length > 0
+                        ? overview.addons
+                            .map(
+                              (a) =>
+                                `${a.display_name || a.key} (${fCurrency(
+                                  a.monthly_usd,
+                                )})`,
+                            )
+                            .join(" · ")
+                        : `Add-ons ${fCurrency(addonFeesUsd)}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Recurring plan and add-on charges"}
+                </Typography>
+              </Box>
+              <Stack alignItems="flex-end" sx={{ textAlign: "right" }}>
+                <Typography
+                  variant="h6"
+                  fontWeight={600}
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {fCurrency(planAndAddonFeeTotal)}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {getPeriodCaption(timeRange)}
+                </Typography>
+              </Stack>
+            </Stack>
+          </Section>
+        )}
       </Stack>
 
       {/* Empty state */}
@@ -993,6 +1105,9 @@ export default function UsageSummaryV2() {
           />
         </Section>
       )}
+
+      {/* ── Simulation Per-Run Credit Limit ── */}
+      <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
       {overview?.dimensions?.length > 0 && (

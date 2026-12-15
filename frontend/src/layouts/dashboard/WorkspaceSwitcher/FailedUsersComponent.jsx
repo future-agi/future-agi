@@ -26,7 +26,7 @@ const FailedUsersComponent = ({ failedUsers = [] }) => {
         typography={"s2_1"}
         fontWeight={"fontWeightSemiBold"}
       >
-        Failed Users:
+        Failed users:
       </Typography>
 
       {failedUsers.map((user) => (

@@ -90,7 +90,7 @@ func (h *Handlers) internalDecisionTarget(req *models.DecisionRequest, providerK
 	format, known := providers.DecisionDialectFormat(dialect)
 	if !ok || upstream == "" || !known {
 		return nil, models.ErrBadRequest("decision_model_prefix_required",
-			"model must name its vendor: typesafe/<model> or perplexity/<model> for System One, openai/<model> for OpenAI Decisions")
+			"model must name its connection: typesafe/<model>, perplexity/<model> or openrouter/<author>/<model> for System One, openai/<model> for OpenAI Decisions")
 	}
 	if format != req.Format {
 		return nil, errFormatMismatch(req.Model, dialect, format)
@@ -130,6 +130,9 @@ func (h *Handlers) orgDecisionProviderEnabled(id string, cfg *tenant.ProviderCon
 // When none does but one holds the model's vendor key, the refusal says to add
 // the model to it, not to add a key the org already has.
 func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID == "" || orgCfg == nil || h.orgProviderCache == nil {
 		return nil, errDecisionNotConfigured(req.Model)
 	}
@@ -138,7 +141,7 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	only, err := h.decisionNarrowing(rc, header, req.Model, ids)
+	only, err := h.decisionNarrowing(rc, header, req.Model, ids, orgCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +196,7 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 func (h *Handlers) registryDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest) (*decisionTarget, error) {
 	ids := h.registry.ProviderIDs()
 	sort.Strings(ids)
-	only, err := h.decisionNarrowing(rc, header, req.Model, ids)
+	only, err := h.decisionNarrowing(rc, header, req.Model, ids, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -229,22 +232,21 @@ func (h *Handlers) registryDecisionTarget(rc *models.RequestContext, header http
 // for none: a provider lock (header or metadata) if there is one, else the
 // provider a "<provider>/" model prefix names. A lock only filters the
 // request's own providers; one naming any other provider is refused.
-func (h *Handlers) decisionNarrowing(rc *models.RequestContext, header http.Header, model string, ids []string) (string, error) {
-	if h.providerLockResolver.IsEnabled() {
-		if lock := h.providerLockResolver.ExtractLock(rc, header); lock != "" {
-			if err := h.providerLockResolver.Validate(lock); err != nil {
-				return "", models.ErrForbidden(err.Error())
+func (h *Handlers) decisionNarrowing(rc *models.RequestContext, header http.Header, model string, ids []string, orgCfg *tenant.OrgConfig) (string, error) {
+	lock, lockErr := h.requestedProviderLock(rc, header, orgCfg)
+	if lockErr != nil {
+		return "", lockErr
+	}
+	if lock != "" {
+		if !slices.Contains(ids, lock) {
+			return "", &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    "provider_lock_not_allowed",
+				Message: fmt.Sprintf("Provider lock %q names a provider this API key cannot use for decisions; decisions run only on your organization's own providers.", lock),
 			}
-			if !slices.Contains(ids, lock) {
-				return "", &models.APIError{
-					Status:  http.StatusForbidden,
-					Type:    models.ErrTypePermission,
-					Code:    "provider_lock_not_allowed",
-					Message: fmt.Sprintf("Provider lock %q names a provider this API key cannot use for decisions; decisions run only on your organization's own providers.", lock),
-				}
-			}
-			return lock, nil
 		}
+		return lock, nil
 	}
 	if prefix, _, ok := strings.Cut(model, "/"); ok {
 		for _, id := range ids {
@@ -342,6 +344,8 @@ func decisionVendor(model string) string {
 		prefix, bare = "", lower
 	}
 	switch {
+	case prefix == "openrouter":
+		return "OpenRouter"
 	case strings.HasPrefix(prefix, "typesafe") || strings.HasPrefix(bare, "jev-"):
 		return "TypeSafe"
 	case strings.HasPrefix(prefix, "perplexity") || strings.HasPrefix(bare, "pplx-"):

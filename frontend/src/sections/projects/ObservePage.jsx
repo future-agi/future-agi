@@ -1,11 +1,6 @@
 import React, { useMemo, useCallback, useEffect, useRef } from "react";
-import PropTypes from "prop-types";
-import { LoadingScreen } from "src/components/loading-screen";
-import { Box, Paper, useTheme, Alert, Button } from "@mui/material";
+import { Box, Paper, useTheme, Alert } from "@mui/material";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
-import { ErrorBoundary } from "react-error-boundary";
-import { logger } from "src/utils/logger";
-import { isChunkError } from "src/utils/lazyWithRetry";
 
 import { useObserveHeader } from "../project/context/ObserveHeaderContext";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -28,73 +23,19 @@ import {
 import { resetTraceGridStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
-
-// Loading component for tab content
-const TabContentLoader = () => (
-  <LoadingScreen
-    variant="orbit"
-    sx={{ minHeight: "60vh", backgroundColor: "background.paper" }}
-  />
-);
-
-const TAB_ERROR_MESSAGE = "Could not load this tab";
-
-const TabContentError = ({ error, resetErrorBoundary }) => {
-  // Chunk load errors bubble to the app-level boundary's silent reload.
-  if (isChunkError(error)) throw error;
-
-  // A full reload actually changes state, unlike resetErrorBoundary() alone.
-  const handleRetry = () => {
-    resetErrorBoundary();
-    window.location.reload();
-  };
-
-  return (
-    <Box sx={{ p: 2, backgroundColor: "background.paper" }}>
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" size="small" onClick={handleRetry}>
-            Retry
-          </Button>
-        }
-      >
-        {TAB_ERROR_MESSAGE}
-      </Alert>
-    </Box>
-  );
-};
-
-TabContentError.propTypes = {
-  error: PropTypes.instanceOf(Error),
-  resetErrorBoundary: PropTypes.func.isRequired,
-};
-
-// Contains a tab's render errors to the tab, so one bad cell cannot blank the page.
-const TabErrorBoundary = ({ children, resetKey }) => {
-  return (
-    <ErrorBoundary
-      FallbackComponent={TabContentError}
-      resetKeys={[resetKey]}
-      onError={(error) => logger.error("Observe tab render failed", error)}
-    >
-      <React.Suspense fallback={<TabContentLoader />}>
-        {children}
-      </React.Suspense>
-    </ErrorBoundary>
-  );
-};
-
-TabErrorBoundary.propTypes = {
-  children: PropTypes.node.isRequired,
-  resetKey: PropTypes.string,
-};
+import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
+import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
+import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
+import { paths } from "src/routes/paths";
+import TabErrorBoundary from "src/components/tab-error-boundary";
+import { OldPageMovedNotice } from "src/sections/insights-hub/MovedToInsightsNotice";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
   traces: { route: "llm-tracing", params: { selectedTab: "trace" } },
   sessions: { route: "sessions", params: {} },
   users: { route: "users", params: {} },
+  query: { route: "query", params: {} },
   insights: { route: "insights", params: {} },
 };
 
@@ -104,7 +45,8 @@ const ObservePage = React.memo(() => {
   const location = useLocation();
   const navigate = useNavigate();
   const { observeId } = useParams();
-  const { data: projectDetail } = useGetProjectDetails(observeId);
+  const { data: projectDetail, error: projectDetailError } =
+    useGetProjectDetails(observeId);
   const { data: savedViewsData } = useGetSavedViews(observeId);
   const queryClient = useQueryClient();
 
@@ -143,7 +85,9 @@ const ObservePage = React.memo(() => {
     // would be replaced by `tab=sessions` (or `tab=users`), wiping the
     // active-view-id needed by Save view.
     if (tab && tab.startsWith("view-")) return;
-    if (currentRouteSegment === "sessions") {
+    if (currentRouteSegment === "query") {
+      setActiveTab("query");
+    } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
       setActiveTab("users");
@@ -295,10 +239,17 @@ const ObservePage = React.memo(() => {
 
       // Set config + navigate together so React batches them into one render — a
       // deferred config set left the URL naming a view while config was null.
+      if (navTo && tabKey !== activeTab) {
+        if (tabKey.startsWith("view-")) {
+          startObserveTabTimer("saved_view", viewTabType);
+        } else {
+          startObserveTabTimer(tabKey);
+        }
+      }
       setActiveViewConfig(activeConfig);
       if (navTo) navigate(navTo, { replace: true });
     },
-    [observeId, navigate, queryClient, setActiveViewConfig],
+    [observeId, navigate, queryClient, setActiveViewConfig, activeTab],
   );
 
   // Memoized styles
@@ -366,6 +317,24 @@ const ObservePage = React.memo(() => {
     );
   }
 
+  // The legacy 400 can also mean a transient failure. Keep cached content in
+  // that case, but honor a definitive refusal even after a successful load.
+  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
+    acceptLegacy400: !projectDetail,
+  });
+  if (projectUnavailableKind) {
+    return (
+      <Box sx={containerStyles}>
+        <ResourceUnavailable
+          kind={projectUnavailableKind}
+          resourceLabel="project"
+          backTo={paths.dashboard.observe}
+          backLabel="Back to Observe"
+        />
+      </Box>
+    );
+  }
+
   return (
     <Box sx={containerStyles}>
       {/* Header Section */}
@@ -400,6 +369,12 @@ const ObservePage = React.memo(() => {
       <Box
         id="observe-filter-chips-slot"
         sx={{ px: 2, flexShrink: 0, bgcolor: "background.paper" }}
+      />
+
+      {/* The old Insights and Ask pages point to their Insights hub tabs. */}
+      <OldPageMovedNotice
+        segment={currentRouteSegment}
+        projectId={observeId}
       />
 
       {/* Content Section */}

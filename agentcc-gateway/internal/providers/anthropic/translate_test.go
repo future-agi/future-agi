@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -681,7 +682,7 @@ func TestTranslateResponse_TextResponse(t *testing.T) {
 			{Type: "text", Text: "Hello! How can I help?"},
 		},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 10, OutputTokens: 15},
+		Usage:      &anthropicUsage{InputTokens: usageCount(10), OutputTokens: usageCount(15)},
 	}
 
 	result := translateResponse(resp)
@@ -733,7 +734,7 @@ func TestTranslateResponse_ToolUseResponse(t *testing.T) {
 			},
 		},
 		StopReason: "tool_use",
-		Usage:      anthropicUsage{InputTokens: 20, OutputTokens: 30},
+		Usage:      &anthropicUsage{InputTokens: usageCount(20), OutputTokens: usageCount(30)},
 	}
 
 	result := translateResponse(resp)
@@ -781,7 +782,7 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 				Role:       "assistant",
 				Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 				StopReason: tt.stopReason,
-				Usage:      anthropicUsage{InputTokens: 1, OutputTokens: 1},
+				Usage:      &anthropicUsage{InputTokens: usageCount(1), OutputTokens: usageCount(1)},
 			}
 			result := translateResponse(resp)
 			if result.Choices[0].FinishReason != tt.wantFinish {
@@ -798,7 +799,7 @@ func TestTranslateResponse_UsageMapping(t *testing.T) {
 		Role:       "assistant",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 100, OutputTokens: 50},
+		Usage:      &anthropicUsage{InputTokens: usageCount(100), OutputTokens: usageCount(50)},
 	}
 
 	result := translateResponse(resp)
@@ -827,7 +828,7 @@ func TestTranslateResponse_MultipleTextBlocks(t *testing.T) {
 			{Type: "text", Text: "world!"},
 		},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 5, OutputTokens: 5},
+		Usage:      &anthropicUsage{InputTokens: usageCount(5), OutputTokens: usageCount(5)},
 	}
 
 	result := translateResponse(resp)
@@ -876,8 +877,8 @@ func TestStreamParse_MessageStart(t *testing.T) {
 	if state.messageID != "msg_stream1" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_stream1")
 	}
-	if state.inputTokens != 25 {
-		t.Errorf("state inputTokens = %d, want 25", state.inputTokens)
+	if state.inputTokens == nil || *state.inputTokens != 25 {
+		t.Errorf("state inputTokens = %v, want 25", state.inputTokens)
 	}
 }
 
@@ -935,7 +936,7 @@ func TestStreamParse_ContentBlockDelta_InputJSONDelta(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_3", model: "claude-3", inputTokens: 10}
+	state := &streamState{messageID: "msg_3", model: "claude-3", inputTokens: usageCount(10)}
 	data := `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -970,7 +971,7 @@ func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_ToolUseStopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_4", model: "claude-3", inputTokens: 5}
+	state := &streamState{messageID: "msg_4", model: "claude-3", inputTokens: usageCount(5)}
 	data := `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":15}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -1056,8 +1057,9 @@ func TestStreamParse_InvalidJSON(t *testing.T) {
 	data := `{not valid json`
 
 	chunk, done, err := state.parseSSELine("content_block_delta", data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v (should be silently ignored)", err)
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("err = %T (%v), want *json.SyntaxError", err, err)
 	}
 	if done {
 		t.Error("done should be false")
@@ -1794,6 +1796,62 @@ func TestTranslateResponse_ServerToolUseIsNotAClientToolCall(t *testing.T) {
 	}
 }
 
+func TestTranslateMessage_AssistantToolCallWithEmptyArguments(t *testing.T) {
+	tests := []struct {
+		name      string
+		arguments string
+	}{
+		{
+			name:      "empty arguments",
+			arguments: "",
+		},
+		{
+			name:      "null arguments",
+			arguments: "null",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := models.Message{
+				Role: "assistant",
+				ToolCalls: []models.ToolCall{
+					{
+						ID:   "toolu_empty",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "ping",
+							Arguments: tt.arguments,
+						},
+					},
+				},
+			}
+
+			am, err := translateMessage(msg)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			var blocks []anthropicContentBlock
+			if err := json.Unmarshal(am.Content, &blocks); err != nil {
+				t.Fatalf("failed to unmarshal content: %v", err)
+			}
+
+			if len(blocks) != 1 {
+				t.Fatalf("blocks length = %d, want 1", len(blocks))
+			}
+
+			if blocks[0].Type != "tool_use" {
+				t.Fatalf("block type = %q, want %q", blocks[0].Type, "tool_use")
+			}
+
+			if string(blocks[0].Input) != `{}` {
+				t.Errorf("tool_use input = %q, want %q", string(blocks[0].Input), `{}`)
+			}
+		})
+	}
+}
+
 // Searches are billed per call on top of tokens, so a response reporting tokens
 // alone understates the cost.
 func TestTranslateResponse_CarriesServerToolUsage(t *testing.T) {
@@ -1802,9 +1860,9 @@ func TestTranslateResponse_CarriesServerToolUsage(t *testing.T) {
 		Model:      "claude-sonnet-4-20250514",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage: anthropicUsage{
-			InputTokens:   6039,
-			OutputTokens:  931,
+		Usage: &anthropicUsage{
+			InputTokens:   usageCount(6039),
+			OutputTokens:  usageCount(931),
 			ServerToolUse: &anthropicServerTool{WebSearchRequests: 3},
 		},
 	}
@@ -1824,7 +1882,7 @@ func TestTranslateResponse_NoServerToolUsageWhenAbsent(t *testing.T) {
 		Model:      "claude-sonnet-4-20250514",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 10, OutputTokens: 5},
+		Usage:      &anthropicUsage{InputTokens: usageCount(10), OutputTokens: usageCount(5)},
 	}
 	if out := translateResponse(resp); out.Usage.ServerToolUse != nil {
 		t.Errorf("server_tool_use = %+v, want nil for a request that ran no server tools", out.Usage.ServerToolUse)
@@ -1924,5 +1982,123 @@ func TestStreamParse_ServerToolUseDoesNotCorruptAnInFlightToolCall(t *testing.T)
 	if chunk != nil {
 		t.Fatalf("the search query was appended to get_weather's arguments: %+v",
 			chunk.Choices[0].Delta.ToolCalls)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Inline file_data parts
+// ---------------------------------------------------------------------------
+
+func TestTranslateVisionContent_FileDataPDF(t *testing.T) {
+	content := json.RawMessage(`[
+		{"type":"text","text":"Summarize this PDF"},
+		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x","filename":"sample.pdf"}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 2 {
+		t.Fatalf("blocks length = %d, want 2", len(blocks))
+	}
+	if blocks[0].Type != "text" || blocks[0].Text != "Summarize this PDF" {
+		t.Errorf("blocks[0] = %+v, want preserved text block", blocks[0])
+	}
+	if blocks[1].Type != "document" {
+		t.Errorf("blocks[1].Type = %q, want document", blocks[1].Type)
+	}
+	if blocks[1].Source == nil || blocks[1].Source.Type != "base64" ||
+		blocks[1].Source.MediaType != "application/pdf" || blocks[1].Source.Data != "JVBERi0x" {
+		t.Fatalf("unexpected source: %+v", blocks[1].Source)
+	}
+}
+
+func TestTranslateVisionContent_FileDataImageMime(t *testing.T) {
+	// An image/* file_data maps onto an image block, not a document block.
+	content := json.RawMessage(`[
+		{"type":"file","file":{"file_data":"data:image/png;base64,iVBORw0KGgo="}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 1 || blocks[0].Type != "image" {
+		t.Fatalf("blocks = %+v, want a single image block", blocks)
+	}
+	if blocks[0].Source == nil || blocks[0].Source.MediaType != "image/png" {
+		t.Fatalf("unexpected source: %+v", blocks[0].Source)
+	}
+}
+
+func TestTranslateVisionContent_MixedTextImageFilePreserved(t *testing.T) {
+	content := json.RawMessage(`[
+		{"type":"text","text":"Compare"},
+		{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}},
+		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x"}}
+	]`)
+
+	blocks := translateVisionContent(content)
+	if len(blocks) != 3 {
+		t.Fatalf("blocks length = %d, want 3", len(blocks))
+	}
+	if blocks[0].Type != "text" || blocks[1].Type != "image" || blocks[2].Type != "document" {
+		t.Fatalf("block types = %q,%q,%q, want text,image,document", blocks[0].Type, blocks[1].Type, blocks[2].Type)
+	}
+}
+
+func TestTranslateVisionContent_UnusableFileDataKeepsFileID(t *testing.T) {
+	// file_data that is not a data: URI with data leaves the part to the
+	// file_id handling, as when no file_data is sent.
+	for name, fileData := range map[string]string{
+		"not a data URI":  "JVBERi0x",
+		"no data":         "data:application/pdf;base64,",
+		"no media marker": "data:application/pdf",
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := json.RawMessage(`[
+				{"type":"file","file":{"file_data":"` + fileData + `","file_id":"https://example.com/doc.pdf","format":"application/pdf"}}
+			]`)
+			blocks := translateVisionContent(content)
+			if len(blocks) != 1 || blocks[0].Source == nil {
+				t.Fatalf("blocks = %+v, want the file_id block", blocks)
+			}
+			if blocks[0].Source.Type != "url" || blocks[0].Source.URL != "https://example.com/doc.pdf" {
+				t.Fatalf("source = %+v, want the file_id URL", blocks[0].Source)
+			}
+		})
+	}
+}
+
+func TestTranslateVisionContent_InlineFileOtherThanPDFOrImageIsNotADocument(t *testing.T) {
+	// Anthropic's base64 document block takes PDF, so other inline media
+	// types are not sent as one; with no file_id the part is left out.
+	content := json.RawMessage(`[
+		{"type":"text","text":"Read this"},
+		{"type":"file","file":{"file_data":"data:text/plain;base64,aGVsbG8="}}
+	]`)
+	blocks := translateVisionContent(content)
+	if len(blocks) != 1 || blocks[0].Type != "text" {
+		t.Fatalf("blocks = %+v, want only the text block", blocks)
+	}
+}
+
+func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *testing.T) {
+	// Uppercase DATA:/APPLICATION/PDF is normalized to lowercase.
+	upper := json.RawMessage(`[
+		{"type":"file","file":{"file_data":"DATA:APPLICATION/PDF;BASE64,JVBERi0x"}}
+	]`)
+	blocks := translateVisionContent(upper)
+	if len(blocks) != 1 || blocks[0].Type != "document" || blocks[0].Source == nil || blocks[0].Source.MediaType != "application/pdf" {
+		t.Fatalf("expected normalized document block, got %+v", blocks)
+	}
+
+	// Unsupported MIME types (e.g. image/svg+xml, image/png;foo=bar) or invalid base64
+	// are not emitted as inline base64 blocks.
+	for name, fileData := range map[string]string{
+		"svg":            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+		"invalid base64": "data:application/pdf;base64,!!!not-base64!!!",
+		"mime params":    "data:image/png;foo=bar;base64,iVBORw0KGgo=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := inlineFileBlock(fileData, ""); got != nil {
+				t.Fatalf("inlineFileBlock(%q) = %+v, want nil", fileData, got)
+			}
+		})
 	}
 }

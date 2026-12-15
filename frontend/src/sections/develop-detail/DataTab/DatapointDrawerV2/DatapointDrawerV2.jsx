@@ -17,6 +17,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   useAddEvaluationFeebackStore,
   useDatapointDrawerStore,
+  useDevelopFilterStore,
+  useDevelopSearchStore,
   useImprovePromptStore,
 } from "../../states";
 import PropTypes from "prop-types";
@@ -28,6 +30,7 @@ import ImageDatapointCard from "src/sections/common/ImageDatapointCard";
 import ImagesDatapointCard from "src/sections/common/ImagesDatapointCard";
 import AudioDatapointCard from "src/components/custom-audio/AudioDatapointCard";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
@@ -53,10 +56,13 @@ import { useEvalsList } from "src/sections/common/EvaluationDrawer/getEvalsList"
 import CompositeResultView from "src/sections/evals/components/CompositeResultView";
 import { canonicalEntries } from "src/utils/utils";
 import {
+  buildDatasetRowAdjacencyPayload,
+  getDatasetGridSort,
   readDatasetCellRow,
   readDatasetRowAdjacency,
   runDatasetPointReadAction,
 } from "../dataset_point_read";
+import { transformFilter, validateFilter } from "../DevelopFilters/common";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
@@ -501,9 +507,15 @@ const DatapointDrawerChild = () => {
 
           if (!nextId) {
             const adjacency = await getNextItemIds({
-              payload: {
-                row_id: datapoint?.rowData?.row_id ?? datapoint?.rowData?.rowId,
-              },
+              payload: buildDatasetRowAdjacencyPayload({
+                rowId: datapoint?.rowData?.row_id ?? datapoint?.rowData?.rowId,
+                filters: useDevelopFilterStore
+                  .getState()
+                  .filters.filter(validateFilter)
+                  .map(transformFilter),
+                searchQuery: useDevelopSearchStore.getState().search,
+                sort: getDatasetGridSort(gridApi.current),
+              }),
               signal: actionSignal,
             });
             const knownIds = new Set(mergedRows.map((item) => String(item.id)));
@@ -789,7 +801,7 @@ const DatapointDrawerChild = () => {
                 >
                   <Typography
                     fontWeight={500}
-                    fontSize={13}
+                    fontSize={12}
                     color="text.primary"
                   >
                     Score
@@ -799,7 +811,7 @@ const DatapointDrawerChild = () => {
                       <Box
                         sx={{
                           color: theme.palette.error.main,
-                          fontSize: "13px",
+                          fontSize: "12px",
                         }}
                       >
                         Error
@@ -887,7 +899,7 @@ const DatapointDrawerChild = () => {
                 >
                   <Typography
                     fontWeight={500}
-                    fontSize={13}
+                    fontSize={12}
                     color="text.primary"
                   >
                     Explanation

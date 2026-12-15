@@ -60,6 +60,10 @@ import {
   DEFAULT_OBSERVE_LIST_DATE_OPTION,
   getDefaultObserveListDateRangeForMode,
 } from "../dateRangeDefaults";
+import {
+  startObserveDateRangeTimer,
+  startObserveFilterTimer,
+} from "../LLMTracing/observeActionTimers";
 
 // Default filter and date range
 const defaultFilterBase = [
@@ -177,11 +181,8 @@ const UsersView = ({
   // (set by ObservePage for the Users fixed tab).
   const activeViewConfig = activeViewConfigProp ?? activeViewConfigCtx;
 
-  const refreshUsers = useCallback(() => {
-    if (gridApi) {
-      gridApi.refreshServerSide();
-    }
-  }, [gridApi]);
+  const usersGridRef = useRef(null);
+  const refreshUsers = useCallback(() => usersGridRef.current?.refresh(), []);
 
   // --- Filter & date state ---
   const defaultDateFilter = useMemo(() => getDefaultDateRange(), []);
@@ -781,7 +782,10 @@ const UsersView = ({
         // Date
         dateLabel={getDateLabel(dateFilter)}
         dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
+        setDateFilter={(update) => {
+          startObserveDateRangeTimer();
+          setDateFilter(update);
+        }}
         // Filter
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
@@ -796,7 +800,10 @@ const UsersView = ({
           setIsFilterOpen(!isFilterOpen);
         }}
         filterFields={USER_FILTER_FIELDS}
-        onApplyExtraFilters={setExtraFilters}
+        onApplyExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setExtraFilters(filters);
+        }}
         // Columns (Display panel)
         columns={columns}
         onColumnVisibilityChange={(e) => {
@@ -928,6 +935,7 @@ const UsersView = ({
           }}
         >
           <UsersGrid
+            ref={usersGridRef}
             setHasData={setHasData}
             setIsLoading={setIsLoading}
             setSearchState={setSearchState}

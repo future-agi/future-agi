@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import EvalsWrapper from "./EvalsWrapper";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import {
+  evalDateText,
+  evalDateTimeText,
+} from "src/sections/evals/summaryFormat";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -10,7 +13,9 @@ import { preventHeaderSelection } from "src/utils/utils";
 import axios, { endpoints } from "src/utils/axios";
 import { Box, Button, Typography, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { ShowComponent } from "src/components/show";
@@ -30,7 +35,7 @@ const ApexChartRenderer = ({ data, type, max }) => {
   useEffect(() => {
     if (chartRef.current && data) {
       const dates = data?.map((item) =>
-        format(new Date(item?.timestamp), "dd/MM/yyyy"),
+        evalDateText(item?.timestamp),
       );
       const values = data?.map((item) => item.value);
 
@@ -229,13 +234,7 @@ const EvalsUsageView = () => {
         headerName: "Updated",
         field: "updated_at",
         flex: 1,
-        valueFormatter: (p) => {
-          if (!p.value) return "";
-          const date = new Date(p.value);
-          return isNaN(date.getTime())
-            ? ""
-            : format(date, "dd/MM/yyyy, h:mm a");
-        },
+        valueFormatter: (p) => (p.value ? evalDateTimeText(p.value) : ""),
       },
     ],
     [],
@@ -268,13 +267,7 @@ const EvalsUsageView = () => {
   return (
     <EvalsWrapper currentTab="usage">
       <ShowComponent condition={hasData}>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
+        <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
           <FormSearchField
             size="small"
             placeholder="Search"
@@ -284,6 +277,7 @@ const EvalsUsageView = () => {
             searchQuery={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
+          <Box sx={{ flex: 1 }} />
           <Box>
             <Button
               variant="contained"
@@ -296,7 +290,7 @@ const EvalsUsageView = () => {
               Create Evaluation
             </Button>
           </Box>
-        </Box>
+        </ListToolbar>
         <Box
           className="ag-theme-quartz"
           style={{ height: "calc(100% - 40px)", paddingTop: "12px" }}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
   useMemo,
@@ -1104,6 +1105,8 @@ const DevelopData = React.forwardRef(
           setEvalDrawer={setEvalDrawer}
           evalDrawer={evalDrawer}
           validatedFilters={validatedFilters}
+          searchQuery={searchQuery}
+          gridApiRef={gridApiRef}
           setActiveRow={setActiveRow}
           totalCount={totalRows}
           rowNewData={rowNewData}

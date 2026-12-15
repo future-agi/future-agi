@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,22 +45,22 @@ import (
 // The keys a decision call could be sent with. Only the one that belongs to
 // the caller may ever reach a vendor.
 const (
-	fagiHeldKey     = "FAGI-HELD-KEY"
-	orgTypeSafeKey  = "ORG-TYPESAFE-KEY"
-	orgOpenAIKey    = "ORG-OPENAI-KEY"
-	callerOwnKey    = "CALLER-OWN-PROVIDER-KEY-CANARY"
-	keyByok         = "sk-agentcc-byok"
-	keyByokNoCred   = "sk-agentcc-byok-no-cred"
-	keyByokNoOrg    = "sk-agentcc-byok-no-org"
-	keyByokOrgB     = "sk-agentcc-byok-org-b"
-	keyByokACL      = "sk-agentcc-byok-acl"
-	keyByokACLOK    = "sk-agentcc-byok-acl-typesafe"
-	keyManaged      = "sk-agentcc-managed"
-	keyInternal     = "sk-agentcc-internal"
-	adminToken      = "decision-admin-token"
-	decisionSysBody = `{"model":"typesafe/jev-latest","state":{"ticket":"private-state"},"questions":{"resolved":{"type":"noul","instructions":"private-instructions"}}}`
-	decisionOAIBody = `{"model":"openai/gpt-6-luna","input":"private-input","questions":[{"type":"predicate","name":"resolved","instructions":"private-instructions"}]}`
-	decisionAnswer  = `{"model":"jev-1.13.0","answers":{"resolved":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1000,"output_tokens":0}}`
+	fagiHeldKey        = "FAGI-HELD-KEY"
+	orgTypeSafeKey     = "ORG-TYPESAFE-KEY"
+	orgOpenAIKey       = "ORG-OPENAI-KEY"
+	callerOwnKey       = "CALLER-OWN-PROVIDER-KEY-CANARY"
+	keyByok            = "sk-agentcc-byok"
+	keyByokNoCred      = "sk-agentcc-byok-no-cred"
+	keyByokNoOrg       = "sk-agentcc-byok-no-org"
+	keyByokOrgB        = "sk-agentcc-byok-org-b"
+	keyByokACL         = "sk-agentcc-byok-acl"
+	keyByokACLOK       = "sk-agentcc-byok-acl-typesafe"
+	keyManaged         = "sk-agentcc-managed"
+	keyInternal        = "sk-agentcc-internal"
+	decisionAdminToken = "decision-admin-token"
+	decisionSysBody    = `{"model":"typesafe/jev-latest","state":{"ticket":"private-state"},"questions":{"resolved":{"type":"noul","instructions":"private-instructions"}}}`
+	decisionOAIBody    = `{"model":"openai/gpt-6-luna","input":"private-input","questions":[{"type":"predicate","name":"resolved","instructions":"private-instructions"}]}`
+	decisionAnswer     = `{"model":"jev-1.13.0","answers":{"resolved":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1000,"output_tokens":0}}`
 )
 
 // decisionUpstream is a vendor that counts every call by the Authorization it
@@ -254,6 +255,9 @@ type decisionGatewayOptions struct {
 	includeBodies bool
 	config        func(cfg *config.Config, upstreamURL string)
 	orgs          map[string]*tenant.OrgConfig
+	// modelOverrides are the operator's model price overrides, shared by the
+	// cost plugin and GET /v1/decisions/models.
+	modelOverrides map[string]modeldb.ModelOverride
 }
 
 func defaultOrgA() *tenant.OrgConfig {
@@ -281,7 +285,7 @@ func newDecisionGateway(t *testing.T, opts decisionGatewayOptions) *decisionGate
 
 	remote := false
 	cfg := config.DefaultConfig()
-	cfg.Admin.Token = adminToken
+	cfg.Admin.Token = decisionAdminToken
 	cfg.Auth.Enabled = !opts.authOff
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "byok", Key: keyByok, Owner: "u", KeyType: "byok", Metadata: map[string]string{"org_id": "org-a"}},
@@ -329,21 +333,24 @@ func newDecisionGateway(t *testing.T, opts decisionGatewayOptions) *decisionGate
 	}
 
 	g.keyStore = auth.NewKeyStore(cfg.Auth)
-	db := modeldb.New(modeldb.BundledModels, nil)
+	db := modeldb.New(modeldb.BundledModels, opts.modelOverrides)
 	g.logging = logging.New(config.RequestLoggingConfig{Enabled: true, IncludeBodies: opts.includeBodies, BufferSize: 64, Workers: 1}, g.tenants)
 	g.logging.SetFlusher(logging.NewLogFlusher(webhook.URL, "", time.Hour, 1000))
+	limits := ratelimit.New(config.RateLimitConfig{Enabled: true}, g.keyStore, nil)
 	engine := pipeline.NewEngine(
 		authplugin.New(g.keyStore, !opts.authOff),
-		ratelimit.New(config.RateLimitConfig{Enabled: true}, g.keyStore, nil),
+		limits,
 		cost.New(true, func() *modeldb.ModelDB { return db }, g.tenants, nil),
 		credits.New(true, g.keyStore),
 		g.logging,
 		otelplugin.NewWithExporter(g.spans, 1.0, true),
 		g.observer,
 	)
-	g.srv = New(cfg, "", registry, engine, g.keyStore, nil, nil, nil, testModelDBPtr(), g.tenants, nil)
+	var dbPtr atomic.Pointer[modeldb.ModelDB]
+	dbPtr.Store(db)
+	g.srv = New(cfg, "", registry, engine, g.keyStore, nil, nil, nil, &dbPtr, g.tenants, nil)
+	releaseTestServer(t, g.srv, g.logging.Close, limits.Stop)
 	g.srv.ready.Store(true)
-	t.Cleanup(func() { g.srv.Shutdown(context.Background()) })
 	return g
 }
 
@@ -829,14 +836,18 @@ func TestDecisionProviderPushedThroughTheAdminContract(t *testing.T) {
 	g := newDecisionGateway(t, decisionGatewayOptions{config: func(cfg *config.Config, upstreamURL string) {
 		cfg.Providers["typesafe-legacy"] = config.ProviderConfig{APIFormat: "openai", BaseURL: upstreamURL, Models: []string{"jev-legacy"}}
 	}})
-	push := func(provider, apiFormat string, models ...string) {
+	push := func(provider, apiFormat, baseURL string, models ...string) {
 		t.Helper()
-		body := mustJSON(map[string]any{"providers": map[string]any{provider: map[string]any{
+		pcfg := map[string]any{
 			"api_key": "ORG-B-KEY", "api_format": apiFormat, "models": models,
 			"enabled": true, "timeout": 60, "max_concurrent": 100, "conn_pool_size": 100,
-		}}})
+		}
+		if baseURL != "" {
+			pcfg["base_url"] = baseURL
+		}
+		body := mustJSON(map[string]any{"providers": map[string]any{provider: pcfg}})
 		req := httptest.NewRequest(http.MethodPut, "/-/orgs/org-b/config", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+adminToken)
+		req.Header.Set("Authorization", "Bearer "+decisionAdminToken)
 		rr := httptest.NewRecorder()
 		g.srv.httpServer.Handler.ServeHTTP(rr, req)
 		if rr.Code != http.StatusOK {
@@ -845,7 +856,7 @@ func TestDecisionProviderPushedThroughTheAdminContract(t *testing.T) {
 	}
 
 	for i, apiFormat := range []string{"systemone", "typesafe"} {
-		push("typesafe", apiFormat, "jev-1.13.0", "jev-latest")
+		push("typesafe", apiFormat, "", "jev-1.13.0", "jev-latest")
 		rr := g.post(t, keyByokOrgB, decisionSysBody)
 		if rr.Code != http.StatusOK || rr.Body.String() != decisionAnswer {
 			t.Fatalf("%s: status %d: %s", apiFormat, rr.Code, rr.Body.String())
@@ -853,7 +864,7 @@ func TestDecisionProviderPushedThroughTheAdminContract(t *testing.T) {
 		expectOnlyKey(t, g, "ORG-B-KEY", i+1)
 	}
 
-	push("typesafe-legacy", "openai", "jev-legacy")
+	push("typesafe-legacy", "openai", "", "jev-legacy")
 	e := expectError(t, g.post(t, keyByokOrgB, strings.Replace(decisionSysBody, "typesafe/jev-latest", "typesafe-legacy/jev-legacy", 1)),
 		http.StatusForbidden, models.CodeDecisionProviderWrongFormat)
 	if !strings.Contains(e.Message, `"openai"`) || !strings.Contains(e.Message, "api_format systemone") {
@@ -863,15 +874,17 @@ func TestDecisionProviderPushedThroughTheAdminContract(t *testing.T) {
 
 	// A provider config.yaml does not list is built from what was pushed
 	// alone, which is how a cloud gateway holds every customer's provider: the
-	// pushed api_format decides whether it serves System One. Resolved only,
-	// since its upstream is the vendor's own.
+	// pushed api_format decides whether it serves System One. Resolve only:
+	// the fixture supplies a valid endpoint, but this check must not call it.
 	req, _ := models.ParseDecisionRequest([]byte(strings.Replace(decisionSysBody, "typesafe/jev-latest", "typesafe-eu/jev-1.14.0", 1)))
 	for _, tt := range []struct{ apiFormat, code string }{
 		{"systemone", ""},
 		{"typesafe", ""},
 		{"openai", models.CodeDecisionProviderWrongFormat},
 	} {
-		push("typesafe-eu", tt.apiFormat, "jev-1.14.0")
+		// A literal documentation IP passes URL validation without a DNS
+		// lookup. This branch resolves only: no request is sent to it.
+		push("typesafe-eu", tt.apiFormat, "https://203.0.113.7", "jev-1.14.0")
 		rc := models.AcquireRequestContext()
 		rc.Metadata["authorization"] = "Bearer " + keyByokOrgB
 		target, err := g.srv.handlers.resolveDecision(context.Background(), http.Header{}, rc, req, "", false, "org-b", g.tenants.Get("org-b"))
@@ -1016,10 +1029,57 @@ func signLicenceToken(t *testing.T, key *rsa.PrivateKey, services, scopeModels [
 	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
+func TestDecisionProviderLockUsesOrganizationRouting(t *testing.T) {
+	// Globally disabled lock cannot be re-enabled by organization routing config.
+	gDisabled := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: false, AllowedProviders: []string{"openai"}}
+		},
+	})
+	headers := []string{"x-agentcc-provider-lock", "typesafe"}
+	org := defaultOrgA()
+	org.Routing = &tenant.RoutingConfig{
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"typesafe"}},
+	}
+	gDisabled.tenants.Set("org-a", org)
+	expectError(t, gDisabled.post(t, keyByok, decisionSysBody, headers...), http.StatusBadRequest, "provider_lock_disabled")
+	expectNoCalls(t, gDisabled)
+
+	// Globally enabled lock allows org allowlist/denylist to narrow, never widen.
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"openai", "typesafe"}}
+		},
+	})
+	g.tenants.Set("org-a", org)
+	if rr := g.post(t, keyByok, decisionSysBody, headers...); rr.Code != http.StatusOK {
+		t.Fatalf("organization narrowed lock returned %d", rr.Code)
+	}
+	if n := g.upstream.calls(); n != 1 {
+		t.Fatalf("got %d upstream calls, want 1", n)
+	}
+
+	orgDeny := defaultOrgA()
+	orgDeny.Routing = &tenant.RoutingConfig{
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"typesafe"}},
+	}
+	g.tenants.Set("org-a", orgDeny)
+	if rr := g.post(t, keyByok, decisionSysBody, headers...); rr.Code != http.StatusForbidden {
+		t.Fatalf("organization denied lock returned %d, want 403", rr.Code)
+	}
+	if n := g.upstream.calls(); n != 1 {
+		t.Fatalf("got %d upstream calls after org deny, want 1", n)
+	}
+}
+
 // A provider lock filters the org's own providers. One naming any other
 // provider, from the header or from metadata, is refused before any call.
 func TestDecisionProviderLock(t *testing.T) {
-	g := newDecisionGateway(t, decisionGatewayOptions{})
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock.Enabled = true
+		},
+	})
 	for _, headers := range [][]string{
 		{"x-agentcc-provider-lock", "mirror-sink"},
 		{"x-agentcc-provider-lock", "anthropic"},
@@ -1209,9 +1269,22 @@ func TestDecisionPrefixStripping(t *testing.T) {
 		if got := g.upstream.sentModel(t); got != tt.sent {
 			t.Errorf("%s: vendor was sent %q, want %q", tt.model, got, tt.sent)
 		}
-		// Only the model changed; the rest is the caller's bytes.
+		// Other vendors preserve bytes; OpenRouter adds its routing policy.
 		_, sentBody := g.upstream.last()
-		if want := strings.Replace(decisionSysBody, `"typesafe/jev-latest"`, `"`+tt.sent+`"`, 1); sentBody != want {
+		want := strings.Replace(decisionSysBody, `"typesafe/jev-latest"`, `"`+tt.sent+`"`, 1)
+		if tt.provider == "openrouter" {
+			var expected map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(want), &expected); err != nil {
+				t.Fatal(err)
+			}
+			expected["provider"] = json.RawMessage(`{"allow_fallbacks":true,"require_parameters":true}`)
+			encoded, err := json.Marshal(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = string(encoded)
+		}
+		if sentBody != want {
 			t.Errorf("%s: body =\n%s\nwant\n%s", tt.model, sentBody, want)
 		}
 	}
