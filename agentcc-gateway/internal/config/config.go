@@ -1097,6 +1097,10 @@ type ProviderConfig struct {
 	// ConnPoolSize is how many idle upstream connections the instance keeps
 	// per host. Unset (0): 1024 remote, 10 local. A value set here wins.
 	ConnPoolSize int `yaml:"conn_pool_size" json:"conn_pool_size"`
+	// RateLimit sets optional operator-wide distributed rate limits (shared via
+	// Redis across replicas) for this provider entry. Separate from the per-pod
+	// MaxConcurrent transport bulkhead above.
+	RateLimit *ProviderRateLimitConfig `yaml:"rate_limit" json:"rate_limit,omitempty"`
 	// QueueTimeout is the longest a call waits for one of the MaxConcurrent
 	// slots. Past it the call is refused before it is sent upstream: 503
 	// provider_busy with Retry-After, charged nothing. Unset (0):
@@ -1200,6 +1204,15 @@ type CostTrackingConfig struct {
 type CustomPricing struct {
 	InputPerMTok  float64 `yaml:"input_per_mtok" json:"input_per_mtok"`
 	OutputPerMTok float64 `yaml:"output_per_mtok" json:"output_per_mtok"`
+}
+
+// ProviderRateLimitConfig holds optional operator-wide distributed rate limits
+// for a single gateway provider entry (shared via Redis across replicas).
+type ProviderRateLimitConfig struct {
+	RPM           int `yaml:"rpm" json:"rpm"`
+	TPM           int `yaml:"tpm" json:"tpm"`
+	RPS           int `yaml:"rps" json:"rps"`
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
 // RateLimitConfig controls request rate limiting.
@@ -2728,6 +2741,9 @@ func (c *Config) Validate() error {
 		}
 		if p.MaxConcurrent < 0 || p.ConnPoolSize < 0 || p.QueueTimeout < 0 {
 			return fmt.Errorf("provider %q: max_concurrent, conn_pool_size and queue_timeout must not be negative (0 takes the default)", name)
+		}
+		if p.RateLimit != nil && (p.RateLimit.RPM < 0 || p.RateLimit.TPM < 0 || p.RateLimit.RPS < 0 || p.RateLimit.MaxConcurrent < 0) {
+			return fmt.Errorf("provider %q: rate_limit.rpm, tpm, rps and max_concurrent must not be negative", name)
 		}
 	}
 	if c.ProviderDefaults.QueueTimeout < 0 {

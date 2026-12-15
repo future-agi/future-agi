@@ -931,9 +931,21 @@
     "count": 1,
     "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
   },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.AcquireN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (atomic multi-scope in-flight concurrency leases); keys and expiry scores only, no provider, customer or platform credential."
+  },
   "internal/redisstate/ratelimit_lease.go|*RateLimiter.Release|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.ReleaseN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (batched multi-scope in-flight lease release); keys and lease IDs only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.RenewN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (multi-scope lease TTL keepalive); keys and expiry scores only, no provider, customer or platform credential."
   },
   "internal/redisstate/ratelimit_multi.go|*RateLimiter.AllowN|Do": {
     "count": 1,
@@ -942,6 +954,14 @@
   "internal/redisstate/ratelimit_multi.go|*RateLimiter.Settle|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/ratelimit_usage.go|*RateLimiter.ReadCounters|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (bounded rate-limit counter read via MGET); keys and integer counts only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_usage.go|*RateLimiter.ReadLeases|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (bounded active concurrency lease count via ZCOUNT); keys and integer counts only, no provider, customer or platform credential."
   },
   "internal/redisstate/ratelimit_window.go|*RateLimiter.AllowWindow|Do": {
     "count": 1,
