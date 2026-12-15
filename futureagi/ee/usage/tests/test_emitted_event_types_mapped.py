@@ -27,6 +27,14 @@ _ENUMS = {
 }
 _SKIPPED_DIRS = {"tests", "migrations", "node_modules", "__pycache__"}
 
+# Tracking events that are emitted on purpose without a billing.yaml mapping.
+# The consumer drops them and nothing is billed. Adding an event type here is a
+# pricing decision; map anything that should be billed instead.
+UNBILLED_TRACKING_EVENT_TYPES = {
+    "annotation_creation": "model_hub/views/develop_annotations.py",
+    "dataset_row_from_spans": "tracer/tasks/dataset.py",
+}
+
 
 def _billing_yaml_path() -> Path | None:
     candidates = (
@@ -106,6 +114,8 @@ def test_scanner_finds_known_emitters():
     assert emitted["voice_call"].startswith("ee/voice/")
     assert emitted["sandbox_vcpu_seconds"].startswith("simulate/services/")
     assert emitted["rl_environment_model_micros"].startswith("simulate/services/")
+    for event_type, module in UNBILLED_TRACKING_EVENT_TYPES.items():
+        assert emitted[event_type].startswith(module)
 
 
 @pytest.mark.skipif(
@@ -118,7 +128,7 @@ def test_every_emitted_usage_event_type_is_mapped_by_billing_yaml():
     unmapped = {
         event_type: where
         for event_type, where in sorted(_emitted_event_types().items())
-        if event_type not in mapped
+        if event_type not in mapped and event_type not in UNBILLED_TRACKING_EVENT_TYPES
     }
 
     assert not unmapped, (
