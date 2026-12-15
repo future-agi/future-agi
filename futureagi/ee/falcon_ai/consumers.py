@@ -1169,12 +1169,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
+            async def _recheck_usage():
+                return await database_sync_to_async(check_usage)(
+                    self.organization_id, BillingEventType.FALCON_AI_CHAT
+                )
+
             # Create AgentLoop instance. Each tool call re-checks the socket's
             # workspace: it can be deleted, or access lost, during a turn.
             agent = AgentLoop(
                 tool_context=tool_context,
                 conversation=conversation,
                 workspace_check=self._workspace_still_allowed,
+                usage_check=_recheck_usage,
             )
 
             # Pre-check usage before the LLM call
@@ -1307,6 +1313,28 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
+            if agent is not None:
+                reported_in = int(getattr(agent, "total_input_tokens", 0) or 0)
+                reported_out = int(getattr(agent, "total_output_tokens", 0) or 0)
+                reported_cost = float(
+                    getattr(getattr(agent, "llm_client", None), "_gateway_cost", 0.0)
+                    or 0.0
+                )
+                if reported_in > 0 or reported_out > 0 or reported_cost > 0:
+                    failed_turn = {
+                        "id": getattr(agent, "assistant_message_id", None)
+                        or str(uuid.uuid4()),
+                        "model_used": getattr(agent, "model_used", ""),
+                        "input_tokens": reported_in,
+                        "output_tokens": reported_out,
+                    }
+                    try:
+                        await bill_once(failed_turn)
+                    except Exception:  # noqa: BLE001
+                        logger.warning(
+                            "falcon_ai_failed_turn_usage_emit_error",
+                            conversation_id=conversation_id,
+                        )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
                 await self.send_json(
