@@ -44,6 +44,10 @@ PUBLIC_SOURCE = {
     "repository": "acme/support-agent",
     "ref": "main",
 }
+CONNECT_SOURCE = {
+    **PUBLIC_SOURCE,
+    "commit_sha": "a" * 40,
+}
 GITHUB_LOOKUP = "simulate.services.harness_agent_changes.github_repository"
 UPLOADED_FINGERPRINT = "simulate.services.agent_connect.uploaded_fingerprint"
 SCHEDULE_SCAN = "simulate.tasks.agent_scans.schedule_agent_scan"
@@ -314,7 +318,7 @@ class TestConnectViewWritePathScope:
         connect_resp = _direct_post(
             AgentConnectView,
             CONNECT_URL,
-            {**PUBLIC_SOURCE, "name": "Fallback Agent"},
+            {**CONNECT_SOURCE, "name": "Fallback Agent"},
             user=user,
             organization=None,
             workspace=None,
@@ -364,7 +368,7 @@ class TestConnectViewWritePathScope:
         connect_resp = _direct_post(
             AgentConnectView,
             CONNECT_URL,
-            {**PUBLIC_SOURCE, "name": "Org Scoped Agent"},
+            {**CONNECT_SOURCE, "name": "Org Scoped Agent"},
             user=user,
             organization=organization,
             workspace=None,
@@ -393,7 +397,7 @@ class TestConnectViewWritePathScope:
         jwt_client = _jwt_client(member, organization, workspace=None)
         for path, payload in (
             (SCAN_URL, PUBLIC_SOURCE),
-            (CONNECT_URL, {**PUBLIC_SOURCE, "name": "Blocked Connect"}),
+            (CONNECT_URL, {**CONNECT_SOURCE, "name": "Blocked Connect"}),
             (f"/simulate/agent-definitions/{agent.id}/found-check/", {}),
         ):
             response = jwt_client.post(path, payload, format="json")
@@ -414,7 +418,7 @@ class TestConnectViewWritePathScope:
         connect_direct = _direct_post(
             AgentConnectView,
             CONNECT_URL,
-            {**PUBLIC_SOURCE, "name": "Blocked Connect"},
+            {**CONNECT_SOURCE, "name": "Blocked Connect"},
             user=member,
             organization=organization,
             workspace=None,
@@ -469,7 +473,7 @@ class TestConnectViewWritePathScope:
 
         connect_resp = client.post(
             CONNECT_URL,
-            {**PUBLIC_SOURCE, "name": "Member Connected Agent"},
+            {**CONNECT_SOURCE, "name": "Member Connected Agent"},
             format="json",
         )
         assert connect_resp.status_code == status.HTTP_201_CREATED, connect_resp.content
