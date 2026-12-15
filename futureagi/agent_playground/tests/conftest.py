@@ -322,6 +322,124 @@ def active_template_graph_version(db, template_graph):
 
 
 # =============================================================================
+# Graphs outside the test graph's organization or workspace
+# =============================================================================
+
+
+@pytest.fixture
+def other_org_active_graph_version(db):
+    """Create an active GraphVersion owned by a second organization."""
+    other_org = Organization.objects.create(name="Second Organization")
+    other_user = User.objects.create_user(
+        email="second-org-owner@example.com",
+        password="testpassword123",
+        name="Second Org Owner",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user, organization=other_org, defaults={"is_active": True}
+    )
+    other_workspace = Workspace.objects.create(
+        name="Second Org Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Second Org Graph",
+        created_by=other_user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=other_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+@pytest.fixture
+def sibling_workspace_active_graph_version(db, organization, user):
+    """Create an active GraphVersion in another workspace of the same org."""
+    sibling_workspace = Workspace.objects.create(
+        name="Sibling Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    sibling_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=sibling_workspace,
+        name="Sibling Workspace Graph",
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=sibling_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+@pytest.fixture
+def store_reference(db):
+    """Write a reference straight to a node row and return the reloaded node."""
+
+    def _store(node, ref_version):
+        Node.no_workspace_objects.filter(pk=node.pk).update(
+            ref_graph_version_id=ref_version.id
+        )
+        return Node.no_workspace_objects.get(pk=node.pk)
+
+    return _store
+
+
+@pytest.fixture
+def hold_unusable_link(db, other_org_active_graph_version, store_reference):
+    """Give a version a subgraph link that may not be used. By case: straight
+    to another organization's version ("other-org"); to a version of the
+    same workspace that is then deleted ("deleted-version") or whose graph is
+    then deleted ("deleted-graph"); or to a usable version that itself links
+    another organization's version ("nested-other-org"). Each call links a
+    new version, so cases do not share state."""
+
+    def _link(version, ref_version, name):
+        node = Node(graph_version=version, type=NodeType.SUBGRAPH, name=name)
+        node.save(skip_validation=True)
+        return store_reference(node, ref_version)
+
+    def _own_version(owner):
+        graph = Graph.no_workspace_objects.create(
+            organization=owner.organization,
+            workspace=owner.workspace,
+            name="Linked Graph",
+            created_by=owner.created_by,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+        )
+
+    def _hold(version, case):
+        other = other_org_active_graph_version
+        if case == "other-org":
+            _link(version, other, "Linked")
+            return
+        own = _own_version(version.graph)
+        if case == "nested-other-org":
+            _link(own, other, "Nested Link")
+        _link(version, own, "Linked")
+        if case == "deleted-version":
+            GraphVersion.no_workspace_objects.filter(pk=own.pk).update(deleted=True)
+        elif case == "deleted-graph":
+            Graph.no_workspace_objects.filter(pk=own.graph_id).update(deleted=True)
+
+    return _hold
+
+
+# =============================================================================
 # NodeTemplate fixtures
 # =============================================================================
 

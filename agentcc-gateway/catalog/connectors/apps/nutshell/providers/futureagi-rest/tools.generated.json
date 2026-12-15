@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.nutshell.com/",
+    "sha256": "43e2e9dca23143ca79af4e0df78cb11c262280b46407e475e9d8076666af5dad"
+  },
+  "tools": [
+    {
+      "name": "list_nutshell_leads",
+      "title": "List Nutshell CRM nutshell leads",
+      "description": "Retrieve a paginated list of nutshell leads from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nutshell leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nutshell_lead",
+      "title": "Get Nutshell CRM nutshell lead",
+      "description": "Fetch full details for one Nutshell CRM nutshell lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Nutshell CRM nutshell lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nutshell_lead",
+      "title": "Create Nutshell CRM nutshell lead",
+      "description": "Create a new nutshell lead record in Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Lead summary"
+          },
+          "primary_account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "confidence": {
+            "type": "integer",
+            "description": "Win probability percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nutshell_lead",
+      "title": "Update Nutshell CRM nutshell lead",
+      "description": "Update fields on an existing Nutshell CRM nutshell lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Nutshell CRM nutshell lead identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Lead summary"
+          },
+          "primary_account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "confidence": {
+            "type": "integer",
+            "description": "Win probability percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nutshell_lead",
+      "title": "Delete Nutshell CRM nutshell lead",
+      "description": "Permanently delete a nutshell lead from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Nutshell CRM nutshell lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_competitors",
+      "title": "List Nutshell CRM pipeline competitors",
+      "description": "Retrieve a paginated list of pipeline competitors from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/competitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline competitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_competitor",
+      "title": "Get Nutshell CRM pipeline competitor",
+      "description": "Fetch full details for one Nutshell CRM pipeline competitor by competitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/competitors/{competitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "competitor_id": {
+            "type": "string",
+            "description": "Nutshell CRM pipeline competitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "competitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_competitor",
+      "title": "Create Nutshell CRM pipeline competitor",
+      "description": "Create a new pipeline competitor record in Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/competitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Competitor name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Competitor URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipeline_competitor",
+      "title": "Update Nutshell CRM pipeline competitor",
+      "description": "Update fields on an existing Nutshell CRM pipeline competitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/competitors/{competitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "competitor_id": {
+            "type": "string",
+            "description": "Nutshell CRM pipeline competitor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Competitor name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Competitor URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "competitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lead_sources",
+      "title": "List Nutshell CRM lead sources",
+      "description": "Retrieve a paginated list of lead sources from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lead sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lead_source",
+      "title": "Get Nutshell CRM lead source",
+      "description": "Fetch full details for one Nutshell CRM lead source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Nutshell CRM lead source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lead_source",
+      "title": "Create Nutshell CRM lead source",
+      "description": "Create a new lead source record in Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Acquisition source name"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Channel classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lead_source",
+      "title": "Update Nutshell CRM lead source",
+      "description": "Update fields on an existing Nutshell CRM lead source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Nutshell CRM lead source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Acquisition source name"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Channel classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_notes",
+      "title": "List Nutshell CRM call notes",
+      "description": "Retrieve a paginated list of call notes from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_note",
+      "title": "Get Nutshell CRM call note",
+      "description": "Fetch full details for one Nutshell CRM call note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Nutshell CRM call note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_note",
+      "title": "Create Nutshell CRM call note",
+      "description": "Create a new call note record in Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Note body text"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Linked lead or contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "body",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_call_note",
+      "title": "Delete Nutshell CRM call note",
+      "description": "Permanently delete a call note from Nutshell CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Nutshell CRM call note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_nutshell_milestone",
+      "title": "Assign Nutshell milestone",
+      "description": "Advance a Nutshell lead to the next pipeline milestone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/leads/{lead_id}/milestone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "integer",
+            "description": "Lead ID"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Target milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com",
+        "required": [
+          "lead_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nutshell_forecast",
+      "title": "Get Nutshell sales forecast",
+      "description": "Fetch weighted pipeline revenue forecast across open Nutshell leads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/forecast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Forecast start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Forecast end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nutshell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

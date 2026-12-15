@@ -204,9 +204,12 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             setIsSavingView(false);
           },
           onError: (err) => {
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to create view"), {
-              variant: "error",
-            });
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to create view"),
+              {
+                variant: "error",
+              },
+            );
             setIsSavingView(false);
           },
         },
@@ -251,9 +254,12 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
         { id: viewId, name: newName },
         {
           onError: (err) =>
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to rename view"), {
-              variant: "error",
-            }),
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to rename view"),
+              {
+                variant: "error",
+              },
+            ),
         },
       );
       // Always exit edit mode — a lingering rename state would re-submit on blur.
@@ -269,8 +275,9 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
         alignItems: "center",
         minHeight: 36,
         gap: 1,
-        flex: 1,
-        minWidth: 0,
+        // No zero floor: the bar keeps its tabs' size and the scroller below
+        // takes the squeeze, as in ObserveTabBar.
+        flex: "1 1 auto",
       }}
     >
       <Box
@@ -298,9 +305,20 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               // display state back into the URL before the apply useEffect
               // gets a chance to clear it.
               setActiveViewConfig(null);
-              setSearchParams(new URLSearchParams({ userTab: key }), {
-                replace: true,
-              });
+              const next = new URLSearchParams({ userTab: key });
+              // Keep the date window when moving between Sessions and Trace,
+              // so a range the user widened (or one carried over from the
+              // Users list) does not snap back to Today. A saved view's
+              // window stays with that view.
+              if (FIXED_TABS.some((t) => t.key === activeTab)) {
+                ["sessionDateFilter", "primaryTraceDateFilter"].forEach(
+                  (param) => {
+                    const value = searchParams.get(param);
+                    if (value) next.set(param, value);
+                  },
+                );
+              }
+              setSearchParams(next, { replace: true });
               onTabChange?.(key, key);
             }}
           />
@@ -321,7 +339,9 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
           alignItems: "center",
           gap: "4px",
           flex: 1,
-          minWidth: 0,
+          width: 0,
+          // A smaller floor on narrow screens keeps the toolbar beside it.
+          minWidth: customViews.length > 0 ? { xs: 80, md: 160 } : 0,
           overflowX: "auto",
           overflowY: "hidden",
           scrollbarWidth: "thin",

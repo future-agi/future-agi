@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.na1.insightly.com/v3.1/Help",
+    "sha256": "3c4a6aeaffdfe59254dd61d53ea26b5ecb01c9519448ac75894687db6e997a4f"
+  },
+  "tools": [
+    {
+      "name": "list_insightly_prospects",
+      "title": "List Insightly insightly prospects",
+      "description": "Retrieve a paginated list of insightly prospects from Insightly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insightly prospects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insightly_prospect",
+      "title": "Get Insightly insightly prospect",
+      "description": "Fetch full details for one Insightly insightly prospect by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Insightly insightly prospect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insightly_prospect",
+      "title": "Create Insightly insightly prospect",
+      "description": "Create a new insightly prospect record in Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "last_name": {
+            "type": "string",
+            "description": "Prospect last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Prospect first name"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insightly_prospect",
+      "title": "Update Insightly insightly prospect",
+      "description": "Update fields on an existing Insightly insightly prospect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/Leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Insightly insightly prospect identifier"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Prospect last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Prospect first name"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insightly_prospect",
+      "title": "Delete Insightly insightly prospect",
+      "description": "Permanently delete a insightly prospect from Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.1/Leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Insightly insightly prospect identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_project_pipelines",
+      "title": "List Insightly project pipelines",
+      "description": "Retrieve a paginated list of project pipelines from Insightly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum project pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_project_pipeline",
+      "title": "Get Insightly project pipeline",
+      "description": "Fetch full details for one Insightly project pipeline by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Insightly project pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_project_pipeline",
+      "title": "Create Insightly project pipeline",
+      "description": "Create a new project pipeline record in Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "status": {
+            "type": "string",
+            "description": "Project status"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_project_pipeline",
+      "title": "Update Insightly project pipeline",
+      "description": "Update fields on an existing Insightly project pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/Projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Insightly project pipeline identifier"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "status": {
+            "type": "string",
+            "description": "Project status"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pricebook_entries",
+      "title": "List Insightly pricebook entries",
+      "description": "Retrieve a paginated list of pricebook entries from Insightly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/PricebookEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pricebook entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pricebook_entry",
+      "title": "Get Insightly pricebook entry",
+      "description": "Fetch full details for one Insightly pricebook entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/PricebookEntry/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Insightly pricebook entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pricebook_entry",
+      "title": "Create Insightly pricebook entry",
+      "description": "Create a new pricebook entry record in Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/PricebookEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pricebook_id": {
+            "type": "integer",
+            "description": "Pricebook ID"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "list_price": {
+            "type": "number",
+            "description": "Unit list price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "pricebook_id",
+          "product_id",
+          "list_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pricebook_entry",
+      "title": "Update Insightly pricebook entry",
+      "description": "Update fields on an existing Insightly pricebook entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/PricebookEntry/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Insightly pricebook entry identifier"
+          },
+          "pricebook_id": {
+            "type": "integer",
+            "description": "Pricebook ID"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "list_price": {
+            "type": "number",
+            "description": "Unit list price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_milestone_sets",
+      "title": "List Insightly milestone sets",
+      "description": "Retrieve a paginated list of milestone sets from Insightly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum milestone sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_milestone_set",
+      "title": "Get Insightly milestone set",
+      "description": "Fetch full details for one Insightly milestone set by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "milestone_id": {
+            "type": "string",
+            "description": "Insightly milestone set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_milestone_set",
+      "title": "Create Insightly milestone set",
+      "description": "Create a new milestone set record in Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/Milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Milestone title"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Target completion date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "title",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_milestone_set",
+      "title": "Delete Insightly milestone set",
+      "description": "Permanently delete a milestone set from Insightly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.1/Milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "milestone_id": {
+            "type": "string",
+            "description": "Insightly milestone set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "advance_insightly_stage",
+      "title": "Advance Insightly stage",
+      "description": "Move an Insightly opportunity or project to a specified pipeline stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3.1/Opportunities/{opportunity_id}/PipelineStage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "integer",
+            "description": "Opportunity ID"
+          },
+          "stage_id": {
+            "type": "integer",
+            "description": "Destination stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com",
+        "required": [
+          "opportunity_id",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insightly_events",
+      "title": "List Insightly calendar events",
+      "description": "Retrieve upcoming CRM calendar events linked to Insightly opportunities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/Events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "top": {
+            "type": "integer",
+            "description": "Max events to return"
+          },
+          "brief": {
+            "type": "boolean",
+            "description": "Return compact payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.insightly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

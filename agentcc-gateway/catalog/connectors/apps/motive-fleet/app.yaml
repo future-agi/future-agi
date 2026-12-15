@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "motive-fleet"
+version: "1.0.0"
+name: "Motive"
+description: "Automate fleet ELD compliance, IFTA fuel tax reporting, Motive Card spend, and asset tracking."
+vendor:
+  name: "Motive Technologies"
+  domains:
+    - "gomotive.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fleet"
+  - "telematics"
+  - "compliance"
+tags:
+  - "motive"
+  - "ifta"
+  - "eld"
+  - "fuel-cards"
+docsUrl: "https://developer.gomotive.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.gomotive.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

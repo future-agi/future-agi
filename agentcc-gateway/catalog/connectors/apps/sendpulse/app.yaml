@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sendpulse"
+version: "1.0.0"
+name: "SendPulse"
+description: "Multichannel marketing automation unifying email campaigns, SMS, web push, and chatbots."
+vendor:
+  name: "SendPulse"
+  domains:
+    - "sendpulse.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "multichannel-marketing"
+  - "email-marketing"
+  - "chatbots"
+tags:
+  - "email"
+  - "mailing-lists"
+  - "web-push"
+  - "sms"
+docsUrl: "https://sendpulse.com/integrations/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sendpulse.com/integrations/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

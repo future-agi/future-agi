@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aws-ec2"
+version: "1.0.0"
+name: "AWS EC2"
+description: "Inspect EC2 compute instances, security groups, and manage start/stop lifecycle via Amazon EC2."
+vendor:
+  name: "AWS EC2"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+docsUrl: "https://docs.aws.amazon.com/AWSEC2/latest/APIReference/Welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AWSEC2/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/AWSEC2/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1468,7 +1468,7 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
             function=SimpleNamespace(name="submit_synthesis", arguments="{}"),
         )
     ]
-    stop = MagicMock(cost_usd=0.0)
+    stop = MagicMock(cost_usd=0.25)
     stop.response.choices[0].finish_reason = "stop"
     replies = [stop, reply] if forced else [reply]
     for response in replies:
@@ -1487,7 +1487,8 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
         )
 
     dispatch.assert_not_called()
-    assert model.call_count == len(replies)
+    # Forced synthesis now refuses before making a second LLM call once access ends.
+    assert model.call_count == 1
     assert "rca_step_start" not in sent
     assert statuses[-1] == "cancelled"
     consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
