@@ -2117,6 +2117,8 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_attempted(self, obj):
         """Count calls that are not pending or queued for this test execution."""
+        if hasattr(obj, "_calls_total"):
+            return obj._calls_total - obj._calls_pending - obj._calls_queued
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)
@@ -2150,6 +2152,11 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_connected_percentage(self, obj):
         """Calculate percentage of calls connected (duration > 0 seconds) for this test execution."""
+        if hasattr(obj, "_calls_total") and hasattr(obj, "_calls_connected"):
+            calls_attempted = obj._calls_total - obj._calls_pending - obj._calls_queued
+            if calls_attempted == 0:
+                return 0.0
+            return round((obj._calls_connected / calls_attempted) * 100, 2)
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)
