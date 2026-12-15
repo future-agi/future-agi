@@ -117,12 +117,49 @@ def _finish_password_step(user, remember_me):
         }
     else:
         result = issue_tokens(user)
+    from accounts.views.signup import record_confirmed_signup_domain
+
+    record_confirmed_signup_domain(user)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)
     except Exception:
         logger.exception("login_config_save_failed", user_id=str(user.pk))
     return result
+
+
+def _select_login_membership(user):
+    """Pick the active organization membership to land in on password login.
+
+    Precedence:
+    1. The user's last selected organization (``selected_organization_id`` or
+       ``currentOrganizationId`` in ``user.config``), if they still hold an
+       active membership in it.
+    2. Otherwise, the active membership with the highest organization role
+       level (``level_or_legacy``: Owner > Admin > Member > Viewer), breaking
+       ties by oldest ``created_at`` and ``pk``.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    memberships = list(
+        OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
+        .select_related("organization")
+        .order_by("created_at", "pk")
+    )
+    if not memberships:
+        return None
+
+    config = user.config if isinstance(user.config, dict) else {}
+    preferred_org_id = config.get("selected_organization_id") or config.get(
+        "currentOrganizationId"
+    )
+    if preferred_org_id:
+        preferred_str = str(preferred_org_id)
+        for membership in memberships:
+            if str(membership.organization_id) == preferred_str:
+                return membership
+
+    return max(memberships, key=lambda m: m.level_or_legacy)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -311,16 +348,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
-            from accounts.models.organization_membership import OrganizationMembership
-
-            _first_active_membership = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=user, is_active=True
-                )
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
+            _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:

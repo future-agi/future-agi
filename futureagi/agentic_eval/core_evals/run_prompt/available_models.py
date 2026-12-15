@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
@@ -1491,7 +1491,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 0.4},
+        "pricing": {"input_per_1M_tokens": 0.13},
     },
     {
         "model_name": "text-embedding-3-small",
@@ -1957,7 +1957,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 0.1},
+        "pricing": {"input_per_1M_tokens": 0.11},
     },
     {
         "model_name": "azure/text-embedding-ada-002",
@@ -1975,7 +1975,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 0.1},
+        "pricing": {"input_per_1M_tokens": 0.11},
     },
     {
         "model_name": "azure/text-embedding-3-large",
@@ -1998,7 +1998,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 0.12999999999999998},
+        "pricing": {"input_per_1M_tokens": 0.143},
     },
     {
         "model_name": "azure/standard/1024-x-1024/dall-e-3",
@@ -2723,7 +2723,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["High-stakes reasoning", "Software architecture", "Research"],
         "cutoff": "11-2026",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
+        "pricing": {"input_per_1M_tokens": 15.0, "output_per_1M_tokens": 75.0},
         "notes": "Anthropic Claude Mythos 5.2; 1M context window.",
     },
     {
@@ -3214,7 +3214,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "codestral/codestral-2405",
@@ -3233,7 +3233,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "text-completion-codestral/codestral-latest",
@@ -3252,7 +3252,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "text-completion-codestral/codestral-2405",
@@ -3271,7 +3271,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 1000},
         },
         "latency": 70,
-        "pricing": {"input_per_1M_tokens": 3, "output_per_1M_tokens": 9},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "groq/meta-llama/llama-4-scout-17b-16e-instruct",
@@ -3995,7 +3995,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama3-70b-instruct-maas",
@@ -4014,7 +4014,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama3-8b-instruct-maas",
@@ -4029,7 +4029,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.05, "output_per_1M_tokens": 0.08},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama-3.2-90b-vision-instruct-maas",
@@ -4053,8 +4053,8 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 25,
         "pricing": {
-            "input_per_1M_tokens": 0.7,
-            "output_per_1M_tokens": 0.9,
+            "input_per_1M_tokens": 0,
+            "output_per_1M_tokens": 0,
             "image_input_per_image": 0.002,
         },
     },
@@ -4457,7 +4457,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10.0},
         "notes": "Google Gemini 4 Carbon flagship model; 1M context window.",
     },
     {
@@ -4493,7 +4493,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "production agents", "document processing"],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 3.0},
         "notes": "Google Gemini 4 Hydrogen model; 1M context window.",
     },
     {
@@ -4971,7 +4971,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 50},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Optimized for speed and cost. English only.",
     },
     {
@@ -4988,7 +4988,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 100},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Supports 100+ languages. State-of-the-art multilingual embedding.",
     },
     {
@@ -5005,7 +5005,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2023",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 100},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Legacy English embedding model.",
     },
     {
@@ -5022,7 +5022,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2023",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 50},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Legacy lightweight English embedding model.",
     },
     {
@@ -5039,7 +5039,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2023",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 100},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Supports 100+ languages. State-of-the-art multilingual embedding.",
     },
     {
@@ -5056,7 +5056,7 @@ OSS_AVAILABLE_MODELS = [
         "cutoff": "05-2024",
         "rate_limits": {"requests_per_minute": 30},
         "latency": 30,
-        "pricing": {"input_per_1M_tokens": 100},
+        "pricing": {"input_per_1M_tokens": 0.1},
         "notes": "Latest English embedding model from Cohere. Improved accuracy and efficiency.",
     },
     {

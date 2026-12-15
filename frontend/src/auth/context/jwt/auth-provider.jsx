@@ -106,6 +106,7 @@ const reducer = (state, action) => {
 // ----------------------------------------------------------------------
 
 const STORAGE_KEY = "accessToken";
+export const AUTH_ACCOUNT_ID_KEY = "fai_auth_account_id";
 
 // Read the signed-in user for the stored session. The read asks for the tab's
 // pinned organization, so the backend does not answer for whichever org was
@@ -149,6 +150,7 @@ export function AuthProvider({ children }) {
         // every socket as another account's (4001).
         if (user?.id) {
           sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+          localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
         } else {
           sessionStorage.removeItem(SS_KEY_USER_ID);
         }
@@ -244,6 +246,27 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      // Handle cross-tab non-SAML account switches where opaque tokens carry
+      // no client-readable user id.
+      if (event.key === AUTH_ACCOUNT_ID_KEY) {
+        const currentUserId = sessionStorage.getItem(SS_KEY_USER_ID);
+        const newAccountId = event.newValue;
+        if (currentUserId && newAccountId && currentUserId !== newAccountId) {
+          logger.warn(
+            "Different user detected in another tab. Forcing logout to prevent data leakage.",
+          );
+          queryClient.clear();
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+          sessionStorage.setItem(
+            "auth_error",
+            "Another user logged in from a different tab. Please log in again.",
+          );
+          dispatch({ type: "LOGOUT" });
+          window.location.href = "/auth/jwt/login";
+        }
+        return;
+      }
+
       // Only handle accessToken changes from other tabs
       if (event.key !== STORAGE_KEY) return;
 
@@ -260,8 +283,9 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      // Token changed - check if it's a different user
-      const newUserId = decodeTokenUserId(newToken);
+      // Token changed - check if it's a different user (JWT claim or stored account id)
+      const newUserId =
+        decodeTokenUserId(newToken) || localStorage.getItem(AUTH_ACCOUNT_ID_KEY);
 
       if (currentUserId && newUserId && currentUserId !== newUserId) {
         // Different user logged in from another tab
@@ -308,8 +332,11 @@ export function AuthProvider({ children }) {
       adoptRefreshCookie();
     }
 
-    // Store user ID in sessionStorage for cross-tab user detection
+    // Store user ID in sessionStorage and localStorage for cross-tab user detection
     sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+    if (user?.id) {
+      localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
+    }
 
     identifyPostHogUser(user);
     setUser({
@@ -384,6 +411,7 @@ export function AuthProvider({ children }) {
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
+      localStorage.removeItem(AUTH_ACCOUNT_ID_KEY);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
       resetAllUserStores();
       dispatch({
