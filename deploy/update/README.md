@@ -195,6 +195,19 @@ to the version it actually ran; a Distributed install whose fi-collector was
 built from the checkout gets that build back (`FI_COLLECTOR_VERSION` unset
 again).
 
+To upgrade again after rollback, restore the **target** release's deployment files first.
+For an install managed by `bin/install`, run `./bin/install --no-up -y` to merge missing
+keys into `.env` without starting containers, then run `./bin/update apply`. For production,
+reconcile the selected production env file instead, run `./bin/update --production apply --stage`
+(with the same `--env-file` if non-default), and follow the initialization and finish instructions.
+
+| Re-upgrading after a rollback | What to do |
+| --- | --- |
+| After a rollback, a stale staged update with changed configuration blocks every `apply` until you roll it back. | Plain `apply` resumes the pending stage; `--acknowledge-stale-stage` cannot waive this mismatch. Both exit 3. Run `./bin/update rollback --yes` (use the printed production flags where applicable) to abandon that stage, then follow the re-upgrade steps above. |
+
+An `immutable_release_changed` refusal about the release bytes is different: do not try
+to fix it by changing `.env` or bypassing verification.
+
 `rollback` without `--yes` changes nothing, except that it first recovers a
 run that was killed (see below) and then stops with exit 0.
 
@@ -1175,6 +1188,23 @@ or restore guarantee. Changed canonical/raw manifest, bundle, trust,
 installation, config or profile bindings remain refusals even with
 acknowledgment. Restore the verified original configuration before finishing;
 a changed update.conf is also binding drift.
+
+A manual backup hook can attest completion for the current `apply --stage`.
+After the actual backup succeeds, write the supplied attempt ID and one newline
+**in place** to the updater's temporary, private file, then exit successfully:
+
+```sh
+# Run after all backup steps have succeeded; propagate failures from those steps.
+if [ -n "${FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE:-}" ]; then
+    printf '%s\n' "$FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID" > "$FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE" || exit 1
+fi
+```
+
+The updater timestamps that response, not the hook's exit status. An untouched
+file leaves proof absent; a nonempty incorrect response or a failing hook
+stops the stage. Do not replace the file, cache the ID, or have a background
+process respond later. This records the trusted hook's claim that its backup
+completed for this attempt, not an independent restore test.
 
 Repeating apply --stage without restarting is allowed only with a complete,
 matching stored identity. It reuses the stage's backup and receipt chain,

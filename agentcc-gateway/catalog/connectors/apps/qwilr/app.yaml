@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qwilr"
+version: "1.0.0"
+name: "Qwilr"
+description: "Interactive web-based sales proposals with dynamic pricing blocks and acceptance tracking."
+vendor:
+  name: "Qwilr"
+  domains:
+    - "qwilr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "proposals"
+  - "sales-collateral"
+  - "closing"
+tags:
+  - "interactive-proposals"
+  - "web-pages"
+  - "roi"
+  - "sales"
+docsUrl: "https://developers.qwilr.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.qwilr.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

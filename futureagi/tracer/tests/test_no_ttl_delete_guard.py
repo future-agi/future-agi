@@ -185,6 +185,12 @@ MUTATION_ALLOWLIST = {
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
     ),
+    # Not ClickHouse: Snowflake staging/target table replacement in export sink.
+    "futureagi/tracer/services/export_destination.py": (
+        {_DELETE_FROM: 1, _DROP_TABLE: 2},
+        "Snowflake: DELETE FROM and transient DROP TABLE on customer-configured "
+        "Snowflake warehouse export staging/target tables, not platform ClickHouse",
+    ),
     # Mixed stores: PostgreSQL deletes and drops plus one ClickHouse drop.
     "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py": (
         {_DELETE_FROM: 2, _DROP_TABLE: 2},

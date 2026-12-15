@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "impact-com"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/impact-com/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "impact.com API key"
+      help: "API credential from your impact.com developer settings."
+      helpUrl: "https://integrations.impact.com/impact-brand/reference"
+  verify:
+    tool: "list_partner_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://integrations.impact.com/impact-brand/reference"
+    format: "openapi-3"
+    sha256: "6889192173d42a7da6523a1827a867e802a73a037b5ba2c088f1e3a02e2ebfd0"
+    licence: "Vendor API specification at impact.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://integrations.impact.com/impact-brand/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

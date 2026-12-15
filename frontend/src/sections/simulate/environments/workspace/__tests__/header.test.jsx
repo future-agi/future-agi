@@ -17,6 +17,8 @@ const versionsResponse = { current: undefined };
 // What a move of the default answers: "pending", { error } or { versions } (the
 // list the server returns, which the stubbed versions query then serves).
 const moveAnswer = { current: undefined };
+// The unsaved changes (drafts) query, stubbed the same way.
+const draftsResponse = { current: undefined };
 const moveCalls = [];
 const refreshCalls = [];
 vi.mock("src/api/simulate-environments/versions", async () => {
@@ -46,6 +48,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
         },
       };
     }),
+    useDrafts: vi.fn(() => ({ data: draftsResponse.current })),
     useRefreshWhenChecked: vi.fn((envId, versions) =>
       refreshCalls.push({ envId, versions }),
     ),
@@ -157,11 +160,64 @@ describe("LivePill", () => {
     [{ buildStatus: "building", status: "cancelling" }, "Cancelling"],
     [{ buildStatus: "failed", status: "cancelled" }, "Build stopped"],
     [{ buildStatus: "building", status: "reading" }, "Reading the agent"],
+    [{ buildStatus: "building", status: "reading_sources" }, "Reading sources"],
+    [
+      { buildStatus: "building", status: "applying_sources" },
+      "Applying changes",
+    ],
+    [{ buildStatus: "building", status: "adding_sources" }, "Adding sources"],
+    [{ buildStatus: "building", status: "source_failed" }, "Source failed"],
+    [{ buildStatus: "building", status: "needs_review" }, "Needs review"],
+    [{ buildStatus: "building", status: "parked" }, "Paused"],
+    [{ buildStatus: "building", status: "expired" }, "Expired"],
+    [{ buildStatus: "building", status: "needs_changes" }, "Can't approve"],
+    [
+      { buildStatus: "building", status: "cancelled", statusLabel: "Cancelled" },
+      "Cancelled",
+    ],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
     render(<LivePill env={env} />);
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText("Building")).toBeNull();
     expect(screen.queryByText("Failed")).toBeNull();
+  });
+
+  it("never shows Awaiting approval when status is reading_sources or source_failed even if awaitingApproval is true", () => {
+    const { rerender } = render(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "reading_sources",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Reading sources")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+
+    rerender(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "applying_sources",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+
+    rerender(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "source_failed",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Source failed")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
   });
 });
 
@@ -775,6 +831,14 @@ describe("VersionBar", () => {
     expect(screen.getByText("v3")).toBeInTheDocument();
     // The count is the default suite's, not the client store's.
     expect(screen.getByText("12 scenarios")).toBeInTheDocument();
+  });
+
+  it("says how many scenarios wait unsaved next to the saved count", () => {
+    versionsResponse.current = VERSIONS;
+    draftsResponse.current = { suite: { scenarioCount: 17 } };
+    render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
+    expect(screen.getByText("12 scenarios · 5 unsaved")).toBeInTheDocument();
+    draftsResponse.current = undefined;
   });
 
   it("opens the history of each version it names", async () => {

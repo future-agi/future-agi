@@ -722,7 +722,16 @@ export default function WidgetChart({
           pollingPaused={pollingPaused}
         />
         {showHistogram && (
-          <Box sx={{ flex: 1, minHeight: 0 }}>
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              width: "100%",
+              display: "flex",
+              flexDirection: "column",
+              "& > *": { flex: 1 },
+            }}
+          >
             <WidgetScoreDistribution
               series={series[0]}
               unscoredCount={renderableMetrics[0]?.metric?.unscored_count}
@@ -998,7 +1007,7 @@ export default function WidgetChart({
                     sx={{
                       display: "block",
                       fontWeight: 400,
-                      fontSize: "10px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       whiteSpace: "nowrap",
                     }}

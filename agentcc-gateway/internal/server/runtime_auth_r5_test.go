@@ -23,10 +23,10 @@ func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 			{"GET", "/v1/models", "", 200},
 			{"GET", "/v1/models/gpt-5.5", "", 200},
 			{"POST", "/v1/scheduled", `{}`, 501},
-			{"GET", "/v1/scheduled", "", 404},
-			{"GET", "/v1/scheduled/synthetic", "", 404},
-			{"DELETE", "/v1/scheduled/synthetic", "", 404},
-			{"GET", "/mcp", "", 400},
+			{"GET", "/v1/scheduled", "", 501},
+			{"GET", "/v1/scheduled/synthetic", "", 501},
+			{"DELETE", "/v1/scheduled/synthetic", "", 501},
+			{"GET", "/mcp", "", 405},
 			{"GET", "/v1/.well-known/agent.json", "", 200},
 			{"GET", "/v1/agents", "", 200},
 			{"POST", "/a2a", `{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"id":"synthetic"}}`, 200},
@@ -36,18 +36,15 @@ func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 				t.Run(route.method+route.path+"/"+scheme, func(t *testing.T) {
 					status, body, calls := f.send(t, route.method, route.path, route.body, map[string]string{"Authorization": scheme + " sk-agentcc-r5-a"})
 					want := route.status
-					if scheme == "Basic" {
+					if scheme != "Bearer" {
+						// Strict KeyAuth requires exact "Bearer " on /v1, /mcp, and /a2a.
 						want = 401
-					} else if route.path == "/v1/models/gpt-5.5" && scheme != "Bearer" {
-						// Middleware admits the key, but dev's catalogue handler
-						// uses only exact Bearer or the x-api-key fallback.
-						want = 404
 					}
 					if status != want || len(calls) != 0 {
 						t.Fatalf("status=%d want=%d calls=%d body=%s", status, want, len(calls), body)
 					}
-					if scheme != "Basic" {
-						runtimeR5AssertModelCatalogue(t, route.path, body, scheme == "Bearer")
+					if scheme == "Bearer" {
+						runtimeR5AssertModelCatalogue(t, route.path, body, true)
 					}
 				})
 			}
@@ -65,17 +62,18 @@ func TestRuntimeR5MiddlewareAuthHTTP(t *testing.T) {
 			} {
 				t.Run(route.method+route.path+"/"+tc.name, func(t *testing.T) {
 					status, body, calls := f.send(t, route.method, route.path+tc.query, route.body, tc.headers)
-					// KeyAuth admission is broader than header-only catalog
-					// visibility. A valid fallback must reach the handler, but it
-					// must not turn a hidden model's 404 into 200 (or into 401).
-					want := route.status
-					if route.path == "/v1/models/gpt-5.5" && !tc.catalogVisible {
-						want = 404
+					// Strict KeyAuth admits only exact Bearer or x-api-key on these routes;
+					// x-goog-api-key, query keys, and invalid Bearer headers are refused with 401.
+					want := 401
+					if tc.name == "api-header" {
+						want = route.status
 					}
 					if status != want || len(calls) != 0 {
 						t.Fatalf("status=%d want=%d calls=%d body=%s", status, want, len(calls), body)
 					}
-					runtimeR5AssertModelCatalogue(t, route.path, body, tc.catalogVisible)
+					if want == route.status {
+						runtimeR5AssertModelCatalogue(t, route.path, body, tc.catalogVisible)
+					}
 				})
 			}
 		}
@@ -128,17 +126,20 @@ func TestRuntimeR5SelectedMiddlewareAuthHTTP(t *testing.T) {
 	f := newRuntimeR5Fixture(t, gr, `unused`, nil)
 	for _, scheme := range []string{"Bearer", "bearer", "BEARER", "Token"} {
 		status, body, calls := f.send(t, "POST", "/v1/count_tokens", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`, map[string]string{"Authorization": scheme + " sk-agentcc-r5-a"})
-		if status != 403 || !strings.Contains(string(body), "input_guardrail_unsupported") || len(calls) != 0 {
-			t.Fatalf("valid selected identity not admitted consistently: status=%d body=%s", status, body)
+		if scheme == "Bearer" {
+			if status != 403 || !strings.Contains(string(body), "input_guardrail_unsupported") || len(calls) != 0 {
+				t.Fatalf("valid selected identity not admitted consistently: status=%d body=%s", status, body)
+			}
+		} else if status != 401 || len(calls) != 0 {
+			t.Fatalf("non-Bearer scheme %q should be refused with 401: status=%d body=%s", scheme, status, body)
 		}
 	}
-	// Invalid candidates are skipped only in this middleware-only family.
-	status, body, _ := f.send(t, "POST", "/v1/count_tokens", `{}`, map[string]string{"Authorization": "Bearer invalid", "x-api-key": "sk-agentcc-r5-a"})
+	status, body, _ := f.send(t, "POST", "/v1/count_tokens", `{}`, map[string]string{"x-api-key": "sk-agentcc-r5-a"})
 	if status != 403 || !strings.Contains(string(body), "input_guardrail_unsupported") {
-		t.Fatalf("fallback selected identity lost: %d %s", status, body)
+		t.Fatalf("x-api-key selected identity lost: %d %s", status, body)
 	}
-	status, body, _ = f.send(t, "POST", "/v1/count_tokens", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`, map[string]string{"Authorization": "Token sk-agentcc-r5-b", "x-api-key": "sk-agentcc-r5-a"})
+	status, body, _ = f.send(t, "POST", "/v1/count_tokens", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`, map[string]string{"Authorization": "Bearer sk-agentcc-r5-b"})
 	if status != 200 {
-		t.Fatalf("later selected candidate displaced first valid unselected key: %d %s", status, body)
+		t.Fatalf("unselected key rejected: %d %s", status, body)
 	}
 }

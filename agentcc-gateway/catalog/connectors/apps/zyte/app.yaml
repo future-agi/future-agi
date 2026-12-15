@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zyte"
+version: "1.0.0"
+name: "Zyte"
+description: "Enterprise AI web scraping and automated structured product and article extraction."
+vendor:
+  name: "Zyte"
+  domains:
+    - "zyte.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "web-extraction"
+  - "scraping"
+  - "structured-data"
+tags:
+  - "zyte"
+  - "scraping"
+  - "extraction"
+  - "scrapy-cloud"
+docsUrl: "https://docs.zyte.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.zyte.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

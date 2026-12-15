@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mailtrap"
+version: "1.0.0"
+name: "Mailtrap"
+description: "Email delivery platform uniting transactional sending APIs, templates, and QA testing sandboxes."
+vendor:
+  name: "Railsware"
+  domains:
+    - "mailtrap.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "email-delivery"
+  - "email-testing"
+  - "transactional-email"
+tags:
+  - "mailtrap"
+  - "transactional"
+  - "sandbox-inboxes"
+  - "templates"
+docsUrl: "https://api-docs.mailtrap.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.mailtrap.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

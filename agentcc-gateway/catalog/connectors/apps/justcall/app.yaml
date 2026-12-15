@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "justcall"
+version: "1.0.0"
+name: "JustCall"
+description: "Cloud phone and SMS communication system with call analytics, AI transcripts, and CRM logging."
+vendor:
+  name: "SaaS Labs"
+  domains:
+    - "justcall.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-phone"
+  - "sms"
+  - "voice"
+tags:
+  - "voip"
+  - "sms"
+  - "ai-scoring"
+  - "dialer"
+docsUrl: "https://developer.justcall.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.justcall.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
