@@ -97,10 +97,10 @@ func (p *GuardrailPlugin) ReflectionDebug(rc *models.RequestContext) bool {
 
 func (p *GuardrailPlugin) reflectionRequested(rc *models.RequestContext, debugOnly bool) bool {
 	keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
-	if err != nil || reqPolicy == policy.RequestPolicyDisabled {
+	if err != nil {
 		return false
 	}
-	if p.engine != nil {
+	if p.engine != nil && reqPolicy != policy.RequestPolicyDisabled {
 		for _, rule := range p.engine.postGuardrails {
 			if rule.mode != "" && rule.mode != "sync" {
 				continue
@@ -117,7 +117,9 @@ func (p *GuardrailPlugin) reflectionRequested(rc *models.RequestContext, debugOn
 				if check == nil || !check.Enabled {
 					continue
 				}
-				action, _, enabled := effectiveCheckPolicy(name, parseAction(check.Action), check.ConfidenceThreshold, keyPolicy, reqPolicy)
+				// Tenant rules ignore the request policy header, as in runOrgGuardrails,
+				// so a tenant reflect rule still buffers when the header is set.
+				action, _, enabled := effectiveCheckPolicy(name, parseAction(check.Action), check.ConfidenceThreshold, keyPolicy, policy.RequestPolicyNone)
 				if !enabled || action != ActionBlock {
 					continue
 				}

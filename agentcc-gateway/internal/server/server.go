@@ -901,15 +901,6 @@ func New(cfg *config.Config, configPath string, registry *providers.Registry, en
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient))(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
-		if len(cfg.CORS.ExposedHeaders) == 0 {
-			next := handler
-			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if w.Header().Get("Access-Control-Allow-Origin") != "" {
-					w.Header().Set("Access-Control-Expose-Headers", w.Header().Get("Access-Control-Expose-Headers")+", X-Agentcc-Reflexion-Attempts, X-Agentcc-Provider-Attempts, X-Agentcc-Usage-Incomplete")
-				}
-				next.ServeHTTP(w, r)
-			})
-		}
 		handler = middleware.CORS(cfg.CORS)(handler)
 	}
 	handler = middleware.Recovery(handler)

@@ -38,7 +38,13 @@ func TestPostRejectShortCircuitsWithoutBypassingVetoes(t *testing.T) {
 		{name: "only reflecting blocks", static: []string{"a-reflect"}, tenant: []string{"b-reflect"}, ran: []string{"a-reflect", "b-reflect"}, code: "content_blocked", reflect: true},
 		{name: "warning cannot veto", static: []string{"a-reflect"}, tenant: []string{"b-warn"}, ran: []string{"a-reflect", "b-warn"}, code: "content_blocked", reflect: true},
 		{name: "strict warning becomes reject", static: []string{"a-warn", "z-late"}, tenant: []string{"b-reflect"}, ran: []string{"a-warn"}, policy: "strict", code: "content_blocked"},
-		{name: "log-only never rejects", static: []string{"a-reject", "z-late"}, tenant: []string{"b-reflect"}, ran: []string{"a-reject", "z-late", "b-reflect"}, policy: "log-only"},
+		{name: "log-only never rejects static rules", static: []string{"a-reject", "z-late"}, ran: []string{"a-reject", "z-late"}, policy: "log-only"},
+		// The request policy header reaches static operator rules only. An org
+		// admin's tenant rules keep their configured action under any header.
+		{name: "log-only leaves tenant reflect blocking", static: []string{"a-reject", "z-late"}, tenant: []string{"b-reflect"}, ran: []string{"a-reject", "z-late", "b-reflect"}, policy: "log-only", code: "content_blocked", reflect: true},
+		{name: "log-only cannot weaken tenant reject", tenant: []string{"b-reject", "z-late"}, ran: []string{"b-reject"}, policy: "log-only", code: "content_blocked"},
+		{name: "disabled skips static but not tenant rules", static: []string{"a-reject"}, tenant: []string{"b-reject"}, ran: []string{"b-reject"}, policy: "disabled", code: "content_blocked"},
+		{name: "strict does not tighten tenant warnings", tenant: []string{"b-warn"}, ran: []string{"b-warn"}, policy: "strict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var ran []string

@@ -167,7 +167,11 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		return pipeline.ResultContinue()
 	}
 
-	keyPolicy, reqPolicy, err := p.resolvePolicy(rc)
+	// The X-Guardrail-Policy request header never reaches tenant rules: an org
+	// admin owns them, and a caller holding an override-enabled key must not be
+	// able to switch them off or to log-only. Org and per-key overrides still
+	// apply, because the org admin or the operator owns those.
+	keyPolicy, _, err := p.resolvePolicy(rc)
 	if err != nil {
 		return pipeline.ResultError(err)
 	}
@@ -204,7 +208,7 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			continue
 		}
 
-		action, threshold, enabled := effectiveCheckPolicy(name, parseAction(check.Action), check.ConfidenceThreshold, keyPolicy, reqPolicy)
+		action, threshold, enabled := effectiveCheckPolicy(name, parseAction(check.Action), check.ConfidenceThreshold, keyPolicy, policy.RequestPolicyNone)
 		if !enabled {
 			continue
 		}

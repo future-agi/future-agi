@@ -284,9 +284,20 @@ func (e *Engine) processCandidates(ctx context.Context, rc *models.RequestContex
 			rc.Flags.Timeout = true
 		}
 		rc.Response = nil
-		delete(rc.Metadata, "guardrail_warnings")
+		// Response-stage warnings and check messages can quote a withheld
+		// candidate, so scrub them. Pre-stage results and warnings describe the
+		// caller's own request and are restored unchanged.
+		if pre := preMetadata["guardrail_warnings"]; pre != "" {
+			rc.Metadata["guardrail_warnings"] = pre
+		} else {
+			delete(rc.Metadata, "guardrail_warnings")
+		}
 		for i := range rc.GuardrailResults {
-			rc.GuardrailResults[i].Message = "response check failed"
+			if i < len(preResults) {
+				rc.GuardrailResults[i] = preResults[i]
+			} else {
+				rc.GuardrailResults[i].Message = "response check failed"
+			}
 		}
 		rc.AddError(finalErr)
 	}

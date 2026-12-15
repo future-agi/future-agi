@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -169,5 +170,19 @@ func TestCORS_WildcardWithCredentials(t *testing.T) {
 	// With credentials, must reflect the specific origin, not "*".
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
 		t.Errorf("expected specific origin with credentials, got %q", got)
+	}
+}
+
+func TestCORS_DefaultExposesAttemptHeaders(t *testing.T) {
+	handler := CORS(config.CORSConfig{Enabled: true})(okHandler())
+	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	exposed := rec.Header().Get("Access-Control-Expose-Headers")
+	for _, h := range []string{"X-Agentcc-Reflexion-Attempts", "X-Agentcc-Provider-Attempts", "X-Agentcc-Usage-Incomplete"} {
+		if !strings.Contains(exposed, h) {
+			t.Errorf("default Expose-Headers %q missing %s", exposed, h)
+		}
 	}
 }

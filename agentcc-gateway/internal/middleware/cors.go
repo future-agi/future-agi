@@ -38,6 +38,9 @@ var defaultExposedHeaders = []string{
 	"X-RateLimit-Limit",
 	"X-RateLimit-Remaining",
 	"X-RateLimit-Reset",
+	"X-Agentcc-Reflexion-Attempts",
+	"X-Agentcc-Provider-Attempts",
+	"X-Agentcc-Usage-Incomplete",
 }
 
 // CORS returns middleware that handles CORS preflight and response headers.

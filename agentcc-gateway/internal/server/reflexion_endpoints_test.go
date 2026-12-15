@@ -125,6 +125,15 @@ func TestReflexionEndpointGuardHonorsPolicyOverrides(t *testing.T) {
 				}
 				w := httptest.NewRecorder()
 				s.httpServer.Handler.ServeHTTP(w, r)
+				// The request header never reaches tenant rules, so an org's
+				// reflect rule still applies and the endpoint guard refuses
+				// the non-chat route before calling the provider.
+				if dynamic && strings.HasPrefix(override, "request-") {
+					if w.Code != 400 || calls.Load() != 0 || !strings.Contains(w.Body.String(), "reflection_endpoint_unsupported") {
+						t.Fatalf("status=%d calls=%d body=%s", w.Code, calls.Load(), w.Body.String())
+					}
+					return
+				}
 				if w.Code != 200 || calls.Load() != 1 {
 					t.Fatalf("status=%d calls=%d body=%s", w.Code, calls.Load(), w.Body.String())
 				}
