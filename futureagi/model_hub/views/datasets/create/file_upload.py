@@ -1052,6 +1052,8 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             rows_in_dataset = data.shape[0]
 
             # Check usage limits after validation so failed requests do not consume quota.
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
@@ -1067,10 +1069,7 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 )
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
 
-            if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
@@ -1082,8 +1081,6 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
 
             # Upload file to Minio immediately
             _org = organization
@@ -1106,6 +1103,13 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 dataset.save(force_insert=True)
             except DjangoValidationError as exc:
                 return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
+
+            if call_log_row_entry is not None:
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
+            if call_log_row is not None:
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Start background processing
             process_dataset_from_file.delay(str(dataset.id), file_url, file.name)

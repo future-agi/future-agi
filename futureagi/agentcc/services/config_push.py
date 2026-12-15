@@ -40,7 +40,9 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
 )
 from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
     ambiguous_check_names,
+    destination_fingerprint_matches,
     normalize_saved_guardrail_settings,
     same_destination,
 )
@@ -378,11 +380,17 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     stack.append((value, path))
                 elif value == ENCRYPTED_SENTINEL:
                     found, secret_val = _lookup_secret(secret_bucket, path)
-                    if destination_matches and found:
+                    if (
+                        destination_matches
+                        and path != DESTINATION_FINGERPRINT_KEY
+                        and found
+                    ):
                         current[key] = secret_val
                     else:
                         del current[key]
-                        dropped_any = dropped_any or bool(secret_bucket)
+                        dropped_any = dropped_any or any(
+                            k != DESTINATION_FINGERPRINT_KEY for k in secret_bucket
+                        )
         return dropped_any
 
     # Inject real credentials into each check's config
@@ -406,7 +414,9 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
         stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(cfg, stored)
+        destination_matches = same_destination(
+            cfg, stored
+        ) and destination_fingerprint_matches(cfg, check_secrets)
         dropped = _restore_mapping(cfg, check_secrets, destination_matches)
         if dropped and not destination_matches:
             logger.warning(

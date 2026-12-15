@@ -69,8 +69,11 @@ const URL_FIELDS = [
   "previous",
   "referrer",
   "referer",
-  // The header in an event's request.headers.
+  // The headers in an event's request.headers or response.headers.
   "Referer",
+  "location",
+  "Location",
+  "http.response.header.location",
   "http.url",
   "url.full",
   "http.target",
@@ -226,6 +229,39 @@ const hasTokenPathMarker = (value) => {
   return false;
 };
 
+const isFragmentSecretKey = (key, baseCheck) =>
+  baseCheck(key) || key.toLowerCase() === "k";
+
+// Removes only the secret parameters from a URL fragment (keeping non-secret
+// fragment parameters), returning { hash, changed }. When no parameters remain,
+// hash becomes "".
+function scrubFragmentParams(rawHash, isRemoved) {
+  if (!rawHash || rawHash.length <= 1) return { hash: rawHash, changed: false };
+  const body = rawHash.slice(1);
+  // Hash routes ("#/path?query") are not simple key=value parameter lists.
+  if (body.startsWith("/") || body.startsWith("!/")) {
+    const fragment = new URL(BASE + "?" + body).searchParams;
+    if (Array.from(fragment.keys()).some((key) => isFragmentSecretKey(key, isRemoved))) {
+      return { hash: "", changed: true };
+    }
+    return { hash: rawHash, changed: false };
+  }
+  if (!body.includes("=")) return { hash: rawHash, changed: false };
+  const params = new URLSearchParams(body);
+  const kept = new URLSearchParams();
+  let changed = false;
+  for (const [key, val] of params) {
+    if (isFragmentSecretKey(key, isRemoved)) {
+      changed = true;
+      continue;
+    }
+    kept.append(key, val);
+  }
+  if (!changed) return { hash: rawHash, changed: false };
+  const next = kept.toString();
+  return { hash: next ? `#${next}` : "", changed: true };
+}
+
 // Removes capability and callback parameters (the first step of
 // scrubProtocolUrl below).
 function scrubSignInUrl(value) {
@@ -270,15 +306,36 @@ function scrubSignInUrl(value) {
     outputPathname = redactedPathname;
     changed = true;
   }
-  for (const key of Array.from(parsed.searchParams.keys())) {
+  const kept = new URLSearchParams();
+  for (const [key, paramVal] of parsed.searchParams) {
     if (secretKey(key)) {
-      parsed.searchParams.delete(key);
       changed = true;
+      continue;
     }
+    // Unencoded nested URL carrying a storage signature parameter (e.g.
+    // ?url=https://files.example/doc?sig=...) — strip only the signature
+    // parameter from the nested URL while keeping the outer URL intact.
+    if (
+      /^https?:\/\//i.test(paramVal) &&
+      /[?#&]/.test(paramVal) &&
+      !MARKER.test(paramVal) &&
+      !hasTokenPathMarker(paramVal)
+    ) {
+      const cleanedNested = withoutPageParams(paramVal, 1);
+      if (cleanedNested !== paramVal) {
+        kept.append(key, cleanedNested);
+        changed = true;
+        continue;
+      }
+    }
+    kept.append(key, paramVal);
   }
-  const fragment = new URL(BASE + "?" + parsed.hash.slice(1)).searchParams;
-  if (Array.from(fragment.keys()).some(secretKey)) {
-    parsed.hash = "";
+  if (changed) {
+    parsed.search = kept.toString();
+  }
+  const scrubbedFragment = scrubFragmentParams(parsed.hash, secretKey);
+  if (scrubbedFragment.changed) {
+    parsed.hash = scrubbedFragment.hash;
     changed = true;
   }
   if (!changed) return marker ? FILTERED : value;
@@ -357,9 +414,9 @@ function withoutPageParams(url, depth) {
       nested.encodedAgain ? encodeURIComponent(cleaned) : cleaned,
     );
   }
-  const fragment = new URLSearchParams(parsed.hash.slice(1));
-  if (Array.from(fragment.keys()).some(isRemoved)) {
-    parsed.hash = "";
+  const scrubbedFragment = scrubFragmentParams(parsed.hash, isRemoved);
+  if (scrubbedFragment.changed) {
+    parsed.hash = scrubbedFragment.hash;
     changed = true;
   }
   if (!changed) return url;
@@ -484,33 +541,62 @@ const TOKEN_PATTERNS = [...TOKEN_PAGE_PATTERNS, ...API_TOKEN_PATTERNS];
 const TOKEN_ROUTES = TOKEN_PATTERNS.flatMap(tokenRoutes);
 
 // A user name and password: from a scheme's "//" to the last "@" before the
-// host ends.
+// host ends. Also covers JSON-escaped "@", percent-encoded "@" after a scheme,
+// and percent-encoded URLs (once or twice) inside parameter values.
 const USER_INFO = /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>\\]*@/gi;
+const USER_INFO_JSON_AT =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>\\]*\\u0040/gi;
+const USER_INFO_PERCENT_AT =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)(?:(?!%(?:2f|3f|23))[^\s/?#"'<>\\])*%40/gi;
+const USER_INFO_ENCODED_1 =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*%3a%2f%2f)(?:(?!%(?:2f|3f|23|26))[^\s/?#&"'<>\\])*(?:%40|@)/gi;
+const USER_INFO_ENCODED_2 =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*%253a%252f%252f)(?:(?!%25(?:2f|3f|23|26)|%(?:2f|3f|23|26))[^\s/?#&"'<>\\])*(?:%2540|%40|@)/gi;
 
-// `?search=` as written, and encoded once or twice inside another URL's
-// parameter (a sign-in returnTo). Its value ends where that level's
-// parameter ends (an & or #, as written or at that level's encoding; an &
-// inside the search text is encoded one level deeper), or at white space,
-// a double quote, an angle bracket, a backslash or a backtick.
-const SEARCH_NAME = routeText("search");
+// `?search=` and `?dataset=` as written, and encoded once or twice inside
+// another URL's parameter (a sign-in returnTo). Their value ends where that
+// level's parameter ends (an & or #, as written or at that level's encoding;
+// an & inside the value is encoded one level deeper), or at white space, a
+// double quote, an angle bracket, a backslash or a backtick.
 const SEARCH_CHARACTER = '[^&#\\s"<>\\\\\\x60]';
-const SEARCH_VALUES = [0, 1, 2].map((level) => {
-  const percent = level ? `%${"25".repeat(level - 1)}` : "";
-  const start = level ? `${percent}(?:3f|26|23)` : "[?&#]";
-  const equals = level ? `${percent}3d` : "=";
-  const end = level ? `(?!%(?:25){0,${level - 1}}(?:26|23))` : "";
-  return new RegExp(
-    `(${start}${SEARCH_NAME}${equals})(?:${end}${SEARCH_CHARACTER})*`,
-    "gi",
-  );
-});
+const emptyValuePatterns = (paramName) => {
+  const encodedName = routeText(paramName);
+  return [0, 1, 2].map((level) => {
+    const percent = level ? `%${"25".repeat(level - 1)}` : "";
+    const start = level ? `${percent}(?:3f|26|23)` : "[?&#]";
+    const equals = level ? `${percent}3d` : "=";
+    const end = level ? `(?!%(?:25){0,${level - 1}}(?:26|23))` : "";
+    return new RegExp(
+      `(${start}${encodedName}${equals})(?:${end}${SEARCH_CHARACTER})*`,
+      "gi",
+    );
+  });
+};
+const SEARCH_VALUES = emptyValuePatterns("search");
+const DATASET_VALUES = emptyValuePatterns("dataset");
+
+// Leftover `sig=` or `#k=` in `\u`-escaped or percent-encoded nested URLs
+// (e.g. `\u003fsig\u003d...`, `\u0023k\u003d...`, `%23k%3D...`).
+const UNICODE_ESCAPED_SIG =
+  /((?:\\u003f|\\u0026|%5cu003f|%5cu0026))(?:sig|signature)(?:=|\\u003d|%5cu003d)(?:(?!\\u0026|\\u0023|%5cu0026|%5cu0023)[^&#\s"'<>\\])*/gi;
+const FRAGMENT_K_LEFTOVER =
+  /(?:#|%23|%2523|\\u0023|%5cu0023)k(?:=|%3d|%253d|\\u003d|%5cu003d)(?:(?!\\u0026|%5cu0026|%(?:25)?26)[^&#\s"'<>\\])*/gi;
 
 const scrubAddressParts = (text) => {
-  let result = text.replace(USER_INFO, "$1$2");
+  let result = text
+    .replace(USER_INFO, "$1$2")
+    .replace(USER_INFO_JSON_AT, "$1$2")
+    .replace(USER_INFO_PERCENT_AT, "$1$2")
+    .replace(USER_INFO_ENCODED_1, "$1$2")
+    .replace(USER_INFO_ENCODED_2, "$1$2");
   for (const { pattern, replace } of TOKEN_ROUTES) {
     result = result.replace(pattern, replace);
   }
   for (const pattern of SEARCH_VALUES) result = result.replace(pattern, "$1");
+  for (const pattern of DATASET_VALUES) result = result.replace(pattern, "$1");
+  result = result
+    .replace(UNICODE_ESCAPED_SIG, "")
+    .replace(FRAGMENT_K_LEFTOVER, "");
   return result;
 };
 
@@ -597,17 +683,86 @@ const requestPath = (data) => {
   return (key && replayUrlPathname(data[key])) || "/";
 };
 
+// Narrow reduction for a query/fragment attribute when whole-URL scrubbing
+// would otherwise drop the entire attribute because of an encoded nested URL.
+// Removes only the sensitive parameters/nested parts and keeps non-sensitive
+// parameters intact; falls back to FILTERED if a secret marker still survives.
+function narrowScrubQueryField(value, path) {
+  const isFragment = value.startsWith("#");
+  const hasPrefix = /^[?#]/.test(value);
+  const body = hasPrefix ? value.slice(1) : value;
+  if (!body || !body.includes("=")) return FILTERED;
+  let callback = false;
+  try {
+    callback = isCallbackPath(decodeURIComponent(path));
+  } catch {
+    callback = true;
+  }
+  const names = pageKeys(path, callback);
+  const isRemoved = (name) =>
+    names.has(name.toLowerCase()) ||
+    CAPABILITY_KEYS.has(name.toLowerCase()) ||
+    isOneTimeKey(name) ||
+    (isFragment && name.toLowerCase() === "k");
+  const params = new URLSearchParams(body);
+  const kept = new URLSearchParams();
+  for (const [name, paramVal] of params) {
+    if (isRemoved(name)) continue;
+    const lower = name.toLowerCase();
+    if (lower === "search" || lower === "dataset") {
+      kept.append(name, "");
+      continue;
+    }
+    const nested = nestedUrl(paramVal);
+    if (nested) {
+      const cleaned = scrubProtocolUrl(nested.url);
+      if (cleaned !== FILTERED) {
+        kept.append(
+          name,
+          nested.encodedAgain ? encodeURIComponent(cleaned) : cleaned,
+        );
+      }
+      continue;
+    }
+    const scrubbedVal = scrubAddressParts(paramVal);
+    if (!hasCapabilityMarker(scrubbedVal) && !hasTokenPathMarker(scrubbedVal)) {
+      kept.append(name, scrubbedVal);
+    }
+  }
+  const next = kept.toString();
+  if (hasCapabilityMarker(next) || hasTokenPathMarker(next)) return FILTERED;
+  if (!next) return "";
+  return hasPrefix ? `${value[0]}${next}` : next;
+}
+
 // A query or fragment field, cleaned as the query or fragment of `path`, so
 // that page's own names go too.
 function scrubQueryField(value, path) {
   if (typeof value !== "string" || !value) return value;
   const query = /^[?#]/.test(value) ? value : `?${value}`;
   const result = scrubProtocolUrl(path + query);
-  if (result === FILTERED) return result;
+  if (result === FILTERED) return narrowScrubQueryField(value, path);
   if (result === path + query) return value;
   const start = result.search(/[?#]/);
   const rest = start < 0 ? "" : result.slice(start);
   return query === value ? rest : rest.replace(/^\?/, "");
+}
+
+function scrubHeaders(headers) {
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) {
+    return headers;
+  }
+  const result = urlsIn(headers);
+  for (const key of Object.keys(result)) {
+    const lower = key.toLowerCase();
+    if (
+      (lower === "location" || lower === "referer" || lower === "referrer") &&
+      typeof result[key] === "string"
+    ) {
+      result[key] = scrubProtocolUrl(result[key]);
+    }
+  }
+  return result;
 }
 
 function urlsIn(data) {
@@ -622,15 +777,20 @@ function urlsIn(data) {
       if (key in result) result[key] = scrubQueryField(result[key], path);
     }
   }
+  if (
+    result.headers &&
+    typeof result.headers === "object" &&
+    !Array.isArray(result.headers)
+  ) {
+    result.headers = scrubHeaders(result.headers);
+  }
   return result;
 }
 
 // An event's request: its URL fields and its headers (Referer is the page a
-// full page load came from, such as an invitation link).
+// full page load came from, Location is a redirect target).
 function requestUrls(request) {
-  const result = urlsIn(request);
-  if (!result?.headers || typeof result.headers !== "object") return result;
-  return { ...result, headers: urlsIn(result.headers) };
+  return urlsIn(request);
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
@@ -680,6 +840,18 @@ function extraStrings(value, depth) {
       extraStrings(item, depth + 1),
     ]),
   );
+}
+
+function scrubExceptionFrame(frame) {
+  if (!frame || typeof frame !== "object") return frame;
+  const next = { ...frame };
+  if (typeof next.filename === "string") {
+    next.filename = scrubProtocolUrl(next.filename);
+  }
+  if (typeof next.abs_path === "string") {
+    next.abs_path = scrubProtocolUrl(next.abs_path);
+  }
+  return next;
 }
 
 export function scrubSamlTelemetryEvent(event) {
@@ -743,6 +915,14 @@ export function scrubSamlTelemetryEvent(event) {
             values: event.exception.values.map((value) => ({
               ...value,
               value: scrubProtocolUrl(value.value),
+              ...(Array.isArray(value?.stacktrace?.frames)
+                ? {
+                    stacktrace: {
+                      ...value.stacktrace,
+                      frames: value.stacktrace.frames.map(scrubExceptionFrame),
+                    },
+                  }
+                : {}),
             })),
           },
         }
