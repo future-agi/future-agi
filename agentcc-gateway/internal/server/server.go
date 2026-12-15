@@ -1495,7 +1495,11 @@ func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
 // Liveness (/healthz, /livez) does not wait.
+// Every 503 it answers carries Retry-After, as the early listener's does
+// while the connector catalog loads, so a caller can tell a gateway that is
+// starting from one that failed (OME-1643).
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
+	w = notReadyRetryAfter{w}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	report := s.stateStoreDurability.Load()
@@ -1603,6 +1607,20 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeBody(http.StatusOK, body)
 	}
+}
+
+// readyzRetryAfter is the Retry-After, in seconds, of a not-ready /readyz:
+// the same as the early listener's (startup_listener.go).
+const readyzRetryAfter = "1"
+
+// notReadyRetryAfter adds Retry-After to a 503 that does not set one.
+type notReadyRetryAfter struct{ http.ResponseWriter }
+
+func (w notReadyRetryAfter) WriteHeader(code int) {
+	if code == http.StatusServiceUnavailable && w.Header().Get("Retry-After") == "" {
+		w.Header().Set("Retry-After", readyzRetryAfter)
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
 
 // OnConfigReload registers fn to run with the new config after a reload is
