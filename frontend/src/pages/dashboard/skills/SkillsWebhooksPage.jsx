@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Pagination, Stack, Switch,
+  Alert, Box, Button, Chip, DialogActions, DialogContent, DialogTitle, FormControlLabel, Pagination, Stack, Switch,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
+import ClosableDialog from 'src/components/custom-dialog/closable-dialog';
 import { useSkillV11Scope } from 'src/api/skills/testing';
 import { getSkillErrorCode, operationStatus } from 'src/api/skills/operation-errors';
 import {
@@ -87,7 +88,7 @@ function CreateWebhookDialog({ open, onClose }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(created.secret); setCopied(true); } catch { setCopied(false); }
   };
-  return <Dialog open={open} onClose={close} disableEscapeKeyDown={submitting} {...SENTRY_BLOCK} fullWidth maxWidth="sm" aria-labelledby="skills-webhook-create">
+  return <ClosableDialog open={open} onClose={close} disableEscapeKeyDown={submitting} {...SENTRY_BLOCK} fullWidth maxWidth="sm" aria-labelledby="skills-webhook-create">
     <DialogTitle id="skills-webhook-create">{created ? 'Webhook added' : 'Add webhook'}</DialogTitle>
     <DialogContent>
       {created ? <Stack spacing={1.5}>
@@ -111,7 +112,7 @@ function CreateWebhookDialog({ open, onClose }) {
         <Button variant="contained" onClick={submit} disabled={!url.trim() || submitting || create.isPending}>Add webhook</Button>
       </>}
     </DialogActions>
-  </Dialog>;
+  </ClosableDialog>;
 }
 CreateWebhookDialog.propTypes = { open: PropTypes.bool.isRequired, onClose: PropTypes.func.isRequired };
 
