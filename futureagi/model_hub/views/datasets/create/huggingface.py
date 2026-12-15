@@ -106,11 +106,15 @@ class GetHuggingFaceDatasetConfigView(APIView):
             except HuggingFaceDatasetInfoError as e:
                 if 400 <= e.status_code < 500 or e.status_code == 501:
                     logger.warning(
-                        f"huggingface: Error in fetching the dataset configurations: {dataset_path} returned {e.status_code}"
+                        "huggingface_dataset_config_unavailable",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
                     )
                 else:
                     logger.exception(
-                        f"huggingface: Error in fetching the dataset configurations: {str(e)}"
+                        "huggingface_dataset_config_fetch_failed",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
                     )
                 if e.status_code == 501:
                     return self._gm.bad_request(
