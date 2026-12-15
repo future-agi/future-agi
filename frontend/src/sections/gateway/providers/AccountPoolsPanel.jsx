@@ -1,4 +1,3 @@
-/* eslint-disable react-refresh/only-export-components */
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -13,15 +12,6 @@ import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 const OAUTH_PROVIDERS = [
   { id: "openai-codex", label: "OpenAI Codex (OAuth)" },
   { id: "gemini", label: "Google Gemini (OAuth)" },
-];
-
-export const BALANCING_STRATEGY_OPTIONS = [
-  { value: "cache_sticky_balanced", label: "Cache-Sticky Balanced" },
-  { value: "least_utilized", label: "Least Utilized" },
-  { value: "priority_fallback", label: "Priority Fallback" },
-  { value: "round_robin", label: "Round Robin" },
-  { value: "prefix_sticky", label: "Prefix-Sticky" },
-  { value: "oauth_first_api_fallback", label: "OAuth First, API Fallback" },
 ];
 
 const errorInfo = (err, fallback) => ({
@@ -49,19 +39,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
     accounts, loading, error, startOAuth, togglePaused, updateAccount,
     saveOAuthClient, refreshOAuth, removeAccount,
   } = useAccountPools();
-  const { policy, setCodexSharing, setStrategy } = useAccountPoolPolicy();
-  const savedStrategy =
-    typeof policy?.strategy === "string" && policy.strategy.trim()
-      ? policy.strategy.trim()
-      : "cache_sticky_balanced";
-  const strategyOptions = BALANCING_STRATEGY_OPTIONS.some(
-    (opt) => opt.value === savedStrategy,
-  )
-    ? BALANCING_STRATEGY_OPTIONS
-    : [
-        ...BALANCING_STRATEGY_OPTIONS,
-        { value: savedStrategy, label: savedStrategy },
-      ];
+  const { policy, setCodexSharing } = useAccountPoolPolicy();
   const [showConnect, setShowConnect] = useState(false);
   const [provider, setProvider] = useState("openai-codex");
   const [label, setLabel] = useState("");
@@ -170,47 +148,17 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
         </Button>
       </Stack>
 
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        spacing={2}
-        alignItems={{ xs: "flex-start", sm: "center" }}
-      >
-        <TextField
-          select
-          size="small"
-          label="Balancing"
-          value={savedStrategy}
-          onChange={(e) =>
-            run(
-              () => setStrategy(e.target.value),
-              "Failed to update the balancing policy.",
-            )
-          }
-          inputProps={{ "data-testid": "account-pool-balancing-select" }}
-          sx={{ minWidth: 260 }}
-        >
-          {strategyOptions.map((opt) => (
-            <MenuItem key={opt.value} value={opt.value}>
-              {opt.label}
-            </MenuItem>
-          ))}
-        </TextField>
-
-        <FormControlLabel
-          control={
-            <Switch
-              checked={policy.allow_shared_codex_subscriptions === true}
-              onChange={(e) =>
-                run(
-                  () => setCodexSharing(e.target.checked),
-                  "Failed to update the sharing policy.",
-                )
-              }
-            />
-          }
-          label="Allow sharing one personal Codex (ChatGPT) subscription with the whole workspace"
-        />
-      </Stack>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={policy.allow_shared_codex_subscriptions === true}
+            onChange={(e) =>
+              run(() => setCodexSharing(e.target.checked), "Failed to update the sharing policy.")
+            }
+          />
+        }
+        label="Allow sharing one personal Codex (ChatGPT) subscription with the whole workspace"
+      />
 
       {showConnect && (
         <Box sx={{ p: 2, border: 1, borderColor: "divider", borderRadius: 1 }}>

@@ -1770,15 +1770,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		// A 5xx org-provider setup failure (e.g. unresolvable base_url) or,
-		// for a request that sent models[]/fallbacks[], a 404 for a model no
-		// provider serves (model_not_found) falls back at resolution time;
-		// other local availability/permission denials (403, SSRF/config
-		// blocks) reject.
-		var orgAPIErr, primaryAPIErr *models.APIError
-		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
-			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
-		if rc.Request != nil && allowOrgFallback {
+		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
+		// falls back at resolution time; local availability/permission denials
+		// (unavailableModelError, SSRF/config blocks) must reject the request.
+		var orgAPIErr *models.APIError
+		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
 			orgID := rc.Metadata["org_id"]
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {

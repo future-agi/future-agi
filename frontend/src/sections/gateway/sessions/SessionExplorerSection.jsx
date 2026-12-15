@@ -24,10 +24,8 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import ListToolbar from "src/components/list-toolbar";
 import SectionHeader from "../components/SectionHeader";
 import PageErrorState from "../components/PageErrorState";
-import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import { GATEWAY_ICONS } from "../constants/gatewayIcons";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 
 import { useSessions, useCloseSession } from "./hooks/useSessions";
 import SessionDetailDrawer from "./SessionDetailDrawer";
@@ -45,8 +43,7 @@ const SessionExplorerSection = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSessionId, setSelectedSessionId] = useState(null);
 
-  const { gatewayId } = useGatewayContext();
-  const gatewayConfig = useGatewayConfig(gatewayId);
+  const { gatewayId: _gatewayId } = useGatewayContext();
   const params = {};
   if (statusFilter) params.status = statusFilter;
   if (searchQuery.trim()) params.search = searchQuery;
@@ -121,12 +118,6 @@ const SessionExplorerSection = () => {
         icon={GATEWAY_ICONS.sessions}
         title="Sessions"
         subtitle="Browse and manage active conversation sessions"
-      />
-
-      <RequestLoggingOffBanner
-        logging={gatewayConfig?.data?.logging}
-        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
-        sx={{ mb: 2 }}
       />
 
       {sessions?.length !== 0 && (

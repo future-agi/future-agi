@@ -1050,7 +1050,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
-            gateway_org_sections_not_enforced = None
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1071,10 +1070,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
-                    if gateway_org_sections_not_enforced is None and isinstance(
-                        not_enforced, dict
-                    ):
-                        gateway_org_sections_not_enforced = dict(not_enforced)
                     if isinstance(not_enforced, dict) and "cache" in not_enforced:
                         gateway_cache_enabled = False
                         break
@@ -1092,28 +1087,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             except GatewayClientError:
                 pass
 
-            from agentcc.services.log_ingestion import _gateway_log_storage_mode
-
-            storage_mode = _gateway_log_storage_mode(org.id) if org else "off"
-
             result = {**org_data}
             result["providers"] = providers_map
-            result["gateway_log_storage_mode"] = storage_mode
-            result["logging"] = {
-                "request_logging": storage_mode != "off",
-                "storage_mode": storage_mode,
-            }
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
-                result["org_sections_enforced"] = gateway_org_sections_enforced
-            if gateway_org_sections_not_enforced is not None:
-                gateway_info["org_sections_not_enforced"] = (
-                    gateway_org_sections_not_enforced
-                )
-                result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
