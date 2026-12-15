@@ -11,7 +11,7 @@ SKILLS_URL = "/falcon-ai/skills/"
 @pytest.mark.django_db
 class TestDuplicateBuiltinSkillPreservesWorkflow:
     def test_duplicate_builtin_skill_retains_tools_and_example_workflow(
-        self, auth_client
+        self, auth_client, user
     ):
         with restored_workspace_context(workspace=None, organization=None, user=None):
             sync_builtin_skills()
@@ -49,7 +49,8 @@ class TestDuplicateBuiltinSkillPreservesWorkflow:
 
         builder = PromptBuilder()
         orig_prompt = builder._skill(builtin)
-        copy_prompt = builder._skill(Skill.objects.get(id=copy["id"]))
+        copy_skill = Skill.objects.get(id=copy["id"])
+        copy_prompt = builder._skill(copy_skill, user_id=user.id)
         assert "Example workflow:" in orig_prompt
         assert "Example workflow:" in copy_prompt
         assert (

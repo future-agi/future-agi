@@ -386,18 +386,23 @@ class KBIndexer:
         self, file_path: str, file_id: str, kb_id: str, organization_id: str
     ) -> None:
         """Process a single file from a temporary directory."""
-        # Get the file extension
-        file_extension = os.path.splitext(file_path)[1]
+        # Get the file extension (case-insensitive)
+        file_extension = os.path.splitext(file_path)[1].lower()
 
         # Process the file based on its extension
         if file_extension == ".pdf":
             text = self.process_pdf(file_path)
-        elif file_extension == ".txt":
+        elif file_extension in (".txt", ".md"):
             text = self.process_text(file_path)
         elif file_extension == ".docx":
             text = self.process_docx(file_path)
         elif file_extension == ".rtf":
             text = self.process_rtf(file_path)
+        else:
+            raise ValueError(
+                f"Unsupported file format '{file_extension or '(none)'}' for file ID: {file_id}. "
+                "Supported formats: PDF, DOCX, TXT, MD, RTF."
+            )
         if text:
             self.process_content(text, file_id, kb_id, organization_id)
         else:
