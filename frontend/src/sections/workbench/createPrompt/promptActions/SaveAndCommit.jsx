@@ -71,9 +71,12 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
       const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
       const newName = String(name ?? "").trim();
       if (askName && newName && newName !== promptName) {
-        await axios.post(endpoints.develop.runPrompt.getNameChange(resolvedId), {
-          name: newName,
-        });
+        await axios.post(
+          endpoints.develop.runPrompt.getNameChange(resolvedId),
+          {
+            name: newName,
+          },
+        );
       }
       return axios.post(
         `${endpoints.develop.runPrompt.commitSavePrompt(resolvedId)}`,

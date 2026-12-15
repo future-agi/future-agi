@@ -850,8 +850,9 @@ const WorkbenchProvider = ({ children }) => {
           }
           // Keep the query string: `selected-versions` lives there, and dropping
           // it resets the columns. flushSync renders the new route before this
-          // returns, so a URL-state setter the caller runs next (e.g. Run marking
-          // the column) resolves against the new path, not /create/new.
+          // returns (the app's router runs without transitions, see main.jsx),
+          // so a URL-state setter the caller runs next (e.g. Run marking the
+          // column) resolves against the new path, not /create/new.
           flushSync(() => {
             navigate(
               {

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderWithRouter } from "src/utils/test-utils";
+import { act, cleanup, render } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { usePromptWorkbenchContext } from "../WorkbenchContext";
 import WorkbenchProvider from "../WorkbenchProvider";
@@ -24,7 +24,7 @@ vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock("src/sections/workbench/createPrompt/hooks/usePromptStreamUrl", () => ({
-  usePromptStreamUrl: () => mocks.streamUrl,
+  usePromptStreamUrl: () => () => Promise.resolve(mocks.streamUrl),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -102,21 +102,24 @@ async function mountNewPrompt() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  renderWithRouter(
-    <QueryClientProvider client={client}>
-      <Routes>
-        <Route
-          path="/dashboard/workbench/create/:id"
-          element={
-            <WorkbenchProvider>
-              <Capture />
-            </WorkbenchProvider>
-          }
-        />
-        <Route path="/dashboard/workbench/:folder" element={<div />} />
-      </Routes>
-    </QueryClientProvider>,
-    { route: "/dashboard/workbench/create/new" },
+  window.history.pushState({}, "", "/dashboard/workbench/create/new");
+  // The app's router runs navigations without transitions (src/main.jsx).
+  render(
+    <BrowserRouter useTransitions={false}>
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route
+            path="/dashboard/workbench/create/:id"
+            element={
+              <WorkbenchProvider>
+                <Capture />
+              </WorkbenchProvider>
+            }
+          />
+          <Route path="/dashboard/workbench/:folder" element={<div />} />
+        </Routes>
+      </QueryClientProvider>
+    </BrowserRouter>,
   );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -285,6 +288,7 @@ describe("Unit: Workbench new prompt creates its draft on the first save", () =>
 
     await act(async () => {
       await context.saveAndRun(0);
+      await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(postedUrls()).toEqual([CREATE_DRAFT]);
