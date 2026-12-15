@@ -332,7 +332,7 @@ def _cancel_reason(activity_module) -> str:
     """Names of the cancellation flags the SDK reports; never raises."""
     try:
         details = activity_module.cancellation_details()
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort cancel reason lookup
         return "unknown"
     if details is None:
         return "unknown"
@@ -373,8 +373,7 @@ def _log_activity_event(
         get_logger(__name__).warning(
             event, activity_name=activity_name, **extra, **fields
         )
-    except Exception:
-        # A logging problem must not replace the cancel or the failure.
+    except Exception:  # noqa: BLE001 - best-effort activity event logging
         return
 
 

@@ -33,7 +33,7 @@ pytestmark = pytest.mark.unit
 
 def _limits():
     """(activity name, smallest acceptable time_limit) for each swept activity."""
-    from integrations.temporal import activities as integrations
+    from integrations.temporal import activities as integration_activities
     from tracer.services import feed_escalation
     from tracer.services.derived_metrics import admission
     from tracer.services.feed_alerts import events
@@ -53,11 +53,11 @@ def _limits():
         ("drain_feed_alerts", events.DRAIN_BUDGET_SECONDS + 60),
         (
             "poll_active_integrations",
-            integrations.POLL_BUDGET_SECONDS + 60,
+            integration_activities.POLL_BUDGET_SECONDS + 60,
         ),
         (
             "check_integration_error_alerts",
-            integrations.ERROR_ALERT_BUDGET_SECONDS + 60,
+            integration_activities.ERROR_ALERT_BUDGET_SECONDS + 60,
         ),
     ]
 
@@ -106,7 +106,7 @@ def _isolate_registry():
 
 def _logged(get_logger):
     log = get_logger.return_value
-    return [call for call in log.warning.call_args_list]
+    return list(log.warning.call_args_list)
 
 
 class TestCancelAndFailureEvents:
