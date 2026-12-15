@@ -37,6 +37,8 @@ from tracer.utils.monitor import _send_slack_notification
 from tracer.utils.vapi_recording import VapiRecordingService
 
 PUBLIC_IP = "93.184.216.34"
+_REAL_GETADDRINFO = socket.getaddrinfo
+_LOCAL_SERVICE_PORTS = frozenset({5432, 6379, 15432, 16379, "5432", "6379", "15432", "16379"})
 
 
 class _FakeDNS:
@@ -47,6 +49,8 @@ class _FakeDNS:
         self.calls: list[str] = []
 
     def __call__(self, host, port, *args, **kwargs):
+        if port in _LOCAL_SERVICE_PORTS:
+            return _REAL_GETADDRINFO(host, port, *args, **kwargs)
         if isinstance(host, bytes):
             host = host.decode("ascii")
         self.calls.append(host)
