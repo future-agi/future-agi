@@ -728,10 +728,55 @@ WHERE left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>';
 ### Replaying the dead-letter file
 
 Span rows ClickHouse did not take are appended to the dead-letter file
-(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
-replay command; replay with `clickhouse-client`, setting both input settings
-explicitly rather than relying on the server's or the user profile's
-defaults:
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row; curated rows go to the
+`curated_` file beside it, each line naming its table in `_dead_letter_table`.
+Replay both with `fi-dead-letter-replay`, shipped in the collector image:
+
+```bash
+# 1. Snapshot the live file. The collector starts a new file on its next
+#    dead-letter write; the tool waits --settle (10s) for an in-flight one.
+fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl --rotate
+# 2. Preview (the default writes nothing), then apply on the snapshot.
+fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl.replay-<UTC time> --apply
+```
+
+It reads `FI_CH_URL`, `FI_CH_DATABASE`, `FI_CH_USERNAME` and `FI_CH_PASSWORD`
+like the collector, and:
+
+- reads only a `.replay-<UTC time>` snapshot, never the live file;
+- before inserting, looks each span up by project, trace id and span id, in
+  any version (no `FINAL`, tombstones included), and inserts only the absent
+  ones: the rollup views on `spans` would count a re-inserted row twice.
+  Span inserts are sent once, never retried: a failed batch goes to the
+  remainder, whose replay checks again;
+- keeps in the remainder (`trace_deleted`) the spans and `traces` rows of a
+  trace with a tombstoned span, so a trace a user deleted is not brought back;
+- refuses rows older than `--max-age` (120 days by default), which retention
+  may have deleted on purpose, unless `--include-older-than-retention` is
+  passed. Retention is set per organization (14 days and up): pass a lower
+  `--max-age` when the rows' organizations keep spans for less;
+- sends rows that carry trajectory pointer columns with
+  `input_format_skip_unknown_fields=0`; if ClickHouse lacks those columns the
+  rows are kept, never stored without their payload;
+- writes every line it did not insert (too old, malformed, refused) unchanged
+  to `SNAPSHOT.remainder`, keeps its progress in `SNAPSHOT.replayed` so a
+  rerun resumes, and renames a fully read snapshot `SNAPSHOT.done`. A
+  snapshot that grew during the run (a collector older than this command
+  still appends to the renamed file) or ends in a partial line is kept;
+- never reports usage (the rows were billed when the collector drained
+  them) and logs counts and line numbers only, never row content;
+- batches (`--batch-rows` 1000, `--batch-bytes` 4 MiB), paces itself
+  (`--rate` 1000 rows/s) and sets `GOMEMLIMIT=64MiB`.
+
+Run it in a one-off pod that mounts the volume of a stopped collector pod, or
+with `kubectl exec` in a collector pod that is not under load: it shares the
+pod's memory limit. On replicated ClickHouse, point `FI_CH_URL` at one
+replica, not a load balancer, so the existence check sees the run's own
+inserts.
+
+By hand, use `clickhouse-client`, setting both input settings explicitly
+rather than relying on the server's or the user profile's defaults, and
+reconcile the file against the table first (see below):
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \

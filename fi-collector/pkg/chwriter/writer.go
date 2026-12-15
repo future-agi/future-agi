@@ -20,10 +20,10 @@
 //     --input_format_skip_unknown_fields=1 --input_format_null_as_default=1
 //     -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl`, with
 //     <db> the writer's Config.Database (the README's "Replaying the
-//     dead-letter file" section is the source of truth). There is no replay
-//     command in the collector; pass both settings explicitly rather than
-//     relying on the server's or profile's defaults (see the next item for
-//     why).
+//     dead-letter file" section is the source of truth). Prefer the
+//     fi-dead-letter-replay command, which skips rows ClickHouse already
+//     has; by hand, pass both settings explicitly rather than relying on the
+//     server's or profile's defaults (see the next item for why).
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable), and
 //     dead-lettered with those values as null (left out of a float map) plus
@@ -354,7 +354,7 @@ func (w *Writer) restrictDeadLetterModes() {
 
 	if w.cfg.DeadLetterFile == defaultDeadLetterFile {
 		if err := restrictOwnedMode(dfd, unix.S_IFDIR, 0o700); err != nil {
-			w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+			w.logDeadLetterDirMode(dfd)
 		}
 	}
 	for _, path := range []string{w.cfg.DeadLetterFile, w.curatedDeadLetterFile()} {
@@ -370,6 +370,31 @@ func (w *Writer) restrictDeadLetterModes() {
 			w.logger().Warn("chwriter: could not restrict existing dead-letter file permissions")
 		}
 	}
+}
+
+// logDeadLetterDirMode reports a dead-letter directory whose mode was left
+// as is, with its owner and mode but never its path. A directory owned by
+// another user that others cannot write (a volume mount root, owned by root
+// with an fsGroup) is expected and logged at INFO: the files in it are still
+// kept 0600. Anything else is a WARN.
+func (w *Writer) logDeadLetterDirMode(dfd int) {
+	var st unix.Stat_t
+	if err := unix.Fstat(dfd, &st); err != nil {
+		w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+		return
+	}
+	level, msg := deadLetterDirModeLevel(st, os.Geteuid())
+	w.logger().Log(context.Background(), level, msg,
+		"event", "chwriter_dead_letter_dir_mode", "owner_uid", st.Uid, "mode", fmt.Sprintf("%04o", st.Mode&0o7777))
+}
+
+// deadLetterDirModeLevel is the level and message logDeadLetterDirMode uses
+// for a directory with stat st, seen by a collector running as euid.
+func deadLetterDirModeLevel(st unix.Stat_t, euid int) (slog.Level, string) {
+	if int(st.Uid) != euid && uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o002 == 0 {
+		return slog.LevelInfo, "chwriter: dead-letter directory is owned by another user (a volume mount root?); its mode is left as is, dead-letter files stay 0600"
+	}
+	return slog.LevelWarn, "chwriter: could not restrict dead-letter directory permissions"
 }
 
 // Check the same inode we chmod. Even a privileged collector must leave
@@ -1267,7 +1292,9 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // appendDeadLetter atomically appends each row as a single JSON line to the
 // dead-letter file. Atomicity is per-line; concurrent batches are serialized
 // behind dlMu so two batches' rows don't interleave mid-line. On disk we
-// keep this file uncompressed for grep-ability; rotation is left to logrotate.
+// keep this file uncompressed for grep-ability. A file renamed away (by
+// fi-dead-letter-replay --rotate, or logrotate without copytruncate) is
+// noticed on the next write, which starts a new file at the path.
 //
 // A row that cannot be encoded (an unsent row of a batch given up on) is
 // written with those values as null instead of ending the file write there;
@@ -1327,6 +1354,12 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
+	if *dl != nil && movedFrom(*dl, path) {
+		// The file was renamed away (a replay snapshot) or replaced: append to
+		// a new file at path. Every write was synced, so nothing is pending.
+		(*dl).Close()
+		*dl = nil
+	}
 	if *dl == nil {
 		// Never follow a symlink in place of the file name, as at startup, and
 		// never block on a FIFO planted there: only a regular file is used.
@@ -1370,6 +1403,18 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	// this completes can lose these rows; this is not a durable pre-ack queue
 	// and does not provide automatic replay or an exactly-once guarantee.
 	return converted, (*dl).Sync()
+}
+
+// movedFrom reports whether path no longer names the open file f, without
+// following a symlink at path. A file that cannot be stat'ed is kept: its
+// write fails and is reported as before.
+func movedFrom(f *os.File, path string) bool {
+	open, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	at, err := os.Lstat(path)
+	return err != nil || !os.SameFile(open, at)
 }
 
 // Close flushes the dead-letter files. The HTTP client transport doesn't
