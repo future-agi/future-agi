@@ -21,6 +21,7 @@ export default function JevOutputConfig({
   hasExtraMessages,
   disabled,
   locked,
+  modelLabel = "Jev",
 }) {
   const levels = mapping.score?.levels || [];
   // A rubric still being written (under two levels, or one left blank) is not
@@ -30,7 +31,9 @@ export default function JevOutputConfig({
     outputType === "percentage" &&
     (levels.length < 2 || levels.some((level) => !String(level).trim()));
   const shownErrors = rubricUnfinished
-    ? errors.filter((error) => error !== JEV_RUBRIC_ERROR)
+    ? errors.filter(
+        (error) => error !== JEV_RUBRIC_ERROR.replace("Jev", modelLabel),
+      )
     : errors;
   const setLevels = (next) => onChange({ ...mapping, score: { levels: next } });
   const moveLevel = (index, direction) => {
@@ -44,7 +47,8 @@ export default function JevOutputConfig({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       <Alert severity="info">
-        Jev returns typed decisions with probabilities; no written reasoning.
+        {modelLabel} returns typed decisions with probabilities; no written
+        reasoning.
       </Alert>
       {locked && (
         <Alert severity="warning">
@@ -134,21 +138,21 @@ export default function JevOutputConfig({
                 disabled={disabled || index === 0}
                 onClick={() => moveLevel(index, -1)}
               >
-                <Iconify icon="mdi:arrow-up" />
+                <Iconify icon="solar:arrow-up-linear" />
               </IconButton>
               <IconButton
                 aria-label={`Move level ${index} down`}
                 disabled={disabled || index === levels.length - 1}
                 onClick={() => moveLevel(index, 1)}
               >
-                <Iconify icon="mdi:arrow-down" />
+                <Iconify icon="solar:arrow-down-linear" />
               </IconButton>
               <IconButton
                 aria-label={`Remove level ${index}`}
                 disabled={disabled}
                 onClick={() => setLevels(levels.filter((_, i) => i !== index))}
               >
-                <Iconify icon="mdi:close" />
+                <Iconify icon="solar:close-linear" />
               </IconButton>
             </Box>
           ))}
@@ -192,4 +196,5 @@ JevOutputConfig.propTypes = {
   hasExtraMessages: PropTypes.bool,
   disabled: PropTypes.bool,
   locked: PropTypes.bool,
+  modelLabel: PropTypes.string,
 };

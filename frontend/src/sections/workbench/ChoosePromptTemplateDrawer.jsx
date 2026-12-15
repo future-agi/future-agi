@@ -29,7 +29,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useDeletePromptTemplate } from "src/api/develop/prompt";
 import { useDebounce } from "../../hooks/use-debounce";
 import { extractTextFromPrompt } from "../../components/ImprovePromptDrawer/common";
-import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import EmptyState from "src/components/empty-state";
 import { usePromptStore } from "../workbench-v2/store/usePromptStore";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PropertyName } from "../../utils/Mixpanel";
@@ -127,7 +127,7 @@ const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
       </Box>
       <Stack>
         <Typography
-          fontSize={13}
+          fontSize={12}
           lineHeight="20px"
           fontWeight={"fontWeightSemiBold"}
           color={"text.primary"}
@@ -156,7 +156,7 @@ const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
         <Typography
           typography={"s3"}
           fontWeight={"fontWeightRegular"}
-          color={"text.disabled"}
+          color={"text.tertiary"}
           marginTop="auto"
         >
           By {createdBy}
@@ -284,7 +284,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
       getNextPageParam: (lastPage, allPages) => {
         const currentPage = allPages.length - 1;
         const totalItems = lastPage?.result?.total_count || 0;
-        const pageSize = 10;
+        const pageSize = 30;
         const totalPages = Math.ceil(totalItems / pageSize);
 
         return currentPage < totalPages - 1 ? currentPage + 1 : undefined;
@@ -393,13 +393,13 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
             color="text.secondary"
             fontWeight={"fontWeightRegular"}
           >
-            Browse and discover curated prompt templates for writing,
-            coding,research and more.
+            Browse and discover curated prompt templates for writing, coding,
+            research and more.
           </Typography>
         </Box>
 
         <Box>
-          <IconButton onClick={handleClose}>
+          <IconButton onClick={handleClose} aria-label="Close">
             <Iconify color="text.primary" icon="solar:close-linear" />
           </IconButton>
         </Box>
@@ -446,7 +446,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
               }
             />
             <Typography
-              fontSize={13}
+              fontSize={12}
               lineHeight="20px"
               color={"text.primary"}
               fontWeight={category === "templates" ? 500 : 400}
@@ -457,7 +457,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
 
           <Box>
             <Typography
-              color={"text.disabled"}
+              color={"text.secondary"}
               typography={"s2"}
               fontWeight={"fontWeightMedium"}
               marginBottom={1}
@@ -488,7 +488,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                     key={cat?.name}
                   >
                     <Typography
-                      fontSize={13}
+                      fontSize={12}
                       lineHeight="20px"
                       fontWeight={cat?.name === category ? 500 : 400}
                       color={"text.primary"}
@@ -577,7 +577,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                       })
                     }
                     onDelete={
-                      category === "templates"
+                      category === "templates" && !template.is_sample
                         ? () => {
                             setTemplateToDelete({
                               id: template.id,
@@ -619,7 +619,8 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                         height: "600px",
                       }}
                     >
-                      <EmptyLayout
+                      <EmptyState
+                        icon="solar:document-add-linear"
                         title={
                           importMode
                             ? "No templates available"
@@ -630,9 +631,8 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                             ? "You don't have any templates yet. Create one from the prompts page to import it here."
                             : "Craft a prompt, customize it to your needs, and save it as a reusable template."
                         }
-                        icon={"/assets/icons/ic_scratch.svg"}
-                        linkText={"Check docs"}
-                        link="https://docs.futureagi.com/docs/prompt"
+                        docsLabel="Check docs"
+                        docsHref="https://docs.futureagi.com/docs/prompt"
                         sx={{
                           height: "80%",
                         }}

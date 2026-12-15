@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "epidemic-sound-mcp"
+version: "1.0.0"
+name: "Epidemic Sound MCP"
+description: "Search cleared production music, stems, and sound effects catalogs via Epidemic Sound MCP."
+vendor:
+  name: "Epidemic Sound"
+  domains:
+    - "epidemicsound.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "audio"
+  - "sound-effects"
+  - "mcp"
+tags:
+  - "epidemic-sound"
+  - "sfx"
+  - "royalty-free"
+  - "mcp"
+docsUrl: "https://developers.epidemicsound.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.epidemicsound.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

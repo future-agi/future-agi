@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.syte.ai/",
+    "sha256": "f9a7f166ac288db3c3e0e475429eba7a0dd1d0d0b91c898b48c8c34250aefa7e"
+  },
+  "tools": [
+    {
+      "name": "list_visual_skus",
+      "title": "List Syte Visual AI visual skus",
+      "description": "Retrieve a paginated list of visual skus from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/catalog/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visual skus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visual_sku",
+      "title": "Get Syte Visual AI visual sku",
+      "description": "Fetch full details for one Syte Visual AI visual sku by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/catalog/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Syte Visual AI visual sku identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visual_sku",
+      "title": "Create Syte Visual AI visual sku",
+      "description": "Create a new visual sku record in Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/catalog/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Retail SKU"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Product photo URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "sku",
+          "image_url",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visual_sku",
+      "title": "Update Syte Visual AI visual sku",
+      "description": "Update fields on an existing Syte Visual AI visual sku.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/catalog/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Retail SKU"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Product photo URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_visual_sku",
+      "title": "Delete Syte Visual AI visual sku",
+      "description": "Permanently delete a visual sku from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.1/catalog/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Syte Visual AI visual sku identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shop_looks",
+      "title": "List Syte Visual AI shop looks",
+      "description": "Retrieve a paginated list of shop looks from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/shop-the-look/sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shop looks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shop_look",
+      "title": "Get Syte Visual AI shop look",
+      "description": "Fetch full details for one Syte Visual AI shop look by look_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/shop-the-look/sets/{look_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "look_id": {
+            "type": "string",
+            "description": "Syte Visual AI shop look identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "look_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shop_look",
+      "title": "Create Syte Visual AI shop look",
+      "description": "Create a new shop look record in Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/shop-the-look/sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Curated outfit look name"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Editorial look photo URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "name",
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shop_look",
+      "title": "Update Syte Visual AI shop look",
+      "description": "Update fields on an existing Syte Visual AI shop look.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/shop-the-look/sets/{look_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "look_id": {
+            "type": "string",
+            "description": "Syte Visual AI shop look identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curated outfit look name"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Editorial look photo URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "look_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deep_tag_rules",
+      "title": "List Syte Visual AI deep tag rules",
+      "description": "Retrieve a paginated list of deep tag rules from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/tagging/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deep tag rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deep_tag_rules_item",
+      "title": "Get Syte Visual AI deep tag rules item",
+      "description": "Fetch full details for one Syte Visual AI deep tag rules item by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/tagging/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Syte Visual AI deep tag rules item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deep_tag_rules_item",
+      "title": "Create Syte Visual AI deep tag rules item",
+      "description": "Create a new deep tag rules item record in Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/tagging/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attribute_name": {
+            "type": "string",
+            "description": "Fashion attribute e.g. neckline"
+          },
+          "synonyms": {
+            "type": "array",
+            "description": "Mapped shopper terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "attribute_name",
+          "synonyms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deep_tag_rules_item",
+      "title": "Delete Syte Visual AI deep tag rules item",
+      "description": "Permanently delete a deep tag rules item from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.1/tagging/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Syte Visual AI deep tag rules item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visual_carousels",
+      "title": "List Syte Visual AI visual carousels",
+      "description": "Retrieve a paginated list of visual carousels from Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/carousels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visual carousels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visual_carousel",
+      "title": "Get Syte Visual AI visual carousel",
+      "description": "Fetch full details for one Syte Visual AI visual carousel by carousel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/carousels/{carousel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carousel_id": {
+            "type": "string",
+            "description": "Syte Visual AI visual carousel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "carousel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visual_carousel",
+      "title": "Create Syte Visual AI visual carousel",
+      "description": "Create a new visual carousel record in Syte Visual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/carousels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Similar items widget name"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "similar_items or complete_the_look"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "name",
+          "strategy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visual_carousel",
+      "title": "Update Syte Visual AI visual carousel",
+      "description": "Update fields on an existing Syte Visual AI visual carousel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.1/carousels/{carousel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carousel_id": {
+            "type": "string",
+            "description": "Syte Visual AI visual carousel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Similar items widget name"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "similar_items or complete_the_look"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "carousel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_syte_by_image",
+      "title": "Run Syte camera visual product search",
+      "description": "Detect apparel or furniture bounds in an image URL and return visually similar SKUs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.1/offers/bb"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Shopper photo URL"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Merchant account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "image_url",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_syte_similar_products",
+      "title": "Get Syte visually similar SKUs",
+      "description": "Fetch visually matching in-stock alternatives for an out-of-stock retail SKU.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.1/similars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Reference product SKU"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max similar items",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn-api.syteapi.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

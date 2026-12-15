@@ -39,7 +39,7 @@ const APIKeyReadOnlyView = ({
   const readOnlyKeyTextStyles = {
     wordBreak: "break-all",
     color: "text.primary",
-    fontSize: "13px",
+    fontSize: "12px",
   };
 
   const jsonReadOnlyBoxStyles = {
@@ -96,7 +96,7 @@ const APIKeyReadOnlyView = ({
           <Typography
             typography="s2"
             fontWeight="fontWeightMedium"
-            sx={{ color: "text.disabled" }}
+            sx={{ color: "text.tertiary" }}
           >
             {label}
           </Typography>

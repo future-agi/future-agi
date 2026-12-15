@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mosaic-tech"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mosaic-tech/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mosaic Strategic Finance API key"
+      help: "API credential from your Mosaic Strategic Finance developer settings."
+      helpUrl: "https://docs.mosaic.tech/"
+  verify:
+    tool: "list_mosaic_metrics"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.mosaic.tech/"
+    format: "openapi-3"
+    sha256: "fc9ed6594a5821fb2c267653c0d518660a470abc7291b5369fc6ef5a0271e4d1"
+    licence: "Vendor API specification at mosaic.tech"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.mosaic.tech/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

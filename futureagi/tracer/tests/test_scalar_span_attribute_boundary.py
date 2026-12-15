@@ -10,6 +10,7 @@ from rest_framework import serializers
 
 from tracer.serializers.filters import FilterListField
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    compile_span_filter_plans,
     compile_trace_filter_plans,
 )
 from tracer.services.clickhouse.v2.query_builders.span_list import (
@@ -380,6 +381,113 @@ def test_final_status_v2_match_classifies_latest_typed_map_state_only() -> None:
     assert "attributes_extra" not in sql
     assert "JSONType" not in sql
     assert params["candidate_trace_ids"] == ("trace-a",)
+
+
+_METADATA_SCALAR_CASES = [
+    pytest.param(
+        "metadata.retry_count",
+        "number",
+        "greater_than",
+        2,
+        "span_attr_num[%(latest_filter_key_0)s] > %(latest_filter_param_0)s",
+        {"latest_filter_param_0": 2.0},
+        id="number-greater-than",
+    ),
+    pytest.param(
+        "metadata.retry_count",
+        "number",
+        "between",
+        [1, 5],
+        "span_attr_num[%(latest_filter_key_0)s] BETWEEN "
+        "%(latest_filter_param_0_low)s AND %(latest_filter_param_0_high)s",
+        {"latest_filter_param_0_low": 1.0, "latest_filter_param_0_high": 5.0},
+        id="number-between",
+    ),
+    pytest.param(
+        "metadata.retry_count",
+        "number",
+        "equals",
+        3,
+        "span_attr_num[%(latest_filter_key_0)s] = %(latest_filter_param_0)s",
+        {"latest_filter_param_0": 3.0},
+        id="number-equals",
+    ),
+    pytest.param(
+        "metadata.vip",
+        "boolean",
+        "equals",
+        True,
+        "span_attr_bool[%(latest_filter_key_0)s] = %(latest_filter_param_0)s",
+        {"latest_filter_param_0": 1},
+        id="boolean-equals",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "compile_plans", [compile_trace_filter_plans, compile_span_filter_plans]
+)
+@pytest.mark.parametrize(
+    "key,filter_type,filter_op,filter_value,comparison,expected_params",
+    _METADATA_SCALAR_CASES,
+)
+def test_dotted_metadata_scalar_plan_uses_typed_map_with_bound_key(
+    compile_plans,
+    key,
+    filter_type,
+    filter_op,
+    filter_value,
+    comparison,
+    expected_params,
+) -> None:
+    item = _attribute_filter(
+        key=key, filter_type=filter_type, filter_op=filter_op, filter_value=filter_value
+    )
+    plan = compile_plans(FilterListField().run_validation([item]))[0]
+
+    map_column = comparison.split("[", 1)[0]
+    assert (
+        f"mapContains({map_column}, %(latest_filter_key_0)s) AND {comparison}"
+        in plan.seed_predicate
+    )
+    latest_comparison = comparison.replace(
+        f"{map_column}[%(latest_filter_key_0)s]", "latest_attr_value_0"
+    )
+    assert plan.predicate == f"latest_attr_exists_0 AND {latest_comparison}"
+    assert key not in plan.seed_predicate
+    assert "span_attr_str" not in plan.seed_predicate
+    assert plan.params["latest_filter_key_0"] == key
+    for param, value in expected_params.items():
+        assert plan.params[param] == value
+        assert type(plan.params[param]) is type(value)
+
+
+@pytest.mark.parametrize(
+    "key,filter_type,filter_op,filter_value,comparison,expected_params",
+    _METADATA_SCALAR_CASES,
+)
+def test_dotted_metadata_scalar_v2_span_seed_uses_ch25_typed_map(
+    key, filter_type, filter_op, filter_value, comparison, expected_params
+) -> None:
+    item = _attribute_filter(
+        key=key, filter_type=filter_type, filter_op=filter_op, filter_value=filter_value
+    )
+    builder = SpanListQueryBuilderV2(
+        project_id=PROJECT_ID, filters=[_time_filter(), item]
+    )
+
+    sql, params = builder.build_filter_seed_page(
+        slice_start=START, slice_end=END, limit=200
+    )
+
+    v2_map = {"span_attr_num": "attrs_number", "span_attr_bool": "attrs_bool"}
+    map_column = comparison.split("[", 1)[0]
+    assert f"mapContains({v2_map[map_column]}, %(latest_filter_key_0)s)" in sql
+    assert comparison.replace(map_column, v2_map[map_column]) in sql
+    assert key not in sql
+    assert params["latest_filter_key_0"] == key
+    for param, value in expected_params.items():
+        assert params[param] == value
 
 
 def test_raw_call_type_span_attribute_remains_separate() -> None:

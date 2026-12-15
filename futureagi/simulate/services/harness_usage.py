@@ -4,27 +4,582 @@ from __future__ import annotations
 
 import json
 import logging
-from decimal import Decimal
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
 from uuid import UUID, uuid5
 
+from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
+from django.db.models import DecimalField, FloatField, Sum, Value
+from django.db.models.expressions import RawSQL
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+from simulate.models import (
+    CallExecution,
+    HarnessSourceScenarioGeneration,
+    HostedHarnessAttempt,
+    HostedHarnessBuilderTurnUsage,
+    HostedHarnessCleanupReceipt,
+    HostedHarnessConversationMessage,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    SimulationRunPolicy,
+    TestExecution,
+)
 from simulate.services.harness_environment import _VOICE_CONNECTORS
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    PLATFORM_FAILURE_DOMAINS,
+    HostedHarnessError,
+)
+from simulate.services.voice_billing import (
+    billable_voice_sim_seconds,
+    voice_sim_seconds_to_minutes,
+)
 from tfc.ee_gating import is_oss
 
 _ACTIONS = frozenset({"agent_fix", "harness_authoring", "text_call", "voice_call"})
 _REPORT_KEY = "usage_reports"
 _AUTHORING_REPORT_KEY = "authoring_usage_reports"
-_NON_BILLABLE_FAILURE_DOMAINS = frozenset(
-    {"infrastructure", "connectivity", "platform_sync"}
+NATIVE_RUN_BUDGET_KEY = "run_budget"
+_EXCLUDED_FAILURE_DOMAINS = tuple(sorted(PLATFORM_FAILURE_DOMAINS))
+_TERMINAL_JOB_STATES = frozenset(
+    {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
+)
+_ACTIVE_JOB_STATES = tuple(
+    state
+    for state in HostedHarnessJob.State.values
+    if state not in _TERMINAL_JOB_STATES
+)
+_SETTLED_EXECUTION_STATUSES = frozenset(
+    {
+        TestExecution.ExecutionStatus.COMPLETED,
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    }
 )
 
 logger = logging.getLogger(__name__)
+
+
+SIMULATION_CREDIT_USD = Decimal("0.01")
+SIMULATION_CREDITS_PER_USD = Decimal("100")
+
+
+def credits_decimal(usd: Decimal | int | float | None) -> Decimal:
+    """Convert US dollars to simulation credits as an exact 2-decimal Decimal (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
+    quantized_usd = Decimal(str(usd or 0)).quantize(Decimal("0.0001"))
+    return (quantized_usd * SIMULATION_CREDITS_PER_USD).quantize(Decimal("0.01"))
+
+
+def credits_of(usd: Decimal | int | float | None) -> float:
+    """Convert US dollars to simulation credits (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
+    return float(credits_decimal(usd))
+
+
+def usd_from_simulation_credits(
+    credits: Decimal | int | float | None,
+) -> Decimal:
+    """Convert simulation credits ($0.01 each) back to exact US dollars (Pricing V2 $1.00 credit scale)."""
+    return (Decimal(str(credits or 0)) * SIMULATION_CREDIT_USD).quantize(
+        Decimal("0.0001")
+    )
+
+
+def workspace_max_run_credits(workspace_id: Any) -> int | None:
+    """The workspace's configured per-run credit ceiling, or None when unset."""
+    if not workspace_id:
+        return None
+    return (
+        SimulationRunPolicy.no_workspace_objects.filter(workspace_id=workspace_id)
+        .values_list("max_run_credits", flat=True)
+        .first()
+    )
+
+
+_V2_DIMENSION_ALIASES = {
+    "text_sim_tokens": "simulate_text_tokens",
+    "voice_sim_minutes": "voice_sim_minutes",
+}
+
+
+def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
+    """Resolve the Pricing V2 unit rate for a Simulate dimension when the Cloud
+    Pricing V2 catalog is installed (e.g. $0.25/min voice on Developer/Team,
+    $0.20/min on Business, preserving any configured RL/Simulate markup) so
+    per-run caps, provisional holds, and native runs match the V2 invoice."""
+    try:
+        from ee.cloud.billing import pricing_v2 as pv2
+    except ImportError:
+        return None
+
+    catalog_error = getattr(pv2, "CatalogError", None)
+    load_errors: tuple[type[BaseException], ...] = (ImportError, OSError, ValueError)
+    if isinstance(catalog_error, type) and issubclass(catalog_error, BaseException):
+        load_errors = (*load_errors, catalog_error)
+    try:
+        cat = pv2.load_catalog()
+    except load_errors:
+        return None
+
+    v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
+    rate_cfg = getattr(cat, "usage_rates", {}).get(v2_dim)
+    if rate_cfg is None:
+        return None
+
+    v2_plan = "developer"
+    if org_id:
+        try:
+            from ee.cloud.billing import billing_v2_views
+
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=org_id).first()
+            if org is not None:
+                sub = billing_v2_views._subscription(org)
+                state = billing_v2_views.state_for(org, sub, cat)
+                if isinstance(state, dict) and state.get("plan"):
+                    v2_plan = str(state["plan"])
+        except (ImportError, LookupError, TypeError, ValueError):
+            logger.debug("v2_plan_lookup_skipped org_id=%s", org_id)
+
+    base_usd: Decimal | None = None
+    plan_usd = getattr(rate_cfg, "plan_usd", None)
+    if plan_usd and v2_plan in plan_usd:
+        base_usd = Decimal(str(plan_usd[v2_plan]))
+    elif getattr(rate_cfg, "usd", None) is not None:
+        base_usd = Decimal(str(rate_cfg.usd))
+    elif getattr(rate_cfg, "tiers", None):
+        for _up_to, tier_usd in rate_cfg.tiers:
+            if tier_usd is not None and Decimal(str(tier_usd)) > 0:
+                base_usd = Decimal(str(tier_usd))
+                break
+    if base_usd is None:
+        return None
+
+    # Preserve Founder's 1.2x RL/Simulate pricing multiplier when declared
+    # on the rate or catalog without overriding explicit plan_usd rates.
+    multiplier = getattr(rate_cfg, "rl_simulate_markup", None)
+    if multiplier is None and not (plan_usd and v2_plan in plan_usd):
+        multiplier = getattr(cat, "rl_simulate_markup", None)
+    if multiplier is not None:
+        return base_usd * Decimal(str(multiplier))
+    return base_usd
+
+
+def _job_org_id(job: HostedHarnessJob) -> str | None:
+    org_id = getattr(job, "organization_id", None)
+    if org_id:
+        return str(org_id)
+    workspace_id = getattr(job, "workspace_id", None)
+    if workspace_id:
+        try:
+            from django.db import DatabaseError
+
+            from accounts.models.workspace import Workspace
+
+            org_pk = (
+                Workspace.all_objects.filter(id=workspace_id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+            if org_pk:
+                return str(org_pk)
+        except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
+            return None
+    return None
+
+
+def _execution_org_id(test_execution_id: Any) -> str | None:
+    if not test_execution_id:
+        return None
+    try:
+        from django.core.exceptions import ValidationError
+        from django.db import DatabaseError
+
+        row = (
+            TestExecution.no_workspace_objects.filter(id=test_execution_id)
+            .values_list(
+                "run_test__organization_id", "agent_definition__organization_id"
+            )
+            .first()
+        )
+        if row:
+            org_pk = row[0] or row[1]
+            if org_pk:
+                return str(org_pk)
+    except (
+        DatabaseError,
+        ValidationError,
+        ImportError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
+        return None
+    return None
+
+
+def dimension_unit_usd(
+    dimension: str,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> Decimal:
+    """List-rate US dollar price per unit for a billing dimension.
+
+    Shared by admission checks, in-flight provisional holds, native simulation
+    budget checks, and final invoice pricing. Prefers the org's active Pricing
+    V2 plan rate when available, falling back to BillingConfig's first paid
+    tier (preserving any RL/Simulate markup on the config when present).
+    """
+    if is_oss():
+        return Decimal(0)
+    if config is None:
+        v2_rate = _v2_dimension_unit_usd(dimension, org_id=org_id)
+        if v2_rate is not None:
+            return v2_rate
+        from ee.usage.services.config import BillingConfig
+
+        config = BillingConfig.get()
+    return _paid_unit_usd(config, dimension)
+
+
+def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
+    """Convert raw LLM USD cost to billed AI credits; 0.0 when cloud billing is inactive."""
+    if not is_cloud_billing_active():
+        return 0.0
+    from ee.usage.services.config import BillingConfig
+
+    return float(BillingConfig.get().calculate_ai_credits(usd or 0))
+
+
+def resolve_run_limit(
+    workspace_id: Any,
+    requested_max_credits: int | None,
+    *,
+    apply_policy: bool,
+    voice: bool,
+    clamp_to_policy: bool = False,
+    org_id: str | None = None,
+) -> int | None:
+    """Resolve and validate a run's credit limit against cloud billing, workspace policy,
+    and dimension pricing.
+
+    - On OSS or self-hosted EE, an explicit limit is refused (`run_limit_unavailable`);
+      omitted limits resolve to None so runs still start.
+    - When `apply_policy` is True, an omitted limit defaults to the workspace ceiling,
+      and a requested limit above the ceiling is refused (`run_limit_over_policy`) unless
+      `clamp_to_policy` is True (used by Run again), in which case it clamps to the ceiling.
+    - Any resolved limit requires a non-zero list rate for the run's dimension
+      (`run_limit_unpriced`); a run without a limit still starts.
+    """
+    if not is_cloud_billing_active():
+        if requested_max_credits is not None:
+            raise HostedHarnessError(
+                "run_limit_unavailable",
+                "Run credit limits are only available with cloud billing.",
+                status_code=422,
+            )
+        return None
+
+    if apply_policy:
+        policy_max = workspace_max_run_credits(workspace_id)
+        if requested_max_credits is not None:
+            if policy_max is not None and requested_max_credits > policy_max:
+                if clamp_to_policy:
+                    resolved: int | None = policy_max
+                else:
+                    raise HostedHarnessError(
+                        "run_limit_over_policy",
+                        f"Run limit cannot exceed the workspace maximum of {policy_max} credits.",
+                        status_code=422,
+                        details={"max_allowed": policy_max},
+                    )
+            else:
+                resolved = requested_max_credits
+        else:
+            resolved = policy_max
+    else:
+        resolved = requested_max_credits
+
+    if resolved is not None:
+        dimension = "voice_sim_minutes" if voice else "text_sim_tokens"
+        resolved_org_id: str | None = str(org_id) if org_id else None
+        if resolved_org_id is None and workspace_id is not None:
+            try:
+                from accounts.models.workspace import Workspace
+
+                org_pk = (
+                    Workspace.all_objects.filter(id=workspace_id)
+                    .values_list("organization_id", flat=True)
+                    .first()
+                )
+                if org_pk:
+                    resolved_org_id = str(org_pk)
+            except (ImportError, LookupError, TypeError, ValueError):
+                resolved_org_id = None
+        try:
+            unit_usd = dimension_unit_usd(dimension, org_id=resolved_org_id)
+        except Exception as exc:
+            logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
+            raise HostedHarnessError(
+                "run_limit_unpriced",
+                f"No price is set for {'voice' if voice else 'text'} simulation; "
+                "cannot enforce a credit limit.",
+                status_code=422,
+            ) from exc
+        if unit_usd <= 0:
+            raise HostedHarnessError(
+                "run_limit_unpriced",
+                f"No price is set for {'voice' if voice else 'text'} simulation; "
+                "cannot enforce a credit limit.",
+                status_code=422,
+            )
+    return resolved
+
+
+def _action_sum_sql(action: str) -> RawSQL:
+    return RawSQL(
+        "(SELECT COALESCE(SUM("
+        "  CASE "
+        "    WHEN jsonb_typeof(record) = 'object' "
+        "      AND record->>'action' = %s "
+        "      AND (record->>'amount') ~ '^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)$' "
+        "      AND (record->>'failure_domain' IS NULL "
+        "           OR NOT (record->>'failure_domain' = ANY(%s))) "
+        "    THEN (record->>'amount')::numeric "
+        "    ELSE 0 "
+        "  END"
+        "), 0) "
+        "FROM jsonb_array_elements("
+        "  CASE "
+        "    WHEN jsonb_typeof(usage_report->'records') = 'array' "
+        "    THEN usage_report->'records' "
+        "    ELSE '[]'::jsonb "
+        "  END"
+        ") AS record)",
+        (action, list(_EXCLUDED_FAILURE_DOMAINS)),
+        output_field=DecimalField(max_digits=20, decimal_places=6),
+    )
+
+
+def _sum_legacy_reports(legacy_reports: Any) -> dict[str, Decimal]:
+    usage = {
+        "text_sim_tokens": Decimal(0),
+        "voice_sim_minutes": Decimal(0),
+    }
+    if not isinstance(legacy_reports, dict):
+        return usage
+    for report in legacy_reports.values():
+        if not isinstance(report, dict):
+            continue
+        records = report.get("records")
+        if not isinstance(records, list):
+            continue
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            try:
+                amount = Decimal(str(item.get("amount") or 0))
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+            if amount <= 0:
+                continue
+            if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+                continue
+            action = item.get("action")
+            if action == "text_call":
+                usage["text_sim_tokens"] += amount
+            elif action == "voice_call":
+                usage["voice_sim_minutes"] += amount
+    return usage
+
+
+def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
+    """Derive provisional simulation usage directly from attempt usage reports in Postgres.
+
+    Skips zero-amount records and platform-failure domains so ingestion never depends on
+    pricing and no stored counter can drift from usage reports.
+    """
+    attempts = HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id=job.id, usage_report__isnull=False
+    )
+    totals = attempts.aggregate(
+        text_sim_tokens=Coalesce(
+            Sum(_action_sum_sql("text_call")),
+            Value(Decimal(0)),
+            output_field=DecimalField(max_digits=20, decimal_places=6),
+        ),
+        voice_sim_minutes=Coalesce(
+            Sum(_action_sum_sql("voice_call")),
+            Value(Decimal(0)),
+            output_field=DecimalField(max_digits=20, decimal_places=6),
+        ),
+    )
+    usage = {
+        "text_sim_tokens": Decimal(totals["text_sim_tokens"] or 0),
+        "voice_sim_minutes": Decimal(totals["voice_sim_minutes"] or 0),
+    }
+    # Legacy jobs before attempt.usage_report kept reports inside job.payload.metadata.
+    if usage["text_sim_tokens"] == 0 and usage["voice_sim_minutes"] == 0:
+        legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
+            _REPORT_KEY
+        ) or {}
+        if (
+            isinstance(legacy_reports, dict)
+            and legacy_reports
+            and not attempts.exists()
+        ):
+            return _sum_legacy_reports(legacy_reports)
+    return usage
+
+
+def provisional_sim_usage_batch(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[UUID, dict[str, Decimal]]:
+    """Derive provisional simulation usage for many jobs in one Postgres query."""
+    if not jobs:
+        return {}
+    job_ids = [job.id for job in jobs]
+    rows = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id__in=job_ids, usage_report__isnull=False
+        )
+        .values("job_id")
+        .annotate(
+            text_sim_tokens=Coalesce(
+                Sum(_action_sum_sql("text_call")),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+            voice_sim_minutes=Coalesce(
+                Sum(_action_sum_sql("voice_call")),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+        )
+    )
+    by_job: dict[UUID, dict[str, Decimal]] = {}
+    for row in rows:
+        by_job[row["job_id"]] = {
+            "text_sim_tokens": Decimal(row["text_sim_tokens"] or 0),
+            "voice_sim_minutes": Decimal(row["voice_sim_minutes"] or 0),
+        }
+    out: dict[UUID, dict[str, Decimal]] = {}
+    for job in jobs:
+        if job.id in by_job:
+            out[job.id] = by_job[job.id]
+            continue
+        legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
+            _REPORT_KEY
+        ) or {}
+        out[job.id] = _sum_legacy_reports(legacy_reports)
+    return out
+
+
+def provisional_sim_usd(
+    job: HostedHarnessJob, *, config: Any | None = None
+) -> tuple[Decimal, dict[str, Decimal]]:
+    """Price derived provisional simulation usage at the org's active plan rates in US dollars."""
+    usage = provisional_sim_usage(job)
+    if is_oss():
+        return Decimal("0.0000"), usage
+    org_id = _job_org_id(job)
+    text_rate = dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config)
+    voice_rate = dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
+    usd = (
+        usage["text_sim_tokens"] * text_rate + usage["voice_sim_minutes"] * voice_rate
+    ).quantize(Decimal("0.0001"))
+    return usd, usage
+
+
+def provisional_sim_usd_batch(
+    jobs: Sequence[HostedHarnessJob], *, config: Any | None = None
+) -> dict[UUID, tuple[Decimal, dict[str, Decimal]]]:
+    """Price provisional simulation usage for many jobs in one DB query using org plan rates."""
+    if not jobs:
+        return {}
+    usages = provisional_sim_usage_batch(jobs)
+    if is_oss():
+        return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
+    rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
+    out: dict[UUID, tuple[Decimal, dict[str, Decimal]]] = {}
+    for job in jobs:
+        usage = usages[job.id]
+        org_id = _job_org_id(job)
+        if org_id not in rate_cache:
+            rate_cache[org_id] = (
+                dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
+                dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
+            )
+        text_rate, voice_rate = rate_cache[org_id]
+        out[job.id] = (
+            (
+                usage["text_sim_tokens"] * text_rate
+                + usage["voice_sim_minutes"] * voice_rate
+            ).quantize(Decimal("0.0001")),
+            usage,
+        )
+    return out
+
+
+def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
+    """Option A eval-lag projection: hold Epoch's worst-case eval cost for each call with
+    a billable receipt whose evals have not finished yet, plus one for the asking call."""
+    if not job.run_test_id:
+        return Decimal("0.0000")
+    from simulate.services.harness_evals import runnable_eval_config_ids
+
+    runnable_eval_count = len(runnable_eval_config_ids(job.run_test_id))
+    if runnable_eval_count == 0:
+        return Decimal("0.0000")
+    rows = HostedHarnessReceipt.no_workspace_objects.filter(
+        job_id=job.id,
+        execution__call_execution__isnull=False,
+    ).values_list(
+        "execution__call_execution_id",
+        "status",
+        "body__call",
+        "body__failure__domain",
+        "execution__call_execution__status",
+        "execution__call_execution__call_metadata__eval_completed",
+    )
+    pending_call_ids = {
+        call_id
+        for (
+            call_id,
+            receipt_status,
+            call_obj,
+            failure_domain,
+            call_status,
+            eval_completed,
+        ) in rows
+        if is_billable_receipt(receipt_status, call_obj, failure_domain)
+        and call_status
+        not in (
+            CallExecution.CallStatus.FAILED,
+            CallExecution.CallStatus.CANCELLED,
+        )
+        and eval_completed is not True
+    }
+    pending = len(pending_call_ids) + 1
+    per_eval_usd = Decimal(
+        str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
+    )
+    return (Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd).quantize(
+        Decimal("0.0001")
+    )
 
 
 def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
@@ -33,19 +588,316 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
+        limit_hit = False
+        if (
+            decision["allowed"]
+            and job.max_credits is not None
+            and is_cloud_billing_active()
+        ):
+            try:
+                # Savepoint isolates any DatabaseError so job.save() still commits the
+                # fail-closed 402 refusal instead of aborting the outer transaction.
+                with transaction.atomic():
+                    sim_usd, _ = provisional_sim_usd(job)
+                    eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
+                        Decimal("0.0001")
+                    )
+                    spent_credits = credits_of(sim_usd + eval_usd)
+                    hold_usd = pending_eval_hold_usd(job)
+                    projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+            except Exception:
+                # Fail closed with a 402 body rather than a 5xx: ALK retries 5xx six times.
+                logger.exception("harness_usage_check_pricing_failed job_id=%s", job.id)
+                decision = {
+                    "allowed": False,
+                    "error_code": "usage_check_failed",
+                    "reason": "Unable to verify run credit limit right now.",
+                }
+            else:
+                if projected_credits >= job.max_credits:
+                    limit_hit = True
+                    decision = {
+                        "allowed": False,
+                        "error_code": "RUN_CREDIT_LIMIT",
+                        "reason": (
+                            f"This run reached its limit of {job.max_credits} credits."
+                        ),
+                        "current_usage": spent_credits,
+                        "limit": float(job.max_credits),
+                    }
         metadata = dict(job.payload.get("metadata") or {})
+        update_fields: list[str] = []
         if not decision["allowed"]:
             metadata["usage_limit"] = decision
+            job.payload = {**job.payload, "metadata": metadata}
+            update_fields.append("payload")
+            if limit_hit and job.limit_reached_at is None:
+                job.limit_reached_at = timezone.now()
+                update_fields.append("limit_reached_at")
         elif "usage_limit" in metadata:
             metadata.pop("usage_limit")
-        else:
-            return decision
-        job.payload = {**job.payload, "metadata": metadata}
-        job.save(update_fields=["payload", "updated_at"])
+            job.payload = {**job.payload, "metadata": metadata}
+            update_fields.append("payload")
+        if update_fields:
+            update_fields.append("updated_at")
+            job.save(update_fields=update_fields)
     return decision
 
 
-def check_harness_action(organization_id: str, action: str) -> dict:
+def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
+    """Derive billed simulation usage for a native (non-hosted) TestExecution.
+
+    Matches the VOICE_CALL usage event and the rate card: each voice call with
+    `duration_seconds > 0` bills per second with a 10-second minimum. Seconds
+    are summed first and turned into `voice_sim_minutes` once.
+    """
+    voice_seconds = Decimal(0)
+    rows = CallExecution.no_workspace_objects.filter(
+        test_execution_id=test_execution_id,
+        deleted=False,
+        duration_seconds__gt=0,
+    ).values_list("simulation_call_type", "duration_seconds")
+    for call_type, duration_seconds in rows:
+        if call_type == CallExecution.SimulationCallType.VOICE and duration_seconds:
+            voice_seconds += billable_voice_sim_seconds(duration_seconds)
+    return {
+        "text_sim_tokens": Decimal(0),
+        "voice_sim_minutes": voice_sim_seconds_to_minutes(voice_seconds),
+    }
+
+
+def native_sim_usd(
+    test_execution_id: Any,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> tuple[Decimal, dict[str, Decimal]]:
+    usage = native_sim_usage(test_execution_id)
+    if is_oss():
+        return Decimal("0.0000"), usage
+    resolved_org_id = str(org_id) if org_id else _execution_org_id(test_execution_id)
+    voice_rate = dimension_unit_usd(
+        "voice_sim_minutes", org_id=resolved_org_id, config=config
+    )
+    usd = (usage["voice_sim_minutes"] * voice_rate).quantize(Decimal("0.0001"))
+    return usd, usage
+
+
+def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
+    """Option A eval-lag projection for a native voice run."""
+    if not execution.run_test_id:
+        return Decimal("0.0000")
+    from simulate.services.harness_evals import runnable_eval_config_ids
+
+    runnable_eval_count = len(runnable_eval_config_ids(execution.run_test_id))
+    if runnable_eval_count == 0:
+        return Decimal("0.0000")
+    pending_calls = (
+        CallExecution.no_workspace_objects.filter(
+            test_execution_id=execution.id,
+            deleted=False,
+            duration_seconds__gt=0,
+        )
+        .exclude(
+            status__in=(
+                CallExecution.CallStatus.FAILED,
+                CallExecution.CallStatus.CANCELLED,
+            )
+        )
+        .exclude(call_metadata__eval_completed=True)
+        .count()
+    )
+    pending = pending_calls + 1
+    per_eval_usd = Decimal(
+        str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
+    )
+    return (Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd).quantize(
+        Decimal("0.0001")
+    )
+
+
+def _mark_native_call_usage_exhausted(call_id: Any) -> None:
+    """Stamp a refused native call as unstarted due to usage exhaustion."""
+    from simulate.services.scoring_status import locked_call_metadata_update
+
+    def _mark_exhausted(call_meta: dict[str, Any]) -> None:
+        call_meta["failure_code"] = "usage_exhausted"
+        call_meta["failure_domain"] = "platform_sync"
+
+    try:
+        locked_call_metadata_update(call_id, _mark_exhausted)
+    except Exception:
+        logger.exception("native_run_mark_call_exhausted_failed call_id=%s", call_id)
+
+
+def record_native_org_usage_refusal(
+    test_execution_id: Any,
+    *,
+    call_id: Any | None = None,
+    error_code: str | None = None,
+    reason: str = "Usage limit exceeded",
+) -> None:
+    """Record an organization-level usage refusal on a native run and its call so
+    `stopped_by`, `not_started`, and Resume treat org-limit stops consistently."""
+    if test_execution_id:
+        with transaction.atomic():
+            execution = (
+                TestExecution.no_workspace_objects.select_for_update()
+                .filter(id=test_execution_id)
+                .first()
+            )
+            if execution is not None:
+                metadata = dict(execution.execution_metadata or {})
+                existing_budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if isinstance(existing_budget, dict) or is_cloud_billing_active():
+                    budget = (
+                        dict(existing_budget)
+                        if isinstance(existing_budget, dict)
+                        else {"max_credits": None, "eval_cost_usd": "0.0000"}
+                    )
+                    budget["usage_limit"] = {
+                        "allowed": False,
+                        "error_code": error_code or "ORG_USAGE_LIMIT",
+                        "reason": reason or "Usage limit exceeded",
+                    }
+                    metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                    execution.execution_metadata = metadata
+                    execution.save(update_fields=["execution_metadata", "updated_at"])
+    if call_id:
+        _mark_native_call_usage_exhausted(call_id)
+
+
+def check_native_run_usage(
+    test_execution_id: Any, *, call_id: Any | None = None
+) -> dict[str, Any]:
+    """Per-call credit limit admission check for native voice runs."""
+    if not test_execution_id or not is_cloud_billing_active():
+        return {"allowed": True}
+    with transaction.atomic():
+        execution = (
+            TestExecution.no_workspace_objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if execution is None:
+            return {"allowed": True}
+        metadata = dict(execution.execution_metadata or {})
+        budget = dict(metadata.get(NATIVE_RUN_BUDGET_KEY) or {})
+        max_credits = budget.get("max_credits")
+        if max_credits is None:
+            return {"allowed": True}
+        limit_hit = False
+        decision: dict[str, Any] = {"allowed": True}
+        try:
+            with transaction.atomic():
+                sim_usd, _ = native_sim_usd(execution.id)
+                eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
+                    Decimal("0.0001")
+                )
+                spent_credits = credits_of(sim_usd + eval_usd)
+                hold_usd = native_pending_eval_hold_usd(execution)
+                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+        except Exception:
+            logger.exception(
+                "native_run_usage_check_pricing_failed test_execution_id=%s",
+                execution.id,
+            )
+            decision = {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+            }
+        else:
+            if projected_credits >= max_credits:
+                limit_hit = True
+                decision = {
+                    "allowed": False,
+                    "error_code": "RUN_CREDIT_LIMIT",
+                    "reason": f"This run reached its limit of {max_credits} credits.",
+                    "current_usage": spent_credits,
+                    "limit": float(max_credits),
+                }
+        changed = False
+        if not decision["allowed"]:
+            budget["usage_limit"] = decision
+            if limit_hit and not budget.get("limit_reached_at"):
+                budget["limit_reached_at"] = timezone.now().isoformat()
+            changed = True
+        elif "usage_limit" in budget:
+            budget.pop("usage_limit", None)
+            changed = True
+        if changed:
+            metadata[NATIVE_RUN_BUDGET_KEY] = budget
+            execution.execution_metadata = metadata
+            execution.save(update_fields=["execution_metadata", "updated_at"])
+
+    if not decision["allowed"] and call_id:
+        _mark_native_call_usage_exhausted(call_id)
+    return decision
+
+
+ORG_USAGE_ADMISSION_LOCK_PREFIX = "simulate.usage.org_admission:"
+
+
+def lock_org_usage_admission(organization_id: str) -> None:
+    """Acquire the shared per-org transaction advisory lock for simulation run starts."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    advisory_xact_lock(f"{ORG_USAGE_ADMISSION_LOCK_PREFIX}{organization_id}")
+
+
+def _per_call_amount(action: str) -> float:
+    """Return the configured per-call billing amount for *action* (default 1.0)."""
+    if is_oss():
+        return 1.0
+    try:
+        from ee.usage.config.billing_config import BillingConfig
+
+        cfg = BillingConfig.get().get_call_type(action)
+        if cfg.per_call is not None and float(cfg.per_call) > 0:
+            return float(cfg.per_call)
+    except (ImportError, KeyError, TypeError, ValueError):
+        return 1.0
+    return 1.0
+
+
+def _active_in_flight_runs_for_action(
+    organization_id: str,
+    action: str,
+    *,
+    exclude_job_id: Any = None,
+) -> int:
+    """Count non-terminal hosted harness call runs already admitted for *organization_id*
+    on the given call rail (``voice_call`` or ``text_call``) in one index-friendly query."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    qs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id=organization_id,
+            state__in=_ACTIVE_JOB_STATES,
+            environment_id__isnull=False,
+        )
+        .select_related("environment")
+        .only("id", "stage_outputs", "environment_id", "environment__stage_outputs")
+    )
+    if exclude_job_id is not None:
+        qs = qs.exclude(id=exclude_job_id)
+    count = 0
+    for active in qs:
+        target = active.environment if active.environment is not None else active
+        active_action = (
+            "voice_call"
+            if _resolve_scenario_modality(target, {}) == "voice"
+            else "text_call"
+        )
+        if active_action == action:
+            count += 1
+    return count
+
+
+def check_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> dict:
     if action not in _ACTIONS:
         raise HostedHarnessError(
             "usage_action_invalid", "Unsupported hosted harness usage action."
@@ -54,11 +906,21 @@ def check_harness_action(organization_id: str, action: str) -> dict:
         return {"allowed": True}
     from ee.usage.services.metering import check_usage
 
+    if amount:
+        return check_usage(organization_id, action, amount=amount).model_dump(
+            mode="json"
+        )
     return check_usage(organization_id, action).model_dump(mode="json")
 
 
-def _require_harness_action(organization_id: str, action: str) -> None:
-    decision = check_harness_action(organization_id, action)
+def _require_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> None:
+    decision = (
+        check_harness_action(organization_id, action, amount=amount)
+        if amount
+        else check_harness_action(organization_id, action)
+    )
     if decision["allowed"]:
         return
     from ee.usage.exceptions import UsageLimitExceeded
@@ -69,7 +931,8 @@ def _require_harness_action(organization_id: str, action: str) -> None:
 
 def usage_limit_error(exc: Exception) -> HostedHarnessError | None:
     """A usage refusal as a hosted harness error, for a caller that reads only that shape:
-    the fix engine tells the organization's plan limit apart from the fix's own budget."""
+    the fix engine tells the organization's plan limit apart from the fix's own budget.
+    """
     if is_oss():
         return None
     from ee.usage.exceptions import UsageLimitExceeded
@@ -98,6 +961,40 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
         "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
     )
     _require_harness_action(str(job.organization_id), action)
+
+
+def admit_harness_call_run(
+    job: HostedHarnessJob,
+    *,
+    as_harness_error: bool = False,
+    exclude_job_id: Any = None,
+    lock_already_held: bool = False,
+) -> None:
+    """Serialize simulation call-run admission per organization and reserve
+    against in-flight runs so concurrent starts cannot overshoot the usage limit."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    org_id = str(job.organization_id)
+    if not lock_already_held:
+        lock_org_usage_admission(org_id)
+    action = (
+        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+    )
+    in_flight = _active_in_flight_runs_for_action(
+        org_id, action, exclude_job_id=exclude_job_id
+    )
+    try:
+        if in_flight == 0:
+            require_harness_call_usage(job)
+        else:
+            reserved_amount = (in_flight + 1) * _per_call_amount(action)
+            _require_harness_action(org_id, action, amount=reserved_amount)
+    except Exception as exc:
+        if as_harness_error:
+            refusal = usage_limit_error(exc)
+            if refusal is not None:
+                raise refusal from exc
+        raise
 
 
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
@@ -179,8 +1076,9 @@ def record_harness_usage(
                     )
                 normalized = old
         new_record_ids = frozenset(by_id) - frozenset(previous)
-        current.usage_report = normalized
-        current.save(update_fields=["usage_report", "updated_at"])
+        if current.usage_report != normalized:
+            current.usage_report = normalized
+            current.save(update_fields=["usage_report", "updated_at"])
         if emit:
             transaction.on_commit(
                 lambda: emit_harness_usage(
@@ -189,6 +1087,7 @@ def record_harness_usage(
                     record_ids=new_record_ids,
                 )
             )
+    attempt.usage_report = normalized
     return {"accepted": True}
 
 
@@ -198,32 +1097,109 @@ def is_billable_receipt(status: str, call: object, failure_domain: str | None) -
     return (
         status != "skipped"
         and bool(call)
-        and failure_domain not in _NON_BILLABLE_FAILURE_DOMAINS
+        and failure_domain not in PLATFORM_FAILURE_DOMAINS
     )
 
 
-def _billable_records(
+def _expected_harness_call_action(job: HostedHarnessJob) -> str:
+    """Server-decided billing action for a hosted harness call.
+
+    The modality the job was submitted with (its stored request, the one its
+    usage admission checked) comes first, as at scenario provisioning; then
+    the modality its code was authored as; text otherwise.
+    """
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    metadata = payload.get("metadata") or {}
+    config = (payload.get("agent") or {}).get("config") or {}
+    declared = ""
+    if isinstance(metadata, dict) and isinstance(config, dict):
+        declared = str(metadata.get("modality") or config.get("modality") or "")
+    return (
+        "voice_call"
+        if _resolve_scenario_modality(job, {"modality": declared.lower()}) == "voice"
+        else "text_call"
+    )
+
+
+def _server_measured_call_usage(
+    receipt: HostedHarnessReceipt | None, expected_action: str
+) -> tuple[float | int, str] | None:
+    """Measure a hosted call from server-side records when guest action disagrees.
+
+    Voice calls are billed in minutes from ``CallExecution.duration_seconds``;
+    text calls are billed in tokens from stored ``ChatMessageModel`` rows.
+    """
+    if receipt is None:
+        return None
+    call_execution = None
+    execution = receipt.execution if receipt.execution_id else None
+    if execution is not None:
+        call_execution = execution.call_execution
+    if call_execution is None:
+        scenario = getattr(receipt, "scenario", None)
+        if scenario is not None:
+            call_execution = scenario.call_execution
+    if call_execution is None:
+        return None
+
+    if expected_action == "voice_call":
+        seconds = billable_voice_sim_seconds(call_execution.duration_seconds)
+        if seconds <= 0:
+            return None
+        return float(voice_sim_seconds_to_minutes(seconds)), "minutes"
+
+    if expected_action == "text_call":
+        from simulate.services.test_executor import text_call_usage_totals
+
+        _, total_tokens = text_call_usage_totals(call_execution)
+        if total_tokens <= 0:
+            return None
+        return int(total_tokens), "tokens"
+
+    return None
+
+
+def _billable_records_with_receipts(
     attempt: HostedHarnessAttempt,
     report: dict,
     *,
     record_ids: frozenset[str] | None = None,
+    prefetched_receipts=None,
 ):
-    cached = getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    cached = (
+        prefetched_receipts
+        if prefetched_receipts is not None
+        else getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    )
     receipts = {
-        receipt.execution.execution_key
-        if receipt.execution_id
-        else receipt.scenario.scenario_key: receipt
+        (
+            receipt.execution.execution_key
+            if receipt.execution_id
+            else receipt.scenario.scenario_key
+        ): receipt
         for receipt in (
             cached
             if cached is not None
-            else attempt.result_receipts.select_related("scenario", "execution").all()
+            else attempt.result_receipts.select_related(
+                "scenario",
+                "scenario__call_execution",
+                "execution",
+                "execution__call_execution",
+            ).all()
         )
     }
     history = attempt.receipt_history or {}
+    expected_call_action = _expected_harness_call_action(attempt.job)
     for item in report["records"]:
         if record_ids is not None and item["id"] not in record_ids:
             continue
-        if not item["amount"]:
+        is_mismatched_call = (
+            item.get("action") in ("text_call", "voice_call")
+            and item.get("action") != expected_call_action
+        )
+        if not item["amount"] and not is_mismatched_call:
             continue
         receipt = receipts.get(item["scenario_key"])
         if receipt is not None:
@@ -241,10 +1217,26 @@ def _billable_records(
             (receipt_body.get("failure") or {}).get("domain"),
         ):
             continue
-        if item.get("failure_domain") in _NON_BILLABLE_FAILURE_DOMAINS:
+        if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
             continue
         # Hosted simulator usage is always platform-funded.  Keep the guest field in properties
         # for audit, but never let an untrusted value suppress a billable simulator call.
+        yield item, receipt
+
+
+def _billable_records(
+    attempt: HostedHarnessAttempt,
+    report: dict,
+    *,
+    record_ids: frozenset[str] | None = None,
+    prefetched_receipts=None,
+):
+    for item, _receipt in _billable_records_with_receipts(
+        attempt,
+        report,
+        record_ids=record_ids,
+        prefetched_receipts=prefetched_receipts,
+    ):
         yield item
 
 
@@ -263,6 +1255,14 @@ def _bounded_usage_timestamp(attempt: HostedHarnessAttempt, occurred_at: str):
     return min(max(timestamp, lower), max(lower, upper))
 
 
+def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
+    """Return the deterministic billing ``event_id`` for one usage record on an attempt."""
+    return uuid5(UUID(str(attempt_id)), str(item_id))
+
+
+billable_records = _billable_records
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -275,14 +1275,46 @@ def emit_harness_usage(
     from ee.usage.services.emitter import emit
 
     job = attempt.job
-    for item in _billable_records(attempt, report, record_ids=record_ids):
-        event_id = uuid5(UUID(str(attempt.id)), str(item["id"]))
+    expected_call_action = _expected_harness_call_action(job)
+    for item, receipt in _billable_records_with_receipts(
+        attempt, report, record_ids=record_ids
+    ):
+        event_id = usage_event_id(attempt.id, str(item["id"]))
+        event_type = item["action"]
+        amount = item["amount"]
+        extra_props: dict[str, Any] = {}
+        if (
+            event_type in ("text_call", "voice_call")
+            and event_type != expected_call_action
+        ):
+            logger.warning(
+                "harness_usage_action_mismatch",
+                extra={
+                    "harness_job_id": str(job.id),
+                    "attempt_id": str(attempt.id),
+                    "record_id": str(item["id"]),
+                    "scenario_key": str(item["scenario_key"]),
+                },
+            )
+            measured = _server_measured_call_usage(receipt, expected_call_action)
+            if measured is not None:
+                amount, unit = measured
+                event_type = expected_call_action
+                extra_props = {
+                    "unit": unit,
+                    "measured_by": "server_fallback",
+                    "reported_action": item["action"],
+                }
+            elif not amount:
+                continue
+            # With no server record of the call, the reported call is billed
+            # as reported: a guest's action label never suppresses a charge.
         emit(
             UsageEvent(
                 event_id=str(event_id),
                 org_id=str(job.organization_id),
-                event_type=item["action"],
-                amount=item["amount"],
+                event_type=event_type,
+                amount=amount,
                 timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
                 properties={
                     "source": "rl_environment",
@@ -295,6 +1327,7 @@ def emit_harness_usage(
                     "funding": item["funding"],
                     "outcome": item.get("outcome", "completed"),
                     "failure_domain": item.get("failure_domain"),
+                    **extra_props,
                 },
             )
         )
@@ -385,6 +1418,13 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
         if (record := _authoring_stage_record(item)) is not None
     ]
     if not records:
+        if float(spend.get("total_usd") or 0.0) > 0:
+            # Spent but not priceable (no stage reported tokens): billing nothing must not be quiet.
+            logger.error(
+                "authoring spend has no billable stage attempt=%s total_usd=%s",
+                attempt.id,
+                spend.get("total_usd"),
+            )
         return
     stages = [item["stage"] for item in records]
     if len(stages) != len(set(stages)):
@@ -421,29 +1461,72 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
 
 
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        attribution_enabled,
+    )
+
+    if (
+        attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    ):
+        logger.info(
+            "uncharged authoring attempt=%s incident=%s",
+            attempt.id,
+            attempt.incident_ref,
+        )
+        return
+    if (
+        attribution_enabled()
+        and (
+            attempt.state == HostedHarnessAttempt.State.FAILED
+            or attempt.terminal_stage == "failed"
+        )
+        and attempt.failure_attribution is None
+        and attempt.cleanup_verified_at is None
+    ):
+        return
+    _emit_authoring_records(
+        attempt.job,
+        report,
+        key=UUID(str(attempt.id)),
+        timestamp=attempt.created_at,
+        identity={"attempt_id": str(attempt.id)},
+    )
+
+
+def _emit_authoring_records(
+    job: HostedHarnessJob,
+    report: dict,
+    *,
+    key: UUID,
+    timestamp,
+    identity: dict[str, str],
+) -> None:
+    """One authoring usage event per priced record. Each event id derives from ``key`` and
+    the record's stage, so sending a report again is dropped by the consumer as counted."""
     if is_oss():
         return
     from ee.usage.schemas.event_types import BillingEventType
     from ee.usage.schemas.events import UsageEvent
     from ee.usage.services.emitter import emit
 
-    job = attempt.job
     for item in report["records"]:
         if not item["credits"]:
             continue
-        event_id = uuid5(UUID(str(attempt.id)), f"authoring:{item['stage']}")
+        event_id = uuid5(key, f"authoring:{item['stage']}")
         emit(
             UsageEvent(
                 event_id=str(event_id),
                 org_id=str(job.organization_id),
                 event_type=BillingEventType.HARNESS_AUTHORING,
                 amount=item["credits"],
-                timestamp=attempt.created_at,
+                timestamp=timestamp,
                 properties={
                     "source": "rl_environment",
                     "source_id": str(job.id),
                     "harness_job_id": str(job.id),
-                    "attempt_id": str(attempt.id),
+                    **identity,
                     "workspace_id": str(job.workspace_id or ""),
                     "test_execution_id": str(job.test_execution_id or ""),
                     "phase": "authoring",
@@ -459,7 +1542,328 @@ def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) ->
         )
 
 
+SOURCE_WRITER_STAGE = "reviewed-append"
+
+
+def _positive_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed <= 0:
+        return None
+    return parsed
+
+
+def _source_generation_records(
+    generation_id: Any,
+    attempt_index: int,
+    spend: dict[str, Any] | None,
+    model: str,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    seen_stages: set[str] = set()
+    if isinstance(spend, dict) and isinstance(spend.get("stages"), list):
+        for item in spend["stages"]:
+            if not isinstance(item, dict):
+                logger.error(
+                    "source_writer_stage_invalid generation_id=%s attempt_index=%s",
+                    generation_id,
+                    attempt_index,
+                )
+                continue
+            try:
+                record = _authoring_stage_record(item)
+            except HostedHarnessError as exc:
+                logger.error(
+                    "source_writer_stage_unpriced generation_id=%s attempt_index=%s code=%s",
+                    generation_id,
+                    attempt_index,
+                    exc.code,
+                )
+                continue
+            if record is None:
+                continue
+            stage = record["stage"]
+            if stage in seen_stages:
+                logger.error(
+                    "source_writer_duplicate_stage generation_id=%s attempt_index=%s stage=%s",
+                    generation_id,
+                    attempt_index,
+                    stage,
+                )
+                continue
+            seen_stages.add(stage)
+            records.append(record)
+    if records:
+        return records
+    from ee.usage.services.config import BillingConfig
+
+    fallback_usd = _positive_finite_float(
+        spend.get("total_usd") if isinstance(spend, dict) else None
+    )
+    if fallback_usd is not None:
+        raw_usd = fallback_usd
+        credits = float(BillingConfig.get().calculate_ai_credits(raw_usd))
+        pricing_source = "spend_total_usd"
+    else:
+        raw_usd = 0.0
+        credits = max(1.0, float(BillingConfig.get().calculate_ai_credits(0)))
+        pricing_source = "fallback"
+    logger.warning(
+        "source_writer_spend_fallback generation_id=%s attempt_index=%s "
+        "pricing_source=%s raw_cost_usd=%s credits=%s",
+        generation_id,
+        attempt_index,
+        pricing_source,
+        raw_usd,
+        credits,
+    )
+    return [
+        {
+            "stage": SOURCE_WRITER_STAGE,
+            "model": str(model or "").strip() or "unknown",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "tokens_cached": 0,
+            "cost_usd": raw_usd,
+            "credits": credits,
+            "pricing_source": pricing_source,
+        }
+    ]
+
+
+def record_source_generation_usage(
+    generation: HarnessSourceScenarioGeneration,
+    owner: HostedHarnessJob,
+    *,
+    attempt_index: int,
+    spend: dict[str, Any] | None,
+    model: str = "",
+    executed: bool = True,
+) -> dict[str, Any] | None:
+    """Price one reviewed-source writer attempt, persist its report, and emit billing events."""
+    if is_oss() or not executed:
+        return None
+    records = _source_generation_records(generation.id, attempt_index, spend, model)
+    recorded_at = timezone.now()
+    total_cost_usd = float(
+        sum((Decimal(str(item["cost_usd"])) for item in records), Decimal(0))
+    )
+    total_credits = float(
+        sum((Decimal(str(item["credits"])) for item in records), Decimal(0))
+    )
+    report: dict[str, Any] = json.loads(
+        json.dumps(
+            {
+                "schema_version": "futureagi.harness-authoring-usage.v1",
+                "attempt_index": attempt_index,
+                "recorded_at": recorded_at.isoformat(),
+                "records": records,
+                "total_cost_usd": total_cost_usd,
+                "total_credits": total_credits,
+            },
+            cls=DjangoJSONEncoder,
+        )
+    )
+    with transaction.atomic():
+        current = HarnessSourceScenarioGeneration.objects.select_for_update().get(
+            pk=generation.pk
+        )
+        existing = list(current.usage_reports or [])
+        prior = next(
+            (
+                entry
+                for entry in existing
+                if isinstance(entry, dict)
+                and entry.get("attempt_index") == attempt_index
+            ),
+            None,
+        )
+        if prior is not None:
+            report = prior
+            emit_timestamp = (
+                parse_datetime(str(prior.get("recorded_at") or "")) or recorded_at
+            )
+        else:
+            existing.append(report)
+            current.usage_reports = existing
+            current.save(update_fields=["usage_reports"])
+            emit_timestamp = recorded_at
+    generation.usage_reports = current.usage_reports
+    key = uuid5(
+        UUID(str(generation.id)),
+        f"source-generation-attempt:{attempt_index}",
+    )
+    identity = {
+        "source_generation_id": str(generation.id),
+        "source_review_id": str(generation.review_id),
+        "attempt_index": str(attempt_index),
+    }
+    try:
+        _emit_authoring_records(
+            owner,
+            report,
+            key=key,
+            timestamp=emit_timestamp,
+            identity=identity,
+        )
+    except Exception:  # noqa: BLE001 - billing outages must never drop a writer result
+        logger.exception(
+            "source_generation_usage_emit_failed generation_id=%s attempt_index=%s",
+            generation.id,
+            attempt_index,
+        )
+    return report
+
+
+_READING_PURPOSES = frozenset({"agent", "scan"})
+
+
+def _reading_records(spend: dict) -> list[dict]:
+    records = [
+        record
+        for item in spend.get("stages") or []
+        if isinstance(item, dict) and (record := _authoring_stage_record(item))
+    ]
+    stages = [record["stage"] for record in records]
+    if len(set(stages)) != len(stages):
+        raise HostedHarnessError(
+            "reading_usage_invalid", "Each reading stage must be reported once."
+        )
+    return records
+
+
+def _log_uncharged_reading(
+    *, subject_id, run_id, purpose, spend: dict, check_id=None
+) -> None:
+    """One line per reading while charging is off: what it would have been charged."""
+    try:
+        stages = [
+            {
+                "stage": record["stage"],
+                "model": record["model"],
+                "tokens_in": record["tokens_in"],
+                "tokens_cached": record["tokens_cached"],
+                "tokens_out": record["tokens_out"],
+                "cost_usd": record["cost_usd"],
+                "credits": record["credits"],
+            }
+            for record in _reading_records(spend)
+        ]
+        unpriced = ""
+    except HostedHarnessError as exc:
+        stages, unpriced = [], exc.code
+    logger.info(
+        "agent_reading_not_charged subject_id=%s purpose=%s run_id=%s check_id=%s "
+        "unpriced=%s stages=%s",
+        subject_id,
+        purpose,
+        run_id,
+        check_id or "",
+        unpriced,
+        json.dumps(stages, cls=DjangoJSONEncoder),
+    )
+
+
+def _reading_event_id(subject_id, purpose: str, check_id, stage: str) -> str:
+    """One charge per stage of one check of a subject: the same on every retry of a
+    step inside the check, new when a new check starts. An agent's reading always
+    has one: the background reading that stores a document passes its own workflow
+    run, and a reading called outside a check takes a new id. Only a scan, which has
+    none, names its subject alone."""
+    name = (
+        f"reading:{purpose}:check:{check_id}:{stage}"
+        if check_id
+        else f"reading:{purpose}:{stage}"
+    )
+    return str(uuid5(UUID(str(subject_id)), name))
+
+
+def record_agent_reading_usage(
+    *,
+    organization_id,
+    workspace_id,
+    subject_id,
+    run_id,
+    purpose: str,
+    spend: dict,
+    check_id: str | None = None,
+) -> dict | None:
+    """Price the model stages of one reading of an agent (``purpose`` "agent", the
+    subject its agent version) or one scan for agents ("scan", the subject its scan),
+    and bill them like a build's authoring. Returns the priced report, or None when
+    nothing was billed.
+
+    Nothing is billed while HARNESS_AGENT_READING_CHARGE_ENABLED is off; one log
+    line says what would have been. Each stage's charge is keyed by the subject, the
+    purpose, the check (``check_id``, fixed when the check starts) and the stage,
+    never the run: a retried step, which reads again under a new run id inside the
+    same check, adds none, and a new check of the same version is its own charge.
+    Without a check (a scan), every attempt at the subject's reading is one charge."""
+    if purpose not in _READING_PURPOSES:
+        raise ValueError(f"unknown reading purpose {purpose!r}")
+    if is_oss() or not isinstance(spend, dict):
+        return None
+    if not settings.HARNESS_AGENT_READING_CHARGE_ENABLED:
+        _log_uncharged_reading(
+            subject_id=subject_id,
+            run_id=run_id,
+            purpose=purpose,
+            spend=spend,
+            check_id=check_id,
+        )
+        return None
+    records = _reading_records(spend)
+    if not records:
+        return None
+    report = {
+        "schema_version": "futureagi.harness-authoring-usage.v1",
+        "records": records,
+    }
+    from ee.usage.schemas.event_types import BillingEventType
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    for item in records:
+        if not item["credits"]:
+            continue
+        emit(
+            UsageEvent(
+                event_id=_reading_event_id(
+                    subject_id, purpose, check_id, item["stage"]
+                ),
+                org_id=str(organization_id),
+                event_type=BillingEventType.HARNESS_AUTHORING,
+                amount=item["credits"],
+                timestamp=timezone.now(),
+                properties={
+                    "source": "agent_reading",
+                    "source_id": str(subject_id),
+                    "reading_run_id": str(run_id),
+                    "reading_check_id": str(check_id or ""),
+                    "reading_purpose": purpose,
+                    "workspace_id": str(workspace_id or ""),
+                    "phase": "reading",
+                    "authoring_stage": item["stage"],
+                    "model": item["model"],
+                    "input_tokens": item["tokens_in"],
+                    "output_tokens": item["tokens_out"],
+                    "cached_input_tokens": item["tokens_cached"],
+                    "raw_cost_usd": item["cost_usd"],
+                    "pricing_source": item["pricing_source"],
+                    "complete": spend.get("complete"),
+                },
+            )
+        )
+    return report
+
+
 def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
+    from simulate.services.harness_failure_attribution import attribution_enabled
+
     current = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id)
     job = HostedHarnessJob.all_objects.only("payload").get(id=current.job_id)
     metadata = job.payload.get("metadata") or {}
@@ -468,7 +1872,18 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
         emit_harness_usage(current, report)
-    if not metadata.get("simulation_only"):
+    # Defer authoring usage only while a failed attempt is still in-flight (before
+    # cleanup_verified_at) and awaiting attribution; once settled, never drop billing.
+    authoring_deferred = (
+        attribution_enabled()
+        and (
+            current.state == HostedHarnessAttempt.State.FAILED
+            or current.terminal_stage == "failed"
+        )
+        and current.failure_attribution is None
+        and current.cleanup_verified_at is None
+    )
+    if not metadata.get("simulation_only") and not authoring_deferred:
         authoring = current.authoring_usage_report
         if authoring is None:
             authoring = (metadata.get(_AUTHORING_REPORT_KEY) or {}).get(str(current.id))
@@ -486,7 +1901,151 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
                         "Authoring usage could not be finalized for attempt %s",
                         current.id,
                     )
-    price_fix_check_run(current.job_id)
+    price_run(current.job_id)
+
+
+# The stage name a builder turn run outside any attempt is priced and billed under.
+BUILDER_TURN_STAGE = "builder-turn"
+
+
+def bill_builder_turn(conversation_id: str, payload: dict) -> None:
+    """Bill a builder chat turn run outside any attempt, priced as a build stage is.
+
+    Such a turn runs in a chat sandbox of its own, so no attempt's ledger covers it. Every
+    ending with usage bills it: success, interrupted and failed alike. One row per command
+    message: a replayed ending finds the row and re-sends only that turn's event, which the
+    consumer drops as counted. A rebuild's turn is metered on its nudge, and an ending with
+    no usage records nothing.
+    """
+    # The fields a rebuild's turn is metered with, so both keep the same ones.
+    from simulate.services.harness_versioning.rebuild import (
+        _USAGE_FIELDS,
+        nudge_for_command,
+    )
+
+    try:
+        usage = payload.get("usage")
+        command_id = payload.get("command_message_id")
+        if not isinstance(usage, dict) or not command_id:
+            return
+        command = (
+            HostedHarnessConversationMessage.no_workspace_objects.select_related(
+                "conversation__job"
+            )
+            .filter(id=command_id, conversation_id=UUID(conversation_id))
+            .first()
+        )
+        if command is None or nudge_for_command(command) is not None:
+            return
+        entry = {field: usage[field] for field in _USAGE_FIELDS if field in usage}
+        if not entry:
+            return
+        job = command.conversation.job
+        with transaction.atomic():
+            turn, created = (
+                HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
+                    command_message=command,
+                    defaults={
+                        "job": job,
+                        "organization_id": job.organization_id,
+                        "workspace_id": job.workspace_id,
+                        "outcome": str(payload.get("outcome") or "")[:16],
+                        "usage": entry,
+                    },
+                )
+            )
+            if created:
+                turn.report = _builder_turn_report(turn)
+                if turn.report is not None:
+                    turn.save(update_fields=["report", "updated_at"])
+            report = turn.report
+            if report is not None:
+                transaction.on_commit(lambda: emit_builder_turn_usage(turn, report))
+    except Exception:  # noqa: BLE001 - billing must never fail the guest's event delivery
+        logger.exception(
+            "builder turn usage could not be billed conversation=%s", conversation_id
+        )
+
+
+def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:
+    """The turn priced as one build stage, or None when it bills nothing."""
+    if is_oss():
+        return None
+    usage = turn.usage
+    if not isinstance(usage.get("models") or [], list):
+        logger.error(
+            "builder turn usage has malformed models command=%s",
+            turn.command_message_id,
+        )
+        return None
+    try:
+        record = _authoring_stage_record(
+            {
+                "stage": BUILDER_TURN_STAGE,
+                "tokens_in": usage.get("tokens_in", 0),
+                "tokens_out": usage.get("tokens_out", 0),
+                "tokens_cached": usage.get("tokens_cached", 0),
+                "models": usage.get("models") or [],
+            }
+        )
+    except HostedHarnessError as exc:
+        # As a build stage that cannot be priced: the usage is kept, nothing is billed.
+        logger.error(
+            "builder turn could not be priced command=%s: %s",
+            turn.command_message_id,
+            exc,
+        )
+        return None
+    if record is None:
+        if float(usage.get("usd") or 0.0) > 0:
+            logger.error(
+                "builder turn spent but reported no tokens command=%s usd=%s",
+                turn.command_message_id,
+                usage.get("usd"),
+            )
+        return None
+    return {
+        "schema_version": "futureagi.harness-authoring-usage.v1",
+        "records": [record],
+    }
+
+
+def emit_builder_turn_usage(turn: HostedHarnessBuilderTurnUsage, report: dict) -> None:
+    _emit_authoring_records(
+        turn.job,
+        report,
+        key=UUID(str(turn.command_message_id)),
+        timestamp=turn.created_at,
+        identity={
+            "command_message_id": str(turn.command_message_id),
+            "turn_outcome": turn.outcome,
+        },
+    )
+
+
+def is_cloud_billing_active() -> bool:
+    """Whether cloud AI credit estimates apply in this deployment."""
+    if is_oss():
+        return False
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return False
+    return bool(DeploymentMode.is_cloud())
+
+
+RL_ENVIRONMENT_MODEL_MULTIPLIER = Decimal("1.2")
+DEFAULT_SANDBOX_VCPUS = Decimal("2")
+DEFAULT_SANDBOX_RAM_GIB = Decimal("4")
+
+_V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
+    "sandbox_vcpu_hours": Decimal("0.048"),
+    "sandbox_ram_gib_hours": Decimal("0.015"),
+    "sandbox_seconds": Decimal("0.048") / Decimal("3600"),
+    "sandbox_cpu_seconds": Decimal("0.048") / Decimal("3600"),
+    "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
+    "rl_environment_model_usd": RL_ENVIRONMENT_MODEL_MULTIPLIER,
+}
 
 
 def billed_ai_usd(usd: Decimal) -> Decimal:
@@ -498,9 +2057,59 @@ def billed_ai_usd(usd: Decimal) -> Decimal:
     return usd * BillingConfig.get().get_ai_cost_markup()
 
 
+def billed_rl_environment_model_usd(usd: Decimal) -> Decimal:
+    """What an RL Environment / Simulate model call bills the organization (1.2x)."""
+    if is_oss():
+        return usd
+    return (Decimal(str(usd)) * RL_ENVIRONMENT_MODEL_MULTIPLIER).quantize(
+        Decimal("0.000001")
+    )
+
+
+def emit_rl_environment_model_usage(
+    org_id: Any,
+    provider_cost_usd: Decimal | float | int,
+    *,
+    event_id: str | None = None,
+    workspace_id: Any = None,
+    harness_job_id: Any = None,
+    attempt_id: Any = None,
+    properties: dict[str, Any] | None = None,
+) -> bool:
+    """Emit raw RL environment model provider cost in micros so Pricing V2 rates it at 1.2x."""
+    if is_oss():
+        return False
+    cost_usd = Decimal(str(provider_cost_usd or 0))
+    micros = int((cost_usd * Decimal("1000000")).quantize(Decimal("1")))
+    if micros <= 0:
+        return False
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    payload_props: dict[str, Any] = {
+        "source": "rl_environment",
+        "workspace_id": str(workspace_id or ""),
+        "harness_job_id": str(harness_job_id or ""),
+        "attempt_id": str(attempt_id or ""),
+        **(properties or {}),
+    }
+    emit(
+        UsageEvent(
+            event_id=event_id
+            or str(uuid5(UUID(str(attempt_id or org_id)), f"rl-model:{micros}")),
+            org_id=str(org_id),
+            event_type="rl_environment_model_micros",
+            amount=micros,
+            timestamp=timezone.now(),
+            properties=payload_props,
+        )
+    )
+    return True
+
+
 def _paid_unit_usd(config, dimension: str) -> Decimal:
-    """The first price a dimension charges past its free tiers."""
-    return next(
+    """The first price a dimension charges past its free tiers (with V2 sandbox/RL fallbacks)."""
+    legacy = next(
         (
             tier.price_per_unit
             for tier in config.get_pricing_tiers(dimension)
@@ -508,34 +2117,262 @@ def _paid_unit_usd(config, dimension: str) -> Decimal:
         ),
         Decimal(0),
     )
+    if legacy > 0:
+        return legacy
+    return _V2_FALLBACK_UNIT_USD.get(dimension, Decimal(0))
 
 
-def price_fix_check_run(job_id) -> None:
-    """Set what a fix's check run billed, once its usage is sealed: its conversations and
-    calls at their price per unit, plus any AI credits. A fix holds a worst case for a check
-    run until this replaces it."""
-    if is_oss():
-        return
-    job = HostedHarnessJob.all_objects.filter(id=job_id, fix_run__isnull=False).first()
-    if job is None:
-        return
-    from ee.usage.services.config import BillingConfig
+def _is_run_job(job: HostedHarnessJob) -> bool:
+    if job.environment_id is not None or job.fix_run_id is not None:
+        return True
+    metadata = (job.payload or {}).get("metadata") or {}
+    return bool(metadata.get("simulation_only"))
 
-    config = BillingConfig.get()
+
+def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
+    """Compute list-rate simulation spend for ``job`` without mutating the database.
+
+    - Fix check runs keep their existing basis (simulation dimensions + ``ai_credits``).
+    - Ordinary runs price simulation dimensions only (``text_sim_tokens`` and
+      ``voice_sim_minutes``), excluding authoring/builder AI credits.
+    - Non-run build jobs return ``None``.
+    """
+    if is_oss() or not _is_run_job(job):
+        return None
+    org_id = _job_org_id(job)
     used = harness_consumption(job) or {}
-    usd = sum(
+    base = (
+        Decimal(str(used.get("ai_credits") or 0)) * Decimal("0.01")
+        if job.fix_run_id is not None
+        else Decimal(0)
+    )
+    return sum(
         (
-            Decimal(str(used.get(dimension) or 0)) * _paid_unit_usd(config, dimension)
+            Decimal(str(used.get(dimension) or 0))
+            * dimension_unit_usd(dimension, org_id=org_id)
             for dimension in ("text_sim_tokens", "voice_sim_minutes")
         ),
-        Decimal(str(used.get("ai_credits") or 0)) * Decimal("0.01"),
+        base,
+    ).quantize(Decimal("0.0001"))
+
+
+def price_run(job_id: Any) -> Decimal | None:
+    """Compute and store list-rate simulation spend on ``fix_cost_usd`` for a run job.
+
+    Locks the job row before computing spend so concurrent finalizers cannot write a
+    stale snapshot. When ``cost_final_at`` is already set and late simulation usage
+    changes ``fix_cost_usd``, stamps ``cost_adjusted_at`` without modifying ``final_usd``.
+    """
+    if is_oss():
+        return None
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob._base_manager.select_for_update(of=("self",))
+            .filter(id=job_id)
+            .first()
+        )
+        if job is None:
+            return None
+        usd = _compute_run_sim_usd(job)
+        if usd is None:
+            return None
+        if job.cost_final_at is not None:
+            if usd != job.fix_cost_usd:
+                job.fix_cost_usd = usd
+                job.cost_adjusted_at = timezone.now()
+                job.save(
+                    update_fields=["fix_cost_usd", "cost_adjusted_at", "updated_at"]
+                )
+            return usd
+        if usd != job.fix_cost_usd:
+            job.fix_cost_usd = usd
+            job.save(update_fields=["fix_cost_usd", "updated_at"])
+        return usd
+
+
+def finalize_run_cost(job_id: Any) -> bool:
+    """Mark a hosted run's cost final once every attempt is sealed and grading has settled.
+
+    Idempotent across both callers (`seal_hosted_harness_usage` and `settle_run`): whichever
+    finishes last locks `final_usd` and stamps `cost_final_at`. Spend is computed under the
+    row lock so racing callers cannot overwrite finalized cost with a stale snapshot. If
+    late simulation usage changes `fix_cost_usd` after `cost_final_at` is already set,
+    `cost_adjusted_at` is stamped without overwriting `final_usd`.
+    """
+    if is_oss():
+        return False
+    cloud_billing = is_cloud_billing_active()
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob._base_manager.select_for_update(of=("self",))
+            .select_related("test_execution")
+            .filter(id=job_id)
+            .first()
+        )
+        if job is None or not _is_run_job(job):
+            return False
+        if not cloud_billing and job.fix_run_id is None:
+            return False
+        try:
+            with transaction.atomic():
+                sim_usd = _compute_run_sim_usd(job)
+        except Exception:
+            logger.exception("run_cost_finalize_pricing_failed job_id=%s", job_id)
+            return False
+        if sim_usd is None:
+            return False
+        if not cloud_billing:
+            if sim_usd != job.fix_cost_usd:
+                job.fix_cost_usd = sim_usd
+                job.save(update_fields=["fix_cost_usd", "updated_at"])
+            return False
+
+        attempt_ids = list(
+            HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id).values_list(
+                "id", flat=True
+            )
+        )
+        all_attempts_sealed = bool(attempt_ids) and (
+            HostedHarnessCleanupReceipt.no_workspace_objects.filter(
+                attempt_id__in=attempt_ids,
+                details__usage_sealed_at__isnull=False,
+            ).count()
+            >= len(attempt_ids)
+        )
+        execution_settled = (
+            job.test_execution_id is None
+            or job.test_execution is None
+            or job.test_execution.status in _SETTLED_EXECUTION_STATUSES
+        )
+        ready_to_finalize = (
+            job.state in _TERMINAL_JOB_STATES
+            and execution_settled
+            and all_attempts_sealed
+        )
+
+        now = timezone.now()
+        eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
+        if job.cost_final_at is None:
+            if not ready_to_finalize:
+                if sim_usd != job.fix_cost_usd:
+                    job.fix_cost_usd = sim_usd
+                    job.save(update_fields=["fix_cost_usd", "updated_at"])
+                return False
+            job.fix_cost_usd = sim_usd
+            job.final_usd = (sim_usd + eval_usd).quantize(Decimal("0.0001"))
+            job.cost_final_at = now
+            job.cost_adjusted_at = None
+            job.save(
+                update_fields=[
+                    "fix_cost_usd",
+                    "final_usd",
+                    "cost_final_at",
+                    "cost_adjusted_at",
+                    "updated_at",
+                ]
+            )
+            return True
+        if not ready_to_finalize:
+            return False
+        if sim_usd != job.fix_cost_usd:
+            job.fix_cost_usd = sim_usd
+            job.cost_adjusted_at = now
+            job.save(update_fields=["fix_cost_usd", "cost_adjusted_at", "updated_at"])
+            return True
+        return False
+
+
+def finalize_native_run_cost(test_execution_id: Any) -> bool:
+    """Finalize cost snapshot for a settled native (non-hosted) run."""
+    if not is_cloud_billing_active() or not test_execution_id:
+        return False
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution_id
+    ).exists():
+        return False
+
+    with transaction.atomic():
+        execution = (
+            TestExecution.no_workspace_objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if execution is None or execution.status not in _SETTLED_EXECUTION_STATUSES:
+            return False
+        metadata = dict(execution.execution_metadata or {})
+        budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+        if not isinstance(budget, dict):
+            return False
+        try:
+            with transaction.atomic():
+                sim_usd, _ = native_sim_usd(execution.id)
+        except Exception:
+            logger.exception(
+                "native_run_cost_finalize_pricing_failed test_execution_id=%s",
+                test_execution_id,
+            )
+            return False
+        budget = dict(budget)
+        now = timezone.now()
+        eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
+            Decimal("0.0001")
+        )
+        if not budget.get("cost_final_at"):
+            budget["sim_cost_usd"] = str(sim_usd)
+            budget["final_usd"] = str((sim_usd + eval_usd).quantize(Decimal("0.0001")))
+            budget["cost_final_at"] = now.isoformat()
+            budget["cost_adjusted_at"] = None
+            metadata[NATIVE_RUN_BUDGET_KEY] = budget
+            execution.execution_metadata = metadata
+            execution.save(update_fields=["execution_metadata", "updated_at"])
+            return True
+        prev_sim = Decimal(str(budget.get("sim_cost_usd") or "0")).quantize(
+            Decimal("0.0001")
+        )
+        if sim_usd != prev_sim:
+            budget["sim_cost_usd"] = str(sim_usd)
+            budget["cost_adjusted_at"] = now.isoformat()
+            metadata[NATIVE_RUN_BUDGET_KEY] = budget
+            execution.execution_metadata = metadata
+            execution.save(update_fields=["execution_metadata", "updated_at"])
+            return True
+        return False
+
+
+def finalize_run_cost_for_execution(test_execution_id: Any) -> bool:
+    """Finalize cost for whichever run backing `test_execution_id` (hosted or native)."""
+    job_id = (
+        HostedHarnessJob._base_manager.filter(test_execution_id=test_execution_id)
+        .values_list("id", flat=True)
+        .first()
     )
-    HostedHarnessJob.all_objects.filter(id=job.id).update(
-        fix_cost_usd=usd.quantize(Decimal("0.0001"))
+    if job_id is not None:
+        return finalize_run_cost(job_id)
+    return finalize_native_run_cost(test_execution_id)
+
+
+def builder_turn_credit_totals(job_ids: list[UUID]) -> dict[UUID, float]:
+    # Expand the frozen records in Postgres; only one total per job leaves the DB.
+    record_sum = RawSQL(
+        "(SELECT COALESCE(SUM((record->>'credits')::numeric), 0) "
+        "FROM jsonb_array_elements(report->'records') AS record)",
+        (),
+        output_field=FloatField(),
+    )
+    return dict(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
+            job_id__in=job_ids, report__isnull=False
+        )
+        .order_by()
+        .values("job_id")
+        .annotate(total=Sum(record_sum))
+        .values_list("job_id", "total")
     )
 
 
-def harness_consumption(job: HostedHarnessJob) -> dict | None:
+def harness_consumption(
+    job: HostedHarnessJob, *, turn_totals: dict[UUID, float] | None = None
+) -> dict | None:
     metadata = job.payload.get("metadata") or {}
     legacy_reports = metadata.get(_REPORT_KEY) or {}
     legacy_authoring_reports = metadata.get(_AUTHORING_REPORT_KEY) or {}
@@ -545,10 +2382,7 @@ def harness_consumption(job: HostedHarnessJob) -> dict | None:
         if metadata.get("simulation_only")
         else (metadata.get("harness_spend") or {}).get("attempts") or {}
     )
-    attempts = {
-        str(attempt.id): attempt
-        for attempt in job.attempts.prefetch_related("result_receipts__scenario")
-    }
+    attempts = {str(attempt.id): attempt for attempt in job.attempts.all()}
     reports = {
         attempt_id: (
             attempt.usage_report
@@ -574,30 +2408,72 @@ def harness_consumption(job: HostedHarnessJob) -> dict | None:
     runtimes = {
         attempt_id: (
             attempt.sandbox_runtime
-            if attempt.sandbox_runtime
+            if _has_runtime_observation(attempt.sandbox_runtime)
             else legacy_runtimes.get(attempt_id)
         )
         for attempt_id, attempt in attempts.items()
-        if attempt.sandbox_runtime or attempt_id in legacy_runtimes
+        if _has_runtime_observation(attempt.sandbox_runtime)
+        or attempt_id in legacy_runtimes
     }
-    if not reports and not authoring_reports and not runtimes and not authoring_spend:
+    # Builder turns after a build, each billed on its own outside any attempt: a selected
+    # run's chat turn is billed too, so it is counted too.
+    if turn_totals is None:
+        turn_totals = builder_turn_credit_totals([job.id])
+    turn_credits = turn_totals.get(job.id)
+    if (
+        not reports
+        and not authoring_reports
+        and not runtimes
+        and not authoring_spend
+        and turn_credits is None
+    ):
         return None
 
-    consumption = {"text_sim_tokens": 0, "voice_sim_minutes": 0, "ai_credits": 0}
+    consumption: dict[str, Any] = {
+        "text_sim_tokens": 0,
+        "voice_sim_minutes": 0,
+        "ai_credits": 0,
+    }
+    receipts_by_attempt: dict[str, list[Any]] = {}
+    if reports:
+        from simulate.models import HostedHarnessReceipt
+
+        for receipt in (
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                attempt_id__in=[attempts[aid].id for aid in reports]
+            )
+            .select_related("scenario", "execution")
+            .only(
+                "id",
+                "attempt_id",
+                "execution_id",
+                "scenario_id",
+                "status",
+                "body",
+                "execution__execution_key",
+                "scenario__scenario_key",
+            )
+        ):
+            receipts_by_attempt.setdefault(str(receipt.attempt_id), []).append(receipt)
     for attempt_id, report in reports.items():
         attempt = attempts[attempt_id]
-        for item in _billable_records(attempt, report):
+        for item in _billable_records(
+            attempt,
+            report,
+            prefetched_receipts=receipts_by_attempt.get(attempt_id, ()),
+        ):
             dimension = (
                 "text_sim_tokens"
                 if item["action"] == "text_call"
                 else "voice_sim_minutes"
             )
             consumption[dimension] += item["amount"]
-    consumption["ai_credits"] = sum(
+    authored_credits: float = sum(
         record["credits"]
         for report in authoring_reports.values()
         for record in report["records"]
     )
+    consumption["ai_credits"] = (turn_credits or 0) + authored_credits
     authoring_estimate_unavailable = False
     if authoring_spend and not is_oss():
         try:
@@ -619,28 +2495,317 @@ def harness_consumption(job: HostedHarnessJob) -> dict | None:
     if authoring_estimate_unavailable:
         consumption["ai_credits"] = None
     consumption["sandbox_seconds"] = sum(
-        observation["seconds"] for observation in runtimes.values()
+        observation.get("seconds", 0.0)
+        for observation in runtimes.values()
+        if observation is not None
     )
     return consumption
 
 
+def _has_runtime_observation(runtime: Any) -> bool:
+    return isinstance(runtime, dict) and "seconds" in runtime
+
+
+def _resolve_attempt_sandbox_resources(
+    attempt: HostedHarnessAttempt,
+    *,
+    vcpus: Decimal | float | int | None = None,
+    ram_gib: Decimal | float | int | None = None,
+) -> tuple[Decimal, Decimal]:
+    """Resolve active sandbox vCPU and RAM GiB allotment for metering."""
+    eff_vcpus = Decimal(str(vcpus)) if vcpus is not None else DEFAULT_SANDBOX_VCPUS
+    eff_ram = Decimal(str(ram_gib)) if ram_gib is not None else DEFAULT_SANDBOX_RAM_GIB
+    payload = getattr(getattr(attempt, "job", None), "payload", None) or {}
+    sbx_cfg = payload.get("sandbox") if isinstance(payload, dict) else None
+    if isinstance(sbx_cfg, dict):
+        if vcpus is None and sbx_cfg.get("vcpus"):
+            eff_vcpus = Decimal(str(sbx_cfg["vcpus"]))
+        if ram_gib is None and sbx_cfg.get("ram_gib"):
+            eff_ram = Decimal(str(sbx_cfg["ram_gib"]))
+    return max(Decimal("0"), eff_vcpus), max(Decimal("0"), eff_ram)
+
+
+def _emit_sandbox_runtime_delta(
+    attempt: HostedHarnessAttempt,
+    *,
+    delta_seconds: float,
+    billed_end_seconds: float,
+    vcpus: Decimal,
+    ram_gib: Decimal,
+    now: datetime,
+) -> bool:
+    """Emit idempotent Pricing V2 sandbox_vcpu_seconds and sandbox_ram_gib_seconds events."""
+    if delta_seconds <= 0 or not is_cloud_billing_active():
+        return False
+    job = getattr(attempt, "job", None)
+    org_id = getattr(job, "organization_id", None)
+    if job is None or not org_id:
+        return False
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return False
+
+    delta_dec = Decimal(str(delta_seconds))
+    watermark_key = f"{int(round(billed_end_seconds * 1000))}"
+    attempt_uuid = UUID(str(attempt.id))
+    base_props = {
+        "source": "rl_environment_sandbox",
+        "source_id": str(job.id),
+        "harness_job_id": str(job.id),
+        "attempt_id": str(attempt.id),
+        "workspace_id": str(getattr(job, "workspace_id", "") or ""),
+        "active_seconds": round(delta_seconds, 6),
+        "vcpus": float(vcpus),
+        "ram_gib": float(ram_gib),
+    }
+    vcpu_seconds = float((delta_dec * vcpus).quantize(Decimal("0.000001")))
+    ram_gib_seconds = float((delta_dec * ram_gib).quantize(Decimal("0.000001")))
+    emitted = False
+    if vcpu_seconds > 0:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(attempt_uuid, f"sandbox_vcpu_seconds:{watermark_key}")
+                ),
+                org_id=str(org_id),
+                event_type="sandbox_vcpu_seconds",
+                amount=vcpu_seconds,
+                timestamp=now,
+                properties=base_props,
+            )
+        )
+        emitted = True
+    if ram_gib_seconds > 0:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(attempt_uuid, f"sandbox_ram_gib_seconds:{watermark_key}")
+                ),
+                org_id=str(org_id),
+                event_type="sandbox_ram_gib_seconds",
+                amount=ram_gib_seconds,
+                timestamp=now,
+                properties=base_props,
+            )
+        )
+        emitted = True
+    return emitted
+
+
 def record_sandbox_runtime(
-    attempt: HostedHarnessAttempt, *, started: bool = False, final: bool = False
+    attempt: HostedHarnessAttempt,
+    *,
+    started: bool = False,
+    final: bool = False,
+    vcpus: Decimal | float | int | None = None,
+    ram_gib: Decimal | float | int | None = None,
 ) -> None:
-    """Observe provision-to-confirmed-teardown duration without billing it."""
+    """Observe provision-to-confirmed-teardown duration and emit idempotent V2 sandbox
+    compute metering events (sandbox_vcpu_seconds and sandbox_ram_gib_seconds)."""
+    now = timezone.now()
     with transaction.atomic():
         current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
         )
         observation = dict(current.sandbox_runtime or {})
-        if observation.get("ended_at") or (not observation and not started):
+        if observation.get("ended_at") or (
+            not observation.get("started_at") and not started
+        ):
             return
-        now = timezone.now()
         observation.setdefault("started_at", now.isoformat())
         began = parse_datetime(observation["started_at"])
-        observation["seconds"] = max(0.0, (now - began).total_seconds())
+        total_seconds = max(0.0, (now - began).total_seconds())
+        prev_billed = float(observation.get("billed_seconds") or 0.0)
+        delta_seconds = max(0.0, total_seconds - prev_billed)
+        observation["seconds"] = total_seconds
         observation["observed_at"] = now.isoformat()
         if final:
             observation["ended_at"] = now.isoformat()
+        if delta_seconds > 0 and is_cloud_billing_active():
+            eff_vcpus, eff_ram = _resolve_attempt_sandbox_resources(
+                current, vcpus=vcpus, ram_gib=ram_gib
+            )
+            if _emit_sandbox_runtime_delta(
+                current,
+                delta_seconds=delta_seconds,
+                billed_end_seconds=total_seconds,
+                vcpus=eff_vcpus,
+                ram_gib=eff_ram,
+                now=now,
+            ):
+                observation["billed_seconds"] = total_seconds
+                observation["billed_vcpus"] = float(eff_vcpus)
+                observation["billed_ram_gib"] = float(eff_ram)
         current.sandbox_runtime = observation
         current.save(update_fields=["sandbox_runtime", "updated_at"])
+
+
+_EPOCH_RATE_REDIS: dict[str, Any] = {}
+
+
+@dataclass(frozen=True)
+class EpochOrgLimits:
+    """Effective per-organization Epoch quotas and start rate limit."""
+
+    max_running: int
+    max_queued: int
+    monthly_runs: int
+    monthly_spend_credits: int
+    start_rate_per_hour: int
+
+
+@dataclass(frozen=True)
+class EpochRateLimitDecision:
+    """Outcome of checking or consuming the hourly Epoch start rate limit."""
+
+    allowed: bool
+    limit: int
+    current: int = 0
+    retry_after: int = 0
+    reason: str = ""
+
+
+def _epoch_default_limits() -> EpochOrgLimits:
+    return EpochOrgLimits(
+        max_running=int(settings.AGENT_FIX_MAX_RUNNING_PER_ORG),
+        max_queued=int(settings.AGENT_FIX_MAX_QUEUED_PER_ORG),
+        monthly_runs=int(settings.AGENT_FIX_MONTHLY_RUNS_PER_ORG),
+        monthly_spend_credits=int(settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG),
+        start_rate_per_hour=int(settings.AGENT_FIX_START_RATE_PER_HOUR),
+    )
+
+
+def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
+    """Resolve per-org Epoch quotas from Cloud entitlements with settings fallbacks.
+
+    Uses ``Entitlements.get_entitlement()`` instead of ``get_limit()`` so missing keys
+    fall back to ``settings.AGENT_FIX_*`` instead of coercing ``None`` to ``0``.
+    """
+    defaults = _epoch_default_limits()
+    if not is_cloud_billing_active():
+        return defaults
+    from ee.usage.services.entitlements import Entitlements
+
+    org_id = str(organization_id)
+
+    def _resolve(feature: str, fallback: int) -> int:
+        val = Entitlements.get_entitlement(org_id, feature)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+        return fallback
+
+    return EpochOrgLimits(
+        max_running=_resolve("epoch_max_running", defaults.max_running),
+        max_queued=_resolve("epoch_max_queued", defaults.max_queued),
+        monthly_runs=_resolve("epoch_monthly_runs", defaults.monthly_runs),
+        monthly_spend_credits=_resolve(
+            "epoch_monthly_spend_credits", defaults.monthly_spend_credits
+        ),
+        start_rate_per_hour=_resolve(
+            "epoch_start_rate_per_hour", defaults.start_rate_per_hour
+        ),
+    )
+
+
+def _resolve_epoch_max_running(organization_id: Any) -> int:
+    """Resolve only the per-org ``epoch_max_running`` quota (single entitlement lookup)."""
+    fallback = int(settings.AGENT_FIX_MAX_RUNNING_PER_ORG)
+    if not is_cloud_billing_active():
+        return fallback
+    from ee.usage.services.entitlements import Entitlements
+
+    val = Entitlements.get_entitlement(str(organization_id), "epoch_max_running")
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return fallback
+
+
+def effective_org_max_running(organization_id: Any) -> int:
+    """Effective per-org concurrent running cap, clamped to the global platform ceiling."""
+    platform_cap = max(0, int(settings.AGENT_FIX_MAX_RUNNING))
+    limit = _resolve_epoch_max_running(organization_id)
+    if limit < 0:
+        return platform_cap
+    return min(limit, platform_cap)
+
+
+def _epoch_rate_redis(redis_url: str) -> Any:
+    import redis
+
+    client = _EPOCH_RATE_REDIS.get(redis_url)
+    if client is None:
+        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        _EPOCH_RATE_REDIS[redis_url] = client
+    return client
+
+
+def check_epoch_start_rate(
+    organization_id: Any, *, consume: bool = True
+) -> EpochRateLimitDecision:
+    """Check or consume one slot in the organization's hourly Epoch start rate limit."""
+    org_id = str(organization_id)
+    fallback = int(settings.AGENT_FIX_START_RATE_PER_HOUR)
+    if is_cloud_billing_active():
+        from ee.usage.services.rate_limiter import RateLimiter
+
+        res = RateLimiter.check(
+            org_id, "epoch_start", consume=consume, fallback_limit=fallback
+        )
+        return EpochRateLimitDecision(
+            allowed=res.allowed,
+            limit=res.limit,
+            current=res.current,
+            retry_after=res.retry_after,
+            reason=res.reason,
+        )
+
+    if fallback == -1:
+        return EpochRateLimitDecision(allowed=True, limit=-1)
+
+    now = datetime.now(UTC)
+    retry_after = max(1, 3600 - (now.minute * 60 + now.second))
+    if fallback == 0:
+        return EpochRateLimitDecision(
+            allowed=False,
+            limit=0,
+            current=0,
+            retry_after=retry_after,
+            reason="Rate limit exceeded: 0 epoch_start requests per hour",
+        )
+
+    redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
+    window_key = f"rl:{org_id}:epoch_start:{now.strftime('%Y%m%d%H')}"
+    try:
+        client = _epoch_rate_redis(redis_url)
+        if consume:
+            current = int(client.incr(window_key))
+            if current == 1:
+                client.expire(window_key, 7200)
+            over_limit = current > fallback
+        else:
+            raw_current = client.get(window_key)
+            current = int(raw_current) if raw_current is not None else 0
+            over_limit = current >= fallback
+        if over_limit:
+            return EpochRateLimitDecision(
+                allowed=False,
+                limit=fallback,
+                current=current,
+                retry_after=retry_after,
+                reason=f"Rate limit exceeded: {fallback} epoch_start requests per hour",
+            )
+        return EpochRateLimitDecision(
+            allowed=True,
+            limit=fallback,
+            current=current,
+            retry_after=retry_after,
+        )
+    except Exception:
+        logger.warning(
+            "epoch_start_rate_check_failed",
+            exc_info=True,
+            extra={"organization_id": org_id},
+        )
+        return EpochRateLimitDecision(allowed=True, limit=fallback)

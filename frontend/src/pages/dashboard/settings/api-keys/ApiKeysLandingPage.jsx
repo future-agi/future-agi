@@ -2,6 +2,7 @@ import { Box, Button, Typography } from "@mui/material";
 import PageHeader from "src/components/page-header";
 import ListToolbar from "src/components/list-toolbar";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import React, { useMemo, useRef, useState } from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { ShowComponent } from "src/components/show";
@@ -127,10 +128,10 @@ const ApiKeysLandingPage = () => {
   };
 
   return (
-    <Box sx={{ height: "100%" }}>
+    <Box sx={{ height: "100%", pb: 9 }}>
       <PageHeader
-        title="API Keys"
-        description="Create and manage API keys to send traces and call Future AGI from your code."
+        title="API keys (SDK)"
+        description="Create and manage SDK API keys to send traces and call Future AGI from your code. For LLM proxy keys, use Gateway API keys."
         sx={{ mb: 0 }}
       />
       <ListToolbar>
@@ -155,7 +156,7 @@ const ApiKeysLandingPage = () => {
             />
           }
         >
-          Add API Key
+          Add API key
         </Button>
       </ListToolbar>
       <ShowComponent condition={hasData}>

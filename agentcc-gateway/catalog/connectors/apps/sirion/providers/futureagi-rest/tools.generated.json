@@ -1,0 +1,730 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sirion.ai/",
+    "sha256": "e7b533c8d1c8f13f900783794c015d59ffd680e0a975f02c800bdf2c4af4912b"
+  },
+  "tools": [
+    {
+      "name": "list_sirion_contracts",
+      "title": "List Sirion AI CLM sirion contracts",
+      "description": "Retrieve a paginated list of sirion contracts from Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Authoring/Negotiation/Active/Expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sirion contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sirion_contract",
+      "title": "Get Sirion AI CLM sirion contract",
+      "description": "Fetch full details for one Sirion AI CLM sirion contract by sirion_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contracts/{sirion_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Authoring/Negotiation/Active/Expired"
+          },
+          "sirion_contract_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sirion_contracts",
+      "title": "Search Sirion AI CLM sirion contracts",
+      "description": "Search and filter Sirion AI CLM sirion contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Authoring/Negotiation/Active/Expired"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sirion contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sirion_contract",
+      "title": "Create Sirion AI CLM sirion contract",
+      "description": "Create a new sirion contract record in Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Authoring/Negotiation/Active/Expired"
+          },
+          "title": {
+            "type": "string",
+            "description": "Enterprise contract title"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier entity ID"
+          },
+          "contract_value": {
+            "type": "number",
+            "description": "TCV amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "title",
+          "supplier_id",
+          "contract_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sirion_contract",
+      "title": "Update Sirion AI CLM sirion contract",
+      "description": "Update fields on an existing Sirion AI CLM sirion contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/contracts/{sirion_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Authoring/Negotiation/Active/Expired"
+          },
+          "sirion_contract_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion contract identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Enterprise contract title"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier entity ID"
+          },
+          "contract_value": {
+            "type": "number",
+            "description": "TCV amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sirion_obligations",
+      "title": "List Sirion AI CLM sirion obligations",
+      "description": "Retrieve a paginated list of sirion obligations from Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliance_status": {
+            "type": "string",
+            "description": "Compliant/AtRisk/NonCompliant"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sirion obligations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sirion_obligation",
+      "title": "Get Sirion AI CLM sirion obligation",
+      "description": "Fetch full details for one Sirion AI CLM sirion obligation by sirion_obligation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/obligations/{sirion_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliance_status": {
+            "type": "string",
+            "description": "Compliant/AtRisk/NonCompliant"
+          },
+          "sirion_obligation_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion obligation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sirion_obligation",
+      "title": "Create Sirion AI CLM sirion obligation",
+      "description": "Create a new sirion obligation record in Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliance_status": {
+            "type": "string",
+            "description": "Compliant/AtRisk/NonCompliant"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Deliverable obligation"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "Monthly/Quarterly/Annual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "contract_id",
+          "title",
+          "frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sirion_obligation",
+      "title": "Update Sirion AI CLM sirion obligation",
+      "description": "Update fields on an existing Sirion AI CLM sirion obligation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/obligations/{sirion_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compliance_status": {
+            "type": "string",
+            "description": "Compliant/AtRisk/NonCompliant"
+          },
+          "sirion_obligation_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion obligation identifier"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Deliverable obligation"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "Monthly/Quarterly/Annual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sirion_slas",
+      "title": "List Sirion AI CLM sirion slas",
+      "description": "Retrieve a paginated list of sirion slas from Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/service-levels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "breached": {
+            "type": "boolean",
+            "description": "Filter breached SLAs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sirion slas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sirion_sla",
+      "title": "Get Sirion AI CLM sirion sla",
+      "description": "Fetch full details for one Sirion AI CLM sirion sla by sirion_sla_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/service-levels/{sirion_sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "breached": {
+            "type": "boolean",
+            "description": "Filter breached SLAs"
+          },
+          "sirion_sla_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion sla identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sirion_sla",
+      "title": "Create Sirion AI CLM sirion sla",
+      "description": "Create a new sirion sla record in Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/service-levels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "breached": {
+            "type": "boolean",
+            "description": "Filter breached SLAs"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "metric_name": {
+            "type": "string",
+            "description": "SLA metric title"
+          },
+          "target_value": {
+            "type": "number",
+            "description": "Contractual target %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "contract_id",
+          "metric_name",
+          "target_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sirion_sla",
+      "title": "Delete Sirion AI CLM sirion sla",
+      "description": "Permanently delete a sirion sla from Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/service-levels/{sirion_sla_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "breached": {
+            "type": "boolean",
+            "description": "Filter breached SLAs"
+          },
+          "sirion_sla_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion sla identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_sla_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sirion_invoice_audits",
+      "title": "List Sirion AI CLM sirion invoice audits",
+      "description": "Retrieve a paginated list of sirion invoice audits from Sirion AI CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invoice-validations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variance_detected": {
+            "type": "boolean",
+            "description": "Filter billing leakage"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sirion invoice audits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sirion_invoice_audit",
+      "title": "Get Sirion AI CLM sirion invoice audit",
+      "description": "Fetch full details for one Sirion AI CLM sirion invoice audit by sirion_invoice_audit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invoice-validations/{sirion_invoice_audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variance_detected": {
+            "type": "boolean",
+            "description": "Filter billing leakage"
+          },
+          "sirion_invoice_audit_id": {
+            "type": "string",
+            "description": "Sirion AI CLM sirion invoice audit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "sirion_invoice_audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sirion_invoice_audits",
+      "title": "Search Sirion AI CLM sirion invoice audits",
+      "description": "Search and filter Sirion AI CLM sirion invoice audits by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invoice-validations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variance_detected": {
+            "type": "boolean",
+            "description": "Filter billing leakage"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sirion invoice audits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_sirion_redline_ai",
+      "title": "Run Sirion AI Playbook Redline",
+      "description": "Analyze counterparty draft against corporate legal playbook redlines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/contracts/{contract_id}/ai-review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Sirion contract UUID"
+          },
+          "playbook_id": {
+            "type": "string",
+            "description": "Legal playbook UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "contract_id",
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_sirion_invoice",
+      "title": "Audit Supplier Invoice Against Contract",
+      "description": "Cross-check supplier invoice rates against contracted rate cards.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/invoice-validations/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Billed SKU and rates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sirion.ai",
+        "required": [
+          "contract_id",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

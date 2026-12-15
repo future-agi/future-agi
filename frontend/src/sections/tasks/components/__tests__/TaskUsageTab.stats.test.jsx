@@ -37,10 +37,10 @@ vi.mock("src/sections/projects/DateTimeRangePicker", () => ({
 vi.mock("@monaco-editor/react", () => ({ default: () => null }));
 
 describe("TaskUsageTab stats", () => {
-  it("summarizes successful runs only, without an error count or completion rate", () => {
+  it("summarizes completed runs only, without an error count or completion rate", () => {
     render(<TaskUsageTab taskId="task-1" />);
 
-    expect(screen.getByText("Runs:")).toBeInTheDocument();
+    expect(screen.getByText("Completed runs:")).toBeInTheDocument();
     expect(screen.queryByText("Success:")).not.toBeInTheDocument();
     expect(screen.queryByText("Errors:")).not.toBeInTheDocument();
     expect(screen.queryByText(/completion rate/i)).not.toBeInTheDocument();

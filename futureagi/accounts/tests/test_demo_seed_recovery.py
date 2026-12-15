@@ -12,6 +12,8 @@ from accounts.demo_seeding import (
 )
 from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.utils import first_signup
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -37,6 +39,11 @@ def signup(monkeypatch):
             },
             **kwargs,
         )
+
+
+# The accounts migrations from the publication outbox onwards. Other apps that
+# depend on them stay applied: none points at an accounts table they create.
+PUBLICATION_OUTBOX = ("accounts", "0029_demotracepublication_demoseedrequest")
 
 
 def identities(user):
@@ -151,6 +158,32 @@ def test_clickhouse_failure_keeps_publication_pending(signup):
         publish_pending_demo_trace(trace_id)
     assert write.call_args.args[0].id == trace_id
     assert len(write.call_args.args[1]) == 35
+
+
+@pytest.mark.django_db(transaction=True)
+def test_publication_reads_the_seeded_trace_from_the_primary(signup, request):
+    """With replica routing on, the trace and its spans were seeded moments
+    before the publication runs: a lagging replica has none of them, and a
+    publication that read them there would publish a trace with no spans
+    (or fail) and mark itself done."""
+    replica = request.getfixturevalue("lagging_replica")
+    user = signup()
+    replica.freeze()
+    with patch("accounts.user_onboard.upload_demo_dataset"):
+        seed_pending_demo_data(user.organization_id)
+    trace_id = (
+        DemoTracePublication.objects.filter(completed_at__isnull=True)
+        .values_list("trace_id", flat=True)
+        .first()
+    )
+    assert not Trace.objects.filter(pk=trace_id).exists()
+
+    with patch("accounts.user_onboard._write_demo_trace_to_clickhouse") as write:
+        publish_pending_demo_trace(trace_id)
+
+    assert write.call_args.args[0].id == trace_id
+    assert len(write.call_args.args[1]) == 35
+    assert DemoTracePublication.objects.get(pk=trace_id).completed_at is not None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -272,24 +305,24 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
     from accounts.user_onboard import create_demo_traces_and_spans
 
     user = signup(seed_demo_data=False)
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
     executor = MigrationExecutor(connection)
+    current_targets = executor.loader.graph.leaf_nodes()
+    current_tables = set(connection.introspection.table_names())
+    state = None
     try:
-        executor.migrate([old])
+        state = unapply_app_from(executor, PUBLICATION_OUTBOX)
         assert (
             "accounts_demotracepublication"
             not in connection.introspection.table_names()
         )
-        # 0020 explicitly uses this historical-compatible seeding path.
-        assert (
-            create_demo_traces_and_spans(str(user.organization_id), publish=False)
-            is None
-        )
+        # The shipped accounts.0020 call shape, before the publication table exists.
+        assert create_demo_traces_and_spans(str(user.organization_id)) is None
         trace_ids = identities(user)
         assert len(trace_ids) == 2
-        executor = MigrationExecutor(connection)
-        executor.migrate([new])
+        executor.loader.build_graph()
+        step_state, state = state, None
+        state = migrate_from_state(executor, [new], step_state)
         assert (
             set(DemoTracePublication.objects.values_list("trace_id", flat=True))
             == trace_ids
@@ -299,15 +332,57 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
             "accounts.migrations.0030_queue_existing_demo_trace_publications"
         )
         with connection.schema_editor() as editor:
-            operation.queue_existing_demo_traces(
-                executor.loader.project_state([new]).apps, editor
-            )
+            operation.queue_existing_demo_traces(state.apps, editor)
         assert DemoTracePublication.objects.count() == 2
     finally:
-        # Back to the latest accounts migration, not to 0030: a later one must not
-        # stay unapplied for the rest of the test session.
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("accounts"))
+        # Re-apply the accounts range; the app's leaf is in it.
+        executor.loader.build_graph()
+        migrate_from_state(executor, current_targets, state)
+        executor.loader.build_graph()
+        assert not executor.migration_plan(current_targets)
+        assert current_tables <= set(connection.introspection.table_names())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup):
+    from importlib import import_module
+
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    from model_hub.models.develop_dataset import Dataset, Row
+
+    user = signup(seed_demo_data=False)
+    broken = Dataset.objects.create(
+        name="Demo-dataset", source="demo", organization_id=user.organization_id
+    )
+
+    def fake_upload(org_id, user_id):
+        dataset = Dataset.objects.create(
+            name="Demo-dataset", source="demo", organization_id=org_id
+        )
+        Row.objects.create(dataset=dataset, order=1, metadata={})
+
+    executor = MigrationExecutor(connection)
+    current_targets = executor.loader.graph.leaf_nodes()
+    state = None
+    try:
+        state = unapply_app_from(executor, PUBLICATION_OUTBOX)
+        assert (
+            "accounts_demotracepublication"
+            not in connection.introspection.table_names()
+        )
+        operation = import_module("accounts.migrations.0020_reseed_broken_demo_data")
+        with (
+            patch("accounts.user_onboard.upload_demo_dataset", fake_upload),
+            connection.schema_editor() as editor,
+        ):
+            operation.reseed_broken_demo_data(state.apps, editor)
+        assert len(identities(user)) == 2
+        assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
+    finally:
+        executor.loader.build_graph()
+        migrate_from_state(executor, current_targets, state)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -319,10 +394,14 @@ def test_dataset_stage_rolls_back_partial_writes_and_retries(signup):
     from model_hub.models.evals_metric import EvalTemplate
 
     user = signup()
-    for eval_id in (101, 47, 66, 100):
+    for eval_id in (57, 101, 47, 66, 100):
         EvalTemplate.no_workspace_objects.get_or_create(
             eval_id=eval_id,
-            defaults={"name": f"eval-{eval_id}", "config": {"config": {}}},
+            defaults={
+                "name": "answer_similarity" if eval_id == 57 else f"eval-{eval_id}",
+                "eval_type": "code" if eval_id == 57 else "agent",
+                "config": {"config": {}},
+            },
         )
     original = deepcopy((prompt_config, run_prompt_config))
     with patch(
@@ -493,3 +572,223 @@ def test_aws_signup_keeps_notifications_and_creates_seed_intent(monkeypatch):
     assert start.call_args.kwargs["args"][
         1
     ]  # Generated credentials still reach the email activity.
+
+
+@pytest.mark.django_db(transaction=True)
+def test_demo_dataset_groundedness_and_answer_similarity_seed_and_rerun(signup):
+    from accounts.user_onboard import upload_demo_dataset
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+    from model_hub.utils.eval_validators import validate_metric_required_mapping
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    user = signup(seed_demo_data=False)
+
+    answer_sim_code = (
+        "def evaluate(input, output, expected, context, **kwargs):\n"
+        "    return {\n"
+        "        'score': 0.75,\n"
+        "        'reason': f\"{kwargs.get('comparator')} ({kwargs.get('expected_response')!r} vs {kwargs.get('response')!r})\",\n"
+        "    }\n"
+    )
+    ans_tpl, _ = EvalTemplate.no_workspace_objects.get_or_create(
+        eval_id=57,
+        defaults={
+            "name": "answer_similarity",
+            "eval_type": "code",
+            "config": {
+                "required_keys": ["expected_response", "response"],
+                "eval_type_id": "CustomCodeEval",
+                "output": "score",
+                "config": {
+                    "comparator": {"type": "option", "default": "CosineSimilarity"},
+                    "failure_threshold": {"type": "float", "default": 0.5},
+                },
+                "code": answer_sim_code,
+            },
+        },
+    )
+    ans_tpl.name = "answer_similarity"
+    ans_tpl.eval_type = "code"
+    ans_tpl.config = {
+        "required_keys": ["expected_response", "response"],
+        "eval_type_id": "CustomCodeEval",
+        "output": "score",
+        "config": {
+            "comparator": {"type": "option", "default": "CosineSimilarity"},
+            "failure_threshold": {"type": "float", "default": 0.5},
+        },
+        "code": answer_sim_code,
+    }
+    ans_tpl.save()
+
+    gr_tpl, _ = EvalTemplate.no_workspace_objects.get_or_create(
+        eval_id=47,
+        defaults={
+            "name": "groundedness",
+            "eval_type": "agent",
+            "config": {
+                "required_keys": ["output", "input", "context"],
+                "optional_keys": ["input"],
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "rule_prompt": "<output>{{output}}</output><input>{{input}}</input><context>{{context}}</context>",
+            },
+        },
+    )
+    gr_tpl.name = "groundedness"
+    gr_tpl.eval_type = "agent"
+    gr_tpl.config = {
+        "required_keys": ["output", "input", "context"],
+        "optional_keys": ["input"],
+        "eval_type_id": "CustomPromptEvaluator",
+        "output": "Pass/Fail",
+        "rule_prompt": "<output>{{output}}</output><input>{{input}}</input><context>{{context}}</context>",
+    }
+    gr_tpl.save()
+
+    for eval_id in (66, 100):
+        EvalTemplate.no_workspace_objects.get_or_create(
+            eval_id=eval_id,
+            defaults={
+                "name": f"eval-{eval_id}",
+                "eval_type": "agent",
+                "config": {"config": {}},
+            },
+        )
+
+    upload_demo_dataset(user.organization_id, user.id)
+    dataset = Dataset.no_workspace_objects.get(
+        organization_id=user.organization_id, name="Demo-dataset"
+    )
+    groundedness = UserEvalMetric.objects.get(dataset=dataset, name="Groundedness")
+    ans_sim = UserEvalMetric.objects.get(dataset=dataset, name="Answer Similarity")
+
+    assert groundedness.template_id == gr_tpl.id
+    cols_by_id = {
+        str(col.id): col.name
+        for col in Column.objects.filter(dataset=dataset, deleted=False)
+    }
+    assert cols_by_id[groundedness.config["mapping"]["output"]] == "generated answer"
+    assert cols_by_id[groundedness.config["mapping"]["input"]] == "question"
+    assert cols_by_id[groundedness.config["mapping"]["context"]] == "context"
+    validate_metric_required_mapping(groundedness)
+
+    assert ans_tpl.id == ans_sim.template_id
+    assert cols_by_id[ans_sim.config["mapping"]["expected_response"]] == "answer"
+    assert cols_by_id[ans_sim.config["mapping"]["response"]] == "generated answer"
+    assert ans_sim.config["config"]["comparator"] == "CosineSimilarity"
+    assert ans_sim.config["config"]["failure_threshold"] == 0.5
+    assert ans_sim.config["params"]["comparator"] == "CosineSimilarity"
+    validate_metric_required_mapping(ans_sim)
+
+    row = Row.objects.filter(dataset=dataset, deleted=False).order_by("order").first()
+    answer_val = Cell.objects.get(
+        dataset=dataset,
+        row=row,
+        column_id=ans_sim.config["mapping"]["expected_response"],
+    ).value
+    generated_val = Cell.objects.get(
+        dataset=dataset,
+        row=row,
+        column_id=ans_sim.config["mapping"]["response"],
+    ).value
+    context_val = Cell.objects.get(
+        dataset=dataset,
+        row=row,
+        column_id=groundedness.config["mapping"]["context"],
+    ).value
+
+    from types import SimpleNamespace
+
+    # Re-running Groundedness supplies output, input, and context cleanly.
+    captured_groundedness = {}
+
+    class _FakeGroundedEval:
+        def run(self, **kwargs):
+            captured_groundedness.update(kwargs)
+            return SimpleNamespace(
+                eval_results=[
+                    {
+                        "data": {"result": "Passed"},
+                        "reason": "Grounded in context",
+                        "failure": False,
+                        "metrics": [{"id": "custom_eval_score", "value": 1.0}],
+                        "runtime": 1,
+                        "model": "",
+                        "metadata": "{}",
+                    }
+                ]
+            )
+
+    runner = EvaluationRunner(user_eval_metric_id=groundedness.id)
+    runner.load_user_eval_metric()
+    runner.column = Column.objects.get(
+        dataset=dataset,
+        source="evaluation",
+        source_id=str(groundedness.id),
+        deleted=False,
+    )
+    runner.eval_class = object
+    with (
+        patch(
+            "evaluations.engine.instance.create_eval_instance",
+            return_value=(_FakeGroundedEval(), None),
+        ),
+        patch(
+            "evaluations.engine.registry.get_eval_class",
+            return_value=object,
+        ),
+    ):
+        reason, status_val, result_val = runner._process_eval_result(
+            row, groundedness.config["mapping"]
+        )
+    assert status_val == "pass"
+    assert result_val == "Passed"
+    assert captured_groundedness["context"] == context_val
+    assert captured_groundedness["output"] == generated_val
+
+    # Re-running Answer Similarity preserves CosineSimilarity and (expected_response, response) order.
+    captured_sim = {}
+
+    class _FakeSimEval:
+        def run(self, **kwargs):
+            captured_sim.update(kwargs)
+            return SimpleNamespace(
+                eval_results=[
+                    {
+                        "data": {"result": 0.65},
+                        "reason": "CosineSimilarity score: 0.65",
+                        "failure": False,
+                        "metrics": [{"id": "answer_similarity", "value": 0.65}],
+                        "runtime": 1,
+                        "model": "",
+                        "metadata": "{}",
+                    }
+                ]
+            )
+
+    sim_runner = EvaluationRunner(user_eval_metric_id=ans_sim.id)
+    sim_runner.load_user_eval_metric()
+    sim_runner.column = Column.objects.get(
+        dataset=dataset, source="evaluation", source_id=str(ans_sim.id), deleted=False
+    )
+    sim_runner.eval_class = object
+    with (
+        patch(
+            "evaluations.engine.instance.create_eval_instance",
+            return_value=(_FakeSimEval(), None),
+        ),
+        patch(
+            "evaluations.engine.registry.get_eval_class",
+            return_value=object,
+        ),
+    ):
+        sim_reason, sim_status, sim_val = sim_runner._process_eval_result(
+            row, ans_sim.config["mapping"]
+        )
+    assert sim_status == "pass"
+    assert captured_sim["comparator"] == "CosineSimilarity"
+    assert captured_sim["failure_threshold"] == 0.5
+    assert captured_sim["expected_response"] == answer_val
+    assert captured_sim["response"] == generated_val

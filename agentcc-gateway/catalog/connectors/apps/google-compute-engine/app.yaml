@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-compute-engine"
+version: "1.0.0"
+name: "Google Compute Engine"
+description: "Create and operate Google Compute Engine VMs, persistent disks, instance groups, and VPC firewalls."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "gcp"
+  - "infrastructure"
+tags:
+  - "gcp"
+  - "gce"
+  - "vms"
+  - "disks"
+docsUrl: "https://cloud.google.com/compute/docs/reference/rest/v1"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/compute/docs/reference/rest/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

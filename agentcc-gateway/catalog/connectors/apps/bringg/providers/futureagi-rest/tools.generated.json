@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.bringg.com/",
+    "sha256": "aaa889d8027fc7e22c76117c1441f147ca07eb17c18b19aab8352e7059c89ddc"
+  },
+  "tools": [
+    {
+      "name": "list_bringg_tasks",
+      "title": "List Bringg bringg tasks",
+      "description": "Retrieve a paginated list of bringg tasks from Bringg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bringg tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bringg_task",
+      "title": "Get Bringg bringg task",
+      "description": "Fetch full details for one Bringg bringg task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Bringg bringg task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bringg_task",
+      "title": "Create Bringg bringg task",
+      "description": "Create a new bringg task record in Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Delivery order title"
+          },
+          "way_points": {
+            "type": "array",
+            "description": "Pickup and drop-off waypoints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "title",
+          "way_points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bringg_task",
+      "title": "Update Bringg bringg task",
+      "description": "Update fields on an existing Bringg bringg task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/partner_api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Bringg bringg task identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Delivery order title"
+          },
+          "way_points": {
+            "type": "array",
+            "description": "Pickup and drop-off waypoints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bringg_task",
+      "title": "Delete Bringg bringg task",
+      "description": "Permanently delete a bringg task from Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/partner_api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Bringg bringg task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bringg_drivers",
+      "title": "List Bringg bringg drivers",
+      "description": "Retrieve a paginated list of bringg drivers from Bringg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bringg drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bringg_driver",
+      "title": "Get Bringg bringg driver",
+      "description": "Fetch full details for one Bringg bringg driver by driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/users/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Bringg bringg driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bringg_driver",
+      "title": "Create Bringg bringg driver",
+      "description": "Create a new bringg driver record in Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Driver full name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Driver mobile number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "name",
+          "phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bringg_driver",
+      "title": "Update Bringg bringg driver",
+      "description": "Update fields on an existing Bringg bringg driver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/partner_api/users/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Bringg bringg driver identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Driver full name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Driver mobile number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bringg_driver",
+      "title": "Delete Bringg bringg driver",
+      "description": "Permanently delete a bringg driver from Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/partner_api/users/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Bringg bringg driver identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delivery_fleets",
+      "title": "List Bringg delivery fleets",
+      "description": "Retrieve a paginated list of delivery fleets from Bringg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/fleets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery fleets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_fleet",
+      "title": "Get Bringg delivery fleet",
+      "description": "Fetch full details for one Bringg delivery fleet by fleet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/fleets/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "Bringg delivery fleet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delivery_fleet",
+      "title": "Create Bringg delivery fleet",
+      "description": "Create a new delivery fleet record in Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/fleets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Internal or 3P partner fleet name"
+          },
+          "service_area": {
+            "type": "string",
+            "description": "Operating metro region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "name",
+          "service_area"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delivery_fleet",
+      "title": "Update Bringg delivery fleet",
+      "description": "Update fields on an existing Bringg delivery fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/partner_api/fleets/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "Bringg delivery fleet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Internal or 3P partner fleet name"
+          },
+          "service_area": {
+            "type": "string",
+            "description": "Operating metro region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delivery_runs",
+      "title": "List Bringg delivery runs",
+      "description": "Retrieve a paginated list of delivery runs from Bringg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_run",
+      "title": "Get Bringg delivery run",
+      "description": "Fetch full details for one Bringg delivery run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partner_api/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Bringg delivery run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delivery_run",
+      "title": "Create Bringg delivery run",
+      "description": "Create a new delivery run record in Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "description": "Dispatch store team ID"
+          },
+          "driver_id": {
+            "type": "integer",
+            "description": "Assigned driver ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_delivery_run",
+      "title": "Delete Bringg delivery run",
+      "description": "Permanently delete a delivery run from Bringg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/partner_api/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Bringg delivery run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_bringg_windows",
+      "title": "Check Bringg delivery windows",
+      "description": "Compute available scheduled delivery time slots for a customer address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/delivery_windows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Customer latitude"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Customer longitude"
+          },
+          "store_id": {
+            "type": "integer",
+            "description": "Fulfilling store ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "lat",
+          "lng",
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_to_3p_fleet",
+      "title": "Route Bringg task to 3P fleet",
+      "description": "Trigger automated fleet-selection rules to assign a task to best courier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partner_api/tasks/{task_id}/assign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Bringg task ID"
+          },
+          "fleet_id": {
+            "type": "integer",
+            "description": "Optional preferred fleet ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer-api.bringg.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

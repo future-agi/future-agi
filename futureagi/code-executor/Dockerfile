@@ -3,7 +3,9 @@
 #
 # Security layers (nsjail's defaults and the flags server.py passes per run):
 #   1. PID, mount, user, IPC, UTS and cgroup namespaces
-#   2. Read-only root (-R /) with a 16 MB tmpfs at /tmp
+#   2. Read-only root (-R /) with a 16 MB tmpfs at /tmp, and at /sandbox only
+#      the run's own script directory (read-only), so the scripts and input
+#      rows of other runs in this container are not visible
 #   3. rlimits: address space, CPU time, open files, and file size for Python
 #   4. A wall-clock time limit
 # There is no seccomp filter, and a run shares the container's network (-N).
@@ -12,13 +14,13 @@
 # Dockerfile.base, published as futureagi/code-executor-base by
 # .github/workflows/base-image-publish.yml.
 #
-# v1.1.0 is the multi-stage base (~185 MB gzip instead of v1.0.0's 331 MB) with
-# the sandbox libs pinned to futureagi/uv.lock. It must be published before a
-# release builds this file; pin it by digest once it is:
-#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.0@sha256:<index digest>
+# v1.1.3 refreshes the Debian Bookworm Python 3.11 base and OS security updates
+# on top of the multi-stage base with sandbox libs pinned to futureagi/uv.lock.
+# It must be published before a release builds this file; pin it by digest once it is:
+#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.3@sha256:<index digest>
 # To build without publishing, build the base locally under that tag first:
-#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.0 .
-ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.0
+#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.3 .
+ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.3
 FROM ${CODE_EXECUTOR_BASE}
 
 # config/python.cfg is not read: server.py passes nsjail flags (see above).

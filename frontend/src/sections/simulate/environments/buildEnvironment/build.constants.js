@@ -1,4 +1,6 @@
-import { WORKSPACE_TABS } from "../workspace/workspace.constants";
+import { BUILD_FILES_ACCEPT } from "../buildDrawer/forms/shared/buildFiles";
+import { formatFileSize } from "src/utils/utils";
+import { WORKSPACE_TAB_GROUPS } from "../workspace/workspace.constants";
 
 // Build-stage copy for the deriving hero, the building tab rail and the builder
 // console. Strings ported verbatim from the designer's DerivedPanels.jsx
@@ -24,23 +26,82 @@ export const DERIVING_LABEL = {
   readingSource: "reading source…",
 };
 
-// The tab rail on the building pane: the workspace tabs, rendered pointer-dead.
-// Runs, Improvements and Versions are left out — an environment that is still
-// building (or failed to build) has no runs, no fixes and no versions yet.
-const NOT_WHILE_BUILDING = new Set(["runs", "improvements", "versions"]);
-export const BUILDING_TABS = WORKSPACE_TABS.filter((t) => !NOT_WHILE_BUILDING.has(t.id));
+// The tab rail on the building pane: the workspace rail's groups, rendered
+// pointer-dead. A group whose views are all Actors, Runs, Epochs, Versions or
+// Alignment is left out — an environment that is still building (or failed to
+// build) has no draft, runs, fixes, versions or composition yet. Settings is a
+// gear on the live rail, not a group, so it isn't previewed here.
+const NOT_WHILE_BUILDING = new Set([
+  "actors",
+  "runs",
+  "improvements",
+  "versions",
+  "composition",
+]);
+export const BUILDING_TABS = WORKSPACE_TAB_GROUPS.filter((g) =>
+  g.children.some((id) => !NOT_WHILE_BUILDING.has(id)),
+);
+
+export const JUMP_BAR_HEIGHT = 32;
+// The chat list's padding, in theme spacing.
+export const LIST_PADDING = 3;
 
 export const CONSOLE_COPY = {
+  answerWithOptions: "Answer with the options above",
   working: "Working on your last message…",
   idle: "Ask, correct, or steer what it builds",
-  empty: "Answer the questions below to kick things off. You can also just start typing.",
+  empty: "Answer the questions below to kick things off.",
+  // A locked composer has nothing to answer, so its empty chat says when it opens.
+  emptyFrozen: "You can ask the builder for changes once the chat opens.",
+  emptyBuilding:
+    "The build is running. Once the environment is built, you can ask the builder for changes here.",
+  emptyHeld:
+    "The build starts once the agent version's check passes. Once the environment is built, you can ask the builder for changes here.",
   placeholder: "Reply to the builder…",
   attach: "Attach a dataset, CSV or file",
-  attachAccept: ".csv,.tsv,.json,.jsonl,.xlsx,.txt,.md,.pdf",
-  workingDot: "Working…",
+  attachAccept: BUILD_FILES_ACCEPT,
+  fileSize: (bytes) => formatFileSize(bytes, { wholeKb: true }),
+  stopping: "Stopping…",
+  jumpToLatest: "Jump to latest",
+  newMessage: "New message",
+  jumpWorking: "Still working. Jump to latest",
+  jumpNewMessage: "New message. Jump to latest",
   frozen: "Environment is still being built",
+  blockedWhileBuilding:
+    "You can't send messages while the environment is building.",
+  stopped: "Build stopped. Retry the build to continue.",
+  stoppedUnstarted:
+    "Build stopped before it started. Build again from the agent to continue.",
   stop: "Stop the current turn",
   collapse: "Collapse chat",
+  queued: "Queued",
+  older: {
+    events: {
+      load: "Load earlier steps",
+      loading: "Loading earlier steps…",
+      failed: "Couldn't load the earlier steps.",
+      end: "Start of the builder's steps",
+    },
+    messages: {
+      load: "Load earlier messages",
+      loading: "Loading earlier messages…",
+      failed: "Couldn't load the earlier messages.",
+      end: "Start of the chat",
+    },
+    gap: {
+      load: "Load the next messages",
+      loading: "Loading the next messages…",
+      failed: "Couldn't load the next messages.",
+    },
+    gapHere: "Some messages here aren't loaded",
+    withoutSteps: "The builder's steps aren't shown for these messages.",
+    retry: "Try again",
+  },
+  search: {
+    looking: "Looking for that message…",
+    missing: "That message isn't in this chat, so it can't be shown.",
+    failed: "Couldn't load the earlier messages. Try again.",
+  },
 };
 
 export const PIPELINE_CHECKS_COPY = {
@@ -56,6 +117,8 @@ export const NUDGE_COPY = {
   notDefault:
     "Rebuild updates this environment for it and makes it the default agent when the update lands.",
   suiteChanged: (label) => `The environment changed (${label})`,
+  firstBuild: (label) =>
+    `The build stopped before it finished. Use Try again on ${label} on the build card to build it on this version.`,
   source: {
     commit: (from, to) => `Commit ${from} → ${to}`,
     rolledBack: (to) => `Rolled back to commit ${to}`,
@@ -93,6 +156,9 @@ export const NUDGE_COPY = {
   },
   rebuild: "Rebuild",
   rebuildAgain: "Rebuild again",
+  rebuildAnyway: "Rebuild anyway",
+  missingValues: (names) =>
+    `This version has no value for ${names.join(", ")}. You can ignore this if the agent's Compose file or the test environment supplies ${names.length === 1 ? "it" : "them"}.`,
   rebuildFor: (action, subject) => `${action}: ${subject}`,
   rebuilding: "Starting…",
   rebuildOff: "Rebuilding is turned off for this environment.",
@@ -172,6 +238,8 @@ export const NUDGE_COPY = {
       `Agent ${label} isn't prepared to run here yet. Make it the default from the Agents panel.`,
     default_moved_by_hand: (label) =>
       `The default agent was changed meanwhile, so agent ${label} didn't become the default.`,
+    values_changed: (label) =>
+      `The agent's values changed while this rebuild ran, so agent ${label} didn't become the default.`,
     not_pickable: (label) =>
       `Agent ${label} can't be made the default right now.`,
     other: (label) =>
@@ -181,4 +249,6 @@ export const NUDGE_COPY = {
   replacedByEnvironment: (label) => `Replaced by environment ${label}`,
   replacedSameTrigger: "Updated for a newer environment version",
   replaced: "Replaced by a newer update",
+  valuesChanged:
+    "Closed because a value was changed after this version was made.",
 };
