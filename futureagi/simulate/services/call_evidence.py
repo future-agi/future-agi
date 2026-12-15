@@ -241,7 +241,7 @@ class _Read:
             self._cache["chat"] = list(
                 ChatMessageModel.no_workspace_objects.filter(
                     call_execution=self.call
-                ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+                ).order_by("created_at")
             )
         messages: list[ChatMessageModel] = self._cache["chat"]
         return messages
