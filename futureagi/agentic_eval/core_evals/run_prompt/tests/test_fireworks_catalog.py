@@ -10,7 +10,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-
 MODULE_DIR = Path(__file__).resolve().parents[1]
 FIREWORKS_MODEL = "fireworks_ai/accounts/fireworks/models/gpt-oss-120b"
 RETIRED_MODELS = (
