@@ -997,7 +997,7 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
-        for existing_ws_membership in workspace_grants:
+        for existing_ws_membership in workspace_grants.all():
             if user.can_access_workspace(existing_ws_membership.workspace):
                 return existing_ws_membership.workspace
 
@@ -1012,7 +1012,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 if membership is None or not membership.is_active:
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
-                for existing_ws_membership in workspace_grants:
+                for existing_ws_membership in workspace_grants.all():
                     if user.can_access_workspace(existing_ws_membership.workspace):
                         return existing_ws_membership.workspace
                 return self._get_or_create_default_workspace(

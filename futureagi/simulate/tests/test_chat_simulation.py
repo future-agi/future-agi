@@ -2536,10 +2536,10 @@ def _store_message(call_execution, organization, workspace, *, tokens, at=None):
     return message
 
 
-def _assert_attempt_event_id(text_calls, call_execution):
+def _assert_attempt_event_id(text_calls, call_execution, *, watermark: int = 0):
     """Every event emitted for the attempt carries the attempt's one id."""
     call_execution.refresh_from_db()
-    expected = text_call_usage_event_id(call_execution)
+    expected = text_call_usage_event_id(call_execution, watermark=watermark)
     assert text_calls
     assert {event.event_id for event in text_calls} == {expected}
 

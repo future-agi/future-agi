@@ -329,17 +329,27 @@ class OrganizationInvite(BaseModel):
             from accounts.models.audit_log import AuditAction, AuditScope
             from tfc.utils.audit import log_audit
 
-            case_twins = list(
-                type(self)
-                .objects.select_for_update()
-                .filter(
-                    organization=self.organization,
-                    target_email__iexact=self.target_email,
-                    status=InviteStatus.PENDING,
-                )
-                .exclude(pk=self.pk)
-                .order_by("pk")
+            other_account_emails = set(
+                User.objects.filter(email__iexact=self.target_email)
+                .exclude(pk=user.pk)
+                .values_list("email", flat=True)
             )
+            case_twins = [
+                twin
+                for twin in (
+                    type(self)
+                    .objects.select_for_update()
+                    .filter(
+                        organization=self.organization,
+                        target_email__iexact=self.target_email,
+                        status=InviteStatus.PENDING,
+                    )
+                    .exclude(pk=self.pk)
+                    .order_by("pk")
+                )
+                if twin.target_email not in other_account_emails
+                and twin.accepted_by_id in (None, user.pk)
+            ]
             if case_twins:
                 granted_ws_ids = {ws.id for ws in granted_workspaces}
                 now = timezone.now()
