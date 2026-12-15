@@ -121,15 +121,19 @@ def _resolve_scope(request=None):
         if workspace is _UNSET:
             ambient_ws = get_current_workspace()
             user = getattr(request, "user", None)
+            org_id = getattr(organization, "id", None)
+            can_access_ws = (
+                getattr(user, "can_access_workspace", None)
+                if user is not None
+                else None
+            )
             if (
                 ambient_ws is not None
-                and getattr(ambient_ws, "organization_id", None)
-                == getattr(organization, "id", None)
+                and org_id is not None
+                and getattr(ambient_ws, "organization_id", None) == org_id
+                and user is not None
                 and getattr(user, "is_authenticated", False) is True
-                and (
-                    not callable(getattr(user, "can_access_workspace", None))
-                    or user.can_access_workspace(ambient_ws)
-                )
+                and (not callable(can_access_ws) or can_access_ws(ambient_ws))
             ):
                 workspace = ambient_ws
             else:
