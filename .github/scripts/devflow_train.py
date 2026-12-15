@@ -732,6 +732,23 @@ def base_head(run: dict, repo: str) -> bool:
     return bool(head and head.lower() == repo.lower())
 
 
+def own_head(node: dict) -> str | None:
+    """A fork pull request's own head repository (lowercase); None for a
+    base-repository head or a fork whose repository is gone."""
+    if not node.get("isCrossRepository"):
+        return None
+    head = (node.get("headRepository") or {}).get("nameWithOwner")
+    return head.lower() if head else None
+
+
+def check_key(node: dict) -> str | tuple:
+    """What a head's required runs are judged and cached by: its sha, and for
+    a fork its own head repository too. A fork's own suites never count for
+    another pull request on the same commit."""
+    own = own_head(node)
+    return (node["headRefOid"], own) if own else node["headRefOid"]
+
+
 def run_for_pr(run: dict, repo: str, number: int | None) -> bool:
     # The run listing and its PR numbers are scoped to the base repository.
     # Without a PR number only a base-repository head counts.
@@ -856,11 +873,14 @@ def rollup_state(node: dict) -> str | None:
     return node.get("_scoped_rollup_state", head_rollup(node).get("state"))
 
 
-def scoped_rollup_state(state: str, contexts: list, base_suites: dict) -> str:
+def scoped_rollup_state(state: str, contexts: list, trusted) -> str:
     """Discount a fork only if the complete contexts explain the aggregate.
 
-    Status contexts and checks from unknown suites remain blockers: absence
-    from the Actions listing does not prove a check is from a fork.
+    `trusted(suite id)` is False only for a verified suite of another head
+    repository than the base or the judged pull request's own: a fork pull
+    request's own red checks stay blockers. Status contexts and checks from
+    unknown suites remain blockers: absence from the Actions listing does not
+    prove a check is from a fork.
     """
     foreign, remaining = set(), set()
     for ctx in contexts:
@@ -870,7 +890,7 @@ def scoped_rollup_state(state: str, contexts: list, base_suites: dict) -> str:
             if result not in ("SUCCESS", "FAILURE", "ERROR", *ROLLUP_PENDING):
                 return state
         elif ctx.get("__typename") == "CheckRun":
-            if base_suites.get((ctx.get("checkSuite") or {}).get("id")) is False:
+            if trusted((ctx.get("checkSuite") or {}).get("id")) is False:
                 blockers = foreign
             if not ctx.get("status"):
                 return state
@@ -3569,6 +3589,7 @@ def check_conflicts(result: dict, repo: dict, cfg: Config, merger=None) -> dict 
 
 PR_FIELDS = """
   id number title body isDraft isCrossRepository baseRefName headRefName headRefOid
+  headRepository { nameWithOwner }
   author { __typename login } mergeable isInMergeQueue reviewDecision changedFiles
   additions deletions createdAt
   autoMergeRequest { enabledAt }
@@ -3737,9 +3758,10 @@ class GitHub:
         self.calls = 0
         # Rate limit per resource (core, graphql, ...) from the last response.
         self.limits: dict = {}
-        self.check_cache: dict = {}  # head sha -> (monotonic time, runs)
+        self.check_cache: dict = {}  # check_key -> (monotonic time, runs)
         # Immutable suite identity, shared by REST and GraphQL check reads.
         self.base_suites: dict = {}  # REST id or GraphQL node id -> base head?
+        self.suite_heads: dict = {}  # the same ids -> head repository (lowercase)
         # Heads whose required checks were read over REST (heads_check_runs).
         self.rest_check_heads = 0
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
@@ -3752,6 +3774,9 @@ class GitHub:
         self.required_run_ids: set = set()
         # (pull request, comment count) -> its bot comments older than the last 50.
         self.old_comments: dict = {}
+        # pr -> (head_sha, queue_last) for solo-red pull requests whose
+        # merge-group runs were already missing from the newest QUEUE_RUN_PAGES.
+        self.solo_red_unread: dict = {}
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """send(), with a retry of a call that is safe to repeat (idempotent:
@@ -4050,17 +4075,27 @@ class GitHub:
                 for field in ("check_suite_id", "check_suite_node_id"):
                     if run.get(field) is not None:
                         self.base_suites[run[field]] = base_head(run, self.repo)
+                        self.suite_heads[run[field]] = run["head_repository"]["full_name"].lower()
 
-    def base_check_runs(self, sha: str, contexts: list, required: list) -> list:
+    def trusted(self, suite_id, own: str | None = None) -> bool | None:
+        """True for a base-repository suite or, judging a fork pull request,
+        one of its own head repository (`own`); False for a verified suite of
+        any other head; None for an unknown suite."""
+        base = self.base_suites.get(suite_id)
+        if base is None or base:
+            return base
+        return own is not None and self.suite_heads.get(suite_id) == own
+
+    def base_check_runs(
+        self, sha: str, contexts: list, required: list, own: str | None = None
+    ) -> list:
         self.identify_suites(sha, contexts)
         wanted = {(req["context"], req["app_id"]) for req in required}
         runs = []
         for check in contexts:
             suite = check.get("checkSuite") or {}
             app = (suite.get("app") or {}).get("databaseId")
-            if (check.get("name"), app) in wanted and self.base_suites.get(
-                suite.get("id")
-            ):
+            if (check.get("name"), app) in wanted and self.trusted(suite.get("id"), own):
                 runs.append(check)
         return runs
 
@@ -4090,14 +4125,15 @@ class GitHub:
                 break
         raise RuntimeError(f"incomplete check run listing for {sha}")
 
-    def check_runs(self, sha: str, required: list) -> list:
-        """Base-head runs of each required check on one commit, by name and app."""
+    def check_runs(self, sha: str, required: list, own: str | None = None) -> list:
+        """Base-head runs of each required check on one commit, by name and app
+        (and, judging a fork, its own head's: `own`)."""
         runs = []
         for req in required:
             name = urllib.parse.quote(req["context"])
             query = f"check_name={name}&app_id={req['app_id']}&filter=all"
             runs.extend(self.rest_checks(sha, query))
-        return self.base_check_runs(sha, runs, required)
+        return self.base_check_runs(sha, runs, required, own)
 
     def rest_rollup_contexts(self, sha: str) -> list:
         """The REST fallback for a non-green aggregate. Commit statuses are
@@ -4245,14 +4281,16 @@ class GitHub:
             node["_previous_paths"] = previous
 
     def heads_check_runs(self, nodes: list, required: list) -> dict:
-        """Head sha -> every run of each required check on it, for each node,
+        """check_key -> every run of each required check on it, for each node,
         from its check rollup's contexts (CONTEXTS_BATCH heads a query, page
         by page). Read over REST (check_runs) instead: a head with no check
         rollup id, more than MAX_CONTEXT_PAGES pages, a skipped or absent
         required check (required_runs), or in a batch GitHub did not answer."""
         ids: dict = {}
+        keys: dict = {}  # check_key -> (sha, own head repository)
         for node in nodes:
             ids.setdefault(node["headRefOid"], current_head_rollup(node).get("id"))
+            keys[check_key(node)] = (node["headRefOid"], own_head(node))
         todo = {sha: None for sha, rid in ids.items() if rid}  # sha -> next cursor
         contexts: dict = {sha: [] for sha in todo}
         pages = dict.fromkeys(todo, 0)
@@ -4279,15 +4317,15 @@ class GitHub:
                 if more:
                     todo[sha] = page["pageInfo"]["endCursor"]
         runs = {}
-        for sha in ids:
+        for key, (sha, own) in keys.items():
             found = None
             if sha not in rest:
-                trusted = self.base_check_runs(sha, contexts[sha], required)
+                trusted = self.base_check_runs(sha, contexts[sha], required, own)
                 found = required_runs(trusted, required)
             if found is None:
                 self.rest_check_heads += 1
-                found = self.check_runs(sha, required)
-            runs[sha] = found
+                found = self.check_runs(sha, required, own)
+            runs[key] = found
         for node in nodes:
             sha = node["headRefOid"]
             state = current_head_rollup(node).get("state")
@@ -4295,30 +4333,38 @@ class GitHub:
                 if sha in rest:
                     contexts[sha] = self.rest_rollup_contexts(sha)
                     rest.remove(sha)
+                own = own_head(node)
                 node["_scoped_rollup_state"] = scoped_rollup_state(
-                    state, contexts[sha], self.base_suites
+                    state, contexts[sha], lambda suite, own=own: self.trusted(suite, own)
                 )
         return runs
 
-    def cached_checks(self, sha: str, now=time.monotonic) -> list | None:
-        """A member head's cached runs, while fresh."""
-        hit = self.check_cache.get(sha)
+    def cached_checks(self, key, now=time.monotonic) -> list | None:
+        """A member head's cached runs (by check_key), while fresh."""
+        hit = self.check_cache.get(key)
         return hit[1] if hit and now() - hit[0] < CHECK_CACHE_SECONDS else None
 
     def member_check_runs(
-        self, sha: str, required: list, now=time.monotonic, runs: list | None = None
+        self,
+        sha: str,
+        required: list,
+        now=time.monotonic,
+        runs: list | None = None,
+        own: str | None = None,
     ) -> list:
         """A member head's runs, from the cache while they are all green;
-        else `runs` (already read) or a REST read."""
-        hit = self.cached_checks(sha, now)
+        else `runs` (already read) or a REST read. `own`: a fork's own head
+        repository (own_head), part of the cache key."""
+        key = (sha, own) if own else sha
+        hit = self.cached_checks(key, now)
         if hit is not None:
             return hit
         if runs is None:
-            runs = self.check_runs(sha, required)
+            runs = self.check_runs(sha, required, own)
         if all(v == "success" for v in check_states(runs, required).values()):
-            self.check_cache[sha] = (now(), runs)
+            self.check_cache[key] = (now(), runs)
         else:
-            self.check_cache.pop(sha, None)
+            self.check_cache.pop(key, None)
         return runs
 
     def attach_checks(self, data: dict, required: list, cfg: Config):
@@ -4338,7 +4384,7 @@ class GitHub:
         heads = set()
         adopt = self.adoption_window(data, required, cfg)
         for node in repo["admitted"]["nodes"]:
-            heads.add(node["headRefOid"])
+            heads.add(check_key(node))
             if node["number"] in queued - riding:
                 continue
             if node["number"] in riding:
@@ -4351,16 +4397,16 @@ class GitHub:
                     # A cached required check cannot explain a non-green aggregate.
                     fresh.append(node)
         # One batched read for every head not served by the cache.
-        misses = [n for n in cached if self.cached_checks(n["headRefOid"]) is None]
+        misses = [n for n in cached if self.cached_checks(check_key(n)) is None]
         runs = self.heads_check_runs(fresh + misses, required)
         for node in fresh:
-            node["_check_runs"] = runs[node["headRefOid"]]
+            node["_check_runs"] = runs[check_key(node)]
         for node in cached:
             node["_check_runs"] = self.member_check_runs(
-                node["headRefOid"], required, runs=runs.get(node["headRefOid"])
+                node["headRefOid"], required, runs=runs.get(check_key(node)), own=own_head(node)
             )
-        for sha in set(self.check_cache) - heads:
-            del self.check_cache[sha]
+        for key in set(self.check_cache) - heads:
+            del self.check_cache[key]
 
     @staticmethod
     def adoption_window(data: dict, required: list, cfg: Config) -> set:
@@ -5901,9 +5947,19 @@ def tick(
     file_trips: bool = False,
 ) -> dict:
     """breaker: a devflow_tick.Api for the base-health breaker, or None."""
-    before = reader.calls, live.app.calls if live else 0, reader.rest_check_heads
+    before = (
+        reader.calls,
+        live.app.calls if live else 0,
+        reader.rest_check_heads,
+        getattr(breaker, "request_count", 0) if breaker else 0,
+    )
     read_at = time.time()
     data = reader.gather()
+    # Judge queue age against the queue read time (read_at), not minutes later
+    # after breaker/check reads, so a slow tick never fires UNMERGEABLE_SECONDS
+    # on a rollup's first sighting.
+    if not data.get("now"):
+        data["now"] = read_at
     data["adopt_paused"] = live.adoption_paused() if live else None
     data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
     if cfg.adopt_queued and data["adopt_paused"]:
@@ -5995,11 +6051,18 @@ def tick(
     # A head sent alone that the queue removed red: its own merge-group
     # logs say infra (send it again) or a red of its own (train:red).
     data["solo_red"] = {}
+    solo_cache = getattr(reader, "solo_red_unread", None)
+    seen_unread: dict = {}
     for node in data["repository"]["admitted"]["nodes"]:
         if "devflow-train:solo" not in str((node.get("comments") or {}).get("nodes")):
             continue
         m = member_view(node, required, cfg.train_login)
         if (solo_retry(m) or ("",))[0] != "classify":
+            continue
+        solo_key = (m["head_sha"], m.get("queue_last"))
+        if isinstance(solo_cache, dict) and solo_cache.get(m["number"]) == solo_key:
+            data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
+            seen_unread[m["number"]] = solo_key
             continue
         try:
             runs = reader.failed_runs({"number": m["number"], "head_sha": m["head_sha"]}, "queue")
@@ -6009,6 +6072,7 @@ def tick(
                 print(f"::warning title=train solo #{m['number']}::its merge-group runs were not found"
                       f" in the newest {QUEUE_RUN_PAGES * 100}", flush=True)
                 data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
+                seen_unread[m["number"]] = solo_key
                 continue
             jobs = reader.failed_jobs(runs, required)
             runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
@@ -6019,9 +6083,12 @@ def tick(
         if cls != "test" and (not jobs or any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs)):
             cls = "infra"  # nothing of its own failed: a lost runner, a timeout
         data["solo_red"][m["number"]] = {"class": cls, "runs": runs}
+    if isinstance(solo_cache, dict):
+        solo_cache.clear()
+        solo_cache.update(seen_unread)
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
-        live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)
+        live.unmergeable = track_unmergeable(live.unmergeable, entries, data["now"])
         data["unmergeable_since"] = dict(live.unmergeable)
         dev_sha = ((data["repository"].get("dev") or {}).get("target") or {}).get("oid")
         # A deferral holds only on the dev, the queue and the open rollups
@@ -6054,6 +6121,7 @@ def tick(
     result["api"] = {
         "calls": reader.calls - before[0],
         "app_calls": (live.app.calls - before[1]) if live else 0,
+        "breaker_calls": (getattr(breaker, "request_count", 0) - before[3]) if breaker else 0,
         "cached_heads": len(reader.check_cache),
         # Heads whose required checks this tick read over REST, not GraphQL.
         "rest_check_heads": reader.rest_check_heads - before[2],

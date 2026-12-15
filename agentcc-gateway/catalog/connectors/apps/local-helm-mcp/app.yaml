@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "local-helm-mcp"
+version: "1.0.0"
+name: "Helm Chart Local MCP"
+description: "Local stdio MCP server for inspecting Helm chart values, templates, and Kubernetes releases."
+vendor:
+  name: "Helm"
+  domains:
+    - "helm.sh"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "packages"
+  - "mcp"
+tags:
+  - "helm"
+  - "charts"
+  - "releases"
+  - "stdio"
+docsUrl: "https://helm.sh/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://helm.sh/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

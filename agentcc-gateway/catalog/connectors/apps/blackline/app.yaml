@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "blackline"
+version: "1.0.0"
+name: "BlackLine"
+description: "Enterprise financial close platform automating account reconciliations, tasks, and journal matching."
+vendor:
+  name: "BlackLine"
+  domains:
+    - "blackline.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "financial-close"
+  - "accounting"
+  - "audit"
+tags:
+  - "blackline"
+  - "reconciliations"
+  - "close-mgmt"
+  - "sox"
+docsUrl: "https://developer.blackline.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.blackline.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

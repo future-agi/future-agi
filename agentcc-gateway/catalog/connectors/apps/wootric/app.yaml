@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wootric"
+version: "1.0.0"
+name: "Wootric"
+description: "In-app microsurvey platform measuring continuous NPS, CSAT, and Customer Effort Scores."
+vendor:
+  name: "InMoment"
+  domains:
+    - "wootric.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "microsurveys"
+  - "nps"
+  - "cx"
+tags:
+  - "in-app-nps"
+  - "csat"
+  - "feedback"
+  - "cx"
+docsUrl: "https://docs.wootric.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wootric.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

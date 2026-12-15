@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: steel
+version: 1.0.0
+name: Steel
+description: "Create and release Steel cloud browser sessions, scrape pages and drive them with clicks and typing."
+vendor:
+  name: Steel
+  domains: [steel.dev]
+eeCategory: developer
+group: other
+categories: [browser-automation, web-scraping]
+tags: [browser, sessions, scraping]
+docsUrl: https://steel.dev/docs/control/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://steel.dev/docs/control/mcp-server.md
+    fetchedAt: 2026-11-21

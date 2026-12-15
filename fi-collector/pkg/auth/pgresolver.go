@@ -459,23 +459,94 @@ func (r *PGResolver) Close() {
 }
 
 const validateKeyQuery = `
-		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       COALESCE(
+		         k.user_id IS NULL
+		         OR (
+		           u.is_active = true
+		           AND (
+		             EXISTS (
+		               SELECT 1 FROM accounts_organization_membership m
+		               WHERE m.user_id = k.user_id
+		                 AND m.organization_id = k.organization_id
+		                 AND m.is_active = true
+		                 AND m.deleted = false
+		             )
+		             OR (
+		               u.organization_id = k.organization_id
+		               AND NOT EXISTS (
+		                 SELECT 1 FROM accounts_organization_membership m2
+		                 WHERE m2.user_id = k.user_id
+		                   AND m2.organization_id = k.organization_id
+		               )
+		             )
+		           )
+		         ),
+		         false
+		       ) AS owner_member_active
 		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
 		LIMIT 1`
 
-// validateKeyWithAgentQuery also reads the agent of a sandbox key. The join is
-// a left join so that a key whose agent row was deleted still validates and is
-// told apart from an invalid key.
+// validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
+// left joins so that unbound keys and system keys whose workspace is unusable
+// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
+// whose agent row was deleted is told apart from an invalid key.
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       COALESCE(
+		         k.user_id IS NULL
+		         OR (
+		           u.is_active = true
+		           AND (
+		             EXISTS (
+		               SELECT 1 FROM accounts_organization_membership m
+		               WHERE m.user_id = k.user_id
+		                 AND m.organization_id = k.organization_id
+		                 AND m.is_active = true
+		                 AND m.deleted = false
+		             )
+		             OR (
+		               u.organization_id = k.organization_id
+		               AND NOT EXISTS (
+		                 SELECT 1 FROM accounts_organization_membership m2
+		                 WHERE m2.user_id = k.user_id
+		                   AND m2.organization_id = k.organization_id
+		               )
+		             )
+		           )
+		         ),
+		         false
+		       ) AS owner_member_active,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
 		LEFT JOIN simulate_agent_definition a
 		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
+		LIMIT 1`
+
+const systemKeyFounderQuery = `
+		SELECT u.is_active,
+		       EXISTS(
+		           SELECT 1 FROM accounts_organization_membership m
+		           WHERE m.user_id = u.id AND m.organization_id = $1
+		             AND m.is_active = true AND m.deleted = false
+		       )
+		FROM accounts_user u
+		WHERE u.organization_id = $1
+		ORDER BY u.created_at, u.id
 		LIMIT 1`
 
 // ValidateKey checks an API key pair and returns the associated org context.
@@ -498,20 +569,37 @@ func isUndefinedColumn(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
+// credentialPool returns the primary pool for credential state validation so
+// revocation checks read committed state even when a read replica lags.
+func (r *PGResolver) credentialPool() *pgxpool.Pool {
+	if r.write != nil {
+		return r.write
+	}
+	return r.read
+}
+
 func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
 	var orgID, keyType string
 	var workspaceID, userID *string
+	var wsRowID, wsOrgID *string
+	var wsActive, wsDeleted *bool
 	var agentID, agentOrgID *string
 	var agentDeleted *bool
 	var enabled bool
+	var ownerMemberActive bool
 	var expiresAt *time.Time
 
+	pool := r.credentialPool()
 	var err error
 	if withAgent {
-		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
-			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt, &agentID, &agentOrgID, &agentDeleted)
+		err = pool.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive,
+			&agentID, &agentOrgID, &agentDeleted)
 	} else {
-		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt)
+		err = pool.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -528,15 +616,30 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	if keyExpired(expiresAt, time.Now()) {
 		return nil, ErrKeyExpired
 	}
-	if !enabled {
+	if !enabled || !ownerMemberActive {
 		return nil, nil
 	}
-
-	effectiveWorkspace := ""
-	if workspaceID != nil {
-		effectiveWorkspace = *workspaceID
+	if keyType == "system" {
+		ok, err := r.systemKeyFounderActive(ctx, pool, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("validate system key founder: %w", err)
+		}
+		if !ok {
+			return nil, nil
+		}
 	}
-	if effectiveWorkspace == "" {
+
+	// A key bound to a workspace that is missing, inactive, soft-deleted or in
+	// another organization is invalid. The system key is the exception: its
+	// workspace is only a default, so it falls back to the organization's
+	// default workspace, as the API does.
+	effectiveWorkspace := ""
+	bound := workspaceID != nil && *workspaceID != ""
+	if bound && boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
+		effectiveWorkspace = *workspaceID
+	} else if bound && keyType != keyTypeSystem {
+		return nil, nil
+	} else {
 		effectiveWorkspace, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
 			return nil, fmt.Errorf("validate key workspace: %w", err)
@@ -562,6 +665,30 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 	return res, nil
+}
+
+// systemKeyFounderActive reports whether a system key of orgID may be used.
+// It refuses the key only when the org's founding user (the earliest user
+// whose own organization is orgID) exists and is deactivated or no longer an
+// active member. An org with no such user, for example one created through
+// "create additional organization" by a user whose own organization is
+// another org, keeps its system key accepted as before this check existed.
+// Django's system_key_user refuses that case for API calls; the collector
+// deliberately does not, so OTLP ingestion for those orgs keeps working.
+// It reads the same pool as the key itself, so a lagging replica cannot
+// accept a key whose founder was just deactivated.
+func (r *PGResolver) systemKeyFounderActive(ctx context.Context, pool *pgxpool.Pool, orgID string) (bool, error) {
+	var isActive, hasActiveMembership bool
+	err := pool.QueryRow(ctx, systemKeyFounderQuery, orgID).Scan(
+		&isActive, &hasActiveMembership,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return true, nil
+		}
+		return false, err
+	}
+	return isActive && hasActiveMembership, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
@@ -1113,4 +1240,13 @@ func scanProjectPIIRedaction(
 func isUndefinedColumnOrTable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "42703" || pgErr.Code == "42P01")
+}
+
+// boundWorkspaceUsable reports whether a key's bound workspace row exists,
+// belongs to the key's organization, is active, and is not soft-deleted.
+func boundWorkspaceUsable(orgID string, wsID, wsOrgID *string, wsActive, wsDeleted *bool) bool {
+	return wsID != nil && *wsID != "" &&
+		wsOrgID != nil && *wsOrgID == orgID &&
+		wsActive != nil && *wsActive &&
+		wsDeleted != nil && !*wsDeleted
 }

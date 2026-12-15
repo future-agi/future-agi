@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "linktree"
+version: "1.0.0"
+name: "Linktree"
+description: "Leading link-in-bio creator publishing hub connecting social profiles to content and offers."
+vendor:
+  name: "Linktree"
+  domains:
+    - "linktr.ee"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "link-in-bio"
+  - "creator-publishing"
+  - "social-media"
+tags:
+  - "bio-links"
+  - "social-hub"
+  - "creators"
+  - "clicks"
+docsUrl: "https://developers.linktr.ee/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.linktr.ee/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1113,6 +1113,60 @@ class TestWarnings:
             }
         ]
 
+    def test_the_checks_a_run_will_not_measure_are_named_before_it_starts(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessSuiteMember
+
+        environment = _environment(user, workspace, "pk-w-unmeasured", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        # The agent runs `post_reply` itself, so validation could only assume it and excused both checks.
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
+        }
+        validation = HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+
+        # Only the check the run cannot grade is named, with the tool that left it unconfirmed and its scenario.
+        assert warning["piece"] == "suite"
+        assert warning["scenario_keys"] == [keys[0]]
+        assert "thread_holds_reply" in warning["message"]
+        assert "post_reply" in warning["message"]
+        assert "reply_posted" not in warning["message"]
+
+        # Once every excused check reads the agent's calls alone, the run grades them all: nothing to warn about.
+        kept["evidence"]["thread_holds_reply"] = ["tool_calls"]
+        validation.proofs = {keys[0]: kept}
+        validation.save(update_fields=["proofs"])
+
+        assert "checks_not_measured" not in {
+            one["code"] for one in self._warnings(environment)
+        }
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):
@@ -1587,6 +1641,12 @@ class TestSeed:
             {"scenario_ids": [_key(NAMES[0])], "trials": 1},
             key="seed-b",
         )
+        plain_two = _post_run(
+            auth_client,
+            environment,
+            {"scenario_ids": [_key(NAMES[0])], "trials": 1},
+            key="seed-b2",
+        )
         refused = _post_run(
             auth_client,
             environment,
@@ -1595,10 +1655,18 @@ class TestSeed:
         )
 
         assert seeded.status_code == 202, seeded.content
+        assert plain.status_code == 202, plain.content
+        assert plain_two.status_code == 202, plain_two.content
         run = HostedHarnessJob.no_workspace_objects.get(id=seeded.json()["job_id"])
         assert run.seed == 4242
         again = HostedHarnessJob.no_workspace_objects.get(id=plain.json()["job_id"])
-        assert again.seed == environment.seed
+        second_plain = HostedHarnessJob.no_workspace_objects.get(
+            id=plain_two.json()["job_id"]
+        )
+        assert again.seed is not None
+        assert second_plain.seed is not None
+        assert again.seed != environment.seed
+        assert second_plain.seed != again.seed
         assert refused.status_code == 400
         from simulate.models import TestExecution
         from simulate.views.run_results_v3 import _execution_payload
@@ -1607,18 +1675,17 @@ class TestSeed:
         assert _execution_payload(execution, {})["seed"] == "4242"
 
     def test_a_rerun_from_the_shown_seed_draws_the_runs_own_seed_exactly(
-        self, auth_client, user, workspace, storage
+        self, auth_client, user, workspace, storage, monkeypatch
     ):
         """The journey: run without a seed, read the seed the run shows, re-run with it. A drawn seed is up to
         2^63 - 1, past what a JSON number keeps, so it travels as decimal text both ways and is never rounded."""
         from simulate.models import HostedHarnessJob, TestExecution
         from simulate.models.hosted_harness import MAX_SEED
+        from simulate.services import hosted_harness as hh
         from simulate.views.run_results_v3 import _execution_payload
 
         environment = _environment(user, workspace, "pk-seed-rerun", storage)
-        environment.seed = 7902065059689103066
-        environment.payload = {**environment.payload, "seed": environment.seed}
-        environment.save(update_fields=["seed", "payload"])
+        monkeypatch.setattr(hh.secrets, "randbits", lambda _bits: 7902065059689103066)
 
         first = _post_run(
             auth_client,
