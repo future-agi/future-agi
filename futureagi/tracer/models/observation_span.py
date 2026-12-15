@@ -3,6 +3,7 @@ import uuid
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F
 
 from accounts.models import Organization
 from model_hub.models.choices import StatusType
@@ -384,6 +385,15 @@ class EvalLogger(BaseModel):
     config_hash = models.CharField(max_length=64, null=True, blank=True)
     # Reaper reclaim count; capped so a poison item can't block completion.
     attempts = models.IntegerField(default=0)
+    # A PENDING entry is not claimed before this time: a chained entry whose
+    # upstream entry is still in flight waits here instead of failing. NULL for
+    # every entry that is not waiting; cleared when the entry is claimed.
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    # How long the entry has waited on its in-flight upstream, for one
+    # execution generation. Its own column, not output_metadata, so the
+    # unfenced metadata writers (filter witnesses, sampling selection) and the
+    # requeue cannot overwrite each other.
+    upstream_wait = models.JSONField(null=True, blank=True)
 
     def __str__(self):
         return f"Eval Log {self.id}"
@@ -453,6 +463,17 @@ class EvalLogger(BaseModel):
             models.Index(
                 fields=["eval_task_id", "status"],
                 name="eval_logger_task_status_idx",
+            ),
+            # The claim's order over a task's pending entries (fresh entries,
+            # then due waiting ones, oldest first), so a claim reads it in
+            # order instead of sorting the task's pending set.
+            models.Index(
+                F("eval_task_id"),
+                F("next_attempt_at").asc(nulls_first=True),
+                F("created_at"),
+                F("id"),
+                name="eval_log_pending_due_idx",
+                condition=models.Q(status="pending"),
             ),
             models.Index(
                 fields=["eval_task_id", "created_at", "id"],

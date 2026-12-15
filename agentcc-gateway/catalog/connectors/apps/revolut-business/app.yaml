@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "revolut-business"
+version: "1.0.0"
+name: "Revolut Business"
+description: "Multi-currency business accounts, corporate cards, FX conversions, and SEPA/SWIFT payouts."
+vendor:
+  name: "Revolut"
+  domains:
+    - "revolut.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "banking"
+  - "payments"
+  - "fx"
+tags:
+  - "revolut"
+  - "multi-currency"
+  - "corporate-cards"
+  - "sepa"
+docsUrl: "https://developer.revolut.com/docs/business/business-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.revolut.com/docs/business/business-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

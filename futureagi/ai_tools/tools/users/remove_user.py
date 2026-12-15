@@ -29,6 +29,7 @@ class RemoveUserTool(BaseTool):
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
+        from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
@@ -39,7 +40,11 @@ class RemoveUserTool(BaseTool):
         from accounts.services.organization_access import (
             is_organization_admin,
         )
-        from accounts.views.workspace_management import clear_user_redis_cache
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+            revoke_user_sessions_in_atomic,
+        )
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
             refuse_support_session,
@@ -73,68 +78,83 @@ class RemoveUserTool(BaseTool):
         # go inactive (kept, so Reactivate can restore them), and the account
         # goes off only when no other organization membership is active. Lock
         # order: account rows -> organization memberships -> workspace seats.
-        with transaction.atomic():
-            locked = lock_member_role_rows(
-                organization=org,
-                actor_id=actor.pk,
-                target_user_id=params.user_id,
-                lock_seats=True,
-                include_owner_rows=False,
-            )
-            if not locked.active_by_id.get(actor.pk):
-                return ToolResult.error(
-                    "You do not have permission to remove users. "
-                    "Only Owner or Admin roles can remove users.",
-                    error_code="PERMISSION_DENIED",
+        try:
+            with transaction.atomic():
+                locked = lock_member_role_rows(
+                    organization=org,
+                    actor_id=actor.pk,
+                    target_user_id=params.user_id,
+                    lock_invites=True,
+                    lock_seats=True,
+                    include_owner_rows=False,
                 )
-            actor_level = locked_org_level(actor, org, locked.org_memberships)
-            if actor_level < Level.ADMIN:
-                return ToolResult.error(
-                    "You do not have permission to remove users. "
-                    "Only Owner or Admin roles can remove users.",
-                    error_code="PERMISSION_DENIED",
-                )
-
-            try:
-                target_user = User.objects.get(
-                    id=params.user_id, id__in=org_member_user_ids(org)
-                )
-            except User.DoesNotExist:
-                return ToolResult.not_found("User", str(params.user_id))
-
-            target_level = locked_org_level(
-                target_user, org, locked.org_memberships, include_inactive=True
-            )
-            if actor_level < Level.OWNER and target_level >= actor_level:
-                if target_level >= Level.OWNER:
+                if not locked.active_by_id.get(actor.pk):
                     return ToolResult.error(
-                        "Only Owners can remove another Owner.",
+                        "You do not have permission to remove users. "
+                        "Only Owner or Admin roles can remove users.",
                         error_code="PERMISSION_DENIED",
                     )
-                return ToolResult.error(
-                    "Only Owners can remove another Admin.",
-                    error_code="PERMISSION_DENIED",
-                )
+                actor_level = locked_org_level(actor, org, locked.org_memberships)
+                if actor_level < Level.ADMIN:
+                    return ToolResult.error(
+                        "You do not have permission to remove users. "
+                        "Only Owner or Admin roles can remove users.",
+                        error_code="PERMISSION_DENIED",
+                    )
 
-            clear_user_redis_cache(target_user.id)
-            removed_membership = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).first()
-            OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).update(is_active=False)
-            ws_count = WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user,
-                workspace__organization=org,
-                is_active=True,
-            ).update(is_active=False)
-            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, is_active=True
-            ).exists()
-            if not has_other_orgs:
-                # Recorded as this organization's, so only it can turn the
-                # account back on. One that is already off keeps its source.
-                target_user.deactivate_account(org.id)
+                try:
+                    target_user = User.objects.get(
+                        id=params.user_id, id__in=org_member_user_ids(org)
+                    )
+                except User.DoesNotExist:
+                    return ToolResult.not_found("User", str(params.user_id))
+
+                target_level = locked_org_level(
+                    target_user, org, locked.org_memberships, include_inactive=True
+                )
+                if actor_level < Level.OWNER and target_level >= actor_level:
+                    if target_level >= Level.OWNER:
+                        return ToolResult.error(
+                            "Only Owners can remove another Owner.",
+                            error_code="PERMISSION_DENIED",
+                        )
+                    return ToolResult.error(
+                        "Only Owners can remove another Admin.",
+                        error_code="PERMISSION_DENIED",
+                    )
+
+                revoke_user_sessions_in_atomic(target_user.id)
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+                OrganizationInvite.cancel_pending_for(target_user, org)
+                removed_membership = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=org
+                ).first()
+                OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=org
+                ).update(is_active=False)
+                if removed_membership is None and target_user.organization_id == org.id:
+                    target_user.organization = None
+                    target_user.save(update_fields=["organization"])
+                ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                    user=target_user,
+                    workspace__organization=org,
+                    is_active=True,
+                ).update(is_active=False)
+                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, is_active=True
+                ).exists() or (
+                    target_user.organization_id is not None
+                    and target_user.organization_id != org.id
+                )
+                if not has_other_orgs:
+                    # Recorded as this organization's, so only it can turn the
+                    # account back on. One that is already off keeps its source.
+                    target_user.deactivate_account(org.id)
+        except SessionCacheUnavailableError:
+            return ToolResult.error(
+                "Session cache unavailable; user removal aborted.",
+                error_code="SERVICE_UNAVAILABLE",
+            )
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)

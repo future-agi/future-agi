@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "vital-health"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vital-health/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Vital API key"
+      help: "API credential from your Vital developer settings."
+      helpUrl: "https://docs.tryvital.io/"
+  verify:
+    tool: "list_vital_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.tryvital.io/"
+    format: "openapi-3"
+    sha256: "cbade41b28ad96c2163f4dd2c6181e2fac99d0c65272cfb3b672c733f001dd52"
+    licence: "Vendor API specification at tryvital.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.tryvital.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

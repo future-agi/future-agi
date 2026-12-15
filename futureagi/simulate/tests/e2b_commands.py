@@ -6,16 +6,20 @@ what the adapter handed the SDK, environment included, is kept for the test to r
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
 from simulate.services.hosted_sandbox.base import SandboxCommandRequest
 from simulate.services.hosted_sandbox.e2b import E2BProcess
+from simulate.tests.sandbox_reads import answer_read
 
 _EXEC_PREFIX = "set +e; ( "
 _EXEC_SUFFIX = " ); _futureagi_code=$?; "
 _EXIT_MARKER = "__FUTUREAGI_EXIT_"
+_LOG_PATH_RE = re.compile(r"(/run/futureagi/provider-commands/[^'\"\s]+\.log)")
+_EXIT_PATH_RE = re.compile(r"(/run/futureagi/provider-commands/[^'\"\s]+\.exit)")
 
 
 class StopAtCommand(Exception):
@@ -32,6 +36,18 @@ def fake_e2b_module() -> SimpleNamespace:
     )
 
 
+class _RecordingFiles:
+    """In-memory command output and exit marker files for E2B background commands."""
+
+    def __init__(self, files: dict[str, str]) -> None:
+        self._files = files
+
+    def read(self, path: str, **_kwargs: Any) -> str:
+        if path in self._files:
+            return self._files[path]
+        raise FileNotFoundError(path)
+
+
 class RecordingCommands:
     """E2B's ``commands`` API. A foreground command is answered by ``answer`` with the command
     the caller gave the adapter; a background one is given a pid."""
@@ -40,12 +56,37 @@ class RecordingCommands:
         self.answer = answer
         self.stop_at = stop_at
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.files: dict[str, str] = {}
+
+    def list(self, **_kwargs: Any) -> list[Any]:
+        return []
 
     def run(self, command: str, **kwargs: Any) -> SimpleNamespace:
+        if (
+            self.files
+            and not kwargs.get("background")
+            and command.startswith(_EXEC_PREFIX)
+            and _EXEC_SUFFIX in command
+        ):
+            given = command.removeprefix(_EXEC_PREFIX).partition(_EXEC_SUFFIX)[0]
+            if (read_answer := answer_read(self.files, given)) is not None:
+                start = command.index(_EXIT_MARKER)
+                marker = command[
+                    start : command.index("__", start + len(_EXIT_MARKER)) + 2
+                ]
+                output = str(getattr(read_answer, "result", "") or "")
+                code = int(getattr(read_answer, "exit_code", 0) or 0)
+                return SimpleNamespace(stdout=f"{output}\n{marker}{code}\n", stderr="")
         self.calls.append((command, kwargs))
         if self.stop_at is not None and self.stop_at in command:
             raise StopAtCommand(self.stop_at)
         if kwargs.get("background"):
+            log_match = _LOG_PATH_RE.search(command)
+            exit_match = _EXIT_PATH_RE.search(command)
+            if log_match is not None:
+                self.files[log_match.group(1)] = ""
+            if exit_match is not None:
+                self.files[exit_match.group(1)] = "0"
             return SimpleNamespace(pid=73)
         if not command.startswith(_EXEC_PREFIX) or _EXEC_SUFFIX not in command:
             return SimpleNamespace(stdout="", stderr="", exit_code=0)
@@ -108,7 +149,11 @@ class E2BBackedSandbox:
         self.fs = fake.fs
         self.commands = RecordingCommands(fake.process.exec, stop_at=stop_at)
         self.process = HandedE2BProcess(
-            SimpleNamespace(sandbox_id=fake.id, commands=self.commands),
+            SimpleNamespace(
+                sandbox_id=fake.id,
+                commands=self.commands,
+                files=_RecordingFiles(self.commands.files),
+            ),
             os_user,
             inject=inject,
         )

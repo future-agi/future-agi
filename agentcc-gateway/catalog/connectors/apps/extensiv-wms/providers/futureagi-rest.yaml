@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "extensiv-wms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/extensiv-wms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Extensiv 3PL API key"
+      help: "API credential from your Extensiv 3PL developer settings."
+      helpUrl: "https://developer.extensiv.com/"
+  verify:
+    tool: "list_wms_customers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.extensiv.com/"
+    format: "openapi-3"
+    sha256: "20f43410fd07fbedd168abbb403354ea09312782848a3f8412b3b3761cc471ca"
+    licence: "Vendor API specification at extensiv.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.extensiv.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

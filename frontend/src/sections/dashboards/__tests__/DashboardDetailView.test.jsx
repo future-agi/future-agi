@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent } from "src/utils/test-utils";
 import DashboardDetailView from "../DashboardDetailView";
-import { DATE_PRESETS } from "../constants";
+import { DATE_PRESETS, DEFAULT_WIDGET_HEIGHT } from "../constants";
 
 // Controlled stubs (hoisted so the vi.mock factory can see them). `widgets` is
 // per-test controllable so we can drive both the empty and populated dashboard.
@@ -353,7 +353,7 @@ describe("DashboardDetailView — widget description (TH-7678)", () => {
     const { container } = render(<DashboardDetailView />);
     // The card header holds the title row and nothing else.
     const header = container.querySelector(
-      '[data-widget-id="w-1"] > div > div > div',
+      '[data-widget-id="w-1"] > div > div > div > div',
     );
     expect(header.children).toHaveLength(1);
   });
@@ -370,7 +370,7 @@ describe("DashboardDetailView — widget description (TH-7678)", () => {
     ];
     const { container } = render(<DashboardDetailView />);
     const header = container.querySelector(
-      '[data-widget-id="w-1"] > div > div > div',
+      '[data-widget-id="w-1"] > div > div > div > div',
     );
     expect(header.children).toHaveLength(1);
   });
@@ -488,4 +488,37 @@ it("keeps a custom calendar day on apply / close / reopen without a phantom day"
   expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(h.widgetChartProps.globalDateRange).toEqual(expected);
+});
+
+describe("DashboardDetailView — widget card height fills down to the chart", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.canEdit = { ...WRITER };
+    h.widgets = [{ id: "w-1", name: "Tokens", position: 0, width: 12 }];
+  });
+
+  it("makes every box from the fixed-height card down to the chart a flex fill", () => {
+    const { container } = render(<DashboardDetailView />);
+    const card = container.querySelector('[data-widget-id="w-1"] > div');
+    const chartBox = screen.getByTestId("widget-chart").parentElement;
+    expect(card).toContainElement(chartBox);
+
+    expect(card).toHaveStyle({
+      height: `${DEFAULT_WIDGET_HEIGHT}px`,
+      display: "flex",
+      flexDirection: "column",
+    });
+
+    const between = [];
+    for (let node = chartBox; node !== card; node = node.parentElement) {
+      between.unshift(node);
+    }
+    expect(between.length).toBeGreaterThanOrEqual(2);
+    for (const node of between) {
+      expect(node).toHaveStyle({ flexGrow: "1", minHeight: "0" });
+    }
+    for (const node of between.slice(0, -1)) {
+      expect(node).toHaveStyle({ display: "flex", flexDirection: "column" });
+    }
+  });
 });

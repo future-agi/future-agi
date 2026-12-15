@@ -13,8 +13,8 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
-//     FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
+//     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -366,6 +366,7 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		{"FI_OTLP_MAX_BODY_MIB", &c.Server.MaxBodyMiB},
 		{"FI_OTLP_MAX_CONNECTIONS", &c.Server.MaxConnections},
 		{"FI_INSERT_CONCURRENCY", &c.Server.InsertConcurrency},
+		{"FI_INGEST_BATCH_SIZE", &c.Server.BatchMaxRows},
 	} {
 		if v := os.Getenv(o.env); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -647,13 +648,23 @@ type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
 
+// authReporter is the part of the authenticator /metrics reads: the auth
+// refusal counters. *auth.Authenticator answers it even when nil (auth
+// disabled).
+type authReporter interface {
+	AuthSnapshot() auth.AuthSnapshot
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
 // (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters and the usage event
-// counters in Prometheus text format (metrics.go).
+// /metrics, the span writer's dead-letter loss counters, the auth refusal
+// counters and the usage event counters in Prometheus text format
+// (metrics.go). The auth counters come from router when it is also an
+// authReporter, as the authenticator is.
 func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
@@ -672,7 +683,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
+	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
 	return mux
 }
 

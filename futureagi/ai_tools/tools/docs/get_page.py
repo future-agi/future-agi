@@ -20,6 +20,7 @@ class GetPageInput(PydanticBaseModel):
 
 @register_tool
 class GetPageTool(BaseTool):
+    uses_database = False
     name = "get_docs_page"
     description = (
         "Get a specific documentation page by path. Use when you know "
