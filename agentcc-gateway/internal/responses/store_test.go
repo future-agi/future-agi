@@ -35,9 +35,9 @@ func TestStore_OrgIsolation(t *testing.T) {
 		t.Error("expected nil for different org")
 	}
 
-	// Empty org — visible (no filtering).
-	if got := s.Get("resp_1", ""); got == nil {
-		t.Error("expected response for empty org filter")
+	// Empty org — not visible (org-owned response must not leak).
+	if got := s.Get("resp_1", ""); got != nil {
+		t.Error("expected nil for empty org requesting org-owned response")
 	}
 }
 

@@ -125,7 +125,7 @@ func (s *Store) GetForOrg(id, orgID string) *Job {
 		return nil
 	}
 	// If orgID is set on the job, verify it matches.
-	if job.OrgID != "" && orgID != "" && job.OrgID != orgID {
+	if job.OrgID != orgID {
 		return nil
 	}
 	return job.snapshot()

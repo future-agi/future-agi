@@ -61,7 +61,7 @@ func (s *Store) Get(id, orgID string) *StoredResponse {
 	if time.Now().After(r.ExpiresAt) {
 		return nil
 	}
-	if r.OrgID != "" && orgID != "" && r.OrgID != orgID {
+	if r.OrgID != orgID {
 		return nil
 	}
 	return r
@@ -76,7 +76,7 @@ func (s *Store) Delete(id, orgID string) bool {
 	if r == nil {
 		return false
 	}
-	if r.OrgID != "" && orgID != "" && r.OrgID != orgID {
+	if r.OrgID != orgID {
 		return false
 	}
 	delete(s.responses, id)
