@@ -5,7 +5,7 @@ import {
 } from "src/sections/omega/shared";
 
 import { toBase64 } from "../lib/bundle";
-import { autoInjectedOtlpVars } from "../lib/scalingTracing";
+import { autoInjectedOtlpVars, normalizeTracing } from "../lib/scalingTracing";
 
 /**
  * Client for EE's customer project deployments
@@ -94,11 +94,31 @@ function serializeScale(scale, scaling) {
   return undefined;
 }
 
+// EE's Observe relay sets FI_PROJECT_NAME on the container itself and refuses
+// it as a setting (OBSERVE_ENV_NAMES, env/observe.ts), so a create carrying it
+// is answered 400.
+const RELAY_SET_OTLP_VARS = new Set(["FI_PROJECT_NAME"]);
+
+/**
+ * The create-time Observe setting for the wizard's tracing choice. EE applies
+ * it to the revision the create makes (parseCreateObserveSetting,
+ * observe-setting.ts); without it EE starts revision 1 with tracing and
+ * content capture on, whatever Review showed. Content is captured only while
+ * tracing is on.
+ */
+export function observeSettingOf(tracing) {
+  const { enabled } = normalizeTracing(tracing);
+  return { enabled, captureContent: enabled };
+}
+
 /**
  * The `omega-deploy/1` create body for a bundle (lib/bundle.js) and settings.
  * Matches EE's strict `parseCreateRequest` (`additionalProperties: false`):
  * - `scaling` UI state maps to `scale: { min, max }` (no `scaling` root key).
- * - Enabled `tracing` UI state injects `FI_*` OTLP env vars (no `tracing` root key).
+ * - `tracing` UI state maps to `observe: { enabled, captureContent }` (no
+ *   `tracing` root key), so the first revision runs with the setting Review
+ *   shows. When enabled it also sets the `FI_*` OTLP env vars the relay leaves
+ *   to the deployment (not FI_PROJECT_NAME, which the relay sets).
  */
 export function createBody({
   name,
@@ -112,6 +132,7 @@ export function createBody({
 }) {
   const mergedEnv = { ...env };
   for (const { key, value } of autoInjectedOtlpVars(tracing)) {
+    if (RELAY_SET_OTLP_VARS.has(key)) continue;
     if (!Object.prototype.hasOwnProperty.call(mergedEnv, key)) {
       mergedEnv[key] = value;
     }
@@ -132,6 +153,9 @@ export function createBody({
     env: mergedEnv,
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
+    ...(tracing && typeof tracing === "object"
+      ? { observe: observeSettingOf(tracing) }
+      : {}),
     ...(normalizedScale ? { scale: normalizedScale } : {}),
   };
 }
