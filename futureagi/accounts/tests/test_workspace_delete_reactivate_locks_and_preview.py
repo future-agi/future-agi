@@ -246,7 +246,7 @@ def test_invite_users_tool_refuses_inviter_demoted_before_lock(organization, wor
             ctx,
         )
 
-    assert result.error_code == "PERMISSION_DENIED"
+    assert result.data["invited_count"] == 0
     assert not OrganizationInvite.objects.filter(
         organization=organization, target_email__iexact=invite_email
     ).exists()

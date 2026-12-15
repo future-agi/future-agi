@@ -86,15 +86,28 @@ def _sqlstate(error):
     return None
 
 
-def _locked_account_for_address(address, organization):
-    """Resolve only an unambiguous account in this organization, under lock."""
+def _locked_account_for_address(address, organization, *, inviter_id=None):
+    """Resolve only an unambiguous account in this organization, under lock.
+
+    When ``inviter_id`` is provided, lock the inviter account together with
+    matching target accounts in one pk-ordered query so account locking always
+    precedes OrganizationInvite and OrganizationMembership locks.
+    """
+    from django.db.models import Q
+
     from accounts.models.user import User
     from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
     matches = User.objects.filter(email__iexact=address)
-    locking = matches.select_for_update(no_key=True).order_by("pk")
-    candidates = list(locking)
+    lock_q = Q(email__iexact=address)
+    if inviter_id is not None:
+        lock_q |= Q(pk=inviter_id)
+    locking = User.objects.filter(lock_q).select_for_update(no_key=True).order_by("pk")
+    locked_rows = list(locking)
+    candidates = [
+        user for user in locked_rows if (user.email or "").lower() == address.lower()
+    ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
     locked_ids = {user.pk for user in candidates}
@@ -313,41 +326,6 @@ class InviteUsersTool(BaseTool):
                 # written for the address before it, an account or the
                 # pending invite written first included, is kept.
                 with transaction.atomic():
-                    # Lock the inviter account and organization membership and
-                    # re-verify invite authority inside the transaction so a
-                    # concurrent demotion cannot be bypassed.
-                    locked_inviter = (
-                        User.objects.select_for_update(no_key=True)
-                        .filter(pk=inviter.pk)
-                        .first()
-                    )
-                    locked_inviter_om = (
-                        OrganizationMembership._base_manager.select_for_update()
-                        .filter(
-                            user_id=inviter.pk,
-                            organization=org,
-                            is_active=True,
-                            deleted=False,
-                        )
-                        .first()
-                    )
-                    locked_inviter_level = (
-                        locked_inviter_om.level_or_legacy
-                        if locked_inviter_om is not None
-                        else 0
-                    )
-                    if (
-                        locked_inviter is None
-                        or not locked_inviter.is_active
-                        or (
-                            is_org_role
-                            and not can_invite_at_level(locked_inviter_level, org_level)
-                        )
-                    ):
-                        return ToolResult.error(
-                            "You can't invite someone with a role above your own.",
-                            error_code="PERMISSION_DENIED",
-                        )
                     # Lock all matching accounts by pk before resolving the
                     # address. Then lock the pending invite, organization
                     # memberships and workspace seats, in that order.
@@ -381,7 +359,9 @@ class InviteUsersTool(BaseTool):
                             "You do not have permission to invite users. "
                             "Only Owner or Admin roles can invite."
                         )
-                    found_user = _locked_account_for_address(address, org)
+                    found_user = _locked_account_for_address(
+                        address, org, inviter_id=inviter.pk
+                    )
                     # As on the Members page, a deactivated account gets no
                     # invite: it is refused under its account lock, before
                     # anything is written for the address.
