@@ -62,7 +62,7 @@ def heal_stranded_evaluations(
         if not batch:
             break
 
-        to_heal_by_org: dict[object, list[object]] = {}
+        to_heal_by_org: dict[str, list[str]] = {}
         for row in batch:
             scanned += 1
             eval_id = str(row["id"])
@@ -75,7 +75,7 @@ def heal_stranded_evaluations(
                 skipped_live += 1
                 continue
             stranded += 1
-            to_heal_by_org.setdefault(row["organization_id"], []).append(row["id"])
+            to_heal_by_org.setdefault(str(row["organization_id"]), []).append(eval_id)
 
         if apply and to_heal_by_org:
             now = timezone.now()
