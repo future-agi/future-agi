@@ -91,7 +91,12 @@ def test_a_dataset_cell_on_an_unpriced_model_sends_one_run_event():
     ):
         _runner()._emit_cell_usage(instance, log, SimpleNamespace(id="row-1"))
     emit.assert_called_once()
-    assert emit.call_args.args[0].amount == pytest.approx(PER_RUN_FEE * 100)
+    event = emit.call_args.args[0]
+    # A dataset cell counts runs; the per-run fee rides in its properties.
+    assert event.amount == 1
+    assert event.properties["count_is_runs"] is True
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
+    assert float(event.properties["legacy_credits"]) == pytest.approx(PER_RUN_FEE * 100)
     failures = [
         c
         for c in logger.warning.call_args_list
