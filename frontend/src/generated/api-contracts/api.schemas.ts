@@ -26700,6 +26700,7 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_failure?: "provider_busy" | "provider_refused";
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {

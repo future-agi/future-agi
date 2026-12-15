@@ -143733,6 +143733,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Limit",
           type: "integer",
         },
+        provider_failure: {
+          title: "Provider failure",
+          type: "string",
+          enum: ["provider_busy", "provider_refused"],
+        },
       },
       "x-nullable": true,
     },

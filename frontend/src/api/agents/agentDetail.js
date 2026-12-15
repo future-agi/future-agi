@@ -90,6 +90,7 @@ export const toVersion = (v) => ({
         files: v.check_failure.files ?? [],
         calls: v.check_failure.calls ?? null,
         limit: v.check_failure.limit ?? null,
+        providerFailure: v.check_failure.provider_failure ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
@@ -738,7 +739,13 @@ export function useRetryVersion(agentId) {
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
         {},
       ),
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({
+          queryKey: ["sandbox-logs", "agent-version", agentId],
+        }),
+      ]),
   });
 }
 

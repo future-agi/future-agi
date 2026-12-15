@@ -115,8 +115,24 @@ export const FAILURE_TEXT = {
 export const isReadingFailure = (failure) =>
   Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
 
+const PROVIDER_FAILURE_TEXT = {
+  provider_busy:
+    "The model provider is busy right now. Try Retry read in a few minutes.",
+  provider_refused:
+    "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.",
+};
+
+const modelErrorText = (failure) =>
+  PROVIDER_FAILURE_TEXT[failure.providerFailure] ||
+  (failure.retryable === false
+    ? FAILURE_TEXT.agent_reading_model_error
+    : `${FAILURE_TEXT.agent_reading_model_error} Try Retry read.`);
+
 export const failureText = (failure) => {
   if (!failure) return "";
+  if (failure.code === "agent_reading_model_error") {
+    return modelErrorText(failure);
+  }
   const base = FAILURE_TEXT[failure.code] || failure.message || failure.code;
   if (
     failure.code === "agent_reading_call_limit" &&
