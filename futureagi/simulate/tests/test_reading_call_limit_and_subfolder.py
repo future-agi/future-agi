@@ -877,6 +877,10 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         )
         monkeypatch.setattr(agent_versions, "live_version_at", lambda *_a, **_kw: None)
         monkeypatch.setattr(agent_versions, "next_version_number", lambda _id: 2)
+        monkeypatch.setattr(agent_versions, "_code_digest", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            agent_versions, "_record_code_digest", lambda *_a, **_kw: None
+        )
         monkeypatch.setattr(
             "simulate.services.harness_versioning.backfill.source_access",
             lambda _payload: "public",
