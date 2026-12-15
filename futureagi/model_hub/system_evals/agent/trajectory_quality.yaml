@@ -1,5 +1,6 @@
 eval_id: 233
 name: trajectory_quality
+display_name: "Trajectory Quality"
 description: Evaluates the quality of an agent's execution trajectory without requiring a reference answer. Assesses tool selection appropriateness, step efficiency, and inter-step data flow using LLM-as-judge.
 criteria: "You are evaluating the quality of an AI agent's execution trajectory: the\
   \ sequence of tool calls, observations, and reasoning steps it took to answer the\
