@@ -604,8 +604,9 @@ const QueryInput = forwardRef(function QueryInput(
   const [partialOp, setPartialOp] = useState(null);
   const [partialValueTypes, setPartialValueTypes] = useState([]);
   const [partialOriginalValue, setPartialOriginalValue] = useState(undefined);
-  // The option the user last moved to with the keyboard while editing a token.
-  const [keyboardHighlight, setKeyboardHighlight] = useState(null);
+  // The option the user last moved the highlight to (keys, pointer or touch)
+  // while the value list is open.
+  const [userHighlight, setUserHighlight] = useState(null);
   const [inputValue, setInputValue] = useState("");
   const [rangeFrom, setRangeFrom] = useState("");
   const [rangeTo, setRangeTo] = useState("");
@@ -1044,7 +1045,7 @@ const QueryInput = forwardRef(function QueryInput(
       setTokens(updated);
       setPartialField(token.field);
       setPartialOriginalValue(token.value);
-      setKeyboardHighlight(null);
+      setUserHighlight(null);
       const tokenValueTypes = Array.isArray(token.valueTypes)
         ? token.valueTypes
         : [];
@@ -1092,12 +1093,12 @@ const QueryInput = forwardRef(function QueryInput(
     (e) => {
       // An edited token of a label-mapped field, left as it was, commits its
       // own option rather than the first option with the same label. Once the
-      // user moves the highlight to another option with the keyboard, Enter
-      // commits the highlighted option instead.
+      // user moves the highlight to another option (keys, pointer or touch),
+      // Enter commits the highlighted option instead.
       const movedToOtherOption = Boolean(
-        keyboardHighlight &&
+        userHighlight &&
           exactInputOption &&
-          !Object.is(keyboardHighlight.id, exactInputOption.id),
+          !Object.is(userHighlight.id, exactInputOption.id),
       );
       const keepsEditedOption = Boolean(
         valueFieldDef?.choiceLabels &&
@@ -1168,7 +1169,7 @@ const QueryInput = forwardRef(function QueryInput(
       partialOriginalValue,
       originalInputUnchanged,
       valueFieldDef,
-      keyboardHighlight,
+      userHighlight,
     ],
   );
 
@@ -1509,11 +1510,23 @@ const QueryInput = forwardRef(function QueryInput(
         (phase === "field" || filtered.length > 0)
       }
       onOpen={() => setDropdownOpen(true)}
-      onClose={() => setDropdownOpen(false)}
+      onClose={() => {
+        setDropdownOpen(false);
+        // A reopened list starts from its automatic highlight again.
+        setUserHighlight(null);
+      }}
       loading={phase === "field" ? fieldLoading : valueLoading}
       autoHighlight
       onHighlightChange={(_event, option, reason) => {
-        if (reason === "keyboard") setKeyboardHighlight(option ?? null);
+        // Only a highlight the user moved (keys, pointer or touch) counts;
+        // the automatic first-option highlight does not.
+        if (
+          reason === "keyboard" ||
+          reason === "mouse" ||
+          reason === "touch"
+        ) {
+          setUserHighlight(option ?? null);
+        }
       }}
       clearOnBlur={false}
       disableClearable

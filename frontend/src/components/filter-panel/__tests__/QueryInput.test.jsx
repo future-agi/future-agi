@@ -771,6 +771,68 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     expect([].concat(applied.value)).toEqual(["a2"]);
   });
 
+  it("keeps the edited token's own option on Enter when its label is left as it was", async () => {
+    const agents = [
+      { value: "a1", label: "Proofreader" },
+      { value: "a2", label: "Reader" },
+    ];
+    const onApply = vi.fn();
+    const { utils } = renderQueryInput({
+      field: agentField({
+        choices: agents,
+        choiceLabels: { a1: "Proofreader", a2: "Reader" },
+        fixedValues: true,
+      }),
+      initialTokens: [{ field: "agent", operator: "is", value: ["a2"] }],
+      onApply,
+    });
+    fireEvent.click(utils.getByText("Agent Is Reader"));
+    const input = utils.getByRole("combobox");
+    expect(input).toHaveValue("Reader");
+    fireEvent.focus(input);
+    const listbox = await utils.findByRole("listbox");
+    // Proofreader is listed first and holds the automatic highlight.
+    expect(listbox).toHaveTextContent("Proofreader");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onApply).toHaveBeenCalled());
+    const [applied] = onApply.mock.lastCall[0];
+    expect(applied.field).toBe("agent");
+    expect([].concat(applied.value)).toEqual(["a2"]);
+  });
+
+  it("commits the option the pointer moved to while a label-mapped token is edited", async () => {
+    const agents = [
+      { value: "a1", label: "Reader" },
+      { value: "a2", label: "Proofreader" },
+    ];
+    const onApply = vi.fn();
+    const { utils } = renderQueryInput({
+      field: agentField({
+        choices: agents,
+        choiceLabels: { a1: "Reader", a2: "Proofreader" },
+        fixedValues: true,
+      }),
+      initialTokens: [{ field: "agent", operator: "is", value: ["a1"] }],
+      onApply,
+    });
+    fireEvent.click(utils.getByText("Agent Is Reader"));
+    const input = utils.getByRole("combobox");
+    fireEvent.focus(input);
+    await utils.findByRole("listbox");
+    const proofreader = utils
+      .getAllByRole("option")
+      .find((option) => option.textContent.includes("Proofreader"));
+    expect(proofreader).toBeTruthy();
+    // MUI moves the highlight on pointer movement over an option.
+    fireEvent.mouseOver(proofreader);
+    fireEvent.mouseMove(proofreader);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onApply).toHaveBeenCalled());
+    const [applied] = onApply.mock.lastCall[0];
+    expect(applied.field).toBe("agent");
+    expect([].concat(applied.value)).toEqual(["a2"]);
+  });
+
   it("still lists a plain-string choice while its token is edited by label", async () => {
     const inputRef = createRef();
     const { utils } = renderQueryInput({

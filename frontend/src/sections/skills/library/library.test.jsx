@@ -1283,11 +1283,11 @@ describe("Skills library", () => {
       expect(valueTrigger("used_by_agent_id")).toHaveTextContent("Couldn't load agents.");
       // The list says so with the read message and Retry of Tracing's value lists.
       fireEvent.click(valueTrigger("used_by_agent_id"));
-      const valueList = document.querySelector("[data-filter-value-options-list]");
-      expect(valueList).toHaveTextContent("Suggestions are temporarily unavailable. Retry.");
+      const errorList = document.querySelector("[data-filter-value-options-list]");
+      expect(errorList).toHaveTextContent("Suggestions are temporarily unavailable. Retry.");
       // The row takes only a listed agent, so the message asks for no exact value.
-      expect(valueList).not.toHaveTextContent(/exact value/);
-      fireEvent.click(within(valueList).getByRole("button", { name: "Retry" }));
+      expect(errorList).not.toHaveTextContent(/exact value/);
+      fireEvent.click(within(errorList).getByRole("button", { name: "Retry" }));
       expect(refetch).toHaveBeenCalled();
     });
 
