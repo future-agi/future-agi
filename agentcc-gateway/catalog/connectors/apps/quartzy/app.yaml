@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quartzy"
+version: "1.0.0"
+name: "Quartzy"
+description: "Track wet-lab chemical reagents, freezer samples, and lab supply purchase requests in Quartzy."
+vendor:
+  name: "Quartzy"
+  domains:
+    - "quartzy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "biotech"
+  - "lab-ops"
+  - "inventory"
+tags:
+  - "quartzy"
+  - "reagents"
+  - "procurement"
+  - "wet-lab"
+docsUrl: "https://docs.quartzy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.quartzy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -47,191 +47,40 @@ class _ProjectScopeStub:
         ]
 
 
-def test_filter_value_pg_reads_use_the_remaining_request_wall(monkeypatch):
-    events = []
-    statements = []
-
-    class Deadline:
-        def remaining_ms(self, cap_ms):
-            events.append(("remaining", cap_ms))
-            return 3_725
-
-    class Cursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
-
-        def execute(self, statement, params=None):
-            statements.append((statement, params))
-
-    class Atomic:
-        def __enter__(self):
-            events.append("atomic")
-
-        def __exit__(self, *_args):
-            return None
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "connection",
-        SimpleNamespace(
-            vendor="postgresql",
-            in_atomic_block=False,
-            cursor=Cursor,
-        ),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "transaction",
-        SimpleNamespace(atomic=lambda: Atomic()),
-    )
-
-    result = dashboard_view._run_filter_value_pg_read(
-        Deadline(),
-        lambda: events.append("select") or ["project"],
-    )
-
-    assert result == ["project"]
-    assert events == [
-        ("remaining", dashboard_view._FILTER_VALUES_INTERACTIVE_TIMEOUT_MS),
-        "atomic",
-        "select",
-    ]
-    assert statements == [
-        ("SET TRANSACTION READ ONLY", None),
-        ("SELECT set_config('statement_timeout', %s, true)", ["3725"]),
-    ]
-
-
-def test_filter_value_pg_timeout_fails_closed(monkeypatch):
-    class Cursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
-
-        def execute(self, _statement, _params=None):
-            raise dashboard_view.DatabaseError("statement timeout")
-
-    class Atomic:
-        def __enter__(self):
-            return None
-
-        def __exit__(self, *_args):
-            return None
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "connection",
-        SimpleNamespace(
-            vendor="postgresql",
-            in_atomic_block=False,
-            cursor=Cursor,
-        ),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "transaction",
-        SimpleNamespace(atomic=lambda: Atomic()),
-    )
-
-    with pytest.raises(ReadDeadlineExceeded):
-        dashboard_view._run_filter_value_pg_read(
-            SimpleNamespace(remaining_ms=lambda _cap: 3_500),
-            lambda: [],
-        )
-
-
-def test_filter_value_pg_read_inside_outer_transaction_only_sets_local(monkeypatch):
-    statements = []
-
-    class Cursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
-
-        def execute(self, statement, params=None):
-            statements.append((statement, params))
-
-        def fetchone(self):
-            return ("30s",)
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "connection",
-        SimpleNamespace(
-            vendor="postgresql",
-            in_atomic_block=True,
-            needs_rollback=False,
-            cursor=Cursor,
-        ),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "transaction",
-        SimpleNamespace(
-            atomic=lambda: pytest.fail(
-                "an existing transaction must not open a nested savepoint"
-            )
-        ),
-    )
-
-    assert dashboard_view._run_filter_value_pg_read(
-        SimpleNamespace(remaining_ms=lambda _cap: 3_250),
-        lambda: ["project"],
-    ) == ["project"]
-    assert statements == [
-        ("SELECT current_setting('statement_timeout')", None),
-        ("SELECT set_config('statement_timeout', %s, true)", ["3250"]),
-        ("SELECT set_config('statement_timeout', %s, true)", ["30s"]),
-    ]
-
-
-def test_filter_value_pg_read_does_not_restore_a_broken_outer_transaction(
-    monkeypatch,
+@pytest.mark.parametrize("outer", [False, True])
+@pytest.mark.parametrize("failure", [None, "statement"])
+def test_filter_value_pg_read_restores_without_statement_timer(
+    monkeypatch, outer, failure
 ):
-    statements = []
+    from tracer.tests.test_postgres_application_read_policy import FakePostgres
 
-    class Cursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
-
-        def execute(self, statement, params=None):
-            statements.append((statement, params))
-
-        def fetchone(self):
-            return ("30s",)
-
-    fake_connection = SimpleNamespace(
-        vendor="postgresql",
-        in_atomic_block=True,
-        needs_rollback=False,
-        cursor=Cursor,
+    pg = FakePostgres(outer=outer, failure=failure)
+    deadline = Mock()
+    deadline.remaining_ms.return_value = 3_725
+    monkeypatch.setattr(dashboard_view, "connection", pg)
+    monkeypatch.setattr(
+        dashboard_view, "transaction", SimpleNamespace(atomic=pg.atomic)
     )
-    monkeypatch.setattr(dashboard_view, "connection", fake_connection)
 
-    def fail_read():
-        fake_connection.needs_rollback = True
-        raise dashboard_view.DatabaseError("statement timeout")
+    def read():
+        pg.execute("SELECT owned_project")
+        return ["project"]
 
-    with pytest.raises(ReadDeadlineExceeded):
-        dashboard_view._run_filter_value_pg_read(
-            SimpleNamespace(remaining_ms=lambda _cap: 3_250),
-            fail_read,
-        )
-
-    assert statements == [
-        ("SELECT current_setting('statement_timeout')", None),
-        ("SELECT set_config('statement_timeout', %s, true)", ["3250"]),
-    ]
+    if failure:
+        with pytest.raises(dashboard_view.DatabaseError):
+            dashboard_view._run_filter_value_pg_read(deadline, read)
+    else:
+        assert dashboard_view._run_filter_value_pg_read(deadline, read) == ["project"]
+    assert pg.query_timeouts == ["0"]
+    assert pg.timeout == "750ms" and pg.in_atomic_block is outer and not pg.wrappers
+    assert deadline.remaining_ms.call_args_list
+    assert all(
+        call.args == (dashboard_view._FILTER_VALUES_INTERACTIVE_TIMEOUT_MS,)
+        for call in deadline.remaining_ms.call_args_list
+    )
+    assert [sql for sql, _ in pg.events if sql.startswith("SET TRANSACTION")] == (
+        [] if outer else ["SET TRANSACTION READ ONLY"]
+    )
 
 
 def test_resumed_custom_value_cursor_captures_wall_after_state_restore(monkeypatch):
@@ -311,7 +160,7 @@ def test_resumed_custom_value_cursor_captures_wall_after_state_restore(monkeypat
     )
     monkeypatch.setattr(
         dashboard_view,
-        "decode_catalog_snapshot_list_cursor",
+        "decode_native_list_cursor",
         decode_cursor,
     )
     monkeypatch.setattr(
@@ -366,9 +215,14 @@ def test_system_filter_value_cursor_receives_view_owned_deadline(monkeypatch):
     )
 
     retained_start = datetime(2026, 8, 1, 11, 55, tzinfo=UTC)
-    selector = Mock()
-    selector.retained_window_start.return_value = retained_start
-    selector_factory = Mock(return_value=selector)
+    selector_factory = Mock(side_effect=AssertionError("no inline lookup"))
+    retained_lookups = []
+
+    def retained_lookup(project_ids, *, window_end, deadline):
+        events.append("retained_lookup")
+        retained_lookups.append((list(project_ids), deadline))
+        return retained_start
+
     page_read = FilterValueCursorPageRead(
         values=("customer-ended-call",),
         query_window_start=retained_start,
@@ -418,6 +272,11 @@ def test_system_filter_value_cursor_receives_view_owned_deadline(monkeypatch):
     )
     monkeypatch.setattr(
         dashboard_view,
+        "_batched_span_system_retained_window_start",
+        retained_lookup,
+    )
+    monkeypatch.setattr(
+        dashboard_view,
         "V2AnalyticsQueryService",
         lambda: object(),
     )
@@ -450,15 +309,17 @@ def test_system_filter_value_cursor_receives_view_owned_deadline(monkeypatch):
         dashboard_view._FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
     )
     assert dashboard_view._FILTER_VALUES_INTERACTIVE_TIMEOUT_MS == 30_000
-    selector_factory.assert_called_once_with(
-        typed_only=True,
-        json_attribute_mode="arrays",
-        wall_timeout_ms=3_900,
-    )
-    request_deadline.remaining_ms.assert_called_once_with(
-        dashboard_view.ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
-    )
-    assert events == ["deadline", "pg_budget", "project_scope", "selector"]
+    # The optional retained-window lookup takes the bounded path on the same
+    # request wall; it never runs inline on a selector of its own.
+    selector_factory.assert_not_called()
+    assert retained_lookups == [([project_id], request_deadline)]
+    assert events == [
+        "deadline",
+        "pg_budget",
+        "project_scope",
+        "retained_lookup",
+        "selector",
+    ]
 
 
 @pytest.mark.parametrize("source", ["traces", "sessions"])
@@ -642,6 +503,12 @@ def test_project_display_label_search_keeps_raw_cursor_authorized(monkeypatch):
     )
     monkeypatch.setattr(
         dashboard_view, "AttributeReadSelector", lambda **_kwargs: selector
+    )
+    # The bounded retained lookup is covered in the workspace batch tests.
+    monkeypatch.setattr(
+        dashboard_view,
+        "_batched_span_system_retained_window_start",
+        lambda _project_ids, *, window_end, deadline: window_start,
     )
     monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
     monkeypatch.setattr(

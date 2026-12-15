@@ -1,15 +1,13 @@
 import React, { useCallback, useState } from "react";
 import {
-  Dialog,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import SvgColor from "src/components/svg-color";
 import { CREATE_PROMPT_OPTIONS } from "../common";
 import { useNavigate, useParams } from "react-router";
@@ -140,12 +138,12 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
-      onClose={onClose}
+      onClose={isLoading ? undefined : onClose}
       PaperProps={{
         sx: {
-          width: "570px",
+          width: "560px",
           borderRadius: theme.spacing(1),
           padding: theme.spacing(2),
           display: "flex",
@@ -155,27 +153,13 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
       }}
     >
       <DialogTitle sx={{ padding: 0, lineHeight: 0 }}>
-        <Stack>
-          <Typography
-            typography={"m3"}
-            color={"text.primary"}
-            fontWeight={"fontWeightSemiBold"}
-          >
-            Create a new prompt
-          </Typography>
-          <IconButton
-            disabled={isLoading}
-            onClick={onClose}
-            sx={{
-              position: "absolute",
-              top: "12px",
-              right: "12px",
-              color: "text.primary",
-            }}
-          >
-            <Iconify icon="akar-icons:cross" />
-          </IconButton>
-        </Stack>
+        <Typography
+          typography={"m3"}
+          color={"text.primary"}
+          fontWeight={"fontWeightSemiBold"}
+        >
+          Create a new prompt
+        </Typography>
       </DialogTitle>
       <DialogContent sx={{ padding: 0, lineHeight: 0 }}>
         <Stack direction={"column"} gap={1.5}>
@@ -201,7 +185,7 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
           ))}
         </Stack>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

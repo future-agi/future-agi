@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mautic"
+version: "1.0.0"
+name: "Mautic"
+description: "Open-source marketing automation platform managing email campaigns, contact segments, and forms."
+vendor:
+  name: "Mautic Community"
+  domains:
+    - "mautic.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-marketing"
+  - "marketing-automation"
+  - "email"
+tags:
+  - "mautic"
+  - "segments"
+  - "campaigns"
+  - "self-hosted"
+docsUrl: "https://developer.mautic.org/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.mautic.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

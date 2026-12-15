@@ -131,6 +131,7 @@ from model_hub.views.experiments import (
     GetRowDiffView,
     RunAdditionalEvaluationsView,
 )
+from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.metric import (
     AllMetricApiView,
@@ -283,6 +284,7 @@ queue_items_router.register(
 )
 
 urlpatterns = [
+    path("skills/", include("model_hub.urls_skills_hub")),
     path("", include(router.urls)),
     path(
         "annotation-queues/<uuid:queue_id>/",
@@ -905,6 +907,11 @@ urlpatterns = [
         name="get-eval-structure",
     ),
     path(
+        "develops/<uuid:dataset_id>/column-runs/status/",
+        DatasetColumnRunsStatusView.as_view(),  # noqa: F405
+        name="dataset-column-runs-status",
+    ),
+    path(
         "develops/<uuid:dataset_id>/get_evals_list/",
         GetEvalsListView.as_view(),  # noqa: F405
         name="get-evals-list",
@@ -1040,6 +1047,16 @@ urlpatterns = [
         ExistingKnowledgeBaseView.as_view(),  # noqa: F405
         name="knowledge-base-files",
     ),
+    path(
+        "knowledge-base/readiness/",
+        KnowledgeBaseReadinessView.as_view(),  # noqa: F405
+        name="knowledge-base-readiness",
+    ),
+    path(
+        "knowledge-base/files/retry/",
+        KnowledgeBaseRetryIndexingView.as_view(),  # noqa: F405
+        name="knowledge-base-files-retry",
+    ),
     path("eval-playground/", EvalPlayGroundAPIView.as_view(), name="eval-playground"),
     path("eval-sdk-code/", EvalCodeSnippetAPIView.as_view(), name="eval-playground"),
     path(
@@ -1144,6 +1161,11 @@ urlpatterns = [
         "eval-templates/<uuid:template_id>/feedback-list/",
         EvalFeedbackListView.as_view(),
         name="eval-template-feedback-list",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/judge-agreement/",
+        JudgeAgreementView.as_view(),
+        name="eval-template-judge-agreement",
     ),
     path(
         "eval-templates/<uuid:template_id>/composite/",

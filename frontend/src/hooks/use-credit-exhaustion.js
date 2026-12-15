@@ -17,7 +17,8 @@ const CREDIT_ERROR_CODES = [
 export function isCreditExhaustionError(error) {
   if (!error) return false;
   return (
-    error.statusCode === 402 || CREDIT_ERROR_CODES.includes(error.errorCode)
+    error.statusCode === 402 ||
+    CREDIT_ERROR_CODES.includes(error.error_code)
   );
 }
 
@@ -38,21 +39,32 @@ export function isCreditExhaustionError(error) {
  *
  * @param {Object} options
  * @param {string} options.feature - Feature name for analytics segmentation (e.g., "evals", "gateway")
+ * @param {boolean} options.openUpgradeInNewTab - Open the pricing page in a new tab instead of navigating away
  */
-export function useCreditExhaustion({ feature = "unknown" } = {}) {
+export function useCreditExhaustion({
+  feature = "unknown",
+  openUpgradeInNewTab = false,
+} = {}) {
   const navigate = useNavigate();
   const [exhaustionError, setExhaustionError] = useState(null);
 
   const handleError = useCallback(
     (error) => {
       if (isCreditExhaustionError(error)) {
-        setExhaustionError(error);
+        const exhaustion = {
+          ...error,
+          errorCode: error.error_code,
+          currentUsage: error.current_usage,
+          upgradeCta: error.upgrade_cta,
+          result: error.result || error.reason,
+        };
+        setExhaustionError(exhaustion);
         trackPostHogEvent("credits_nudge_shown", {
           feature,
-          error_code: error.errorCode,
-          dimension: error.dimension,
-          current_usage: error.currentUsage,
-          limit: error.limit,
+          error_code: exhaustion.errorCode,
+          dimension: exhaustion.dimension,
+          current_usage: exhaustion.currentUsage,
+          limit: exhaustion.limit,
         });
         return true;
       }
@@ -70,9 +82,17 @@ export function useCreditExhaustion({ feature = "unknown" } = {}) {
       error_code: exhaustionError?.errorCode,
       target_plan: exhaustionError?.upgradeCta?.plan,
     });
-    navigate(paths.dashboard.settings.pricing);
+    if (openUpgradeInNewTab) {
+      window.open(
+        paths.dashboard.settings.pricing,
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } else {
+      navigate(paths.dashboard.settings.pricing);
+    }
     setExhaustionError(null);
-  }, [exhaustionError, feature, navigate]);
+  }, [exhaustionError, feature, navigate, openUpgradeInNewTab]);
 
   const handleDismiss = useCallback(() => {
     trackPostHogEvent("credits_nudge_dismissed", {
@@ -82,12 +102,16 @@ export function useCreditExhaustion({ feature = "unknown" } = {}) {
     setExhaustionError(null);
   }, [exhaustionError, feature]);
 
+  const clearError = useCallback(() => {
+    setExhaustionError(null);
+  }, []);
+
   return {
     exhaustionError,
     isExhausted: !!exhaustionError,
     handleError,
     handleUpgradeClick,
     handleDismiss,
-    clearError: () => setExhaustionError(null),
+    clearError,
   };
 }

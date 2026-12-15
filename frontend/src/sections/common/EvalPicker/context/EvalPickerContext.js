@@ -21,6 +21,16 @@ export const EvalPickerContext = createContext({
   selectedEval: null,
   setSelectedEval: (_eval) => {},
 
+  // Multi-select the picker runs itself (multiSelect without a host
+  // onToggleSelect): the evals ticked in the list, and the pass that walks
+  // them ({ queue, total } — the picks still waiting for their config screen
+  // after the one on screen), or null.
+  ownsSelection: false,
+  selectedEvals: [],
+  setSelectedEvals: (_evals) => {},
+  batch: null,
+  setBatch: (_batch) => {},
+
   // Existing evals (to prevent duplicates)
   existingEvals: [],
 
@@ -31,6 +41,18 @@ export const EvalPickerContext = createContext({
   // True when the drawer was opened for editing an existing eval.
   // Back button closes the drawer instead of returning to list.
   isEditMode: false,
+
+  // Opt-in "Added evaluations" box: the evals already on the caller, listed
+  // in their own collapsible box instead of as rows in the list;
+  // `addedEvalAction` adds one button per row.
+  addedEvals: null,
+  addedEvalAction: null,
+
+  // Opt-in: refuse to add an eval that has no inputs to map.
+  requireInputs: false,
+
+  // Opt-in: "Create new" offers single evals only.
+  hideCompositeCreate: false,
 });
 
 export const useEvalPickerContext = () => useContext(EvalPickerContext);

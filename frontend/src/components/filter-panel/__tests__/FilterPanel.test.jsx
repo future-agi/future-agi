@@ -166,6 +166,16 @@ describe("FilterPanel — the opt-in props", () => {
     expect(screen.getByText(/basic filter/i)).toBeInTheDocument();
   });
 
+  it("shows an empty state instead of crashing when there are no fields", () => {
+    // A source whose server catalogue is empty (`fields: []`) used to render a
+    // default row with no field to bind to, so FilterRow read `.type` off
+    // undefined and threw. It must degrade to an empty state instead.
+    expect(() => renderPanel([])).not.toThrow();
+    expect(screen.getByText(/no filters available/i)).toBeInTheDocument();
+    // Nothing to add, so the Add-filter control is disabled.
+    expect(screen.getByRole("button", { name: /add filter/i })).toBeDisabled();
+  });
+
   it("placement maps to the popover's horizontal origins", () => {
     // jsdom has no layout, so both placements compute identical styles —
     // assert the props MUI is handed rather than the rendered position.
@@ -365,5 +375,143 @@ describe("hydrating multi-value filters", () => {
     // The guard compares by value, so an unchanged set stays quiet.
     await new Promise((r) => setTimeout(r, 800));
     expect(onApply).not.toHaveBeenCalled();
+  });
+});
+
+describe("flushing pending filters on close", () => {
+  const FIELDS = [
+    {
+      value: "source",
+      label: "Source",
+      type: "enum",
+      operators: ["is"],
+      choices: ["transcript", "dataset"],
+      choiceLabels: { transcript: "Transcript", dataset: "Dataset" },
+    },
+  ];
+
+  it("applies a selected filter immediately when closed via Escape within the debounce window", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <FilterPanel
+        anchorEl={document.body}
+        open
+        onClose={onClose}
+        filterFields={FIELDS}
+        currentFilters={null}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    const picker = await openValuePicker(user, 0);
+    await user.click(picker.getByText("Transcript"));
+    // First Escape closes the value picker; second Escape closes FilterPanel well before 400ms.
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith({ source: ["transcript"] });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushes a pending edit when the parent closes the panel programmatically before 400ms", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <FilterPanel
+        anchorEl={document.body}
+        open
+        onClose={vi.fn()}
+        filterFields={FIELDS}
+        currentFilters={null}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    const picker = await openValuePicker(user, 0);
+    await user.click(picker.getByText("Dataset"));
+    await user.keyboard("{Escape}");
+    expect(onApply).not.toHaveBeenCalled();
+
+    rerender(
+      <FilterPanel
+        anchorEl={document.body}
+        open={false}
+        onClose={vi.fn()}
+        filterFields={FIELDS}
+        currentFilters={null}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith({ source: ["dataset"] });
+  });
+
+  it("does not emit onApply when opened and immediately closed without changes", () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <FilterPanel
+        anchorEl={document.body}
+        open
+        onClose={vi.fn()}
+        filterFields={FIELDS}
+        currentFilters={{ source: ["transcript"] }}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    rerender(
+      <FilterPanel
+        anchorEl={document.body}
+        open={false}
+        onClose={vi.fn()}
+        filterFields={FIELDS}
+        currentFilters={{ source: ["transcript"] }}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it("does not re-apply cleared filters when Clear all closes the panel", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <FilterPanel
+        anchorEl={document.body}
+        open
+        onClose={onClose}
+        filterFields={FIELDS}
+        currentFilters={{ source: ["transcript"] }}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /clear all/i }));
+    rerender(
+      <FilterPanel
+        anchorEl={document.body}
+        open={false}
+        onClose={onClose}
+        filterFields={FIELDS}
+        currentFilters={null}
+        onApply={onApply}
+        basicOnly
+      />,
+    );
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith(null);
   });
 });

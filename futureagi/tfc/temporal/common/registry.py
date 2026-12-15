@@ -9,6 +9,8 @@ to avoid sandbox validation issues.
 from collections.abc import Callable
 from importlib import import_module
 
+from tfc.ee_loader import USAGE_TEMPORAL_MODULES
+
 # =============================================================================
 # Registry Storage
 # =============================================================================
@@ -28,18 +30,23 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # agentcc gateway alert emails
+    "agentcc.services.email_sender",
+    # agentcc gateway config re-sync after a health check on a cold sync cache
+    "agentcc.services.config_push",
     # model_hub tasks
     "model_hub.tasks.run_prompt",
     "model_hub.tasks.experiment_runner",
     "model_hub.tasks.user_evaluation",
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
-    "model_hub.tasks.model_log",
     "model_hub.tasks.dataset_embeddings",
     "model_hub.tasks.optimisation_runner",
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
+    "model_hub.tasks.skills_hub_v11",
+    "model_hub.tasks.sdk_evaluation_reconciler",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -54,6 +61,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     # tracer tasks
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
+    "tracer.tasks.eval_task_sweeper",
+    "tracer.services.feed_escalation",
+    # The sweep-lost-insight-runs schedule's activity
+    "tfc.temporal.insights.activities",
+    "tracer.tasks.outbox_cdc",
+    "tracer.sql_workbench.tasks",
     "tracer.utils.span",
     "tracer.utils.eval",
     "tracer.utils.observability_provider",
@@ -62,12 +75,20 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.utils.external_eval",
     "tracer.utils.eval_tasks",
     "tracer.utils.monitor",
+    "tracer.services.feed_alerts.events",
     # simulate tasks
     "simulate.tasks.eval_summary_tasks",
     "simulate.tasks.scenario_tasks",
     "simulate.services.test_executor",
     "simulate.tasks.chat_sim",
     "simulate.tasks.alk_sim",
+    "simulate.tasks.environment_source_imports",
+    "simulate.tasks.hosted_harness_usage",
+    "simulate.tasks.hosted_harness_parked",
+    "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.agent_scans",
+    # The ask's job and its later settle
+    "simulate.services.ask_engine",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
     # integration tasks
@@ -76,12 +97,16 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    # agentcc managed-credit settlement and reservation reconcilers
+    "tfc.temporal.schedules.agentcc_managed",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
+    # Agent Hub durable outbox, lease reaper, retention and rules notices
+    "omega_hub.temporal",
     # Deployment telemetry receiver-side integrations (PostHog, HubSpot, Slack)
     "ee.cloud.telemetry.deployment_telemetry_integrations",
-    # Default-off isolated DEV unified property catalog reconciliation
-    "tfc.temporal.schedules.property_catalog",
+    # Bounded SAML login-state retention.
+    "saml2_auth.tasks",
 ]
 
 
@@ -130,7 +155,7 @@ def register_for_queues(
 
 def _load_usage_temporal_registry(name: str) -> Callable[[], list] | None:
     """Load cloud usage Temporal hooks, with legacy EE compatibility."""
-    for module_name in ("ee.cloud.temporal", "ee.usage.temporal"):
+    for module_name in USAGE_TEMPORAL_MODULES:
         try:
             temporal_module = import_module(module_name)
         except ModuleNotFoundError as exc:
@@ -297,10 +322,39 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning("could_not_load_imagine_workflows", error=str(e))
 
+    # Register Insight report workflows for tasks_xl queue
+    try:
+        from tfc.temporal.insights.activities import (
+            insight_extract,
+            insight_fail,
+            insight_finish,
+            insight_organise,
+            insight_prepare,
+            insight_retry_failed,
+        )
+        from tfc.temporal.insights.workflows import InsightReportWorkflow
+
+        register_for_queues(
+            queues=["tasks_xl"],
+            workflows=[InsightReportWorkflow],
+            activities=[
+                insight_prepare,
+                insight_extract,
+                insight_retry_failed,
+                insight_organise,
+                insight_finish,
+                insight_fail,
+            ],
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_insight_workflows", error=str(e))
+
     # Register drop-in TaskRunnerWorkflow for all queues
     try:
+        from simulate.temporal.constants import QUEUE_RUNNER
         from tfc.temporal.drop_in import TaskRunnerWorkflow
-        from tfc.temporal.property_catalog_queue import PROPERTY_CATALOG_TASK_QUEUE
 
         register_for_queues(
             queues=[
@@ -309,9 +363,9 @@ def _ensure_workflows_registered() -> None:
                 "tasks_l",
                 "tasks_xl",
                 "exact_aggregation",
-                PROPERTY_CATALOG_TASK_QUEUE,
                 "trace_ingestion",
                 "agent_compass",
+                QUEUE_RUNNER,
             ],
             workflows=[TaskRunnerWorkflow],
         )
@@ -319,6 +373,23 @@ def _ensure_workflows_registered() -> None:
         from tfc.logging.temporal import get_logger
 
         get_logger(__name__).warning("could_not_load_dropin_workflow", error=str(e))
+
+    # Jobs whose dead runs are marked failed by a local marker.
+    from tfc.temporal.drop_in.marks_failed import (
+        MARKS_FAILED_QUEUES,
+        MarksFailedTaskWorkflow,
+    )
+
+    register_for_queues(
+        queues=list(MARKS_FAILED_QUEUES), workflows=[MarksFailedTaskWorkflow]
+    )
+
+    from tfc.temporal.sql_workbench import SQLExecutionWorkflow, SQLRetentionWorkflow
+
+    register_for_queues(
+        queues=["exact_aggregation", "tasks_xl"],
+        workflows=[SQLExecutionWorkflow, SQLRetentionWorkflow],
+    )
 
     # Register simulate workflows for tasks_xl queue
     # Note: Test execution workflows have been removed - using Celery tasks instead
@@ -348,6 +419,16 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning("could_not_load_simulate_workflows", error=str(e))
 
+    # Native Skills jobs never share the generic task-workflow execution path.
+    try:
+        from tfc.temporal.skills_hub import get_workflows as get_skills_workflows
+
+        register_for_queues(queues=["tasks_l"], workflows=get_skills_workflows())
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_skills_workflows", error=str(e))
+
     # Register agent_playground graph execution workflow for tasks_l queue
     try:
         from tfc.temporal.agent_playground import get_workflows as get_ap_workflows
@@ -363,21 +444,16 @@ def _ensure_workflows_registered() -> None:
             "could_not_load_agent_playground_workflows", error=str(e)
         )
 
-    # Register call execution workflows for tasks_l queue
+    # Register simulation orchestration workflows for tasks_l queue.
     # TestExecutionWorkflow: Parent orchestrator for test executions
-    # CallExecutionWorkflow: Individual call lifecycle (outbound/inbound)
-    # CallDispatcherWorkflow: Singleton rate limiter for call slots
     # RerunCoordinatorWorkflow: Parent orchestrator for call execution reruns
+    # Registered separately from the ee.voice workflows below: their imports
+    # of CallExecutionWorkflow are function-scoped (inside _launch_batch), so
+    # this block has no IMPORT-TIME dependency on ee.voice and registration
+    # succeeds on builds without the `voice` extra. At runtime, launching a
+    # voice batch on such a build fails visibly with a non-retryable
+    # ApplicationError (see _launch_batch in both workflows).
     try:
-        from ee.voice.temporal.workflows.call_dispatcher_workflow import (
-            CallDispatcherWorkflow,
-        )
-        from ee.voice.temporal.workflows.call_execution_workflow import (
-            CallExecutionWorkflow,
-        )
-        from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
-            PhoneNumberDispatcherWorkflow,
-        )
         from simulate.temporal.workflows.rerun_coordinator_workflow import (
             RerunCoordinatorWorkflow,
         )
@@ -389,10 +465,41 @@ def _ensure_workflows_registered() -> None:
             queues=["tasks_l"],
             workflows=[
                 TestExecutionWorkflow,
+                RerunCoordinatorWorkflow,
+            ],
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning(
+            "could_not_load_simulation_orchestration_workflows", error=str(e)
+        )
+
+    # Register voice call execution workflows for tasks_l queue.
+    # CallExecutionWorkflow: Individual call lifecycle (outbound/inbound)
+    # CallDispatcherWorkflow: Singleton rate limiter for call slots
+    # These live under ee/, so this block is skipped on builds where the ee
+    # code tree is stripped. Note: the workflow modules themselves import only
+    # temporalio + simulate types at module level, so on a deps-stripped build
+    # that still ships ee/ code they DO register — there, voice dispatch is
+    # blocked up front by the shared voice simulation gate at every entry point.
+    try:
+        from ee.voice.temporal.workflows.call_dispatcher_workflow import (
+            CallDispatcherWorkflow,
+        )
+        from ee.voice.temporal.workflows.call_execution_workflow import (
+            CallExecutionWorkflow,
+        )
+        from ee.voice.temporal.workflows.phone_number_dispatcher_workflow import (
+            PhoneNumberDispatcherWorkflow,
+        )
+
+        register_for_queues(
+            queues=["tasks_l"],
+            workflows=[
                 CallExecutionWorkflow,
                 CallDispatcherWorkflow,
                 PhoneNumberDispatcherWorkflow,
-                RerunCoordinatorWorkflow,
             ],
         )
     except ImportError as e:
@@ -406,14 +513,53 @@ def _ensure_workflows_registered() -> None:
     # This workflow dispatches the released SDK to the simulation-runner worker
     # (plan §9); it runs on `simulation_runner`, not the native call queues.
     try:
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_POLL,
+        )
+        from simulate.temporal.workflows.agent_fix_issue_workflow import (
+            AgentFixIssueWorkflow,
+        )
+        from simulate.temporal.workflows.agent_fix_verify_workflow import (
+            AgentFixVerifyWorkflow,
+        )
+        from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
+        from simulate.temporal.workflows.agent_version_workflow import (
+            AgentVersionWorkflow,
+        )
+        from simulate.temporal.workflows.evidence_reproduce_workflow import (
+            EvidenceReproduceWorkflow,
+        )
+        from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+            HostedHarnessGatewayWorkflow,
+        )
+        from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
+            SweepOrphanRemoteBrowserSessionsWorkflow,
+        )
         from simulate.temporal.workflows.simulation_runner_workflow import (
             SimulationRunnerWorkflow,
         )
 
         register_for_queues(
             queues=[QUEUE_RUNNER],
-            workflows=[SimulationRunnerWorkflow],
+            workflows=[
+                SimulationRunnerWorkflow,
+                HostedHarnessGatewayWorkflow,
+                AgentFixWorkflow,
+                AgentFixVerifyWorkflow,
+                AgentFixIssueWorkflow,
+                AgentVersionWorkflow,
+                EvidenceReproduceWorkflow,
+                SweepOrphanRemoteBrowserSessionsWorkflow,
+            ],
+        )
+        register_for_queues(
+            queues=["default"],
+            workflows=[SweepOrphanRemoteBrowserSessionsWorkflow],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            workflows=[HostedHarnessGatewayWorkflow],
         )
     except ImportError as e:
         from tfc.logging.temporal import get_logger
@@ -425,6 +571,25 @@ def _ensure_workflows_registered() -> None:
     # Register billing/usage workflows for default queue
     # UsageConsumerWorkflow (long-running singleton) + MonthlyResetWorkflow
     _register_usage_temporal_workflows()
+
+    # Cloud Marketplace lifecycle consumer (long-running singleton)
+    try:
+        from tfc.temporal.marketplace.activities import (
+            drain_gcp_marketplace_events_activity,
+        )
+        from tfc.temporal.marketplace.workflows import GCPMarketplaceConsumerWorkflow
+
+        register_for_queues(
+            queues=["default"],
+            workflows=[GCPMarketplaceConsumerWorkflow],
+            activities=[drain_gcp_marketplace_events_activity],
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning(
+            "could_not_load_gcp_marketplace_workflow", error=str(e)
+        )
 
     try:
         from tfc.temporal.billing.workflows import MonthlyClosingWorkflow
@@ -439,6 +604,17 @@ def _ensure_workflows_registered() -> None:
         get_logger(__name__).warning(
             "could_not_load_monthly_closing_workflow", error=str(e)
         )
+
+    # Webhooks dispatcher loops (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_workflows as get_webhooks_workflows
+
+        register_for_queues(queues=[WEBHOOKS_QUEUE], workflows=get_webhooks_workflows())
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_webhooks_workflows", error=str(e))
 
     _workflows_registered = True
 
@@ -550,19 +726,19 @@ def _ensure_activities_registered() -> None:
         # the production single-slot admission boundary. Keep only tasks_xl as
         # the explicit compatibility route for deployments not yet running the
         # dedicated worker.
+        from simulate.temporal.constants import QUEUE_RUNNER
         from tfc.temporal.drop_in.decorator import get_temporal_activities
-        from tfc.temporal.property_catalog_queue import PROPERTY_CATALOG_TASK_QUEUE
 
         drop_in_activities = get_temporal_activities()
         exact_aggregation_activities = get_temporal_activities(
             queue="exact_aggregation"
         )
-        property_catalog_activities = get_temporal_activities(
-            queue=PROPERTY_CATALOG_TASK_QUEUE
-        )
+        sql_activities = get_temporal_activities(queue="sql_workbench")
+        runner_activities = get_temporal_activities(queue=QUEUE_RUNNER)
         dedicated_activities = {
             *exact_aggregation_activities,
-            *property_catalog_activities,
+            *runner_activities,
+            *sql_activities,
         }
         generic_drop_in_activities = [
             registered_activity
@@ -572,13 +748,11 @@ def _ensure_activities_registered() -> None:
         tasks_xl_drop_in_activities = [
             registered_activity
             for registered_activity in drop_in_activities
-            if registered_activity not in property_catalog_activities
+            if registered_activity not in {*runner_activities, *sql_activities}
         ]
         log.info("registering_dropin_activities", count=len(drop_in_activities))
 
-        # Generic queues historically register the complete decorator registry.
-        # The exact reader is the sole exception because concurrent execution is
-        # deliberately bounded at the worker queue.
+        # Keep exact reads and hosted-runner activities on their dedicated queues.
         register_for_queues(
             queues=[
                 "default",
@@ -594,6 +768,13 @@ def _ensure_activities_registered() -> None:
             activities=tasks_xl_drop_in_activities,
         )
 
+        # Each marker runs as a local activity of the worker that runs its
+        # job's MarksFailedTaskWorkflow, so it is registered on the job's queue.
+        from tfc.temporal.drop_in.marks_failed import markers_by_queue
+
+        for marker_queue, markers in markers_by_queue(_ACTIVITY_REGISTRY).items():
+            register_activities(marker_queue, markers)
+
         # Exact graph reads have their own single-slot production worker.  Keep
         # this queue intentionally narrow: the generic workflow plus only the
         # activity whose decorator explicitly targets exact aggregation.
@@ -601,12 +782,21 @@ def _ensure_activities_registered() -> None:
             queues=["exact_aggregation"],
             activities=exact_aggregation_activities,
         )
+        register_for_queues(queues=["sql_workbench"], activities=sql_activities)
         register_for_queues(
-            queues=[PROPERTY_CATALOG_TASK_QUEUE],
-            activities=property_catalog_activities,
+            queues=[QUEUE_RUNNER],
+            activities=runner_activities,
         )
     except Exception as e:
         log.exception("could_not_load_dropin_activities", error=str(e))
+
+    try:
+        from tfc.temporal.skills_hub import get_activities as get_skills_activities
+
+        register_for_queues(queues=["tasks_l"], activities=get_skills_activities())
+        log.info("registered_skills_activities")
+    except ImportError as e:
+        log.warning("could_not_load_skills_activities", error=str(e))
 
     # Register agent_playground graph execution activities for tasks_l queue
     try:
@@ -680,22 +870,110 @@ def _ensure_activities_registered() -> None:
     # runner spawns the released SDK as a child process; these do not run on the
     # native voice queues.
     try:
+        from simulate.temporal.activities.agent_fix import (
+            advance_agent_fix_issue,
+            advance_agent_fix_variations,
+            close_agent_fix_run,
+            launch_agent_fix_sandbox,
+            release_agent_fix_sandbox,
+            watch_agent_fix_engine,
+        )
+        from simulate.temporal.activities.agent_fix_verify import (
+            advance_agent_fix_verify,
+            prepare_agent_fix_recheck,
+        )
+        from simulate.temporal.activities.agent_version import (
+            check_agent_version,
+            fail_agent_version,
+            read_agent_version,
+            snapshot_agent_version,
+            supersede_agent_versions,
+        )
+        from simulate.temporal.activities.evidence_reproduce import (
+            advance_evidence_reproduce,
+        )
+        from simulate.temporal.activities.hosted_harness_gateway import (
+            acquire_hosted_harness_slot,
+            cancel_hosted_harness_attempt,
+            cancel_waiting_hosted_harness_job,
+            launch_hosted_harness_job,
+            poll_hosted_harness_attempt,
+            record_hosted_harness_launch_failure,
+            recover_hosted_harness_offline_delivery,
+            recover_or_release_hosted_harness_launch,
+        )
         from simulate.temporal.activities.hosted_runner import (
+            acquire_hosted_runner_slot,
             build_runner_job,
             finalize_hosted_execution,
+            release_hosted_runner_slot,
             run_hosted_sdk_job,
         )
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.activities.remote_browser_sweeper import (
+            sweep_orphan_remote_browser_sessions,
+        )
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_LAUNCH,
+            QUEUE_RUNNER_POLL,
+        )
 
+        hosted_runner_activities: list[Callable] = [
+            build_runner_job,
+            acquire_hosted_runner_slot,
+            release_hosted_runner_slot,
+            run_hosted_sdk_job,
+            finalize_hosted_execution,
+            acquire_hosted_harness_slot,
+            cancel_waiting_hosted_harness_job,
+            recover_or_release_hosted_harness_launch,
+            launch_hosted_harness_job,
+            record_hosted_harness_launch_failure,
+            poll_hosted_harness_attempt,
+            recover_hosted_harness_offline_delivery,
+            cancel_hosted_harness_attempt,
+            advance_agent_fix_variations,
+            advance_agent_fix_issue,
+            advance_agent_fix_verify,
+            prepare_agent_fix_recheck,
+            launch_agent_fix_sandbox,
+            watch_agent_fix_engine,
+            release_agent_fix_sandbox,
+            close_agent_fix_run,
+            supersede_agent_versions,
+            snapshot_agent_version,
+            read_agent_version,
+            check_agent_version,
+            fail_agent_version,
+            advance_evidence_reproduce,
+            sweep_orphan_remote_browser_sessions,
+        ]
         register_for_queues(
             queues=[QUEUE_RUNNER],
+            activities=hosted_runner_activities,
+        )
+        register_for_queues(
+            queues=["default"],
+            activities=[sweep_orphan_remote_browser_sessions],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_LAUNCH],
+            activities=[launch_hosted_harness_job],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
             activities=[
-                build_runner_job,
-                run_hosted_sdk_job,
-                finalize_hosted_execution,
+                acquire_hosted_harness_slot,
+                cancel_waiting_hosted_harness_job,
+                recover_or_release_hosted_harness_launch,
+                poll_hosted_harness_attempt,
+                cancel_hosted_harness_attempt,
+                record_hosted_harness_launch_failure,
             ],
         )
-        log.info("registered_hosted_runner_activities", count=3)
+        log.info(
+            "registered_hosted_runner_activities", count=len(hosted_runner_activities)
+        )
     except ImportError as e:
         log.warning("could_not_load_hosted_runner_activities", error=str(e))
 
@@ -791,6 +1069,20 @@ def _ensure_activities_registered() -> None:
     except ImportError as e:
         log.warning("could_not_load_voice_xl_activities", error=str(e))
 
+    # Verified client call enrichment (Enterprise Edition)
+    try:
+        from ee.voice.temporal.activities.voice_xl import (
+            fetch_verified_client_call_data,
+        )
+
+        register_for_queues(
+            queues=["tasks_xl"],
+            activities=[fetch_verified_client_call_data],
+        )
+        log.info("registered_verified_client_call_activities", count=1)
+    except ImportError as e:
+        log.warning("could_not_load_verified_client_call_activities", error=str(e))
+
     # Register bridge activities
     try:
         from ee.voice.temporal.activities.bridge import run_bridge
@@ -884,6 +1176,17 @@ def _ensure_activities_registered() -> None:
 
     # Register usage metering activities (consumer, sync, monthly reset)
     _register_usage_temporal_activities(log)
+
+    # Webhooks dispatcher activities (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_activities as get_webhooks_activities
+
+        webhooks_activities = get_webhooks_activities()
+        register_for_queues(queues=[WEBHOOKS_QUEUE], activities=webhooks_activities)
+        log.info("registered_webhooks_activities", count=len(webhooks_activities))
+    except ImportError as e:
+        log.warning("could_not_load_webhooks_activities", error=str(e))
 
     _activities_registered = True
 

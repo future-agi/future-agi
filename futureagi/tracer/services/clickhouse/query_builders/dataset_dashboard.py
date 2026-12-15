@@ -16,6 +16,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from tracer.constants.dashboard import text_annotation_aggregation_error
 from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
 )
@@ -153,6 +154,16 @@ DATASET_FILTER_COLUMNS: dict[str, str] = {
     "column_source": "dictGet('column_dict', 'source', c.column_id)",
     "cell_status": "c.status",
 }
+DATASET_DIMENSION_SOURCES = frozenset({"datasets", "all", "both"})
+
+
+def dataset_metric_filter_applies(filter_item: dict, *, dataset_workflow: bool) -> bool:
+    # The flattened source defaults to traces. Use the canonical selection to
+    # distinguish an explicit trace filter from one that inherits the workflow.
+    source = (filter_item.get("canonical_filter") or filter_item).get("source")
+    return source in DATASET_DIMENSION_SOURCES or (
+        source in (None, "") and dataset_workflow
+    )
 
 
 class DatasetQueryBuilder(DashboardQueryBuilderBase):
@@ -349,9 +360,7 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
         select_parts.append(f"{agg_expr} AS value")
 
         where_clauses = self._build_base_where(params)
-        where_clauses = self._apply_filters(
-            where_clauses, self.global_filters + per_metric_filters, params
-        )
+        where_clauses = self._apply_filters(where_clauses, per_metric_filters, params)
 
         query = (
             f"SELECT {', '.join(select_parts)}\n"
@@ -423,9 +432,7 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
             "dictGet('column_dict', 'source_id', c.column_id) = %(eval_config_id)s"
         )
 
-        where_clauses = self._apply_filters(
-            where_clauses, self.global_filters + per_metric_filters, params
-        )
+        where_clauses = self._apply_filters(where_clauses, per_metric_filters, params)
 
         query = (
             f"SELECT {', '.join(select_parts)}\n"
@@ -449,8 +456,11 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
         params: dict,
     ) -> tuple[str, dict]:
         label_id = metric.get("label_id", metric.get("config_id", ""))
-        output_type = metric.get("output_type", "numeric")
+        output_type = (metric.get("output_type") or "numeric").lower()
         params["annotation_label_id"] = label_id
+        aggregation_error = text_annotation_aggregation_error(output_type, aggregation)
+        if aggregation_error:
+            raise InvalidMetricCombinationError(aggregation_error)
 
         # Annotation data is stored in cells with column source = 'annotation_label'
         TEXT_AGGS = ("pass_rate", "fail_rate", "pass_count", "fail_count", "true_rate")
@@ -494,9 +504,7 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
             "dictGet('column_dict', 'source_id', c.column_id) = %(annotation_label_id)s"
         )
 
-        where_clauses = self._apply_filters(
-            where_clauses, self.global_filters + per_metric_filters, params
-        )
+        where_clauses = self._apply_filters(where_clauses, per_metric_filters, params)
 
         query = (
             f"SELECT {', '.join(select_parts)}\n"
@@ -553,9 +561,7 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
         where_clauses = self._build_base_where(params)
         where_clauses.append("c.column_id = toUUID(%(custom_column_id)s)")
 
-        where_clauses = self._apply_filters(
-            where_clauses, self.global_filters + per_metric_filters, params
-        )
+        where_clauses = self._apply_filters(where_clauses, per_metric_filters, params)
 
         query = (
             f"SELECT {', '.join(select_parts)}\n"
@@ -674,24 +680,27 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
     def _apply_filters(
         self,
         clauses: list[str],
-        filters: list[dict],
+        per_metric_filters: list[dict],
         params: dict,
     ) -> list[str]:
+        dataset_workflow = self.config.get("workflow") == "dataset"
+        filters = [
+            item
+            for item in self.global_filters
+            if dataset_workflow or item.get("source") in DATASET_DIMENSION_SOURCES
+        ]
+        filters.extend(
+            item
+            for item in per_metric_filters
+            if dataset_metric_filter_applies(item, dataset_workflow=dataset_workflow)
+        )
+
         idx = 0
         for f in filters:
             f_type = f.get("metric_type", "")
             f_name = f.get("metric_name", "")
             op = f.get("operator", "")
             val = f.get("value")
-
-            source = f.get("source")
-            targets_dataset = self.config.get("workflow") == "dataset" or source in {
-                "datasets",
-                "all",
-                "both",
-            }
-            if not targets_dataset:
-                continue
 
             if f_type != "system_metric":
                 raise InvalidMetricCombinationError(

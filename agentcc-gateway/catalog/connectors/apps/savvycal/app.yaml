@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "savvycal"
+version: "1.0.0"
+name: "SavvyCal"
+description: "Calendar overlay scheduling links, meeting polls, and personalized booking slots."
+vendor:
+  name: "SavvyCal"
+  domains:
+    - "savvycal.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "scheduling"
+  - "calendars"
+  - "meetings"
+tags:
+  - "savvycal"
+  - "scheduling-links"
+  - "events"
+  - "polls"
+docsUrl: "https://developers.savvycal.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.savvycal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

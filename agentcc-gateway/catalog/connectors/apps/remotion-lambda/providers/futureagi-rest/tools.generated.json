@@ -1,0 +1,627 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.remotion.dev/docs/lambda",
+    "sha256": "0e8a8336fb6a2507136ad9f1205161be2db26ae600484f5fe73e8595e0b1c710"
+  },
+  "tools": [
+    {
+      "name": "list_remotion_sites",
+      "title": "List Remotion remotion sites",
+      "description": "Retrieve a paginated list of remotion sites from Remotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum remotion sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_remotion_site",
+      "title": "Get Remotion remotion site",
+      "description": "Fetch full details for one Remotion remotion site by site_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "description": "Remotion remotion site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_remotion_site",
+      "title": "Create Remotion remotion site",
+      "description": "Create a new remotion site record in Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "serve_url": {
+            "type": "string",
+            "description": "Deployed Remotion bundle URL"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS Lambda execution region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "serve_url",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_remotion_site",
+      "title": "Delete Remotion remotion site",
+      "description": "Permanently delete a remotion site from Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "description": "Remotion remotion site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_react_renders",
+      "title": "List Remotion react renders",
+      "description": "Retrieve a paginated list of react renders from Remotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum react renders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_react_render",
+      "title": "Get Remotion react render",
+      "description": "Fetch full details for one Remotion react render by render_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Remotion react render identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_react_render",
+      "title": "Create Remotion react render",
+      "description": "Create a new react render record in Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition": {
+            "type": "string",
+            "description": "React composition ID"
+          },
+          "input_props": {
+            "type": "object",
+            "description": "Serialized React inputProps"
+          },
+          "codec": {
+            "type": "string",
+            "description": "h264, h265, or vp8"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "composition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_react_render",
+      "title": "Delete Remotion react render",
+      "description": "Permanently delete a react render from Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Remotion react render identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_still_snapshots",
+      "title": "List Remotion still snapshots",
+      "description": "Retrieve a paginated list of still snapshots from Remotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum still snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_still_snapshot",
+      "title": "Get Remotion still snapshot",
+      "description": "Fetch full details for one Remotion still snapshot by still_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stills/{still_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "still_id": {
+            "type": "string",
+            "description": "Remotion still snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "still_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_still_snapshot",
+      "title": "Create Remotion still snapshot",
+      "description": "Create a new still snapshot record in Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition": {
+            "type": "string",
+            "description": "Target composition ID"
+          },
+          "frame": {
+            "type": "integer",
+            "description": "Frame index to capture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "composition",
+          "frame"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_still_snapshot",
+      "title": "Delete Remotion still snapshot",
+      "description": "Permanently delete a still snapshot from Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stills/{still_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "still_id": {
+            "type": "string",
+            "description": "Remotion still snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "still_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lambda_functions",
+      "title": "List Remotion lambda functions",
+      "description": "Retrieve a paginated list of lambda functions from Remotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/functions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lambda functions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lambda_function",
+      "title": "Get Remotion lambda function",
+      "description": "Fetch full details for one Remotion lambda function by function_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/functions/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Remotion lambda function identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lambda_function",
+      "title": "Create Remotion lambda function",
+      "description": "Create a new lambda function record in Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/functions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Deployment AWS region"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "description": "Lambda memory allocation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "region",
+          "memory_mb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lambda_function",
+      "title": "Delete Remotion lambda function",
+      "description": "Permanently delete a lambda function from Remotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/functions/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "function_name": {
+            "type": "string",
+            "description": "Remotion lambda function identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_render_progress",
+      "title": "Inspect Remotion render chunks",
+      "description": "Poll distributed Lambda chunk completion, costs, and output S3 URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders/{render_id}/progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Remotion render ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_render_cost",
+      "title": "Estimate Remotion render cost",
+      "description": "Calculate projected AWS Lambda compute cost before launching a render.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders/estimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frames": {
+            "type": "integer",
+            "description": "Total frame count"
+          },
+          "frames_per_lambda": {
+            "type": "integer",
+            "description": "Chunk size per worker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remotion.dev",
+        "required": [
+          "frames",
+          "frames_per_lambda"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

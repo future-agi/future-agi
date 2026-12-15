@@ -1,4 +1,4 @@
-import { alpha, Box, IconButton, Typography, useTheme } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useRef, useEffect } from "react";
 import Iconify from "src/components/iconify";
@@ -8,7 +8,6 @@ export const CustomDevelopDetailColumn = (props) => {
   const { displayName, showColumnMenu, col, hideMenu, eGridHeader, api } =
     props;
   const refButton = useRef(null);
-  const theme = useTheme();
 
   useEffect(() => {
     eGridHeader.style.padding = "0px";
@@ -29,6 +28,8 @@ export const CustomDevelopDetailColumn = (props) => {
     color: "text.secondary",
   };
 
+  // Dataset column-type icons keep their original set (design-system exception,
+  // agreed 2026-10-30); every other icon in this header is Solar.
   const renderIcon = () => {
     if (col.originType === "run_prompt") {
       return (
@@ -38,6 +39,33 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     } else if (col.originType === "evaluation") {
+      const colStatus = (col?.status || "").toLowerCase();
+      if (colStatus === "failed" || colStatus === "error") {
+        return (
+          <Tooltip title="Failed" arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-circle-linear"
+                aria-label="Failed"
+                sx={{ color: "error.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
+      if (colStatus === "partialcompleted" || colStatus === "partial_completed") {
+        return (
+          <Tooltip title="Partially completed" arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-triangle-linear"
+                aria-label="Partially completed"
+                sx={{ color: "warning.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
       return (
         <Iconify
           icon="material-symbols:check-circle-outline"
@@ -61,11 +89,11 @@ export const CustomDevelopDetailColumn = (props) => {
     } else if (col.originType === "extracted_entities") {
       return <Iconify icon="material-symbols:chip-extraction" sx={iconStyle} />;
     } else if (col.originType === "extracted_json") {
-      return <Iconify icon="mdi:code-json" sx={iconStyle} />;
+      return <Iconify icon="solar:code-square-linear" sx={iconStyle} />;
     } else if (col.originType === "python_code") {
-      return <Iconify icon="mdi:code" sx={iconStyle} />;
+      return <Iconify icon="solar:code-linear" sx={iconStyle} />;
     } else if (col.originType === "classification") {
-      return <Iconify icon="mingcute:classify-2-line" sx={iconStyle} />;
+      return <Iconify icon="solar:tag-linear" sx={iconStyle} />;
     } else if (col.originType === "api_call") {
       return <Iconify icon="hugeicons:api" sx={iconStyle} />;
     } else if (col.originType === "conditional") {
@@ -118,24 +146,19 @@ export const CustomDevelopDetailColumn = (props) => {
   };
 
   const getBackgroundColor = (originType) => {
-    const isDark = theme.palette.mode === "dark";
     if (
       originType === "evaluation" ||
       originType === "optimisation_evaluation"
     ) {
       return "var(--surface-highlight)";
     } else if (originType === "run_prompt") {
-      return isDark ? alpha(theme.palette.info.main, 0.18) : "info.lighter";
+      return "status.info.bg";
     } else if (originType === "optimisation") {
-      return isDark
-        ? alpha(theme.palette.primary.main, 0.16)
-        : "primary.lighter";
+      return "status.discovery.bg";
     } else if (originType === "annotation_label") {
-      return isDark
-        ? alpha(theme.palette.primary.main, 0.16)
-        : "primary.lighter";
+      return "status.discovery.bg";
     }
-    return isDark ? "background.neutral" : "whiteScale.100";
+    return "background.neutral";
   };
 
   return (
@@ -152,13 +175,13 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="14px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>
-          <Iconify icon="mdi:dots-vertical" />
+          <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
     </Box>

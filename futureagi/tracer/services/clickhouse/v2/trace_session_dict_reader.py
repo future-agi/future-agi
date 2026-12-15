@@ -84,7 +84,7 @@ from collections.abc import Iterable
 
 import structlog
 
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2 import get_v2_config
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
@@ -151,6 +151,7 @@ def _get_client():
                     username=cfg["user"],
                     password=cfg["password"] or "",
                     database=cfg["database"],
+                    application_read=True,
                 )
         return _client
 
@@ -168,9 +169,11 @@ def _get_client():
                 client.close()
             except Exception:
                 pass
-        import clickhouse_connect
+        from tracer.services.clickhouse.application_read_transport import (
+            create_application_read_http_client,
+        )
 
-        client = clickhouse_connect.get_client(
+        client = create_application_read_http_client(
             host=cfg["host"],
             port=cfg["http_port"],
             username=cfg["user"],
@@ -186,9 +189,11 @@ def _get_client():
         return _client
     with _client_lock:
         if _client is None:
-            import clickhouse_connect
+            from tracer.services.clickhouse.application_read_transport import (
+                create_application_read_http_client,
+            )
 
-            _client = clickhouse_connect.get_client(
+            _client = create_application_read_http_client(
                 host=cfg["host"],
                 port=cfg["http_port"],
                 username=cfg["user"],
@@ -392,6 +397,7 @@ def resolve_session_fields(
     project_id: str | None = None,
     project_ids: Iterable[object] | None = None,
     deadline: ReadDeadline | None = None,
+    include_canonical_id: bool = False,
 ) -> dict[str, dict[str, object]]:
     """Batch-resolve ``{trace_session_id (str) -> {external_session_id,
     first_seen, project_id, bookmarked, display_name}}`` — the curated CH identity
@@ -511,7 +517,7 @@ def resolve_session_fields(
     for row in result_rows:
         input_id, resolved_id, external, first_seen, proj_id = row
         resolved_by_input[input_id] = resolved_id
-        out[input_id] = {
+        record: dict[str, object] = {
             # '' (PG NULL name coerced on write) → None, parity with the old
             # PG-name read. Overlay defaults filled below.
             "external_session_id": external or None,
@@ -520,68 +526,64 @@ def resolve_session_fields(
             "bookmarked": False,
             "display_name": None,
         }
+        if include_canonical_id:
+            record["canonical_session_id"] = resolved_id
+        out[input_id] = record
 
     if not out:
         return out
 
-    # Overlay the PG user fields by the RESOLVED (old/survivor) id — one query.
-    # Lazy import: this module is otherwise CH-only and import-cycle-sensitive.
+    # Overlay the PG user fields by the RESOLVED (old/survivor) id and the
+    # resolved ClickHouse project_id — one query. Lazy import: this module is
+    # otherwise CH-only and import-cycle-sensitive.
     from tracer.models.trace_session import TraceSessionOverlay
 
     survivor_ids = set(resolved_by_input.values())
-    overlay_by_resolved: dict[str, dict[str, object]] = {}
+    resolved_project_ids = {
+        str(rec["project_id"]) for rec in out.values() if rec.get("project_id")
+    }
+    overlay_project_ids = (
+        normalized_project_ids if normalized_project_ids else resolved_project_ids
+    )
+    overlay_by_key: dict[tuple[str, str], dict[str, object]] = {}
     overlay_queryset = TraceSessionOverlay.objects.filter(
         trace_session_id__in=survivor_ids
     )
-    if normalized_project_ids:
-        overlay_queryset = overlay_queryset.filter(
-            project_id__in=normalized_project_ids
-        )
-    overlay_queryset = overlay_queryset.values_list(
-        "trace_session_id", "bookmarked", "display_name"
+    if overlay_project_ids:
+        overlay_queryset = overlay_queryset.filter(project_id__in=overlay_project_ids)
+    overlay_values_qs = overlay_queryset.values_list(
+        "trace_session_id", "project_id", "bookmarked", "display_name"
     )
-    if deadline is None:
-        overlay_rows = list(overlay_queryset)
-    else:
-        from contextlib import nullcontext
+    from django.db import DatabaseError, connection, transaction
 
-        from django.db import DatabaseError, connection, transaction
+    from tracer.services.postgres_read_policy import (
+        ApplicationPostgresReadError,
+        application_postgres_reads,
+    )
 
-        timeout_ms = deadline.remaining_ms()
-        already_in_atomic_block = connection.in_atomic_block
-        try:
-            if connection.vendor == "postgresql":
-                transaction_context = (
-                    nullcontext() if already_in_atomic_block else transaction.atomic()
-                )
-                with transaction_context:
-                    with connection.cursor() as cursor:
-                        # The direct SELECT harness may already own a read-only
-                        # outer transaction. SET TRANSACTION is invalid after
-                        # its savepoint/prior statement, while SET LOCAL remains
-                        # valid and preserves the request-owned statement wall.
-                        if not already_in_atomic_block:
-                            cursor.execute("SET TRANSACTION READ ONLY")
-                        cursor.execute(
-                            "SELECT set_config('statement_timeout', %s, true)",
-                            [str(timeout_ms)],
-                        )
-                    overlay_rows = list(overlay_queryset)
-            else:
-                overlay_rows = list(overlay_queryset)
-        except DatabaseError as exc:
-            raise ReadDeadlineExceeded(
-                "Session-label PostgreSQL read exceeded its request deadline"
-            ) from exc
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=deadline.remaining_ms if deadline is not None else None,
+            read_only=True,
+        ):
+            overlay_rows = list(overlay_values_qs)
+    except DatabaseError as exc:
+        raise ApplicationPostgresReadError(
+            "Session-label PostgreSQL read unavailable"
+        ) from exc
 
-    for tsid, bookmarked, display_name in overlay_rows:
-        overlay_by_resolved[str(tsid)] = {
+    for tsid, ov_project_id, bookmarked, display_name in overlay_rows:
+        overlay_by_key[(str(tsid), str(ov_project_id))] = {
             "bookmarked": bool(bookmarked),
             "display_name": display_name,
         }
 
     for input_id, record in out.items():
-        ov = overlay_by_resolved.get(resolved_by_input[input_id])
+        ov = overlay_by_key.get(
+            (resolved_by_input[input_id], str(record["project_id"]))
+        )
         if ov is not None:
             record["bookmarked"] = ov["bookmarked"]
             record["display_name"] = ov["display_name"]

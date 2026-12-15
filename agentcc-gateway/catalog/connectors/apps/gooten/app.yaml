@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gooten"
+version: "1.0.0"
+name: "Gooten"
+description: "On-demand retail production and print-on-demand fulfillment API for home goods and apparel."
+vendor:
+  name: "Gooten"
+  domains:
+    - "gooten.com"
+    - "print.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "print-on-demand"
+  - "on-demand-manufacturing"
+  - "ecommerce"
+tags:
+  - "pod"
+  - "home-decor"
+  - "dropshipping"
+  - "ecommerce"
+docsUrl: "https://www.gooten.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gooten.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mural-co"
+version: "1.0.0"
+name: "Mural"
+description: "Visual collaboration workspace for digital whiteboards, sticky notes, and rooms."
+vendor:
+  name: "Tactivos"
+  domains:
+    - "mural.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "visual-collaboration"
+  - "whiteboards"
+  - "workshops"
+tags:
+  - "mural"
+  - "whiteboards"
+  - "sticky-notes"
+  - "diagrams"
+docsUrl: "https://developers.mural.co"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.mural.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

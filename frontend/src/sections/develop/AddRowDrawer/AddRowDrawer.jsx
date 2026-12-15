@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import React, { useState } from "react";
 import UploadFileModal from "./UploadFileModal";
@@ -11,6 +11,7 @@ import { useParams } from "react-router";
 import ExistingDatasetModal from "./ExistingDatasetModal";
 import SyntheticDataDrawer from "./CreateSyntheticData";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
+import SideDrawer from "src/components/side-drawer";
 
 const options = [
   {
@@ -105,18 +106,15 @@ const AddRowDrawer = ({ open, onClose }) => {
         datasetId={dataset}
         refreshGrid={refreshGrid}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         onClose={handleClose}
+        size="sm"
         PaperProps={{
           sx: {
             height: "100vh",
-            // width: "550px",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "10px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -131,7 +129,7 @@ const AddRowDrawer = ({ open, onClose }) => {
               onClick={handleClose}
               sx={{ position: "absolute", top: "10px", right: "12px" }}
             >
-              <Iconify icon="mingcute:close-line" color="text.primary" />
+              <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
             <Box
               sx={{
@@ -201,7 +199,7 @@ const AddRowDrawer = ({ open, onClose }) => {
             />
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

@@ -7,6 +7,8 @@ Tests cover:
 - is_masked: various masking patterns
 """
 
+from unittest.mock import patch
+
 import pytest
 
 from simulate.models import AgentDefinition, AgentVersion
@@ -75,6 +77,22 @@ class TestIsMasked:
 # ============================================================================
 # Tests for sync_provider_credentials()
 # ============================================================================
+
+
+def test_provider_keys_are_left_out_of_the_input_repr():
+    text = repr(
+        ProviderCredentialsInput(
+            provider="livekit",
+            api_key="val-api-key",
+            livekit_url="wss://lk.example.test",
+            livekit_api_key="val-lk-key",
+            livekit_api_secret="val-lk-secret",
+        )
+    )
+
+    assert "livekit" in text
+    for value in ("val-api-key", "val-lk-key", "val-lk-secret"):
+        assert value not in text
 
 
 class TestSyncProviderCredentials:
@@ -177,40 +195,37 @@ class TestSyncProviderCredentials:
             ProviderCredentialsInput(
                 provider="vapi",
                 api_key="updated-key",
-                assistant_id="asst_updated",
+                assistant_id="asst_original",
                 provider_was_provided=True,
             ),
         )
         creds = ProviderCredentials.objects.get(agent_version=agent_version)
         assert creds.get_api_key() == "updated-key"
-        assert creds.assistant_id == "asst_updated"
+        assert creds.assistant_id == "asst_original"
         assert (
             ProviderCredentials.objects.filter(agent_version=agent_version).count() == 1
         )
 
-    def test_switches_provider_clears_old_secrets(self, agent_version):
+    def test_in_place_switch_does_not_reinterpret_a_key(self, agent_version):
         sync_provider_credentials(
             agent_version,
             ProviderCredentialsInput(
-                provider="vapi",
-                api_key="sk-vapi-key",
-                provider_was_provided=True,
+                provider="vapi", api_key="example-vapi-key", assistant_id="a"
             ),
         )
-        sync_provider_credentials(
+        successor = sync_provider_credentials(
             agent_version,
             ProviderCredentialsInput(
                 provider="livekit",
-                livekit_api_key="lk-new-key",
-                livekit_api_secret="lk-new-secret",
-                livekit_url="https://new.example.com",
-                livekit_agent_name="new-agent",
-                provider_was_provided=True,
+                livekit_api_key="example-key",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="b",
             ),
         )
-        creds = ProviderCredentials.objects.get(agent_version=agent_version)
-        assert creds.provider_type == ProviderCredentials.ProviderType.LIVEKIT
-        assert creds.server_url == "https://new.example.com"
+        assert successor.pk != agent_version.pk
+        assert agent_version.agent_definition.active_version == successor
+        assert successor.credentials.get_api_secret() == "example-secret"
+        assert agent_version.credentials.get_api_key() == "example-vapi-key"
 
     def test_masked_key_does_not_overwrite(self, agent_version):
         sync_provider_credentials(
@@ -244,7 +259,7 @@ class TestSyncProviderCredentials:
             agent_version=agent_version
         ).exists()
 
-    def test_adopts_legacy_credentials(self, agent_version):
+    def test_does_not_adopt_markerless_shared_storage(self, agent_version):
         agent = agent_version.agent_definition
         ProviderCredentials.objects.create(
             agent_definition=agent,
@@ -259,8 +274,8 @@ class TestSyncProviderCredentials:
                 provider_was_provided=False,
             ),
         )
-        legacy = ProviderCredentials.objects.get(agent_version=agent_version)
-        assert legacy.agent_definition is None
+        legacy = ProviderCredentials.objects.get(agent_definition=agent)
+        assert legacy.agent_version_id is None
         assert legacy.get_api_key() == "sk-legacy-key"
 
 
@@ -300,13 +315,94 @@ class TestResolveApiKeyForVersion:
 
 
 class TestResolveStoredApiKey:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/tracer/observability-provider/verify_api_key/",
+            "/tracer/observability-provider/verify_assistant_id/",
+            "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/",
+        ],
+    )
+    def test_mask_cannot_move_between_providers(self, agent_version, auth_client, path):
+        row = ProviderCredentials.objects.create(
+            agent_version=agent_version, provider_type="vapi", api_key="test-saved-key"
+        )
+        payload = {
+            "agent_id": str(agent_version.agent_definition_id),
+            "provider": "bland",
+            "api_key": row.get_masked_api_key(),
+        }
+        if not path.endswith("/verify_api_key/"):
+            payload["assistant_id"] = "test-pathway"
+        with patch("requests.get") as upstream:
+            response = auth_client.post(path, payload, format="json")
+        assert response.status_code == 400
+        upstream.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("authored", "source", "expected"),
+        [
+            ("bland", "version", True),
+            (None, "version", False),
+            ("bland", "matching-assistant", True),
+            ("bland", "other-assistant", False),
+            ("bland", "vapi-owner", False),
+            ("bland", "bland-owner", True),
+            ("bland", "retell-row", False),
+        ],
+    )
+    def test_bland_mask_checks_key_origin(
+        self, agent_definition, agent_version, auth_client, authored, source, expected
+    ):
+        # The editable provider alone cannot identify a vapi-encoded key.
+        agent_definition.provider = "bland"
+        agent_definition.save(update_fields=["provider"])
+        agent_version.configuration_snapshot = {
+            "provider": authored,
+            "assistant_id": "test-pathway",
+        }
+        agent_version.save(update_fields=["configuration_snapshot"])
+        owner = agent_version if source == "version" else None
+        if source in ("vapi-owner", "bland-owner"):
+            owner = agent_definition.create_version(
+                description="Other", commit_message="Other"
+            )
+            owner.configuration_snapshot = {"provider": source.removesuffix("-owner")}
+            owner.save(update_fields=["configuration_snapshot"])
+        row = ProviderCredentials.objects.create(
+            agent_definition=agent_definition if source != "version" else None,
+            agent_version=owner,
+            provider_type="retell" if source == "retell-row" else "vapi",
+            assistant_id="other" if source == "other-assistant" else "test-pathway",
+            api_key="test-saved-key",
+        )
+        with patch("requests.get") as upstream:
+            upstream.return_value.status_code = 200
+            response = auth_client.post(
+                "/tracer/observability-provider/verify_api_key/",
+                {
+                    "agent_id": str(agent_definition.id),
+                    "provider": "bland",
+                    "api_key": row.get_masked_api_key(),
+                },
+                format="json",
+            )
+        if expected:
+            assert response.status_code == 200
+            headers = upstream.call_args.kwargs["headers"]
+            assert headers["authorization"] == "test-saved-key"
+        else:
+            assert response.status_code == 400
+            upstream.assert_not_called()
+
     def test_returns_none_for_none_org(self):
-        assert resolve_stored_api_key(organization=None) is None
+        assert resolve_stored_api_key(organization=None, provider="vapi") is None
 
     def test_returns_none_when_agent_not_found(self, organization):
         assert (
             resolve_stored_api_key(
                 organization=organization,
+                provider="vapi",
                 agent_id="00000000-0000-0000-0000-000000000000",
             )
             is None
@@ -324,7 +420,9 @@ class TestResolveStoredApiKey:
             api_key="sk-real-key-12345",
         )
         key = resolve_stored_api_key(
-            organization=organization, agent_id=str(agent_definition.id)
+            organization=organization,
+            provider="vapi",
+            agent_id=str(agent_definition.id),
         )
         assert key == "sk-real-key-12345"
 
@@ -343,6 +441,7 @@ class TestResolveStoredApiKey:
         )
         key = resolve_stored_api_key(
             organization=organization,
+            provider="vapi",
             agent_id=str(agent_definition.id),
             masked_value="sk-r...2345",
         )
@@ -363,6 +462,7 @@ class TestResolveStoredApiKey:
         )
         key = resolve_stored_api_key(
             organization=organization,
+            provider="vapi",
             agent_id=str(agent_definition.id),
             masked_value="sk-r...9999",
         )
@@ -378,6 +478,7 @@ class TestResolveStoredApiKey:
         )
         key = resolve_stored_api_key(
             organization=organization,
+            provider="vapi",
             agent_id=str(agent_definition.id),
             masked_value="sk-r...2345",
         )

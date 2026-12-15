@@ -3,6 +3,8 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,19 +13,26 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  ButtonBase,
   Chip,
   CircularProgress,
   Divider,
   IconButton,
   InputAdornment,
+  Link,
+  Skeleton,
   TextField,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { ThemeProvider, useTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "src/components/snackbar";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import { useWatch } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
-import { canonicalEntries } from "src/utils/utils";
+import axios, { readQuery, endpoints } from "src/utils/axios";
+import { canonicalEntries, copyToClipboard } from "src/utils/utils";
+import { fDateTimeLocal } from "src/utils/format-time";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
 import { executeEvalForRow } from "src/sections/evals/utils/evalExecution";
 import {
@@ -40,6 +49,14 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { JsonValueTree } from "src/sections/evals/components/DatasetTestMode";
 import EvalResultDisplay from "src/sections/evals/components/EvalResultDisplay";
 import SpanRowList from "src/sections/evals/components/SpanRowList";
+import { effectiveUsage } from "src/components/traceDetail/spanUsageRollup";
+import {
+  messageText,
+  normalizeChat,
+  tryJson,
+  wrappedChatOf,
+} from "src/sections/common/Values/sniff";
+import { tipText } from "src/sections/common/Values/tipText";
 import {
   InlineAudio,
   RecordingGroup,
@@ -51,7 +68,15 @@ import {
   isRecordingObjectKey,
 } from "src/components/inline-audio/audio-detection";
 import { ID_ONLY_FIELDS } from "src/sections/projects/LLMTracing/idFields";
+import {
+  getSpanReadCacheKey,
+  getSpanReadIdentityKey,
+  SPAN_REFERENCE_ERROR,
+  spanReadRequest,
+  verifySpanReadResponse,
+} from "src/sections/projects/LLMTracing/spanReadReference";
 import { serializeFilterForApi } from "src/api/contracts/filter-contract";
+import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { isTaskPreviewProjectKindReady } from "../taskProjectKind";
 import {
@@ -66,8 +91,12 @@ import {
 import {
   serializeTaskFilterRowsForApi,
   taskFilterColumnId,
+  taskFilterColumnType,
 } from "src/sections/common/EvalsTasks/task_filter_serialization";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
+import { isRawIdValue, previewFieldLabel, shortId } from "./previewFieldLabels";
+import { scrollCueSx, useMoreBelow } from "./previewCounts";
+import { useSamplingPreview } from "./samplingPreviewSummary";
 import {
   parseAxiosResult,
   parseSessionObserveListResponse,
@@ -76,6 +105,209 @@ import {
   parseVoiceCallDetailResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
+import { formatSpend, formatTokenCount, formatTokens } from "./spendFormat";
+
+// Cost fields ("cost", "total_cost", "gen_ai.usage.cost") and the input
+// count each total-token field is paired with.
+const COST_KEY = /(^|[._])cost$/i;
+const TOTAL_TOKEN_KEYS = new Map(
+  Object.entries({
+    total_tokens: ["prompt_tokens", "completion_tokens"],
+    "llm.token_count.total": [
+      "llm.token_count.prompt",
+      "llm.token_count.completion",
+    ],
+    "gen_ai.usage.total_tokens": [
+      "gen_ai.usage.input_tokens",
+      "gen_ai.usage.output_tokens",
+    ],
+  }),
+);
+const TOKEN_COUNT_KEYS = new Set(Array.from(TOTAL_TOKEN_KEYS.values()).flat());
+const NUMERIC_TEXT = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
+const isNumericValue = (value) =>
+  (typeof value === "number" && Number.isFinite(value)) ||
+  (typeof value === "string" && NUMERIC_TEXT.test(value.trim()));
+
+const toFiniteTokenNumber = (value) =>
+  isNumericValue(value) ? Number(value) : null;
+
+// Track whether any contributing span in effectiveUsage's rollup actually
+// reported prompt_tokens / completion_tokens so absent counts stay null ("—")
+// instead of turning into 0.
+function entryTokenPresence(entry, usage = effectiveUsage(entry)) {
+  if (!(usage.total > 0)) return { hasPrompt: false, hasCompletion: false };
+  if (!usage.inherited) {
+    const span = entry?.observation_span || {};
+    return {
+      hasPrompt: isNumericValue(span.prompt_tokens),
+      hasCompletion: isNumericValue(span.completion_tokens),
+    };
+  }
+  return (entry?.children || []).reduce(
+    (acc, child) => {
+      const childUsage = effectiveUsage(child);
+      if (!(childUsage.total > 0)) return acc;
+      const p = entryTokenPresence(child, childUsage);
+      return {
+        hasPrompt: acc.hasPrompt || p.hasPrompt,
+        hasCompletion: acc.hasCompletion || p.hasCompletion,
+      };
+    },
+    { hasPrompt: false, hasCompletion: false },
+  );
+}
+
+function rollupSpanTreeEntries(entries, summary) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  let prompt = 0;
+  let completion = 0;
+  let total = 0;
+  let hasPrompt = false;
+  let hasCompletion = false;
+  let hasTotal = false;
+  for (const entry of entries) {
+    const usage = effectiveUsage(entry);
+    if (!(usage.total > 0)) continue;
+    const presence = entryTokenPresence(entry, usage);
+    total += usage.total;
+    hasTotal = true;
+    if (presence.hasPrompt) {
+      prompt += usage.prompt;
+      hasPrompt = true;
+    }
+    if (presence.hasCompletion) {
+      completion += usage.completion;
+      hasCompletion = true;
+    }
+  }
+  const summaryTotal =
+    entries.length > 1 ? toFiniteTokenNumber(summary?.total_tokens) : null;
+  if (!hasTotal && !(summaryTotal > 0)) return null;
+  return {
+    prompt: hasPrompt ? prompt : null,
+    completion: hasCompletion ? completion : null,
+    total: summaryTotal > 0 ? summaryTotal : total,
+  };
+}
+
+function applyPreviewUsageEntries(entries, usage) {
+  if (!usage) return entries;
+  const next = [...entries];
+  const indexByKey = new Map(next.map(([k], i) => [k, i]));
+  for (const [key, value] of [
+    ["prompt_tokens", usage.prompt],
+    ["completion_tokens", usage.completion],
+    ["total_tokens", usage.total],
+  ]) {
+    const idx = indexByKey.get(key);
+    if (value != null) {
+      if (idx !== undefined) next[idx] = [key, value];
+      else next.push([key, value]);
+    } else if (
+      idx !== undefined &&
+      (!isNumericValue(next[idx][1]) || Number(next[idx][1]) === 0)
+    ) {
+      next[idx] = [key, null];
+    }
+  }
+  return next;
+}
+
+const JSON_PREVIEW_MAX_CHARS = 120;
+const JSON_PREVIEW_MAX_ITEMS = 4;
+
+function parseStructuredValue(val) {
+  if (typeof val !== "string") return null;
+  const raw = val.trim();
+  if (!raw.startsWith("{") && !raw.startsWith("[")) return null;
+  const { ok, value } = tryJson(raw);
+  return ok && value !== null && typeof value === "object"
+    ? { parsed: value, raw }
+    : null;
+}
+
+const shortenPreview = (text) => {
+  const clean = String(text).replace(/\s+/g, " ").trim();
+  return clean.length <= JSON_PREVIEW_MAX_CHARS
+    ? clean
+    : `${clean.slice(0, JSON_PREVIEW_MAX_CHARS - 1).trimEnd()}…`;
+};
+
+const inlineScalar = (v) => {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v !== "object") return String(v).replace(/\s+/g, " ").trim();
+  if (Array.isArray(v))
+    return `${v.length} ${v.length === 1 ? "item" : "items"}`;
+  const n = canonicalEntries(v).length;
+  return `${n} ${n === 1 ? "key" : "keys"}`;
+};
+
+function formatJsonStringPreview(value, raw) {
+  const chat = Array.isArray(value)
+    ? normalizeChat(value)
+    : wrappedChatOf(value)?.chat ??
+      (typeof value.role === "string" && "content" in value
+        ? { messages: [value] }
+        : null);
+  if (chat?.messages?.length) {
+    const nonSystem = chat.messages.filter((m) => m?.role !== "system");
+    const list = nonSystem.length ? nonSystem : chat.messages;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const text = messageText(list[i]).trim();
+      if (text) return shortenPreview(text);
+    }
+  }
+  const items = Array.isArray(value)
+    ? value.map(inlineScalar)
+    : canonicalEntries(value).map(([k, v]) => `${k}: ${inlineScalar(v)}`);
+  if (items.length === 0) return raw;
+  const joined = items.slice(0, JSON_PREVIEW_MAX_ITEMS).join(", ");
+  return shortenPreview(
+    items.length > JSON_PREVIEW_MAX_ITEMS ? `${joined}…` : joined,
+  );
+}
+
+// The text a plain row value shows, and its exact value for the hover title
+// when the text differs from it: the task's project by name (withProjectName
+// has already put the name in place of the id), numbers with units, a JSON
+// string as short readable text (its formatted JSON in the title), and all
+// other values (including local dates) as previewValueText shows them.
+const rowValueText = (key, val, { projectId, projectName, row }) => {
+  if (key === "project" && projectName && projectId && val === projectName)
+    return { text: projectName, title: String(projectId) };
+  const structured = parseStructuredValue(val);
+  if (structured) {
+    const text = formatJsonStringPreview(structured.parsed, structured.raw);
+    return text === structured.raw ? { text } : { text, title: tipText(val) };
+  }
+  const raw = String(val);
+  // Spend reads "<$0.01" under a cent; the exact amount
+  // stays in the hover title.
+  if (COST_KEY.test(key) && isNumericValue(val)) {
+    return { text: formatSpend(val), title: `$${raw}` };
+  }
+  // Total tokens read "162 tokens (82 in, 80 out)" when the row has the
+  // input count.
+  if (TOTAL_TOKEN_KEYS.has(key) && isNumericValue(val)) {
+    const [inputKey, outputKey] = TOTAL_TOKEN_KEYS.get(key);
+    const input = row.get(inputKey);
+    const output = row.get(outputKey);
+    return {
+      text: formatTokens(
+        val,
+        isNumericValue(input) ? input : null,
+        isNumericValue(output) ? output : null,
+      ),
+      title: raw,
+    };
+  }
+  if (TOKEN_COUNT_KEYS.has(key) && isNumericValue(val)) {
+    return { text: formatTokenCount(val), title: raw };
+  }
+  const text = previewValueText(val);
+  return text === raw ? { text } : { text, title: raw };
+};
 
 // One form row → one wire entry. No cross-row merging: it would collapse
 // "not_contains A AND not_contains B" into "in [A, B]" (inverting intent) and
@@ -86,7 +318,9 @@ export function buildApiFilterArray(oldFormatFilters, startDate, endDate) {
   const userFilters = serializeTaskFilterRowsForApi(
     oldFormatFilters,
     (row) => ({
-      omitColumnType: ID_ONLY_FIELDS.has(taskFilterColumnId(row)),
+      omitColumnType:
+        ID_ONLY_FIELDS.has(taskFilterColumnId(row)) &&
+        taskFilterColumnType(row, taskFilterColumnId(row)) === "SYSTEM_METRIC",
     }),
   );
 
@@ -144,8 +378,21 @@ const taskPreviewRowIdentity = (rowType, row) => {
   if (rowType === "traces") {
     return row?.trace_id || row?.id || null;
   }
-  const id = row?.span_id || row?.id;
-  return id ? `${row?.trace_id || ""}:${id}:${row?.start_time || ""}` : null;
+  return getSpanReadIdentityKey(row);
+};
+
+// An empty preview only means "your filters matched nothing" when a filter
+// was sent. Without one, the project simply has no data in this window yet,
+// and only a task that runs on new incoming data will ever evaluate any.
+// How long the first read may take before the pane stops waiting and offers
+// Try again instead of an indefinite loading state.
+const PREVIEW_FIND_TIMEOUT_MS = 15000;
+
+const emptyPreviewHint = ({ hasUserFilters, runType }) => {
+  if (hasUserFilters) return "Adjust filters to see matching data";
+  return runType === "continuous"
+    ? "This project has no data in this time window yet. New data will be evaluated as it arrives."
+    : "This project has no data in this time window yet. Choose New incoming data to evaluate it as it arrives.";
 };
 
 // Deep search: check if a value (including nested JSON) matches query
@@ -163,6 +410,39 @@ function deepMatch(val, q) {
   return false;
 }
 
+// The row table shows plain values: text without JSON quotes and timestamps
+// as local dates. Objects keep their tree view.
+// eslint-disable-next-line react-refresh/only-export-components
+export function previewValueText(val) {
+  // Only zoned ISO instants become dates; other text is shown as sent.
+  if (typeof val === "string") {
+    const structured = parseStructuredValue(val);
+    if (structured)
+      return formatJsonStringPreview(structured.parsed, structured.raw);
+    return fDateTimeLocal(val) || val;
+  }
+  if (val !== null && typeof val === "object") return JSON.stringify(val);
+  return String(val);
+}
+
+// The project is chosen above the preview, so its ID adds nothing here.
+const PROJECT_ID_KEYS = new Set(["project_id", "project"]);
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function withProjectName(entries, projectId, projectName) {
+  const isProjectId = ([key, val]) =>
+    PROJECT_ID_KEYS.has(key) &&
+    typeof val === "string" &&
+    (val === projectId || UUID_PATTERN.test(val));
+  const kept = entries.filter((entry) => !isProjectId(entry));
+  // Show the name in its place, once, when the row named a project.
+  return projectName &&
+    kept.length < entries.length &&
+    !kept.some(([key]) => key === "project")
+    ? [["project", projectName], ...kept]
+    : kept;
+}
+
 // Sort entries so span_attributes, input, output, metadata come first
 const PRIORITY_KEYS = ["span_attributes", "input", "output", "metadata"];
 function sortEntries(entries) {
@@ -174,20 +454,6 @@ function sortEntries(entries) {
     if (bi !== -1) return 1;
     return 0;
   });
-}
-
-// Find span by id recursively in the observation spans tree.
-function findSpanInTree(spans, spanId) {
-  if (!spans) return null;
-  for (const item of spans) {
-    const span = item.observation_span;
-    if (span?.id === spanId) return span;
-    if (item.children?.length) {
-      const found = findSpanInTree(item.children, spanId);
-      if (found) return found;
-    }
-  }
-  return null;
 }
 
 // Flatten span tree into an ordered list with smart indexing.
@@ -236,11 +502,74 @@ function flattenSpanTree(
   return result;
 }
 
+// The preview content box and its "More below" cue. The preview can run past
+// the panel's bottom edge, at the footer row. Its own component so the scroll
+// listeners bind when the box mounts: before a project is picked the pane
+// renders a small empty state without this box.
+const ScrollMoreCue = ({ show, label, testId }) =>
+  show ? (
+    <Typography
+      aria-hidden="true"
+      data-testid={testId}
+      variant="caption"
+      color="text.secondary"
+      sx={scrollCueSx}
+    >
+      {label}
+    </Typography>
+  ) : null;
+
+ScrollMoreCue.propTypes = {
+  show: PropTypes.bool.isRequired,
+  label: PropTypes.string.isRequired,
+  testId: PropTypes.string.isRequired,
+};
+
+const PreviewScrollArea = ({ children }) => {
+  const previewScroll = useMoreBelow();
+  return (
+    <>
+      <Box
+        ref={previewScroll.ref}
+        onScroll={previewScroll.measure}
+        data-testid="row-preview-scroll"
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflow: "auto",
+          px: 2,
+          py: 1.5,
+          scrollPaddingBottom: "48px",
+        }}
+      >
+        <Box>{children}</Box>
+      </Box>
+      <ScrollMoreCue
+        show={previewScroll.moreBelow}
+        label="More below"
+        testId="row-preview-scroll-cue"
+      />
+    </>
+  );
+};
+
+PreviewScrollArea.propTypes = {
+  children: PropTypes.node,
+};
+
 // ───────────────────────────────────────────────────────────────
 // Main
 // ───────────────────────────────────────────────────────────────
 const TaskLivePreview = forwardRef(function TaskLivePreview(
-  { control, projectId, onTestStateChange, waitForProjectKind = false },
+  {
+    control,
+    projectId,
+    onTestStateChange,
+    waitForProjectKind = false,
+    // The create page knows the Observe project list came back empty: there is
+    // nothing to pick, so the empty pane points at Observe setup instead.
+    noProjects = false,
+  },
   ref,
 ) {
   const [currentRowIndex, setCurrentRowIndex] = useState(0);
@@ -250,6 +579,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
   //   { [idx]: { status: "running" | "success" | "error", result?, error? } }
   const [testResults, setTestResults] = useState({});
   const [isTesting, setIsTesting] = useState(false);
+  const testGenerationRef = useRef(0);
   const pendingNextRowIndexRef = useRef(null);
   const failedListContinuationRef = useRef(null);
   const queryClient = useQueryClient();
@@ -259,7 +589,13 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
   const endDate = useWatch({ control, name: "endDate" });
   const evalsDetails = useWatch({ control, name: "evalsDetails" });
   const rowType = useWatch({ control, name: "rowType" }) || "spans";
+  const samplingPolicy = useWatch({ control, name: "samplingPolicy" });
+  // This estimate describes the sample, not the rows in the navigator.
+  const [samplingEstimate] = useSamplingPreview(control);
+  const sampleCounts = samplingPolicy && samplingEstimate?.compact;
+  const runType = useWatch({ control, name: "runType" });
   const isCursorPreview = isTaskPreviewCursorRowType(rowType);
+  const previewRowNoun = (ROW_TYPE_LABELS[rowType] || "rows").toLowerCase();
   // The create form starts with `spans`, then resolves simulator projects to
   // `voiceCalls`. Reuse TaskConfigPanel's cached project-detail query and do
   // not start a list request until that reconciliation is complete. This
@@ -282,6 +618,12 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
   const apiFilters = useMemo(
     () => buildApiFilterArray(formFilters, startDate, endDate),
     [formFilters, startDate, endDate],
+  );
+  // Unfinished filter rows never reach the request, so only rows that are
+  // actually sent count as filters here.
+  const hasUserFilters = useMemo(
+    () => buildApiFilterArray(formFilters).length > 0,
+    [formFilters],
   );
   const previewScopeKey = useMemo(
     () => JSON.stringify([rowType, projectId || null, apiFilters]),
@@ -321,6 +663,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
     data: listData,
     isLoading: listLoading,
     isFetching: listFetching,
+    isSuccess: listSuccess,
     isError: listError,
     error: listQueryError,
     refetch: refetchList,
@@ -334,6 +677,9 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
     ],
     queryFn: async ({ signal }) => {
       if (!projectId) return { rows: [], total: 0, columns: [] };
+      const startedAt = Date.now();
+      const remainingMs = () =>
+        Math.max(1, ANALYTICS_REQUEST_TIMEOUT_MS - (Date.now() - startedAt));
 
       // A lazy continuation can traverse several empty bounded chunks before
       // its transport fails. Retry from the last unconsumed signed checkpoint
@@ -347,23 +693,30 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         failedListContinuation || activeListContinuation;
       const attemptCursor = attemptListContinuation?.cursor || null;
 
-      // Cursors are opaque and query-bound. Keep every cursor already
-      // requested for this exact project/filter scope so a repeated or cyclic
+      // Cursors are opaque and query-bound. Keep every cursor successfully
+      // consumed for this exact project/filter scope so a repeated or cyclic
       // backend chain fails closed instead of spinning forever. The pending
       // continuation itself is deliberately not in this set until this
-      // request consumes it.
+      // request successfully consumes it.
       const requestedCursorIdentities = new Set(
         attemptListContinuation?.requestedCursorIdentities || [],
       );
       const cursorIdentityByToken = new Map();
+      const assertUnconsumedCursor = (identity) => {
+        if (
+          typeof identity !== "string" ||
+          requestedCursorIdentities.has(identity)
+        ) {
+          throw createListCursorProtocolError(
+            "List API returned a repeated continuation cursor",
+          );
+        }
+      };
       if (attemptCursor) {
         const attemptCursorIdentity =
           attemptListContinuation?.cursorIdentity ||
           listCursorBoundaryIdentity({ next_cursor: attemptCursor });
-        rememberBoundedListCursorIdentity(
-          requestedCursorIdentities,
-          attemptCursorIdentity,
-        );
+        assertUnconsumedCursor(attemptCursorIdentity);
         cursorIdentityByToken.set(attemptCursor, attemptCursorIdentity);
       }
 
@@ -375,10 +728,9 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             "List API returned a repeated continuation cursor",
           );
         }
-        rememberBoundedListCursorIdentity(
-          requestedCursorIdentities,
-          nextCursorIdentity,
-        );
+        // A dispatched cursor is not consumed until its response succeeds.
+        // The follower returns this same cursor when its wall expires.
+        assertUnconsumedCursor(nextCursorIdentity);
         cursorIdentityByToken.set(nextCursor, nextCursorIdentity);
       };
 
@@ -417,16 +769,25 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const response = await requestListWithLegacyCursorFallback({
             request: (nextParams) =>
-              axios.get(url, { params: nextParams, signal: requestSignal }),
+              readQuery(url, { params: nextParams, signal: requestSignal }),
             params,
             pageParam: voice ? "page" : "page_number",
             firstPage: voice ? 1 : 0,
           });
-          return parseAxiosResult(response, parser);
+          const parsed = parseAxiosResult(response, parser);
+          if (params.cursor && !requestSignal.aborted && !signal.aborted) {
+            rememberBoundedListCursorIdentity(
+              requestedCursorIdentities,
+              cursorIdentityByToken.get(params.cursor) ||
+                listCursorBoundaryIdentity({ next_cursor: params.cursor }),
+            );
+          }
+          return parsed;
         } catch (error) {
           const failedCursor = params?.cursor;
           if (
             !signal.aborted &&
+            !requestSignal.aborted &&
             typeof failedCursor === "string" &&
             failedCursor.length > 0 &&
             !isListCursorProtocolError(error)
@@ -470,6 +831,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           { voice: true, parser: parseVoiceCallListResponse },
         );
         const exactRows = await collectExactListRows({
+          maxElapsedMs: remainingMs(),
           initialResponse: resp,
           initialRows: attemptListContinuation?.rows || [],
           targetRowCount:
@@ -556,6 +918,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         { parser: responseParser },
       );
       const exactRows = await collectExactListRows({
+        maxElapsedMs: remainingMs(),
         initialResponse: resp,
         initialRows: attemptListContinuation?.rows || [],
         targetRowCount:
@@ -604,6 +967,8 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
     },
     enabled: !!projectId && previewProjectKindReady,
     refetchOnWindowFocus: false,
+    // Let the user resume the retained checkpoint explicitly after a pause.
+    retry: false,
     staleTime: 10000,
     // Each continuation result contains the current accumulated preview rows.
     // Drop the superseded cursor-keyed query as soon as it becomes inactive so
@@ -639,6 +1004,52 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
   const matchingTotal = listData?.total ?? rows.length;
   const matchingTotalIsLowerBound = listData?.totalIsLowerBound === true;
   const currentRow = rows[currentRowIndex] || null;
+  // Whether the project has no data in this window: null until the read
+  // gives a definite answer, and false whenever a filter was sent, because
+  // then the filter, not the project, may be what matched nothing.
+  const listAnswered =
+    Boolean(projectId) &&
+    previewProjectKindReady &&
+    listSuccess &&
+    (rows.length > 0 || !pendingListContinuation);
+  const noDataYet = listAnswered ? rows.length === 0 && !hasUserFilters : null;
+
+  // ── Resolve: loading ends in a row, an empty state or an error ──
+  const stillFinding =
+    Boolean(projectId) &&
+    !(waitForProjectKind && previewProjectDetailsError) &&
+    (!previewProjectKindReady || listLoading);
+  const [findingTimedOut, setFindingTimedOut] = useState(false);
+  const [findingAttempt, setFindingAttempt] = useState(0);
+  useEffect(() => {
+    setFindingTimedOut(false);
+    if (!stillFinding) return undefined;
+    const timer = setTimeout(
+      () => setFindingTimedOut(true),
+      PREVIEW_FIND_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [stillFinding, previewScopeKey, findingAttempt]);
+  const showFindingTimeout = stillFinding && findingTimedOut;
+  const retryFinding = async () => {
+    setFindingTimedOut(false);
+    setFindingAttempt((n) => n + 1);
+    if (previewProjectDetailsError || !previewProjectKindReady) {
+      refetchPreviewProjectDetails();
+    }
+    // A refetch of a read that has never answered joins that read; cancel it
+    // first so Try again really asks again.
+    await queryClient.cancelQueries({
+      queryKey: [
+        "task-preview-list",
+        rowType,
+        projectId,
+        apiFilters,
+        resumeCursor,
+      ],
+    });
+    refetchList();
+  };
 
   const handleNextRow = useCallback(() => {
     if (currentRowIndex < rows.length - 1) {
@@ -687,11 +1098,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
       currentRow?.trace_id,
       currentRow?.span_id,
       currentRow?.session_id,
+      rowType === "spans" ? getSpanReadCacheKey(currentRow) : null,
     ],
     queryFn: async ({ signal }) => {
       if (!currentRow) return null;
-      const spanId = currentRow.span_id;
       const traceId = currentRow.trace_id;
+      // Rows come from this project's list; the same trace id can exist in
+      // other projects, so pin every trace-keyed detail read to this one.
+      const pin = { project_id: projectId };
 
       let detailData = null;
 
@@ -701,30 +1115,42 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const { data } = await axios.get(
             endpoints.project.getVoiceCallDetail,
-            { params: { trace_id: traceId }, signal },
+            { params: { trace_id: traceId, ...pin }, signal },
           );
           const voiceResult = parseVoiceCallDetailResponse(data);
           detailData = { ...currentRow, ...voiceResult };
         } catch {
           detailData = { ...currentRow };
         }
-      } else if ((rowType === "spans" || rowType === "traces") && traceId) {
+      } else if (rowType === "spans") {
+        const { spanId, params } = spanReadRequest(currentRow);
+        if (params.project_id !== projectId)
+          throw new Error(SPAN_REFERENCE_ERROR);
+        const { data } = await axios.get(
+          endpoints.project.getObservationSpan(spanId),
+          { params, signal },
+        );
+        if (data?.status !== true) throw new Error(SPAN_REFERENCE_ERROR);
+        detailData = verifySpanReadResponse(
+          currentRow,
+          data?.result?.observation_span,
+        );
+      } else if (rowType === "traces" && traceId) {
         const { data } = await axios.get(endpoints.project.getTrace(traceId), {
+          params: pin,
           signal,
         });
         const traceResult = data?.result;
 
         const spans = traceResult?.observation_spans;
-        if (rowType === "spans" && spanId && spans) {
-          detailData = findSpanInTree(spans, spanId);
-          if (!detailData) {
-            detailData = spans?.[0]?.observation_span || traceResult?.trace;
-          }
-        } else {
-          const traceInfo = traceResult?.trace || {};
-          const allSpans = sortSpansForMapping(flattenSpanTree(spans));
-          detailData = { ...traceInfo, spans: allSpans };
-        }
+        const traceInfo = traceResult?.trace || {};
+        const allSpans = sortSpansForMapping(flattenSpanTree(spans));
+        const traceUsage = rollupSpanTreeEntries(spans, traceResult?.summary);
+        detailData = {
+          ...traceInfo,
+          ...(traceUsage ? { _previewUsage: traceUsage } : {}),
+          spans: allSpans,
+        };
       } else if (rowType === "sessions" && currentRow?.session_id) {
         // Sessions need a layered fetch: list_sessions returns flat
         // session-summary rows (id, total_cost, traces_count, etc.) but
@@ -762,7 +1188,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             try {
               const tResp = await axios.get(
                 endpoints.project.getTrace(firstTraceId),
-                { signal },
+                { params: pin, signal },
               );
               const tResult = tResp.data?.result || {};
               firstTraceSpans = sortSpansForMapping(
@@ -794,15 +1220,22 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
     meta: { errorHandled: true },
   });
 
-  // Reset test results whenever the row or eval set changes
-  useEffect(() => {
+  // Invalidate pending attempts before the new inputs are painted, including
+  // same-length eval edits and project changes that reuse a row identity.
+  useLayoutEffect(() => {
     setTestResults({});
-  }, [currentRow, evalsDetails?.length]);
+    setIsTesting(false);
+    return () => {
+      // Also invalidate on unmount and A -> B -> A navigation.
+      testGenerationRef.current += 1;
+    };
+  }, [currentRow, evalsDetails, previewScopeKey, spanDetail]);
 
   // ── Test all configured evals on the current row ──
   const handleRunTest = useCallback(async () => {
     if (!currentRow || !evalsDetails?.length || !spanDetail) return;
 
+    const generation = ++testGenerationRef.current;
     setIsTesting(true);
     setTestResults(
       evalsDetails.reduce((acc, _ev, idx) => {
@@ -844,6 +1277,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           singleEvalConfigExtras: configExtras,
           compositeConfigExtras: configExtras,
         });
+        if (testGenerationRef.current !== generation) return;
         if (result.ok) {
           setTestResults((prev) => ({
             ...prev,
@@ -870,8 +1304,11 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           }));
         }
       }),
-    );
-    setIsTesting(false);
+    ).finally(() => {
+      if (testGenerationRef.current === generation) {
+        setIsTesting(false);
+      }
+    });
   }, [currentRow, evalsDetails, spanDetail, rowType]);
 
   // Expose runTest to parent via ref so the Test button in the page
@@ -886,27 +1323,115 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
 
   // Notify parent of test-readiness + loading state so it can enable /
   // disable / spin the footer Test button
+  let previewStatus = "none";
+  if (projectId) {
+    if (
+      showFindingTimeout ||
+      (waitForProjectKind && previewProjectDetailsError) ||
+      listError
+    ) {
+      previewStatus = "error";
+    } else if (stillFinding) {
+      previewStatus = "loading";
+    } else if (rows.length > 0) {
+      previewStatus = "found";
+    } else if (pendingListContinuation) {
+      previewStatus = "partial";
+    } else {
+      previewStatus = "empty";
+    }
+  }
+  const rowCount = rows.length;
   useEffect(() => {
     if (!onTestStateChange) return;
     onTestStateChange({
       canTest: !!currentRow && !!spanDetail && (evalsDetails?.length || 0) > 0,
       isTesting,
+      noDataYet,
+      previewStatus,
+      rowCount,
+      matchingTotal,
+      matchingTotalIsLowerBound,
     });
   }, [
+    previewStatus,
+    rowCount,
+    matchingTotal,
+    matchingTotalIsLowerBound,
     currentRow,
     spanDetail,
     evalsDetails?.length,
     isTesting,
+    noDataYet,
     onTestStateChange,
   ]);
 
+  // Before a project is picked the pane is a small empty state at its natural
+  // height, not a half-empty column or one grey line.
+  if (!projectId) {
+    return (
+      <Box
+        aria-label="Matching row workspace"
+        sx={{
+          px: 2,
+          py: 4,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          gap: 0.75,
+        }}
+      >
+        <Iconify
+          icon="solar:document-text-linear"
+          width={28}
+          sx={{ color: "text.disabled" }}
+        />
+        <Typography
+          variant="subtitle2"
+          fontWeight={600}
+          sx={{ fontSize: "13px" }}
+        >
+          A matching row appears here
+        </Typography>
+        {noProjects ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ fontSize: "12px" }}
+          >
+            There are no projects to preview yet.{" "}
+            <Link
+              component={RouterLink}
+              href={paths.dashboard.observe}
+              underline="hover"
+              sx={{ fontSize: "inherit" }}
+            >
+              Set up Observe
+            </Link>
+          </Typography>
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block" }}
+          >
+            Pick a project to preview one
+          </Typography>
+        )}
+      </Box>
+    );
+  }
+
   return (
     <Box
+      aria-label="Matching row workspace"
       sx={{
         display: "flex",
         flexDirection: "column",
         height: "100%",
         overflow: "hidden",
+        minWidth: 0,
       }}
     >
       {/* ── Header ── */}
@@ -924,17 +1449,15 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             <Typography
               variant="subtitle2"
               fontWeight={600}
-              sx={{ fontSize: "13px" }}
+              sx={{ fontSize: "12px" }}
             >
-              Live Preview
+              Matching row
             </Typography>
             {projectId && (
               <Chip
                 label={ROW_TYPE_LABELS[rowType] || rowType}
                 size="small"
                 sx={{
-                  height: 18,
-                  fontSize: "10px",
                   bgcolor: "background.neutral",
                   color: "text.secondary",
                   "& .MuiChip-label": { px: 0.75 },
@@ -943,25 +1466,50 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               />
             )}
           </Box>
-          {(listFetching || previewProjectDetailsFetching) && (
-            <CircularProgress size={12} />
+          {!stillFinding && (listFetching || previewProjectDetailsFetching) && (
+            <CircularProgress size={12} aria-label="Refreshing the preview" />
           )}
         </Box>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "11px", display: "block" }}
+          sx={{ display: "block" }}
         >
           {projectId
-            ? "Browse a row matching your current filters"
+            ? samplingPolicy
+              ? "A row that matches your filters. The sample may not include it."
+              : "Browse a row matching your current filters"
             : "Select a project to preview matching rows"}
         </Typography>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block" }}
+        >
+          {/* Only group picking has a Preview sample button. A percentage is
+              applied when a historical task runs, or to each batch of new
+              data as it arrives. */}
+          {samplingPolicy
+            ? "Test on this row checks how fields feed each evaluation. To see how many groups and rows are picked, use Preview sample in Data to evaluate."
+            : runType === "continuous"
+              ? "Test on this row checks how fields feed each evaluation. Rows are sampled as new data arrives."
+              : "Test on this row checks how fields feed each evaluation. Rows are sampled when the task runs."}
+        </Typography>
+        {sampleCounts && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", mt: 0.5 }}
+          >
+            Sample estimate: {sampleCounts}
+          </Typography>
+        )}
       </Box>
 
       <Divider />
 
       {/* ── Content ── */}
-      <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 1.5 }}>
+      <PreviewScrollArea>
         {!projectId ? (
           <EmptyState
             icon="solar:filter-outline"
@@ -992,16 +1540,49 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               Retry search
             </Button>
           </Box>
-        ) : !previewProjectKindReady || listLoading ? (
+        ) : showFindingTimeout ? (
           <Box
+            role="status"
             sx={{
               display: "flex",
-              justifyContent: "center",
+              flexDirection: "column",
               alignItems: "center",
-              height: 160,
+              gap: 1,
+              minHeight: 160,
+              justifyContent: "center",
+              textAlign: "center",
             }}
           >
-            <CircularProgress size={20} />
+            <Typography variant="body2" color="error" sx={{ fontSize: "12px" }}>
+              Finding a row is taking longer than it should.
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontSize: "12px" }}
+            >
+              Nothing was changed. Try again, or adjust the filters.
+            </Typography>
+            <Button size="small" variant="outlined" onClick={retryFinding}>
+              Try again
+            </Button>
+          </Box>
+        ) : stillFinding ? (
+          <Box
+            role="status"
+            sx={{ display: "flex", flexDirection: "column", gap: 1, py: 1 }}
+          >
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ fontSize: "12px" }}
+            >
+              Finding a matching row…
+            </Typography>
+            <Skeleton variant="rounded" height={14} width="70%" />
+            <Skeleton variant="rounded" height={14} width="90%" />
+            <Skeleton variant="rounded" height={14} width="55%" />
+            <Skeleton variant="rounded" height={14} width="80%" />
           </Box>
         ) : retryableListContinuationError ? (
           <Box
@@ -1016,14 +1597,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             }}
           >
             <Typography variant="body2" sx={{ fontSize: "12px" }}>
-              The exact preview was paused.
+              We couldn&apos;t finish the search.
             </Typography>
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "11px" }}
+              sx={{ fontSize: "12px" }}
             >
-              Your saved position is retained. Retry to continue from it.
+              Retry the search to continue from where it stopped.
             </Typography>
             <Button
               size="small"
@@ -1074,14 +1655,15 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             }}
           >
             <Typography variant="body2" sx={{ fontSize: "12px" }}>
-              Preparing the exact preview.
+              No matching {previewRowNoun} found so far.
             </Typography>
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "11px" }}
+              sx={{ fontSize: "12px" }}
             >
-              Continue from the saved position to load the next bounded batch.
+              Only part of this project has been searched. Continue the search
+              to check more {previewRowNoun}, or adjust the filters.
             </Typography>
             <Button
               size="small"
@@ -1100,8 +1682,8 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         ) : rows.length === 0 ? (
           <EmptyState
             icon="solar:magnifer-outline"
-            text="No matching rows"
-            subtext="Adjust filters to see matching data"
+            text="No matching rows in this window yet"
+            subtext={emptyPreviewHint({ hasUserFilters, runType })}
           />
         ) : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -1117,22 +1699,30 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "11px" }}
+                sx={{ fontSize: "12px" }}
               >
-                Row {Math.min(currentRowIndex + 1, rows.length)} of{" "}
-                {rows.length}
-                {(matchingTotalIsLowerBound || matchingTotal > rows.length) && (
-                  <Typography
-                    component="span"
-                    sx={{
-                      fontSize: "11px",
-                      color: "text.disabled",
-                      ml: 0.5,
-                    }}
-                  >
-                    ({matchingTotalIsLowerBound ? "≥" : ""}
-                    {matchingTotal} matching total)
-                  </Typography>
+                {samplingPolicy ? (
+                  "Example matching row"
+                ) : (
+                  <>
+                    Row {Math.min(currentRowIndex + 1, rows.length)} of{" "}
+                    {rows.length}
+                    {(matchingTotalIsLowerBound ||
+                      matchingTotal > rows.length) && (
+                      <>
+                        {" "}
+                        <Typography
+                          component="span"
+                          sx={{ fontSize: "12px", color: "text.disabled" }}
+                        >
+                          loaded ·{" "}
+                          {matchingTotalIsLowerBound ? "at least " : ""}
+                          {matchingTotal.toLocaleString()}{" "}
+                          {matchingTotal === 1 ? "row matches" : "rows match"}
+                        </Typography>
+                      </>
+                    )}
+                  </>
                 )}
               </Typography>
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -1141,9 +1731,9 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                   size="small"
                   disabled={listFetching || currentRowIndex === 0}
                   onClick={() => setCurrentRowIndex((i) => Math.max(0, i - 1))}
-                  sx={{ width: 24, height: 24 }}
+                  sx={{ width: 24 }}
                 >
-                  <Iconify icon="mdi:chevron-left" width={16} />
+                  <Iconify icon="solar:alt-arrow-left-linear" width={16} />
                 </IconButton>
                 <IconButton
                   aria-label="Next row"
@@ -1154,9 +1744,9 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                       (!isCursorPreview || !pendingListContinuation))
                   }
                   onClick={handleNextRow}
-                  sx={{ width: 24, height: 24 }}
+                  sx={{ width: 24 }}
                 >
-                  <Iconify icon="mdi:chevron-right" width={16} />
+                  <Iconify icon="solar:alt-arrow-right-linear" width={16} />
                 </IconButton>
               </Box>
             </Box>
@@ -1172,11 +1762,15 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                 color="error"
                 sx={{ fontSize: "12px", textAlign: "center", py: 3 }}
               >
-                {QUERY_FAILED_RETRY_MESSAGE}
+                {rowType === "spans"
+                  ? SPAN_REFERENCE_ERROR
+                  : QUERY_FAILED_RETRY_MESSAGE}
               </Typography>
             ) : spanDetail ? (
               <RowDetailTable
                 spanDetail={spanDetail}
+                projectId={projectId}
+                projectName={previewProjectDetails?.name}
                 tableSearch={tableSearch}
                 setTableSearch={setTableSearch}
                 expandedCols={expandedCols}
@@ -1196,7 +1790,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             )}
           </Box>
         )}
-      </Box>
+      </PreviewScrollArea>
     </Box>
   );
 });
@@ -1206,13 +1800,171 @@ TaskLivePreview.propTypes = {
   projectId: PropTypes.string,
   onTestStateChange: PropTypes.func,
   waitForProjectKind: PropTypes.bool,
+  noProjects: PropTypes.bool,
 };
+
+// Without layout (no measured height), a value this long is treated as
+// clamped.
+const LONG_VALUE_CHARS = 120;
+
+// A plain row value clamped to two lines, read as plain text in light and
+// dark, not as a link. Show whole value appears whenever the rendered text is
+// cut off, measured on the element as the column resizes, so a short value in
+// a narrow column can still be read in full and a long one that fits gets no
+// control.
+function ClampedPlainValue({
+  text,
+  title,
+  expanded,
+  onToggle,
+  onClippedChange,
+}) {
+  const valueRef = useRef(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    // Expanded, the text is never cut off; keep the last answer so the
+    // control stays to fold it back.
+    const node = valueRef.current;
+    if (!node || expanded) return undefined;
+    const value = String(text ?? "");
+    const measure = () =>
+      setClipped(
+        node.clientHeight > 0
+          ? node.scrollHeight - node.clientHeight > 1
+          : value.length > LONG_VALUE_CHARS || value.includes("\n"),
+      );
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  // The control adds height, so the table re-checks whether rows are below.
+  useLayoutEffect(() => {
+    onClippedChange?.();
+  }, [clipped, onClippedChange]);
+
+  return (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography
+        ref={valueRef}
+        data-testid="row-plain-value"
+        title={title}
+        variant="s1"
+        component="div"
+        color="text.primary"
+        sx={{
+          wordBreak: "break-word",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          display: "-webkit-box",
+          WebkitLineClamp: expanded ? "none" : 2,
+          WebkitBoxOrient: "vertical",
+        }}
+      >
+        {text}
+      </Typography>
+      {(expanded || clipped) && (
+        <ButtonBase
+          aria-expanded={!!expanded}
+          onClick={onToggle}
+          sx={{ mt: 0.25, borderRadius: 0.5, color: "text.secondary" }}
+        >
+          <Typography variant="s3" component="span">
+            {expanded ? "Show less" : "Show whole value"}
+          </Typography>
+        </ButtonBase>
+      )}
+    </Box>
+  );
+}
+
+ClampedPlainValue.propTypes = {
+  text: PropTypes.string,
+  title: PropTypes.string,
+  expanded: PropTypes.bool,
+  onToggle: PropTypes.func.isRequired,
+  onClippedChange: PropTypes.func,
+};
+
+// The shared JSON tree and span list colour their values with the accent,
+// which reads as a link. Inside the preview the accent maps to body text, so
+// nested values look the same as top-level ones in light and dark.
+const PlainValues = ({ children }) => {
+  // useTheme falls back to the default theme, so this also works when no
+  // app theme wraps the preview.
+  const outer = useTheme();
+  const plain = useMemo(
+    () => ({
+      ...outer,
+      palette: {
+        ...outer.palette,
+        primary: { ...outer.palette.primary, main: outer.palette.text.primary },
+      },
+    }),
+    [outer],
+  );
+  return <ThemeProvider theme={plain}>{children}</ThemeProvider>;
+};
+
+PlainValues.propTypes = { children: PropTypes.node };
+
+// A trace, span or other raw ID shows as a short ID with a copy button, so the
+// row reads as data rather than a wall of hex.
+const PreviewIdValue = ({ value }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+    <Typography
+      variant="s1"
+      color="text.primary"
+      sx={{ fontFamily: "monospace" }}
+    >
+      {shortId(value)}
+    </Typography>
+    <CustomTooltip title="Copy full ID" show placement="top" arrow size="small">
+      <IconButton
+        size="small"
+        aria-label="Copy full ID"
+        onClick={async () => {
+          if (await copyToClipboard(value)) {
+            enqueueSnackbar("Full ID copied", { variant: "success" });
+          }
+        }}
+        sx={{ p: 0.25, color: "text.secondary" }}
+      >
+        <Iconify icon="solar:copy-linear" width={14} />
+      </IconButton>
+    </CustomTooltip>
+  </Box>
+);
+
+PreviewIdValue.propTypes = { value: PropTypes.string.isRequired };
+
+// Raw identifiers, the raw span name and the observation type sit behind the
+// Details toggle; the readable fields lead.
+const DETAIL_KEYS = new Set([
+  "id",
+  "span_id",
+  "trace",
+  "trace_id",
+  "parent_span_id",
+  "parent_span",
+  "name",
+  "observation_type",
+  "project_version",
+  "project_version_id",
+  "session",
+  "session_id",
+]);
+const isDetailEntry = ([key, val]) =>
+  DETAIL_KEYS.has(key) || isRawIdValue(key, val);
 
 // ───────────────────────────────────────────────────────────────
 // Row detail table (single row — all columns/values)
 // ───────────────────────────────────────────────────────────────
 const RowDetailTable = ({
   spanDetail,
+  projectId,
+  projectName,
   tableSearch,
   setTableSearch,
   expandedCols,
@@ -1230,14 +1982,22 @@ const RowDetailTable = ({
   // `gen_ai.span.kind` row would also have a duplicate `genAi.span.kind`
   // sibling rendered next to it.
   const entries = useMemo(() => {
-    const raw = canonicalEntries(spanDetail).filter(([key]) => key !== "spans");
+    const raw = withProjectName(
+      canonicalEntries(spanDetail).filter(
+        ([key]) => key !== "spans" && key !== "_previewUsage",
+      ),
+      projectId,
+      typeof projectName === "string" ? projectName : "",
+    );
     const spanAttrs = spanDetail?.span_attributes;
     if (
       !spanAttrs ||
       typeof spanAttrs !== "object" ||
       Array.isArray(spanAttrs)
     ) {
-      return sortEntries(raw);
+      return sortEntries(
+        applyPreviewUsageEntries(raw, spanDetail?._previewUsage),
+      );
     }
     const topKeys = new Set(raw.map(([k]) => k));
     const flattened = raw.filter(([k]) => k !== "span_attributes");
@@ -1246,8 +2006,161 @@ const RowDetailTable = ({
         flattened.push([k, v]);
       }
     }
-    return sortEntries(flattened);
-  }, [spanDetail]);
+    return sortEntries(
+      applyPreviewUsageEntries(flattened, spanDetail?._previewUsage),
+    );
+  }, [spanDetail, projectId, projectName]);
+
+  // Lets a value read a sibling field (Total tokens reads the input count).
+  const entryMap = useMemo(() => new Map(entries), [entries]);
+
+  // Re-measured on every render, on scroll and as the rows change height.
+  const rowsScroll = useMoreBelow();
+  const measureMoreBelow = rowsScroll.measure;
+
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsSearchOverride, setDetailsSearchOverride] = useState(null);
+  const visibleEntries = entries.filter(([key, val]) => {
+    if (!tableSearch.trim()) return true;
+    const q = tableSearch.toLowerCase();
+    return (
+      key.toLowerCase().includes(q) ||
+      previewFieldLabel(key).toLowerCase().includes(q) ||
+      deepMatch(val, q) ||
+      // A timestamp is found by the date shown, too.
+      (typeof val === "string" &&
+        rowValueText(key, val, {
+          projectId,
+          projectName,
+          row: entryMap,
+        })
+          .text.toLowerCase()
+          .includes(q))
+    );
+  });
+  const primaryEntries = visibleEntries.filter(
+    (entry) => !isDetailEntry(entry),
+  );
+  const detailEntries = visibleEntries.filter(isDetailEntry);
+  // A search that finds a hidden field opens Details.
+  const searchingDetails =
+    Boolean(tableSearch.trim()) && detailEntries.length > 0;
+  const showDetails = searchingDetails
+    ? detailsSearchOverride?.query === tableSearch
+      ? detailsSearchOverride.open
+      : true
+    : detailsOpen;
+  const toggleDetails = () => {
+    if (searchingDetails) {
+      setDetailsSearchOverride({ query: tableSearch, open: !showDetails });
+    } else {
+      setDetailsOpen(!showDetails);
+    }
+  };
+
+  const renderEntry = ([key, val]) => {
+    const isObj =
+      val !== null &&
+      val !== undefined &&
+      typeof val === "object" &&
+      !Array.isArray(val);
+    const isArr = Array.isArray(val);
+    const isEmpty =
+      val === null ||
+      val === undefined ||
+      val === "" ||
+      (isObj && Object.keys(val).length === 0) ||
+      (isArr && val.length === 0);
+
+    // Audio detection
+    const isRecordingObject = isObj && isRecordingObjectKey(key);
+    const recordingTracks = isRecordingObject
+      ? collectRecordingTracks(val)
+      : [];
+    const isPlayableString =
+      typeof val === "string" && (isAudioKey(key) || isAudioUrlString(val));
+
+    return (
+      <Box
+        key={key}
+        sx={{
+          display: "flex",
+          alignItems: "flex-start",
+          px: 1.5,
+          py: 0.6,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          "&:last-child": { borderBottom: "none" },
+          "&:hover": { backgroundColor: "action.hover" },
+        }}
+      >
+        {/* A readable name; the raw key stays in the tooltip for
+                    mapping and filters. */}
+        <CustomTooltip
+          title={key}
+          show
+          placement="top-start"
+          arrow
+          size="small"
+        >
+          <Typography
+            variant="caption"
+            fontWeight={500}
+            noWrap
+            sx={{ width: 130, flexShrink: 0, pt: 0.25 }}
+          >
+            {previewFieldLabel(key)}
+          </Typography>
+        </CustomTooltip>
+        <Box sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+          {isEmpty ? (
+            <Typography variant="caption" color="text.disabled">
+              —
+            </Typography>
+          ) : isPlayableString ? (
+            <InlineAudio src={val} />
+          ) : isRecordingObject && recordingTracks.length > 0 ? (
+            <RecordingGroup tracks={recordingTracks} />
+          ) : isObj || isArr ? (
+            <PlainValues>
+              <JsonValueTree
+                value={val}
+                expanded={expandedCols[key]}
+                onToggle={() =>
+                  setExpandedCols((prev) => ({
+                    ...prev,
+                    [key]: !prev[key],
+                  }))
+                }
+              />
+            </PlainValues>
+          ) : isRawIdValue(key, val) ? (
+            <PreviewIdValue value={val} />
+          ) : (
+            // Primitives only: objects go to JsonValueTree. A stray
+            // object is stringified instead of showing
+            // "[object Object]".
+            <ClampedPlainValue
+              {...rowValueText(key, val, {
+                projectId,
+                projectName,
+                row: entryMap,
+              })}
+              expanded={!!expandedCols[key]}
+              onToggle={() =>
+                setExpandedCols((prev) => ({
+                  ...prev,
+                  [key]: !prev[key],
+                }))
+              }
+              onClippedChange={measureMoreBelow}
+            />
+          )}
+        </Box>
+      </Box>
+    );
+  };
 
   return (
     <Box
@@ -1272,12 +2185,15 @@ const RowDetailTable = ({
           fullWidth
           placeholder="Search columns or values..."
           value={tableSearch}
-          onChange={(e) => setTableSearch(e.target.value)}
+          onChange={(e) => {
+            setDetailsSearchOverride(null);
+            setTableSearch(e.target.value);
+          }}
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifier-linear"
                   width={14}
                   sx={{ color: "text.disabled" }}
                 />
@@ -1294,10 +2210,7 @@ const RowDetailTable = ({
           display: "flex",
           px: 1.5,
           py: 0.5,
-          backgroundColor: (theme) =>
-            theme.palette.mode === "dark"
-              ? "rgba(255,255,255,0.03)"
-              : "background.default",
+          backgroundColor: "background.default",
           borderBottom: "1px solid",
           borderColor: "divider",
         }}
@@ -1315,143 +2228,78 @@ const RowDetailTable = ({
       </Box>
 
       {/* Rows */}
-      <Box sx={{ maxHeight: 360, overflowY: "auto" }}>
-        {entries
-          .filter(([key, val]) => {
-            if (!tableSearch.trim()) return true;
-            const q = tableSearch.toLowerCase();
-            return key.toLowerCase().includes(q) || deepMatch(val, q);
-          })
-          .map(([key, val]) => {
-            const isObj =
-              val !== null &&
-              val !== undefined &&
-              typeof val === "object" &&
-              !Array.isArray(val);
-            const isArr = Array.isArray(val);
-            const isEmpty =
-              val === null ||
-              val === undefined ||
-              val === "" ||
-              (isObj && Object.keys(val).length === 0) ||
-              (isArr && val.length === 0);
+      <Box
+        ref={rowsScroll.ref}
+        onScroll={measureMoreBelow}
+        data-testid="row-table-scroll"
+        sx={{ maxHeight: 360, minHeight: 0, overflowY: "auto" }}
+      >
+        <Box>
+          {primaryEntries.map(renderEntry)}
+          {detailEntries.length > 0 && (
+            <ButtonBase
+              onClick={toggleDetails}
+              aria-expanded={showDetails}
+              aria-controls={detailsId}
+              sx={{
+                width: "100%",
+                justifyContent: "flex-start",
+                gap: 0.5,
+                px: 1.5,
+                py: 0.6,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+                "&:hover": { backgroundColor: "action.hover" },
+              }}
+            >
+              <Iconify
+                icon={
+                  showDetails
+                    ? "eva:chevron-down-fill"
+                    : "eva:chevron-right-fill"
+                }
+                width={14}
+              />
+              <Typography variant="caption" fontWeight={600}>
+                Details
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                IDs, span name and type
+              </Typography>
+            </ButtonBase>
+          )}
+          {detailEntries.length > 0 && (
+            <Box id={detailsId} hidden={!showDetails}>
+              {showDetails && detailEntries.map(renderEntry)}
+            </Box>
+          )}
 
-            // Audio detection
-            const isRecordingObject = isObj && isRecordingObjectKey(key);
-            const recordingTracks = isRecordingObject
-              ? collectRecordingTracks(val)
-              : [];
-            const isPlayableString =
-              typeof val === "string" &&
-              (isAudioKey(key) || isAudioUrlString(val));
-
-            return (
-              <Box
-                key={key}
-                sx={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  px: 1.5,
-                  py: 0.6,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                  "&:last-child": { borderBottom: "none" },
-                  "&:hover": { backgroundColor: "action.hover" },
-                }}
-              >
-                <CustomTooltip
-                  title={key}
-                  show
-                  placement="top-start"
-                  arrow
-                  size="small"
-                >
-                  <Typography
-                    variant="caption"
-                    fontWeight={500}
-                    noWrap
-                    sx={{ width: 130, flexShrink: 0, pt: 0.25 }}
-                  >
-                    {key}
-                  </Typography>
-                </CustomTooltip>
-                <Box sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
-                  {isEmpty ? (
-                    <Typography variant="caption" color="text.disabled">
-                      —
-                    </Typography>
-                  ) : isPlayableString ? (
-                    <InlineAudio src={val} />
-                  ) : isRecordingObject && recordingTracks.length > 0 ? (
-                    <RecordingGroup tracks={recordingTracks} />
-                  ) : isObj || isArr ? (
-                    <JsonValueTree
-                      value={val}
-                      expanded={expandedCols[key]}
-                      onToggle={() =>
-                        setExpandedCols((prev) => ({
-                          ...prev,
-                          [key]: !prev[key],
-                        }))
-                      }
-                    />
-                  ) : (
-                    <Typography
-                      variant="caption"
-                      color="primary.main"
-                      sx={{
-                        fontSize: "12px",
-                        wordBreak: "break-all",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        display: "-webkit-box",
-                        WebkitLineClamp: expandedCols[key] ? 999 : 2,
-                        WebkitBoxOrient: "vertical",
-                        cursor: "pointer",
-                      }}
-                      onClick={() =>
-                        setExpandedCols((prev) => ({
-                          ...prev,
-                          [key]: !prev[key],
-                        }))
-                      }
-                    >
-                      {/* Defensive: this branch should only be reached
-                          for primitives because the upstream isObj/isArr
-                          check routes objects to JsonValueTree. But if
-                          something slips through (e.g. a class instance
-                          with weird typeof), JSON.stringify it instead
-                          of falling back to "[object Object]". */}
-                      {typeof val === "boolean"
-                        ? String(val)
-                        : typeof val === "string"
-                          ? `"${val}"`
-                          : val !== null && typeof val === "object"
-                            ? JSON.stringify(val)
-                            : String(val)}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            );
-          })}
-
-        {/* Spans section — each span as a collapsible row. Shared
+          {/* Spans section — each span as a collapsible row. Shared
             renderer with TracingTestMode so the picker drawer and the
             preview pane look identical for trace + session row types. */}
-        <SpanRowList
-          spans={spanDetail.spans}
-          expandedCols={expandedCols}
-          setExpandedCols={setExpandedCols}
-          tableSearch={tableSearch}
-        />
+          <PlainValues>
+            <SpanRowList
+              spans={spanDetail.spans}
+              expandedCols={expandedCols}
+              setExpandedCols={setExpandedCols}
+              tableSearch={tableSearch}
+            />
+          </PlainValues>
+        </Box>
       </Box>
+      <ScrollMoreCue
+        show={rowsScroll.moreBelow}
+        label="More fields below"
+        testId="row-table-scroll-cue"
+      />
     </Box>
   );
 };
 
 RowDetailTable.propTypes = {
   spanDetail: PropTypes.object.isRequired,
+  projectId: PropTypes.string,
+  projectName: PropTypes.string,
   tableSearch: PropTypes.string.isRequired,
   setTableSearch: PropTypes.func.isRequired,
   expandedCols: PropTypes.object.isRequired,
@@ -1477,14 +2325,14 @@ const VariableMappingView = ({
         <Typography
           variant="caption"
           fontWeight={600}
-          sx={{ display: "block", fontSize: "11px" }}
+          sx={{ display: "block", fontSize: "12px" }}
         >
           Variable Mapping
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ display: "block", fontSize: "10px" }}
+          sx={{ display: "block", fontSize: "12px" }}
         >
           Configured mapping for each eval against the current row&apos;s fields
         </Typography>
@@ -1550,8 +2398,6 @@ const VariableMappingView = ({
                     }
                     size="small"
                     sx={{
-                      height: 16,
-                      fontSize: "9px",
                       bgcolor: "background.neutral",
                       color: "text.secondary",
                       "& .MuiChip-label": { px: 0.5 },
@@ -1564,8 +2410,6 @@ const VariableMappingView = ({
                     label={model}
                     size="small"
                     sx={{
-                      height: 16,
-                      fontSize: "9px",
                       bgcolor: "background.neutral",
                       color: "text.secondary",
                       "& .MuiChip-label": { px: 0.5 },
@@ -1578,7 +2422,7 @@ const VariableMappingView = ({
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontSize: "10px" }}
+                  sx={{ fontSize: "12px" }}
                 >
                   No variables mapped
                 </Typography>
@@ -1610,20 +2454,20 @@ const VariableMappingView = ({
                         }}
                       >
                         <Iconify
-                          icon="mdi:code-braces"
-                          width={11}
+                          icon="solar:code-linear"
+                          width={12}
                           sx={{ color: "text.disabled" }}
                         />
                         <Typography
                           variant="caption"
                           fontWeight={600}
-                          sx={{ fontSize: "11px" }}
+                          sx={{ fontSize: "12px" }}
                         >
                           {variable}
                         </Typography>
                         <Iconify
-                          icon="mdi:arrow-right"
-                          width={11}
+                          icon="solar:arrow-right-linear"
+                          width={12}
                           sx={{ color: "text.disabled" }}
                         />
                         <CustomTooltip
@@ -1637,7 +2481,7 @@ const VariableMappingView = ({
                           <Typography
                             variant="caption"
                             sx={{
-                              fontSize: "11px",
+                              fontSize: "12px",
                               fontFamily: "monospace",
                               color: showWarn ? "warning.main" : "primary.main",
                               overflow: "hidden",
@@ -1652,7 +2496,7 @@ const VariableMappingView = ({
                           <Typography
                             variant="caption"
                             color="warning.main"
-                            sx={{ fontSize: "10px", ml: 0.25 }}
+                            sx={{ fontSize: "12px", ml: 0.25 }}
                           >
                             (not in row)
                           </Typography>
@@ -1685,7 +2529,7 @@ const VariableMappingView = ({
                       <Typography
                         variant="caption"
                         color="text.secondary"
-                        sx={{ fontSize: "11px" }}
+                        sx={{ fontSize: "12px" }}
                       >
                         Running eval…
                       </Typography>
@@ -1696,21 +2540,16 @@ const VariableMappingView = ({
                   )}
                   {testResults[idx].status === "error" && (
                     <Box
-                      sx={(theme) => ({
+                      sx={{
                         display: "flex",
                         alignItems: "flex-start",
                         gap: 0.5,
                         p: 0.75,
                         borderRadius: "4px",
-                        // error.lighter is a fixed light pink (#F8D5D5)
-                        // that clashes with dark mode — derive from main.
-                        bgcolor: alpha(
-                          theme.palette.error.main,
-                          theme.palette.mode === "dark" ? 0.16 : 0.08,
-                        ),
+                        bgcolor: "status.danger.bg",
                         border: "1px solid",
-                        borderColor: alpha(theme.palette.error.main, 0.4),
-                      })}
+                        borderColor: "status.danger.border",
+                      }}
                     >
                       <Iconify
                         icon="solar:danger-triangle-linear"
@@ -1720,7 +2559,7 @@ const VariableMappingView = ({
                       <Typography
                         variant="caption"
                         color="error.main"
-                        sx={{ fontSize: "11px" }}
+                        sx={{ fontSize: "12px" }}
                       >
                         {testResults[idx].error}
                       </Typography>
@@ -1762,7 +2601,7 @@ const EmptyState = ({ icon, text, subtext }) => (
       <Typography
         variant="caption"
         color="text.disabled"
-        sx={{ fontSize: "11px" }}
+        sx={{ fontSize: "12px" }}
       >
         {subtext}
       </Typography>

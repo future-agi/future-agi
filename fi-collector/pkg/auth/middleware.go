@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -17,15 +16,26 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apiKey, secretKey := extractCredentials(r)
+		hasProject := ProjectNameHTTPValues(r.Header).Present()
 		if apiKey == "" || secretKey == "" {
+			// Recover a lone X-Api-Key for fingerprinting, not authentication.
+			if apiKey == "" {
+				apiKey = r.Header.Get("X-Api-Key")
+			}
+			a.refuseMissing(transportHTTP, apiKey, hasProject)
 			http.Error(w, `{"error":"missing credentials: provide X-Api-Key/X-Secret-Key or Authorization: Basic"}`, http.StatusUnauthorized)
 			return
 		}
 
 		result, err := a.Authenticate(r.Context(), apiKey, secretKey)
 		if err != nil {
+			if errors.Is(err, ErrKeyExpired) {
+				a.refuseKey(transportHTTP, refusedExpiredKey, err, apiKey, hasProject)
+				http.Error(w, `{"error":"`+ExpiredKeyMessage+`","code":"`+ExpiredKeyCode+`"}`, http.StatusUnauthorized)
+				return
+			}
 			if errors.Is(err, ErrUnauthenticated) {
-				a.log.Warn("http auth failed", "err", err)
+				a.refuseKey(transportHTTP, refusedInvalidKey, err, apiKey, hasProject)
 				http.Error(w, `{"error":"authentication failed"}`, http.StatusUnauthorized)
 				return
 			}
@@ -34,8 +44,8 @@ func (a *Authenticator) HTTPMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), contextKey{}, result)
-		ctx = context.WithValue(ctx, cacheKeyCtxKey{}, CacheKey(apiKey, secretKey))
+		ctx := withRequestCredentials(r.Context(), apiKey, secretKey)
+		ctx = WithResolvedContext(ctx, result, CacheKey(apiKey, secretKey))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

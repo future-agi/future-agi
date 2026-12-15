@@ -60,10 +60,12 @@ const AddNewMonitor = ({
   const getMonitorPayload = (data) => {
     const metric = metricList?.find((metric) => metric.id === data.metric);
     const isEvalMetric = metric?.metric_type === "evaluation_metrics";
+    // A feedback score option is an annotation label: its id is the metric.
+    const isScoreMetric = metric?.metric_type === "annotation_score";
 
     return {
       name: data.name,
-      metric: isEvalMetric ? data.metric : null,
+      metric: isEvalMetric || isScoreMetric ? data.metric : null,
       threshold_operator: data.thresholdType,
       threshold_type:
         thresholdType === "manual" ? "static" : "percentage_change",
@@ -242,19 +244,9 @@ const AddNewMonitor = ({
                     value={tabValue}
                     onChange={handleTabChange}
                     textColor="primary"
-                    TabIndicatorProps={{
-                      style: { backgroundColor: theme.palette.primary.main },
-                    }}
-                    sx={{
-                      fontWeight: "fontWeightMedium",
+                    sx={{ boxShadow: "none",
                       "& .MuiTab-root": {
-                        color: theme.palette.text.disabled,
                         marginRight: theme.spacing(0) + "!important",
-                        typography: "s1",
-                        fontWeight: "fontWeightMedium",
-                      },
-                      "& .Mui-selected": {
-                        color: theme.palette.primary.main,
                       },
                     }}
                   >
@@ -262,14 +254,12 @@ const AddNewMonitor = ({
                       label="Alert Details"
                       sx={{
                         margin: 0,
-                        px: theme.spacing(3),
                       }}
                     />
                     <Tab
                       label="Logs"
                       sx={{
                         margin: 0,
-                        px: theme.spacing(3),
                       }}
                     />
                   </Tabs>

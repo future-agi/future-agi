@@ -21,17 +21,15 @@ Run with:
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    calculate_total_cost,
-    DEFAULT_FALLBACK_PRICING,
     DEFAULT_IMAGE_COST_PER_IMAGE,
-)
-from agentic_eval.core_evals.run_prompt.model_pricing import (
-    get_model_pricing,
-    get_model_info,
-    list_available_models,
+    calculate_total_cost,
 )
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
-
+from agentic_eval.core_evals.run_prompt.model_pricing import (
+    get_model_info,
+    get_model_pricing,
+    list_available_models,
+)
 
 # =============================================================================
 # Pytest Configuration - Register Custom Markers
@@ -59,8 +57,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 5
-        assert pricing["output_per_1M_tokens"] == 15
+        assert pricing["input_per_1M_tokens"] == 2.5
+        assert pricing["output_per_1M_tokens"] == 10.0
 
     def test_gpt4o_mini_pricing_lookup(self):
         """Test that gpt-4o-mini pricing is found correctly."""
@@ -69,8 +67,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 2
-        assert pricing["output_per_1M_tokens"] == 4
+        assert pricing["input_per_1M_tokens"] == 0.15
+        assert pricing["output_per_1M_tokens"] == 0.6
 
     def test_calculate_cost_llm_model(self):
         """Test cost calculation for LLM model with token usage."""
@@ -86,11 +84,11 @@ class TestTokenBasedPricing:
         assert "completion_cost" in result
         assert "pricing_source" in result
 
-        # gpt-4o: $5/1M input, $15/1M output
-        # prompt_cost = 1000/1M * 5 = 0.005
-        # completion_cost = 500/1M * 15 = 0.0075
-        expected_prompt = round((1000 / 1_000_000) * 5, 6)
-        expected_completion = round((500 / 1_000_000) * 15, 6)
+        # gpt-4o: $2.50/1M input, $10.00/1M output
+        # prompt_cost = 1000/1M * 2.5 = 0.0025
+        # completion_cost = 500/1M * 10 = 0.005
+        expected_prompt = round((1000 / 1_000_000) * 2.5, 6)
+        expected_completion = round((500 / 1_000_000) * 10.0, 6)
 
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
@@ -110,12 +108,61 @@ class TestTokenBasedPricing:
         assert result["prompt_cost"] == 0.0
         assert result["completion_cost"] == 0.0
 
+    def test_calculate_cost_prices_cached_gemini_input_separately(self):
+        result = calculate_total_cost(
+            "gemini-3.7-flash",
+            {
+                "prompt_tokens": 1000,
+                "cached_input_tokens": 800,
+                "completion_tokens": 100,
+            },
+        )
+
+        assert result["prompt_cost"] == 0.00021
+        assert result["completion_cost"] == 0.000375
+        assert result["total_cost"] == 0.000585
+        assert result["pricing_source"] == "available_models"
+
+    @pytest.mark.requires_ee
+    def test_calculate_cost_prices_cached_vertex_gemini_37_flash_input_separately(self):
+        # The Vertex name carries the same cache-read rate as the Gemini API name,
+        # so cached input is not charged at the full input rate.
+        result = calculate_total_cost(
+            "vertex_ai/gemini-3.7-flash",
+            {
+                "prompt_tokens": 1000,
+                "cached_input_tokens": 800,
+                "completion_tokens": 100,
+            },
+        )
+
+        assert result["prompt_cost"] == 0.00021
+        assert result["completion_cost"] == 0.000375
+        assert result["total_cost"] == 0.000585
+        assert result["pricing_source"] == "available_models"
+
+    def test_calculate_cost_prices_gemini_38_flash(self):
+        result = calculate_total_cost(
+            "gemini-3.8-flash",
+            {
+                "prompt_tokens": 1000,
+                "cached_input_tokens": 800,
+                "completion_tokens": 100,
+            },
+        )
+
+        assert result["total_cost"] == 0.000585
+        assert result["pricing_source"] == "available_models"
+
     @pytest.mark.requires_ee
     def test_turing_alias_pricing_lookup(self):
         """Test that evaluator aliases use catalog pricing instead of fallback."""
         expected_pricing = {
             "turing_large": {"input_per_1M_tokens": 5.5, "output_per_1M_tokens": 27.5},
-            "turing_large_xl": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
+            "turing_large_xl": {
+                "input_per_1M_tokens": 1.25,
+                "output_per_1M_tokens": 10,
+            },
             "turing_small": {"input_per_1M_tokens": 3.3, "output_per_1M_tokens": 16.5},
             "turing_flash": {"input_per_1M_tokens": 1.1, "output_per_1M_tokens": 5.5},
         }
@@ -498,6 +545,156 @@ class TestModelNameResolution:
         assert "dall-e-2" in info["model_name"]
         assert info["mode"] == "image_generation"
 
+    def test_claude_sonnet_5_dot_5_matches_hyphenated(self):
+        """Dotted Claude model resolves to the same info as hyphenated version."""
+        dot_result = get_model_info("claude-sonnet-5.5")
+        hyphen_result = get_model_info("claude-sonnet-5-5")
+
+        assert dot_result is not None
+        assert dot_result == hyphen_result
+
+    def test_claude_sonnet_5_dot_5_pricing(self):
+        """Dotted Claude model returns the expected pricing."""
+        pricing = get_model_pricing("claude-sonnet-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 2
+        assert pricing["output_per_1M_tokens"] == 10
+
+    def test_gpt_5_dot_5_resolves_correctly(self):
+        """Existing dotted OpenAI model still resolves correctly."""
+        pricing = get_model_pricing("gpt-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 5
+        assert pricing["output_per_1M_tokens"] == 30
+
+    @pytest.mark.parametrize(
+        "dotted, dashed, dated, input_rate, output_rate",
+        [
+            ("claude-sonnet-4.5", "claude-sonnet-4-5", "20250929", 3, 15),
+            ("claude-opus-4.1", "claude-opus-4-1", "20250805", 15, 75),
+        ],
+    )
+    def test_claude_version_expands_to_dated_rate(
+        self, dotted, dashed, dated, input_rate, output_rate
+    ):
+        rate = get_model_pricing(f"{dashed}-{dated}")
+        assert rate == {
+            "input_per_1M_tokens": input_rate,
+            "output_per_1M_tokens": output_rate,
+        }
+        assert get_model_pricing(dotted) == get_model_pricing(dashed) == rate
+
+    def test_latest_sonnet_uses_longest_version_prefix(self):
+        rate = get_model_pricing("claude-sonnet-5-5-latest")
+        assert get_model_pricing("claude-sonnet-5.5-latest") == rate
+        assert rate == {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10}
+
+    def test_configured_opus_5_dot_5_rate(self):
+        assert get_model_pricing("anthropic/claude-opus-5.5") == {
+            "input_per_1M_tokens": 4,
+            "output_per_1M_tokens": 20,
+            "cached_input_per_1M_tokens": 0.2,
+        }
+
+    def test_opus_5_dot_5_cache_reads_use_the_cache_read_rate(self):
+        result = calculate_total_cost(
+            "claude-opus-5.5",
+            {
+                "prompt_tokens": 1_000_000,
+                "cached_input_tokens": 1_000_000,
+                "completion_tokens": 0,
+            },
+        )
+        assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] == 0.2
+
+    @pytest.mark.parametrize(
+        "model, input_rate, output_rate",
+        [
+            ("azure_ai/claude-opus-5.5-fast", 8, 40),
+            ("azure_ai/claude-opus-5-5-fast", 8, 40),
+            ("claude-opus-5.5", 4, 20),
+            ("claude-opus-5-5", 4, 20),
+        ],
+    )
+    def test_opus_5_dot_5_fast_is_priced_apart(self, model, input_rate, output_rate):
+        pricing = get_model_pricing(model)
+        assert pricing["input_per_1M_tokens"] == input_rate
+        assert pricing["output_per_1M_tokens"] == output_rate
+
+    @pytest.mark.parametrize(
+        "model, expected",
+        [
+            # A custom endpoint's own rate wins over a dated catalogue match.
+            ("acme/claude-sonnet-4.5", 1.0),
+            # Without a custom endpoint the same name finds the dated entry.
+            ("anthropic/claude-sonnet-4.5", 3.0),
+        ],
+    )
+    def test_custom_endpoint_rate_wins_over_catalogue_match(self, model, expected):
+        result = calculate_total_cost(
+            model,
+            {"prompt_tokens": 1_000_000, "completion_tokens": 0},
+            fallback_pricing={"input_per_1M_tokens": 1, "output_per_1M_tokens": 0},
+            custom_endpoint=model.startswith("acme/"),
+        )
+        assert result["total_cost"] == expected
+
+    def test_custom_endpoint_handler_prices_at_its_configured_rate(self):
+        from types import SimpleNamespace
+
+        from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.custom_model_handler import (
+            CustomModelHandler,
+        )
+
+        handler = object.__new__(CustomModelHandler)
+        handler.context = SimpleNamespace(model="acme/claude-sonnet-4.5")
+        handler._custom_model_config = {"input_token_cost": 1, "output_token_cost": 0}
+        _, _, cost = handler._calculate_token_costs("prompt", "completion", [])
+        assert cost["pricing_source"] == "fallback"
+
+    def test_unrelated_dotted_name_keeps_fallback(self):
+        result = calculate_total_cost(
+            "gpt.4o",
+            {"prompt_tokens": 1000, "completion_tokens": 500},
+            fallback_pricing={"input_per_1M_tokens": 1, "output_per_1M_tokens": 2},
+        )
+        assert result["pricing_source"] == "fallback"
+        assert result["total_cost"] == 0.002
+
+    def test_dotted_claude_sonnet_is_not_matched_to_sonnet_5(self):
+        """claude-sonnet-5.5 is claude-sonnet-5-5, not a version of claude-sonnet-5."""
+        info = get_model_info("claude-sonnet-5.5")
+
+        assert info is not None
+        assert info["model_name"] == "claude-sonnet-5-5"
+        assert info["pricing"]["input_per_1M_tokens"] == 2
+        assert info["pricing"]["output_per_1M_tokens"] == 10
+
+    def test_dotted_claude_haiku_pricing(self):
+        """Dotted Claude Haiku model is priced as claude-haiku-5-5."""
+        pricing = get_model_pricing("claude-haiku-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 0.1
+        assert pricing["output_per_1M_tokens"] == 0.5
+
+    def test_provider_prefixed_dotted_claude_matches_hyphenated(self):
+        """A provider prefix does not stop the dotted name from matching."""
+        info = get_model_info("anthropic/claude-sonnet-5.5")
+
+        assert info is not None
+        assert info["model_name"] == "claude-sonnet-5-5"
+
+    def test_names_with_dots_still_match_exactly(self):
+        """Model names that contain dots keep their exact match."""
+        assert get_model_info("gpt-5.5")["model_name"] == "gpt-5.5"
+        assert get_model_info("gpt-image-1.5")["model_name"] == "gpt-image-1.5"
+        bedrock = "us.anthropic.claude-3-5-sonnet-20241022-v2:0"
+        assert get_model_info(bedrock)["model_name"] == bedrock
+
 
 # =============================================================================
 # Unit Tests - Fallback Pricing Behavior
@@ -509,7 +706,7 @@ class TestFallbackPricing:
     """Test fallback pricing behavior for unknown models."""
 
     def test_unknown_model_uses_default_fallback(self):
-        """Test that unknown model uses default fallback pricing."""
+        """Test that unknown token models report unknown pricing with no fabricated cost."""
         token_usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 500,
@@ -517,17 +714,10 @@ class TestFallbackPricing:
 
         result = calculate_total_cost("unknown-model-xyz", token_usage)
 
-        # Should use DEFAULT_FALLBACK_PRICING
-        expected_prompt = round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
-        )
-        expected_completion = round(
-            (500 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
-        )
-
-        assert result["pricing_source"] == "default"
-        assert result["prompt_cost"] == expected_prompt
-        assert result["completion_cost"] == expected_completion
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
 
     def test_custom_fallback_pricing(self):
         """Test that custom fallback pricing is used when provided."""
@@ -764,8 +954,7 @@ class TestPricingStructureValidation:
             pricing = model["pricing"]
             has_token = self._TOKEN_KEYS.issubset(pricing)
             has_char = bool(
-                {"input_per_1k_characters", "input_per_1M_characters"}
-                & set(pricing)
+                {"input_per_1k_characters", "input_per_1M_characters"} & set(pricing)
             )
             assert has_token or has_char, (
                 f"Chat model {model['model_name']} missing token/character pricing keys"
@@ -774,8 +963,7 @@ class TestPricingStructureValidation:
     def test_tts_models_have_character_pricing(self):
         """TTS models must carry character or token keys."""
         tts_models = [
-            m for m in AVAILABLE_MODELS
-            if m.get("mode") == "tts" and m.get("pricing")
+            m for m in AVAILABLE_MODELS if m.get("mode") == "tts" and m.get("pricing")
         ]
 
         for model in tts_models:
@@ -789,8 +977,7 @@ class TestPricingStructureValidation:
     def test_stt_models_have_minute_pricing(self):
         """STT models must carry minute keys and no higher-precedence keys."""
         stt_models = [
-            m for m in AVAILABLE_MODELS
-            if m.get("mode") == "stt" and m.get("pricing")
+            m for m in AVAILABLE_MODELS if m.get("mode") == "stt" and m.get("pricing")
         ]
 
         for model in stt_models:
@@ -808,7 +995,8 @@ class TestPricingStructureValidation:
         """Image models must carry per_image/quality keys and no
         higher-precedence keys that would win the cost branch."""
         image_models = [
-            m for m in AVAILABLE_MODELS
+            m
+            for m in AVAILABLE_MODELS
             if m.get("mode") == "image_generation" and m.get("pricing")
         ]
 
@@ -817,9 +1005,9 @@ class TestPricingStructureValidation:
             assert self._IMAGE_KEYS & set(pricing), (
                 f"Image model {model['model_name']} missing per_image/quality pricing"
             )
-            forbidden = (
-                self._TOKEN_KEYS | self._CHAR_KEYS | self._MINUTE_KEYS
-            ) & set(pricing)
+            forbidden = (self._TOKEN_KEYS | self._CHAR_KEYS | self._MINUTE_KEYS) & set(
+                pricing
+            )
             assert not forbidden, (
                 f"Image model {model['model_name']} has higher-precedence keys "
                 f"{forbidden} that would shadow image pricing in calculate_total_cost"
@@ -865,3 +1053,93 @@ class TestEdgeCases:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "unit"])
+
+
+class TestGatewayLitellmPricingParity:
+    """Ensure core flagship model list prices stay within 1% of gateway litellm.json."""
+
+    def test_flagship_models_match_gateway_litellm_within_one_percent(self):
+        import json
+        from pathlib import Path
+
+        litellm_path = (
+            Path(__file__).resolve().parents[5]
+            / "agentcc-gateway"
+            / "internal"
+            / "modeldb"
+            / "litellm.json"
+        )
+        assert litellm_path.exists(), (
+            "agentcc-gateway/internal/modeldb/litellm.json must be present in checkout"
+        )
+
+        gw = json.loads(litellm_path.read_text())
+        for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
+            gw_entry = gw.get(model_name)
+            assert gw_entry is not None, f"{model_name} missing from litellm.json"
+            fa_pricing = get_model_pricing(model_name)
+            assert fa_pricing is not None, f"{model_name} missing from AVAILABLE_MODELS"
+            gw_in = float(gw_entry["input_cost_per_token"]) * 1_000_000
+            gw_out = float(gw_entry["output_cost_per_token"]) * 1_000_000
+            fa_in = float(fa_pricing["input_per_1M_tokens"])
+            fa_out = float(fa_pricing["output_per_1M_tokens"])
+            assert abs(fa_in - gw_in) / max(gw_in, 1e-9) <= 0.01, (
+                f"{model_name} input drift: FA={fa_in} vs gateway={gw_in}"
+            )
+            assert abs(fa_out - gw_out) / max(gw_out, 1e-9) <= 0.01, (
+                f"{model_name} output drift: FA={fa_out} vs gateway={gw_out}"
+            )
+
+
+def test_all_shared_available_models_match_litellm_gateway_within_1pct():
+    """OME-1597: Every exact-name shared row between AVAILABLE_MODELS and the
+    gateway litellm.json must match within 1%; never skip when litellm.json is missing."""
+    import json
+    from pathlib import Path
+
+    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+
+    repo_root = Path(__file__).resolve().parents[5]
+    litellm_path = (
+        repo_root / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+    )
+    assert litellm_path.is_file(), f"litellm.json missing at {litellm_path}"
+    litellm = json.loads(litellm_path.read_text())
+
+    def _drifts(fa_val: float, gw_val: float) -> bool:
+        if fa_val == 0 and gw_val == 0:
+            return False
+        return abs(fa_val - gw_val) / max(abs(fa_val), abs(gw_val), 1e-12) > 0.01
+
+    shared = 0
+    mismatches = []
+    for item in AVAILABLE_MODELS:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("model_name")
+        row = litellm.get(name) if name else None
+        if not isinstance(row, dict):
+            continue
+        pricing = item.get("pricing") or {}
+        fa_in = pricing.get("input_per_1M_tokens")
+        fa_out = pricing.get("output_per_1M_tokens")
+        gw_in = row.get("input_cost_per_token")
+        gw_out = row.get("output_cost_per_token")
+        if fa_in is None and fa_out is None:
+            continue
+        shared += 1
+        if (
+            fa_in is not None
+            and gw_in is not None
+            and _drifts(float(fa_in), float(gw_in) * 1e6)
+        ):
+            mismatches.append((name, "input", fa_in, round(float(gw_in) * 1e6, 6)))
+        if (
+            fa_out is not None
+            and gw_out is not None
+            and _drifts(float(fa_out), float(gw_out) * 1e6)
+        ):
+            mismatches.append((name, "output", fa_out, round(float(gw_out) * 1e6, 6)))
+
+    assert shared >= 200, f"expected >=200 shared models, saw {shared}"
+    assert not mismatches, f"FA/gateway model price drift (>1%): {mismatches}"

@@ -1,8 +1,8 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 /* eslint-disable react/prop-types */
 import { useEffect, useRef, useState } from "react";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,11 +13,14 @@ import {
   Typography,
 } from "@mui/material";
 import { useUpdateAutomationRule } from "src/api/annotation-queues/annotation-queues";
-import {
-  SOURCE_OPTIONS,
-  TRIGGER_FREQUENCY_OPTIONS,
-} from "../constants";
+import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
 import { RuleFilterSection, RuleScopePicker } from "./create-rule-dialog";
+import RuleDestinationFields, {
+  defaultDestination,
+  destinationFromRule,
+  destinationPayload,
+  destinationReady,
+} from "./rule-destination-fields";
 import {
   buildConditionsForRule,
   defaultFiltersForSource,
@@ -34,6 +37,10 @@ export default function EditRuleDialog({
   rule,
   queue,
 }) {
+  const sourceScope = rule?.project
+    ? { ...queue, project: rule.project, is_default: false }
+    : queue;
+  const [destination, setDestination] = useState(defaultDestination);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [sourceType, setSourceType] = useState("trace");
@@ -49,6 +56,7 @@ export default function EditRuleDialog({
       initializedRuleIdRef.current = rule.id;
       const src = rule.source_type || "trace";
       setName(rule.name || "");
+      setDestination(destinationFromRule(rule));
       setNameTouched(false);
       setSourceType(src);
       setTriggerFrequency(rule.trigger_frequency || "manual");
@@ -77,9 +85,10 @@ export default function EditRuleDialog({
         queueId,
         ruleId: rule.id,
         name,
+        ...destinationPayload(destination),
         source_type: sourceType,
         trigger_frequency: triggerFrequency,
-        conditions: buildConditionsForRule(sourceType, filters, scope, queue),
+        conditions: buildConditionsForRule(sourceType, filters, scope, sourceScope),
       },
       {
         onSuccess: () => {
@@ -92,17 +101,23 @@ export default function EditRuleDialog({
   if (!rule) return null;
 
   const disabled =
-    isPending || !name.trim() || !isScopeReady(sourceType, scope, queue);
+    isPending || !name.trim() || !isScopeReady(sourceType, scope, sourceScope) || !destinationReady(destination, sourceType);
   const showNameError = nameTouched && !name.trim();
   const disabledTooltipTitle = getRuleSubmitDisabledTooltipTitle(
     sourceType,
     scope,
-    queue,
+    sourceScope,
     name,
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 960 } }}
+      fullWidth
+    >
       <DialogTitle>Edit Automation Rule</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} sx={{ mt: 1 }}>
@@ -131,7 +146,7 @@ export default function EditRuleDialog({
                 handleSourceChange(event.target.value);
               }}
             >
-              {SOURCE_OPTIONS.map((option) => (
+              {SOURCE_OPTIONS.filter((option) => !rule.project || ["trace", "observation_span"].includes(option.value)).map((option) => (
                 <MenuItem key={option.value} value={option.value}>
                   {option.label}
                 </MenuItem>
@@ -157,11 +172,13 @@ export default function EditRuleDialog({
             </TextField>
           </Stack>
 
+          <RuleDestinationFields value={destination} onChange={setDestination} sourceType={sourceType} />
+
           <RuleScopePicker
             sourceType={sourceType}
             scope={scope}
             setScope={setScope}
-            queue={queue}
+            queue={sourceScope}
             onInteraction={markNameTouched}
           />
 
@@ -172,7 +189,7 @@ export default function EditRuleDialog({
             setFilters={setFilters}
             scope={scope}
             setScope={setScope}
-            queue={queue}
+            queue={sourceScope}
             onInteraction={markNameTouched}
           />
         </Stack>
@@ -196,6 +213,6 @@ export default function EditRuleDialog({
           </span>
         </Tooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }

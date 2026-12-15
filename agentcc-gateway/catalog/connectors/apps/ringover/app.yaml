@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ringover"
+version: "1.0.0"
+name: "Ringover"
+description: "Cloud business phone, SMS, and video communications platform with AI call summaries."
+vendor:
+  name: "Ringover Group"
+  domains:
+    - "ringover.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-phone"
+  - "voip"
+  - "business-comms"
+tags:
+  - "voip"
+  - "europe-phone"
+  - "sms"
+  - "transcripts"
+docsUrl: "https://developer.ringover.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ringover.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -8,10 +8,35 @@ logger = structlog.get_logger(__name__)
 _token_warning_logged = False
 
 
+def _log_upload_failure(error, batch=None):
+    """``on_error`` callback for the PostHog client.
+
+    The SDK calls it on its consumer thread for a batch it has dropped after
+    its own retries. Log only counts and the error class: the batch holds event
+    and person properties (including email), and the error text can repeat
+    request details. Never raises, so it cannot disturb the consumer thread.
+    """
+    try:
+        try:
+            batch_size = len(batch) if batch is not None else 0
+        except TypeError:
+            batch_size = None
+        logger.warning(
+            "posthog_upload_failed",
+            error_class=type(error).__name__,
+            batch_size=batch_size,
+        )
+    except Exception:  # noqa: BLE001, S110 - consumer-thread callback; must never raise
+        pass
+
+
 class PostHogTracker:
+    """Server-side PostHog events. Off, with no network call, unless
+    POSTHOG_API_KEY is set — self-hosted installs leave it empty."""
+
     def __init__(self):
-        self.api_key = os.getenv("POSTHOG_API_KEY")
-        self.host = os.getenv("POSTHOG_HOST", "https://us.i.posthog.com")
+        self.api_key = (os.getenv("POSTHOG_API_KEY") or "").strip() or None
+        self.host = os.getenv("POSTHOG_HOST") or "https://us.i.posthog.com"
         self.client = None
         self._init_client()
 
@@ -19,14 +44,25 @@ class PostHogTracker:
         global _token_warning_logged
         if not self.api_key:
             if not _token_warning_logged:
-                logger.warning("POSTHOG_API_KEY not set. PostHog tracking disabled.")
+                # Running without PostHog is the normal self-hosted setup.
+                logger.debug("posthog_disabled", reason="POSTHOG_API_KEY not set")
                 _token_warning_logged = True
             return
-        self.client = Posthog(self.api_key, host=self.host)
+        self.client = Posthog(
+            self.api_key, host=self.host, on_error=_log_upload_failure
+        )
 
     @property
     def is_enabled(self) -> bool:
-        return self.client is not None
+        if self.client is None:
+            return False
+        from tfc.deployment_telemetry.config import (
+            is_self_hosted_deployment,
+            telemetry_is_disabled,
+        )
+
+        # A self-hosted install's analytics off switch covers this tracker too.
+        return not (telemetry_is_disabled() and is_self_hosted_deployment())
 
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 
@@ -47,7 +83,9 @@ class PostHogTracker:
             if workspace_id:
                 properties["workspace_id"] = str(workspace_id)
 
-            self.client.set(user.email, properties)
+            # Key the person by user id, as the frontend's posthog.identify()
+            # does; email stays a person property.
+            self.client.set(distinct_id=str(user.id), properties=properties)
         except Exception as e:
             logger.exception("PostHog identify error", error=str(e))
 
@@ -81,16 +119,24 @@ class PostHogTracker:
 
     # ---- Event Tracking (v7: event name first, distinct_id as kwarg) ----
 
-    def capture(self, user_id, event_name, properties=None, groups=None):
-        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}"""
+    def capture(
+        self, user_id, event_name, properties=None, groups=None, timestamp=None
+    ):
+        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}
+
+        timestamp (a timezone-aware datetime) sets the event time; without it
+        PostHog stamps the event when it is captured.
+        """
         if not self.is_enabled:
             return
         try:
+            extra = {} if timestamp is None else {"timestamp": timestamp}
             self.client.capture(
                 event_name,
                 distinct_id=str(user_id),
                 properties=properties or {},
                 groups=groups or {},
+                **extra,
             )
         except Exception as e:
             logger.exception("PostHog capture error", error=str(e))

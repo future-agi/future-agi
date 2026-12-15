@@ -3,8 +3,9 @@ Shared helpers for the error-feed views: accessible-project resolution and
 the Enterprise license gate.
 """
 
-from typing import List, Optional
+from collections.abc import Sequence
 
+from tfc.utils.base_viewset import workspace_read_allowed
 from tracer.models.project import Project
 
 
@@ -24,17 +25,15 @@ class ErrorFeedLicenseRequired:
         check_ee_feature(EEFeature.ERROR_FEED, org_id=str(org.id) if org else None)
 
 
-def get_accessible_project_ids(request) -> List[str]:
+def get_accessible_project_ids(request) -> list[str]:
     """
     Return list of project IDs the request's user has access to.
 
-    Scoped by organization (+ workspace if present on the request).
-    Returns empty list if the user has no organization.
+    Scoped by explicit request organization (+ workspace if present on the request).
+    Returns empty list if the request cannot read projects in that organization.
     """
-    org = getattr(request, "organization", None) or getattr(
-        request.user, "organization", None
-    )
-    if not org:
+    org = getattr(request, "organization", None)
+    if org is None or not workspace_read_allowed(request, org):
         return []
 
     qs = Project.objects.filter(organization_id=org.id)
@@ -45,19 +44,50 @@ def get_accessible_project_ids(request) -> List[str]:
 
 
 def resolve_requested_project_ids(
-    request, requested_project_id: Optional[str]
-) -> Optional[List[str]]:
+    request, requested_project_id: str | Sequence[str] | None
+) -> list[str] | None:
     """
-    Given an optional `project_id` filter, return the effective list of project
-    IDs to query, or None if the user is forbidden from the requested project.
+    Given an optional `project_id` filter (single ID or sequence of IDs),
+    return the effective list of project IDs to query, or None if the user is
+    forbidden from any requested project.
 
-    - If requested_project_id is None → return all accessible project IDs.
-    - If requested_project_id is set and accessible → return [requested_project_id].
-    - If requested_project_id is set but NOT accessible → return None (403).
+    - If requested_project_id is None or empty → return all accessible project IDs.
+    - If all requested IDs are accessible → return those IDs (deduplicated).
+    - If any requested ID is NOT accessible → return None (403).
     """
     accessible = get_accessible_project_ids(request)
     if requested_project_id is None:
         return accessible
-    if str(requested_project_id) in accessible:
-        return [str(requested_project_id)]
-    return None
+    if isinstance(requested_project_id, str):
+        requested = [requested_project_id] if requested_project_id else []
+    else:
+        requested = [str(pid) for pid in requested_project_id if pid]
+    if not requested:
+        return accessible
+    accessible_set = set(accessible)
+    if not all(pid in accessible_set for pid in requested):
+        return None
+    return list(dict.fromkeys(requested))
+
+
+def is_authorized_empty_feed_scope(request) -> bool:
+    """True when an empty project list means "this scope has no projects yet".
+
+    `get_accessible_project_ids` returns ``[]`` both for a request with no
+    organization and for a valid organization/workspace that simply has no
+    projects. The list and stats endpoints use this to tell the two apart
+    (TH-8209); the resolver itself and its other callers are unchanged.
+
+    Only the organization the authentication class resolved onto the request
+    counts. The resolver's ``user.organization`` fallback does not: a request
+    whose scope could not be established keeps the existing denial. When a
+    workspace was resolved it must belong to that organization. Workspace
+    membership itself was already enforced during authentication.
+    """
+    org = getattr(request, "organization", None)
+    if org is None:
+        return False
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None and str(workspace.organization_id) != str(org.id):
+        return False
+    return True

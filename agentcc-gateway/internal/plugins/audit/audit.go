@@ -23,8 +23,8 @@ func New(logger *auditpkg.Logger, enabled bool) *Plugin {
 	}
 }
 
-func (p *Plugin) Name() string     { return "audit" }
-func (p *Plugin) Priority() int    { return 900 }
+func (p *Plugin) Name() string         { return "audit" }
+func (p *Plugin) Priority() int        { return 900 }
 func (p *Plugin) IsPostParallel() bool { return true } // Async event emitter, safe to parallelize.
 
 // ProcessRequest emits pre-request audit events.
@@ -89,7 +89,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if len(rc.Errors) > 0 {
 		outcome = "error"
 		severity = "error"
-		reason = rc.Errors[0].Error()
+		// As the request log and span record it: a decision vendor's error
+		// text can quote the content being judged.
+		reason = models.LoggedError(rc.EndpointType, rc.Errors[0])
 	}
 
 	if rc.Flags.GuardrailTriggered {

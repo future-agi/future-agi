@@ -9,6 +9,7 @@ import {
   modelHubScoresForSource,
 } from "src/generated/api-contracts/api";
 import { ModelHubScoresForSourceResponse } from "src/generated/api-contracts/api.zod";
+import { partialSaveMessage } from "src/components/traceDetailDrawer/partialSaveMessage";
 
 export const SCORE_ITEM_CONSUMED_FIELDS = [
   "id",
@@ -40,7 +41,12 @@ export const scoreEndpoints = {
 // ---------------------------------------------------------------------------
 export const scoreKeys = {
   all: ["scores"],
-  forSource: (sourceType, sourceId) => ["scores", sourceType, sourceId],
+  // The project goes last, so invalidating ["scores", type, id] also refreshes
+  // every project-pinned read of that source.
+  forSource: (sourceType, sourceId, projectId) =>
+    projectId
+      ? ["scores", sourceType, sourceId, projectId]
+      : ["scores", sourceType, sourceId],
 };
 
 // ---------------------------------------------------------------------------
@@ -49,12 +55,23 @@ export const scoreKeys = {
 
 /**
  * Fetch all scores for a given source (trace, span, session, etc.)
+ *
+ * The same trace / span id can exist in several projects; `projectId` pins
+ * the read to the copy the drawer shows.
  */
-export const useScoresForSource = (sourceType, sourceId, options = {}) => {
+export const useScoresForSource = (
+  sourceType,
+  sourceId,
+  { projectId, ...options } = {},
+) => {
   return useQuery({
-    queryKey: scoreKeys.forSource(sourceType, sourceId),
+    queryKey: scoreKeys.forSource(sourceType, sourceId, projectId),
     queryFn: () =>
-      modelHubScoresForSource({ source_type: sourceType, source_id: sourceId }),
+      modelHubScoresForSource({
+        source_type: sourceType,
+        source_id: sourceId,
+        ...(projectId ? { project_id: projectId } : {}),
+      }),
     select: (d) =>
       selectContractedList(d, {
         schema: ModelHubScoresForSourceResponse,
@@ -70,14 +87,18 @@ export const useScoresForSource = (sourceType, sourceId, options = {}) => {
 /**
  * Fetch span-level notes for an observation_span source.
  * Returns the span_notes array from the for-source endpoint.
+ * `projectId` pins the span to the copy the drawer shows.
  */
-export const useSpanNotes = (spanId, options = {}) => {
+export const useSpanNotes = (spanId, { projectId, ...options } = {}) => {
   return useQuery({
-    queryKey: ["span-notes", spanId],
+    queryKey: projectId
+      ? ["span-notes", spanId, projectId]
+      : ["span-notes", spanId],
     queryFn: () =>
       modelHubScoresForSource({
         source_type: "observation_span",
         source_id: spanId,
+        ...(projectId ? { project_id: projectId } : {}),
       }),
     select: (d) => d?.data?.span_notes || d?.span_notes || [],
     enabled: !!spanId,
@@ -138,8 +159,11 @@ export const useCreateScore = () => {
 
 /**
  * Create multiple scores on a single source (inline annotator).
+ *
+ * `labels` ([{ id, name }]): when given, a save the server answered with some
+ * labels not saved names them by these names.
  */
-export const useBulkCreateScores = () => {
+export const useBulkCreateScores = ({ labels } = {}) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -152,6 +176,7 @@ export const useBulkCreateScores = () => {
       includeSpanNotes = false,
       spanNotesSourceId,
       scoreSource,
+      projectId,
     }) => {
       const payload = {
         source_type: sourceType,
@@ -168,6 +193,11 @@ export const useBulkCreateScores = () => {
       // falls back to the source's default queue.
       if (queueItemId) {
         payload.queue_item_id = queueItemId;
+      }
+      // The same trace / span id can exist in several projects; pin the write
+      // to the copy the drawer showed.
+      if (projectId) {
+        payload.project_id = projectId;
       }
       if (includeSpanNotes || spanNotes) {
         payload.span_notes = spanNotes || "";
@@ -187,8 +217,17 @@ export const useBulkCreateScores = () => {
       const result = data?.data?.result || data?.result || data || {};
       const errors = result.errors || [];
       const savedCount = (result.scores || []).length;
+      const failedLabels = result.failed_labels || [];
 
-      if (errors.length > 0) {
+      if (failedLabels.length > 0 && labels) {
+        // The labels the server did not save, by the names the caller shows.
+        // None saved is an error; some saved is a warning.
+        const savedLabels = result.success_labels || [];
+        enqueueSnackbar(
+          partialSaveMessage({ savedLabels, failedLabels, labels }),
+          { variant: savedLabels.length === 0 ? "error" : "warning" },
+        );
+      } else if (errors.length > 0) {
         enqueueSnackbar(
           `Saved ${savedCount} annotation${savedCount === 1 ? "" : "s"}; ` +
             `${errors.length} failed: ${errors.slice(0, 3).join("; ")}` +

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "jfrog-mcp"
+version: "1.0.0"
+name: "JFrog Platform MCP"
+description: "Official JFrog remote MCP server for Artifactory package search, build promotion, and Xray."
+vendor:
+  name: "JFrog"
+  domains:
+    - "jfrog.com"
+    - "jfrog.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "artifact-registry"
+  - "devops"
+  - "mcp"
+tags:
+  - "jfrog"
+  - "artifactory"
+  - "builds"
+  - "mcp"
+docsUrl: "https://jfrog.com/help/r/jfrog-rest-apis/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://jfrog.com/help/r/jfrog-rest-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

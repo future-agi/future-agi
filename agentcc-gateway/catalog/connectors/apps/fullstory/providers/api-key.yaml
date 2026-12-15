@@ -1,0 +1,45 @@
+# Fullstory's own hosted MCP server (api.fullstory.com, documented on
+# developer.fullstory.com). Its docs offer OAuth (default) and an API key
+# sent as "Authorization: Bearer <key>"; this provider is the API key form.
+# API keys belong to a single org. The docs show "type": "http" without
+# naming a variant, so the transport era stays auto.
+schema: "connector-manifest/v1#provider"
+app: fullstory
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.fullstory.com/mcp/fullstory
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "A Fullstory API key from Settings > Integrations > API Keys. It belongs to one org."
+      helpUrl: https://developer.fullstory.com/mcp/authentication/
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://www.fullstory.com/pricing/
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.fullstory.com/mcp/authentication/
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.fullstory.com/mcp/authentication/
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://developer.fullstory.com/mcp/authentication/
+    fetchedAt: 2026-11-19

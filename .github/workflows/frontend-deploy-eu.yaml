@@ -1,12 +1,36 @@
+# Started by hand, or by the deployment repo's deploy-production run once EU's
+# backend runs a release (it passes that release's tag as `branch`, a request
+# id to find this run, and the public URL to read back). Always a
+# production-flavored build.
 name: Deploy EU Frontend
+run-name: "Deploy EU Frontend: ${{ inputs.branch }}${{ inputs.request_id && format(' [{0}]', inputs.request_id) || '' }}"
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to deploy'
+        description: "Branch, or release tag (vX.Y.Z), to deploy"
         required: false
-        default: 'main'
+        default: "main"
+        type: string
+      request_id:
+        description: "Set by the deployment pipeline to find this run; leave empty"
+        required: false
+        default: ""
+        type: string
+      public_url:
+        description: "Public frontend URL to read back after the upload (https://<host>); empty skips the readback"
+        required: false
+        default: ""
+        type: string
+
+# One EU frontend publish at a time; a second waits instead of interleaving uploads.
+concurrency:
+  group: frontend-deploy-eu
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy-eu:
@@ -19,12 +43,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.branch }}
+          ref: ${{ inputs.branch }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22.18'
+          node-version: "22.18"
 
       - name: Install dependencies
         run: yarn
@@ -34,22 +58,40 @@ jobs:
           cat <<EOF > .env
           VITE_ENVIRONMENT=production
           VITE_OBSERVE_LIST_DEFAULT_PAGE_SIZE=25
+          VITE_INTERACTIVE_REQUEST_TIMEOUT_MS=60000
+          VITE_ANALYTICS_REQUEST_TIMEOUT_MS=60000
+          VITE_AGGREGATION_REQUEST_TIMEOUT_MS=60000
+          VITE_FILTER_VALUE_REQUEST_TIMEOUT_MS=60000
+          VITE_AGGREGATION_POLL_TIMEOUT_MS=250000
           VITE_HOST_API=${{ secrets.EU_VITE_HOST_API }}
           VITE_ASSETS_API=${{ secrets.EU_VITE_ASSETS_API }}
           VITE_GENERATE_LINK=${{ secrets.EU_VITE_GENERATE_LINK }}
           VITE_HELP_LINK=${{ secrets.PROD_VITE_HELP_LINK }}
           VITE_GOOGLE_SITE_KEY=${{ secrets.PROD_VITE_GOOGLE_SITE_KEY }}
-          VITE_MIXPANEL_TOKEN=${{ secrets.PROD_VITE_MIXPANEL_TOKEN }}
           VITE_STRIPE_PUBLIC_KEY=${{ secrets.PROD_VITE_STRIPE_PUBLIC_KEY }}
           VITE_AG_GRID_LICENSE_KEY=${{ secrets.PROD_VITE_AG_GRID_LICENSE_KEY }}
           VITE_SENTRY_DSN=${{ secrets.PROD_VITE_SENTRY_DSN }}
-          VITE_MIXPANEL_HOST=${{ secrets.EU_VITE_MIXPANEL_HOST }}
           VITE_POSTHOG_KEY=${{ secrets.PROD_VITE_POSTHOG_KEY }}
           VITE_POSTHOG_HOST=${{ secrets.PROD_VITE_POSTHOG_HOST }}
           EOF
 
       - name: Build project
         run: yarn build
+
+      # The entry bundle this build references; the readback compares the live
+      # index.html against it. release.json is public: tag, commit, bundle and
+      # run id only.
+      - name: Record the release
+        id: release
+        env:
+          BUILD_REF: ${{ inputs.branch }}
+        run: |
+          bundle="$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)"
+          [[ -n "$bundle" ]] || { echo "::error::dist/index.html names no /assets/index-*.js bundle"; exit 1; }
+          sha="$(git rev-parse HEAD)"
+          jq -n --arg tag "$BUILD_REF" --arg sha "$sha" --arg bundle "$bundle" --arg run "$GITHUB_RUN_ID" \
+            '{tag: $tag, sha: $sha, index_bundle: $bundle, run_id: $run}' > "$RUNNER_TEMP/release.json"
+          printf 'bundle=%s\nsha=%s\n' "$bundle" "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -61,24 +103,59 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
-      # Hashed assets (Vite emits content-hashed filenames in /assets/) —
-      # safe to cache forever.
+      # Hashed assets (Vite emits content-hashed filenames in /assets/) are
+      # safe to cache forever. No -d: the previous release's chunks stay, so
+      # sessions opened on it (and a rollback to it) do not 404 while this one
+      # rolls out.
       - name: Upload hashed assets with long-lived immutable cache
         run: |
           gsutil -m -h "Cache-Control:public, max-age=31536000, immutable" \
-            rsync -R -d dist/assets/ gs://futureagi-frontend-eu/assets/
+            rsync -R dist/assets/ gs://futureagi-frontend-eu/assets/
 
-      # Non-hashed root files (index.html, config.js, favicons) must NOT
-      # be cached. Browsers/CDN must re-validate on every request so a new
-      # deploy is picked up immediately. -x "^assets/" excludes hashed
-      # assets from this pass.
+      # Non-hashed root files (index.html, config.js, favicons) must NOT be
+      # cached. Browsers/CDN must re-validate on every request so a new deploy
+      # is picked up immediately. -x excludes the hashed assets and
+      # release.json from this pass.
       - name: Upload root files with no-cache
         run: |
           gsutil -m -h "Cache-Control:no-cache, must-revalidate" \
-            rsync -R -d -x "^assets/" dist/ gs://futureagi-frontend-eu
+            rsync -R -d -x '^(assets/|release\.json$)' dist/ gs://futureagi-frontend-eu
+
+      - name: Publish release.json
+        run: |
+          gsutil -h "Cache-Control:no-cache, must-revalidate" -h "Content-Type:application/json" \
+            cp "$RUNNER_TEMP/release.json" gs://futureagi-frontend-eu/release.json
 
       - name: Invalidate Cloud CDN cache
         run: |
           gcloud compute url-maps invalidate-cdn-cache futureagi-frontend-eu-url-map \
             --path "/*" \
             --project=${{ secrets.GCP_PROJECT_ID }}
+
+      # The live site must serve this build: its index.html names this run's
+      # entry bundle and its release.json names this commit. Fails the run if
+      # either never matches.
+      - name: Read back the live release
+        if: inputs.public_url != ''
+        env:
+          PUBLIC_URL: ${{ inputs.public_url }}
+          BUNDLE: ${{ steps.release.outputs.bundle }}
+          SHA: ${{ steps.release.outputs.sha }}
+          BUILD_REF: ${{ inputs.branch }}
+        run: |
+          [[ "$PUBLIC_URL" =~ ^https://[a-z0-9.-]+\.futureagi\.com$ ]] || { echo "::error::public_url must be https://<host>.futureagi.com"; exit 1; }
+          for attempt in $(seq 1 30); do
+            live_bundle="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "$PUBLIC_URL/?release_check=$GITHUB_RUN_ID-$attempt" \
+              | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1 || true)"
+            live_sha="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "$PUBLIC_URL/release.json?release_check=$GITHUB_RUN_ID-$attempt" \
+              | jq -r '.sha // empty' 2>/dev/null || true)"
+            if [[ "$live_bundle" == "$BUNDLE" && "$live_sha" == "$SHA" ]]; then
+              echo "Live: $live_bundle at $live_sha"
+              printf '### EU frontend\n- ref `%s`, commit `%s`\n- live bundle `%s` (read back)\n' \
+                "$BUILD_REF" "$SHA" "$live_bundle" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The live site does not serve this build after 5 minutes (bundle ${live_bundle:-none}, commit ${live_sha:-none})"
+          exit 1
