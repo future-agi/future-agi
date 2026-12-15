@@ -1153,16 +1153,20 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                 voice_call_usage_event_id,
             )
 
-            claimed = await sync_to_async(claim_voice_call_charge)(call)
-            if not claimed:
-                activity.logger.info(
-                    f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
-                )
-                return
+            voice_event_id = event_id
+            if call.started_at is not None:
+                voice_event_id = voice_call_usage_event_id(call)
+                if activity.info().attempt <= 1:
+                    claimed = await sync_to_async(claim_voice_call_charge)(call)
+                    if not claimed:
+                        activity.logger.info(
+                            f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
+                        )
+                        return
             emitted_amount: float | int = float(billable_minutes)
             emit(
                 UsageEvent(
-                    event_id=voice_call_usage_event_id(call),
+                    event_id=voice_event_id,
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
                     amount=emitted_amount,

@@ -795,9 +795,20 @@ def test_role_change_reads_the_target_after_locking_it():
             level=Level.WORKSPACE_ADMIN, role=Level.to_ws_role(Level.WORKSPACE_ADMIN)
         )
 
-    with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(promote),
+    # The role route takes every row it decides on through the shared member
+    # lock; the promotion lands while this request waits for it.
+    from accounts.services import member_role_service
+
+    real_lock = member_role_service.lock_member_role_rows
+
+    def promoted_then_locked(*args, **kwargs):
+        promote()
+        return real_lock(*args, **kwargs)
+
+    with patch.object(
+        member_role_service,
+        "lock_member_role_rows",
+        side_effect=promoted_then_locked,
     ):
         response = _session_client(actor).post(
             f"/accounts/workspace/{workspace.id}/members/role/",
