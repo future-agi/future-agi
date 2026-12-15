@@ -11,8 +11,8 @@ UPDATE_SAFETY = {
     "rows are not rewritten; ADD COLUMN takes a brief ACCESS EXCLUSIVE lock. "
     "0031 creates this table and no stable release up to v1.67.0 ships it, so "
     "a stable upgrade applies both migrations together on an empty table.",
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/11366#discussion_r4936720720",
     "large_volume_rehearsal": True,
 }
 
