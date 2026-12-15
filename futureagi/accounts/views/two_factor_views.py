@@ -13,7 +13,6 @@ from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from tfc.constants.roles import OrganizationRoles
 from accounts.permissions import (
     RefusesSupportSession,
     RequiresIndependentAuth,
@@ -69,6 +68,7 @@ from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
