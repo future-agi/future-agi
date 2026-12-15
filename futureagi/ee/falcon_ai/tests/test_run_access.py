@@ -928,7 +928,7 @@ def test_reconnect_ends_the_replay_once_access_ends(user, organization, workspac
     consumer.send_json = send_json
     buffer = MagicMock()
     buffer.get_status.return_value = "running"
-    buffer.get_events_after.return_value = events
+    buffer.get_all_events.return_value = events
     with patch("ee.falcon_ai.consumers.StreamBuffer", return_value=buffer):
         async_to_sync(consumer._handle_reconnect)(
             {"type": "reconnect", "conversation_id": str(conversation.id)}
