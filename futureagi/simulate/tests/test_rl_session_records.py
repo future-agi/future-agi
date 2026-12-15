@@ -656,6 +656,135 @@ class TestRlAccessScreen:
             == 404
         )
 
+    def test_rl_access_reports_rl_availability_and_matches_serializer(
+        self, lock, user, monkeypatch
+    ):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+        from simulate.serializers.rl_ui import (
+            RlUiCompareHeadlineSerializer,
+            RlUiCompareTrainingSerializer,
+            RlUiWorkspaceRunRowSerializer,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        client = _Client()
+        client.force_authenticate(user=user)
+        url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read():
+            body = client.get(url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            return body.get("result", body)
+
+        # Supported chat environment.
+        body = read()
+        assert body["rl_available"] is True
+        assert body["reason"] is None
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+        assert set(serializer.validated_data["lock"]) >= {
+            "id",
+            "locked_at",
+            "stale",
+            "changed_at",
+        }
+        assert "trainer_key" in serializer.validated_data
+
+        # Voice environment refused with plain reason.
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            lambda _env, _ctx: "voice",
+        )
+        voice = read()
+        assert voice["rl_available"] is False
+        assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
+        monkeypatch.undo()
+
+        # Computer-use / live-site environment refused with cua_rl_refusal reason.
+        cua_msg = "This environment targets live websites; it can run evals but cannot be served for RL."
+        monkeypatch.setattr(
+            rl_sessions.rl_built,
+            "cua_rl_refusal",
+            lambda _env: HostedHarnessError(
+                "environment_live_site", cua_msg, status_code=409
+            ),
+        )
+        cua = read()
+        assert cua["rl_available"] is False
+        assert cua["reason"] == cua_msg
+        monkeypatch.undo()
+
+        # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
+        not_built = rl_sessions.rl_built.not_built()
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: not_built)
+        # Published-release lock (RELEASE hashes) is not gated by rl_built.refusal.
+        assert read()["rl_available"] is True
+        lock.environment_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.environment_version.save(update_fields=["hash_kind"])
+        lock.suite_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.suite_version.save(update_fields=["hash_kind"])
+        unbuilt = read()
+        assert unbuilt["rl_available"] is False
+        assert unbuilt["reason"] == not_built.message
+        monkeypatch.undo()
+
+        # No lock on a supported chat environment -> rl_available=True, reason=None.
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        no_lock = read()
+        assert no_lock["locked"] is False
+        assert no_lock["lock"] is None
+        assert no_lock["rl_available"] is True
+        assert no_lock["reason"] is None
+
+        # Nullable serializer contracts accept null values.
+        unlocked = RlAccessResponseSerializer(
+            data={**body, "locked": False, "lock": None, "trainer_key": None}
+        )
+        assert unlocked.is_valid(), unlocked.errors
+        ws_row = RlUiWorkspaceRunRowSerializer(
+            data={
+                "environment_id": str(lock.environment_id),
+                "environment_name": "env",
+                "active_lock": None,
+                "run": None,
+            }
+        )
+        assert ws_row.is_valid(), ws_row.errors
+        cmp_train = RlUiCompareTrainingSerializer(
+            data={"delta": None, "verdict": "not enough to tell"}
+        )
+        assert cmp_train.is_valid(), cmp_train.errors
+        cmp_head = RlUiCompareHeadlineSerializer(
+            data={
+                "basis": "training",
+                "baseline": "first",
+                "delta": None,
+                "verdict": "no_held_out",
+                "training": {"delta": None, "verdict": "not enough to tell"},
+            }
+        )
+        assert cmp_head.is_valid(), cmp_head.errors
+
+    def test_rl_access_denies_other_workspace(self, lock, user, workspace):
+        other_ws = Workspace.objects.create(
+            organization=workspace.organization,
+            name="Other WS 2",
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        client = _Client()
+        client.force_authenticate(user=user)
+        assert (
+            client.get(
+                f"/simulate/api/rl-access/{lock.environment_id}/",
+                HTTP_X_WORKSPACE_ID=str(other_ws.id),
+            ).status_code
+            == 404
+        )
+
 
 class TestMintingABoundKey:
     def test_an_rl_trainer_key_may_name_one_environment_and_other_types_may_not(self):

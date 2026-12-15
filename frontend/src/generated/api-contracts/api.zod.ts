@@ -107569,19 +107569,41 @@ export const SimulateApiRlAccessReadParams = zod.object({
 export const SimulateApiRlAccessReadResponse = zod.object({
   environment_id: zod.guid(),
   locked: zod.boolean(),
-  lock: zod.object({
-    label: zod.string().optional(),
-    train_tasks: zod.number(),
-    test_tasks: zod.number(),
-    servable_train_tasks: zod.number(),
-    unserved_count: zod.number(),
-    served_to_trainers: zod.boolean(),
-    env_name: zod.string().min(1).optional(),
-    model_env_name: zod.string().min(1).optional(),
-    base_url: zod.string().min(1),
-    reward_version: zod.string().min(1).optional(),
-  }),
-  surface: zod.record(zod.string(), zod.string()).optional(),
+  lock: zod.union([
+    zod.object({
+      id: zod.guid(),
+      label: zod.union([zod.string(), zod.null()]).optional(),
+      locked_at: zod.iso.datetime({ offset: true }),
+      stale: zod.boolean(),
+      changed_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      train_tasks: zod.number(),
+      test_tasks: zod.number(),
+      servable_train_tasks: zod.number(),
+      unserved_count: zod.number(),
+      served_to_trainers: zod.boolean(),
+      env_name: zod.union([zod.string().min(1), zod.null()]).optional(),
+      model_env_name: zod.union([zod.string().min(1), zod.null()]).optional(),
+      base_url: zod.string().min(1),
+      reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+    }),
+    zod.null(),
+  ]),
+  surface: zod
+    .union([zod.record(zod.string(), zod.string()), zod.null()])
+    .optional(),
+  trainer_key: zod.union([
+    zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      api_key: zod.string().min(1),
+      scope: zod.enum(["environment", "workspace"]),
+      created_at: zod.iso.datetime({ offset: true }),
+      expires_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    }),
+    zod.null(),
+  ]),
+  rl_available: zod.boolean(),
+  reason: zod.union([zod.string().min(1), zod.null()]),
   sessions: zod.array(
     zod.object({
       kind: zod.string().min(1).optional(),
@@ -107740,7 +107762,7 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
-    delta: zod.number(),
+    delta: zod.union([zod.number(), zod.null()]),
     verdict: zod
       .string()
       .min(1)
@@ -107749,11 +107771,14 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
       ),
     training: zod
       .object({
-        delta: zod
-          .number()
-          .describe(
-            "Last run's training pass rate minus the first's; null when either has none scored.",
-          ),
+        delta: zod.union([
+          zod
+            .number()
+            .describe(
+              "Last run's training pass rate minus the first's; null when either has none scored.",
+            ),
+          zod.null(),
+        ]),
         verdict: zod
           .enum(["improved", "worse", "not enough to tell"])
           .describe(
@@ -107963,37 +107988,43 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
-      lock: zod
-        .object({
-          id: zod.guid(),
-          label: zod.string().min(1),
-          locked_at: zod.iso.datetime({ offset: true }),
-          unlocked_at: zod.iso.datetime({ offset: true }),
-        })
-        .describe(
-          "The lock the run's first attempt was played on; null before any attempt.",
-        ),
+      lock: zod.union([
+        zod
+          .object({
+            id: zod.guid(),
+            label: zod.string().min(1),
+            locked_at: zod.iso.datetime({ offset: true }),
+            unlocked_at: zod.iso.datetime({ offset: true }),
+          })
+          .describe(
+            "The lock the run's first attempt was played on; null before any attempt.",
+          ),
+        zod.null(),
+      ]),
       rounds: zod.number(),
-      last_checkpoint: zod.string().min(1),
+      last_checkpoint: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
       not_scored: zod.number(),
-      training_pass_rate: zod.number(),
+      training_pass_rate: zod.union([zod.number(), zod.null()]),
       trend: zod.array(zod.number()),
-      credits: zod.string().min(1),
+      credits: zod.union([zod.string().min(1), zod.null()]),
       credits_partial: zod.boolean(),
-      held_out: zod.object({
-        evaluation_id: zod.guid(),
-        lock: zod.guid(),
-        state: zod.string().min(1),
-        checkpoint: zod.string().min(1),
-        pass_rate: zod.number(),
-        ci95: zod.array(zod.number()),
-        coverage_too_low: zod.boolean(),
-      }),
+      held_out: zod.union([
+        zod.object({
+          evaluation_id: zod.guid(),
+          lock: zod.guid(),
+          state: zod.string().min(1),
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.number(),
+          ci95: zod.array(zod.number()),
+          coverage_too_low: zod.boolean(),
+        }),
+        zod.null(),
+      ]),
       started_at: zod.iso.datetime({ offset: true }),
-      ended_at: zod.iso.datetime({ offset: true }),
+      ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -108009,16 +108040,19 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
-  lock: zod
-    .object({
-      id: zod.guid(),
-      label: zod.string().min(1),
-      locked_at: zod.iso.datetime({ offset: true }),
-      unlocked_at: zod.iso.datetime({ offset: true }),
-    })
-    .describe(
-      "The lock the run's first attempt was played on; null before any attempt.",
-    ),
+  lock: zod.union([
+    zod
+      .object({
+        id: zod.guid(),
+        label: zod.string().min(1),
+        locked_at: zod.iso.datetime({ offset: true }),
+        unlocked_at: zod.iso.datetime({ offset: true }),
+      })
+      .describe(
+        "The lock the run's first attempt was played on; null before any attempt.",
+      ),
+    zod.null(),
+  ]),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -108139,11 +108173,14 @@ export const SimulateApiRlUiReadySupportListParams = zod.object({
 
 export const SimulateApiRlUiReadySupportListResponse = zod.object({
   locked: zod.boolean(),
-  lock: zod.object({
-    label: zod.string().min(1),
-    train_tasks: zod.number(),
-    test_tasks: zod.number(),
-  }),
+  lock: zod.union([
+    zod.object({
+      label: zod.string().min(1),
+      train_tasks: zod.number(),
+      test_tasks: zod.number(),
+    }),
+    zod.null(),
+  ]),
   outside_agent: zod.object({
     supported: zod.boolean(),
     reason_code: zod.string().min(1),
@@ -108194,23 +108231,8 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
     zod.object({
       environment_id: zod.guid(),
       environment_name: zod.string().min(1),
-      active_lock: zod
-        .object({
-          id: zod.guid(),
-          label: zod.string().min(1),
-          locked_at: zod.iso.datetime({ offset: true }),
-          unlocked_at: zod.iso.datetime({ offset: true }),
-        })
-        .describe(
-          "The lock the run's first attempt was played on; null before any attempt.",
-        ),
-      run: zod.object({
-        run_ref: zod.string().min(1),
-        kind: zod.string().min(1),
-        trains: zod.string().min(1),
-        name: zod.string().min(1),
-        state: zod.string().min(1),
-        lock: zod
+      active_lock: zod.union([
+        zod
           .object({
             id: zod.guid(),
             label: zod.string().min(1),
@@ -108220,28 +108242,55 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
           .describe(
             "The lock the run's first attempt was played on; null before any attempt.",
           ),
-        rounds: zod.number(),
-        last_checkpoint: zod.string().min(1),
-        attempts: zod.number(),
-        scored: zod.number(),
-        passed: zod.number(),
-        not_scored: zod.number(),
-        training_pass_rate: zod.number(),
-        trend: zod.array(zod.number()),
-        credits: zod.string().min(1),
-        credits_partial: zod.boolean(),
-        held_out: zod.object({
-          evaluation_id: zod.guid(),
-          lock: zod.guid(),
+        zod.null(),
+      ]),
+      run: zod.union([
+        zod.object({
+          run_ref: zod.string().min(1),
+          kind: zod.string().min(1),
+          trains: zod.string().min(1),
+          name: zod.string().min(1),
           state: zod.string().min(1),
-          checkpoint: zod.string().min(1),
-          pass_rate: zod.number(),
-          ci95: zod.array(zod.number()),
-          coverage_too_low: zod.boolean(),
+          lock: zod.union([
+            zod
+              .object({
+                id: zod.guid(),
+                label: zod.string().min(1),
+                locked_at: zod.iso.datetime({ offset: true }),
+                unlocked_at: zod.iso.datetime({ offset: true }),
+              })
+              .describe(
+                "The lock the run's first attempt was played on; null before any attempt.",
+              ),
+            zod.null(),
+          ]),
+          rounds: zod.number(),
+          last_checkpoint: zod.union([zod.string().min(1), zod.null()]),
+          attempts: zod.number(),
+          scored: zod.number(),
+          passed: zod.number(),
+          not_scored: zod.number(),
+          training_pass_rate: zod.union([zod.number(), zod.null()]),
+          trend: zod.array(zod.number()),
+          credits: zod.union([zod.string().min(1), zod.null()]),
+          credits_partial: zod.boolean(),
+          held_out: zod.union([
+            zod.object({
+              evaluation_id: zod.guid(),
+              lock: zod.guid(),
+              state: zod.string().min(1),
+              checkpoint: zod.string().min(1),
+              pass_rate: zod.number(),
+              ci95: zod.array(zod.number()),
+              coverage_too_low: zod.boolean(),
+            }),
+            zod.null(),
+          ]),
+          started_at: zod.iso.datetime({ offset: true }),
+          ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
         }),
-        started_at: zod.iso.datetime({ offset: true }),
-        ended_at: zod.iso.datetime({ offset: true }),
-      }),
+        zod.null(),
+      ]),
     }),
   ),
 });
@@ -108381,7 +108430,7 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
-    delta: zod.number(),
+    delta: zod.union([zod.number(), zod.null()]),
     verdict: zod
       .string()
       .min(1)
@@ -108390,11 +108439,14 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
       ),
     training: zod
       .object({
-        delta: zod
-          .number()
-          .describe(
-            "Last run's training pass rate minus the first's; null when either has none scored.",
-          ),
+        delta: zod.union([
+          zod
+            .number()
+            .describe(
+              "Last run's training pass rate minus the first's; null when either has none scored.",
+            ),
+          zod.null(),
+        ]),
         verdict: zod
           .enum(["improved", "worse", "not enough to tell"])
           .describe(
@@ -108632,37 +108684,43 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
-      lock: zod
-        .object({
-          id: zod.guid(),
-          label: zod.string().min(1),
-          locked_at: zod.iso.datetime({ offset: true }),
-          unlocked_at: zod.iso.datetime({ offset: true }),
-        })
-        .describe(
-          "The lock the run's first attempt was played on; null before any attempt.",
-        ),
+      lock: zod.union([
+        zod
+          .object({
+            id: zod.guid(),
+            label: zod.string().min(1),
+            locked_at: zod.iso.datetime({ offset: true }),
+            unlocked_at: zod.iso.datetime({ offset: true }),
+          })
+          .describe(
+            "The lock the run's first attempt was played on; null before any attempt.",
+          ),
+        zod.null(),
+      ]),
       rounds: zod.number(),
-      last_checkpoint: zod.string().min(1),
+      last_checkpoint: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
       not_scored: zod.number(),
-      training_pass_rate: zod.number(),
+      training_pass_rate: zod.union([zod.number(), zod.null()]),
       trend: zod.array(zod.number()),
-      credits: zod.string().min(1),
+      credits: zod.union([zod.string().min(1), zod.null()]),
       credits_partial: zod.boolean(),
-      held_out: zod.object({
-        evaluation_id: zod.guid(),
-        lock: zod.guid(),
-        state: zod.string().min(1),
-        checkpoint: zod.string().min(1),
-        pass_rate: zod.number(),
-        ci95: zod.array(zod.number()),
-        coverage_too_low: zod.boolean(),
-      }),
+      held_out: zod.union([
+        zod.object({
+          evaluation_id: zod.guid(),
+          lock: zod.guid(),
+          state: zod.string().min(1),
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.number(),
+          ci95: zod.array(zod.number()),
+          coverage_too_low: zod.boolean(),
+        }),
+        zod.null(),
+      ]),
       started_at: zod.iso.datetime({ offset: true }),
-      ended_at: zod.iso.datetime({ offset: true }),
+      ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -108678,16 +108736,19 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
-  lock: zod
-    .object({
-      id: zod.guid(),
-      label: zod.string().min(1),
-      locked_at: zod.iso.datetime({ offset: true }),
-      unlocked_at: zod.iso.datetime({ offset: true }),
-    })
-    .describe(
-      "The lock the run's first attempt was played on; null before any attempt.",
-    ),
+  lock: zod.union([
+    zod
+      .object({
+        id: zod.guid(),
+        label: zod.string().min(1),
+        locked_at: zod.iso.datetime({ offset: true }),
+        unlocked_at: zod.iso.datetime({ offset: true }),
+      })
+      .describe(
+        "The lock the run's first attempt was played on; null before any attempt.",
+      ),
+    zod.null(),
+  ]),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -108808,11 +108869,14 @@ export const SimulateApiRlUiSupportListParams = zod.object({
 
 export const SimulateApiRlUiSupportListResponse = zod.object({
   locked: zod.boolean(),
-  lock: zod.object({
-    label: zod.string().min(1),
-    train_tasks: zod.number(),
-    test_tasks: zod.number(),
-  }),
+  lock: zod.union([
+    zod.object({
+      label: zod.string().min(1),
+      train_tasks: zod.number(),
+      test_tasks: zod.number(),
+    }),
+    zod.null(),
+  ]),
   outside_agent: zod.object({
     supported: zod.boolean(),
     reason_code: zod.string().min(1),
