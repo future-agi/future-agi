@@ -1408,6 +1408,125 @@ class TestDatasetExperimentsView:
         assert cell_obj["metadata"]["response_time_ms"] == 123
         assert cell_obj["metadata"]["token_count"] == 7
 
+    def test_errored_experiment_eval_column_status_and_error_counts(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        experiment,
+        experiment_dataset,
+    ):
+        """OME-2650 item 4: DatasetExperimentsView surfaces column Failed /
+        PartialCompleted status plus error/total cell counts once an experiment
+        eval finishes, while keeping Running during active re-runs."""
+        tpl = EvalTemplate.objects.create(
+            name="exp-errored-eval-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={"required_keys": ["output"]},
+        )
+        run_metric = UserEvalMetric.objects.create(
+            name="Judge Run Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.COMPLETED.value,
+        )
+        base_metric = UserEvalMetric.objects.create(
+            name="Base Judge Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.COMPLETED.value,
+        )
+        experiment.user_eval_template_ids.add(run_metric, base_metric)
+        experiment.experiments_datasets.add(experiment_dataset)
+
+        row1 = Row.objects.create(dataset=dataset, order=0)
+        run_eval_col = Column.objects.create(
+            name="Judge Run Eval",
+            dataset=dataset,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{experiment_dataset.id}-sourceid-{run_metric.id}",
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        run_eval_col.experiments_dataset_column.add(experiment_dataset)
+        Cell.objects.create(
+            dataset=dataset,
+            row=row1,
+            column=run_eval_col,
+            status=CellStatus.ERROR.value,
+        )
+
+        base_eval_col = Column.objects.create(
+            name="Base Judge Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(base_metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        Cell.objects.create(
+            dataset=dataset,
+            row=row1,
+            column=base_eval_col,
+            status=CellStatus.ERROR.value,
+        )
+
+        def get_cols():
+            resp = auth_client.get(f"/model-hub/experiments/{experiment.id}/")
+            assert resp.status_code == status.HTTP_200_OK
+            by_id = {c["id"]: c for c in resp.json()["result"]["column_config"]}
+            return by_id[str(run_eval_col.id)], by_id[str(base_eval_col.id)]
+
+        run_cfg, base_cfg = get_cols()
+        assert run_cfg["status"] == StatusType.FAILED.value
+        assert run_cfg["metadata"] == {"error_count": 1, "cell_count": 1}
+        assert base_cfg["status"] == StatusType.FAILED.value
+        assert base_cfg["metadata"] == {"error_count": 1, "cell_count": 1}
+
+        # ExperimentEvaluation metric status (e.g. finalized directly by EDT
+        # column completion) still surfaces Failed rather than ExperimentEvaluation.
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.EXPERIMENT_EVALUATION.value
+        )
+        run_cfg_exp_state, _ = get_cols()
+        assert run_cfg_exp_state["status"] == StatusType.FAILED.value
+
+        # Mixed pass + error cells -> PartialCompleted with accurate counts.
+        row2 = Row.objects.create(dataset=dataset, order=1)
+        Cell.objects.create(
+            dataset=dataset,
+            row=row2,
+            column=run_eval_col,
+            status=CellStatus.PASS.value,
+            value="0.9",
+        )
+        Column.objects.filter(id=run_eval_col.id).update(
+            status=StatusType.PARTIAL_COMPLETED.value
+        )
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.COMPLETED.value
+        )
+        partial_cfg, _ = get_cols()
+        assert partial_cfg["status"] == StatusType.PARTIAL_COMPLETED.value
+        assert partial_cfg["metadata"] == {"error_count": 1, "cell_count": 2}
+
+        # Active re-run keeps showing Running without stale failure counts.
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.RUNNING.value
+        )
+        rerun_cfg, _ = get_cols()
+        assert rerun_cfg["status"] == StatusType.RUNNING.value
+        assert "metadata" not in rerun_cfg
+
 
 # ==================== ExperimentStatsView Tests ====================
 
@@ -1742,6 +1861,46 @@ class TestAddExperimentEvalView:
         ).exists()
         assert not UserEvalMetric.objects.filter(
             name="saved-tmpl-bad-col-eval", source_id=str(exp.id)
+        ).exists()
+
+    def test_add_experiment_eval_save_as_template_missing_required_key_saves_no_template(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+    ):
+        """Missing required mapping keys must fail before save_as_template
+        persists a new EvalTemplate so retries do not hit EVAL_NAME_EXISTS."""
+        tpl = EvalTemplate.objects.create(
+            name="requires-context-tpl",
+            organization=organization,
+            workspace=workspace,
+            config={"required_keys": ["context"], "output": "score"},
+        )
+        exp = ExperimentsTable.objects.create(
+            name="Missing Key Save Template Exp",
+            dataset=dataset,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            {
+                "name": "saved-tmpl-missing-key-eval",
+                "template_id": str(tpl.id),
+                "save_as_template": True,
+                "config": {"mapping": {"output": str(output_column.id)}},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not EvalTemplate.no_workspace_objects.filter(
+            name="saved-tmpl-missing-key-eval", deleted=False
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            name="saved-tmpl-missing-key-eval", source_id=str(exp.id)
         ).exists()
 
 
@@ -4115,3 +4274,23 @@ class TestExperimentDatasetStatusCascade:
         assert check_and_update_experiment_dataset_status(experiment_dataset.id) is True
         col.refresh_from_db()
         assert col.status == StatusType.PARTIAL_COMPLETED.value
+
+    def test_check_experiment_status_preserves_errored_eval_column_status(
+        self, experiment_dataset, eval_cells
+    ):
+        from model_hub.views.experiment_runner import (
+            check_and_update_experiment_status,
+        )
+
+        col = eval_cells[0].column
+        col.status = StatusType.RUNNING.value
+        col.save(update_fields=["status"])
+        Cell.objects.filter(column=col, deleted=False).update(
+            status=CellStatus.ERROR.value
+        )
+
+        assert (
+            check_and_update_experiment_status(experiment_dataset.experiment_id) is True
+        )
+        col.refresh_from_db()
+        assert col.status == StatusType.FAILED.value

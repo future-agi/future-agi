@@ -14379,6 +14379,10 @@ export type ExperimentTableRowsColumnConfigApiChoicesMap = {
   [key: string]: unknown;
 };
 
+export type ExperimentTableRowsColumnConfigApiMetadata = {
+  [key: string]: unknown;
+};
+
 export interface ExperimentTableRowsColumnConfigApi {
   /** @minLength 1 */
   id: string;
@@ -14395,6 +14399,7 @@ export interface ExperimentTableRowsColumnConfigApi {
   output_type?: string;
   eval_template_id?: string;
   source_id?: string;
+  metadata?: ExperimentTableRowsColumnConfigApiMetadata;
   is_agent?: boolean;
   is_final?: boolean;
 }

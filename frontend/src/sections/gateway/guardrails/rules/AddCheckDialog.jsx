@@ -235,7 +235,9 @@ function CheckCatalogCard({ entry, onSelect }) {
         },
       }}
     >
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}>
+      <Box
+        sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}
+      >
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.25 }}>
           <CheckAvatar entry={entry} size={34} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -338,10 +340,8 @@ function CheckCatalogCard({ entry, onSelect }) {
                 theme.palette.status?.discovery?.fg ||
                 (isDark ? "text.primary" : "primary.dark"),
               border: "1px solid",
-              borderColor:
-                theme.palette.status?.discovery?.border || "divider",
-              bgcolor:
-                theme.palette.status?.discovery?.bg || "action.selected",
+              borderColor: theme.palette.status?.discovery?.border || "divider",
+              bgcolor: theme.palette.status?.discovery?.bg || "action.selected",
             }}
           >
             First-party
@@ -391,6 +391,13 @@ CheckCatalogCard.propTypes = {
 function RailItem({ active, icon, label, count, highlight = false, onClick }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
+  const activeAccent =
+    theme.palette.status?.discovery?.fg ||
+    (isDark ? "text.primary" : "primary.dark");
+  const activeCountBg = isDark
+    ? theme.palette.status?.discovery?.bg ||
+      alpha(theme.palette.primary.main, 0.22)
+    : alpha(theme.palette.primary.main, 0.14);
 
   return (
     <ButtonBase
@@ -409,7 +416,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
         bgcolor: active
           ? alpha(theme.palette.primary.main, isDark ? 0.18 : 0.1)
           : "transparent",
-        color: active ? "primary.main" : "text.primary",
+        color: active ? activeAccent : "text.primary",
         "&:hover": {
           bgcolor: active
             ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.13)
@@ -425,11 +432,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          color: active
-            ? "primary.main"
-            : highlight
-              ? "primary.main"
-              : "text.secondary",
+          color: active || highlight ? activeAccent : "text.secondary",
         }}
       >
         {icon}
@@ -441,7 +444,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           minWidth: 0,
           fontSize: 12.5,
           fontWeight: active ? 600 : highlight ? 600 : 500,
-          color: active ? "primary.main" : "text.primary",
+          color: active ? activeAccent : "text.primary",
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",
@@ -451,6 +454,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
       </Typography>
       <Box
         component="span"
+        data-testid={active ? "rail-count-active" : "rail-count"}
         sx={{
           px: 0.75,
           py: 0.1,
@@ -460,9 +464,9 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           fontSize: 11,
           fontWeight: 600,
           lineHeight: 1.45,
-          color: active ? "primary.main" : "text.secondary",
+          color: active ? activeAccent : "text.secondary",
           bgcolor: active
-            ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.14)
+            ? activeCountBg
             : isDark
               ? alpha(theme.palette.common.white, 0.07)
               : alpha(theme.palette.grey[500], 0.12),
@@ -512,7 +516,10 @@ function ActionSelectorCards({
           display: "grid",
           gridTemplateColumns: {
             xs: "1fr",
-            sm: choices.length === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))",
+            sm:
+              choices.length === 3
+                ? "repeat(3, minmax(0, 1fr))"
+                : "repeat(2, minmax(0, 1fr))",
           },
           gap: 1.25,
         }}
@@ -522,22 +529,30 @@ function ActionSelectorCards({
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
             theme.palette[toneKey]?.main || theme.palette.primary.main;
-          const enabledChoices = choices.filter((c) => !disabled && !c.disabled);
+          const enabledChoices = choices.filter(
+            (c) => !disabled && !c.disabled,
+          );
           const firstEnabledValue = enabledChoices[0]?.value;
           const tabIndex =
-            selected || (!choices.some((c) => c.value === value) && choice.value === firstEnabledValue)
+            selected ||
+            (!choices.some((c) => c.value === value) &&
+              choice.value === firstEnabledValue)
               ? 0
               : -1;
 
           const handleRadioKeyDown = (event) => {
             if (disabled || enabledChoices.length === 0) return;
-            const currentPos = enabledChoices.findIndex((c) => c.value === choice.value);
+            const currentPos = enabledChoices.findIndex(
+              (c) => c.value === choice.value,
+            );
             if (currentPos < 0) return;
             let nextPos = null;
             if (event.key === "ArrowRight" || event.key === "ArrowDown") {
               nextPos = (currentPos + 1) % enabledChoices.length;
             } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-              nextPos = (currentPos - 1 + enabledChoices.length) % enabledChoices.length;
+              nextPos =
+                (currentPos - 1 + enabledChoices.length) %
+                enabledChoices.length;
             } else if (event.key === "Home") {
               nextPos = 0;
             } else if (event.key === "End") {
@@ -854,8 +869,7 @@ export default function AddCheckDialog({
     !scoresOneOnMatch(selectedEntry.name, null);
   const selectedFields = selectedEntry?.fields || [];
 
-  const updateValues = (patch) =>
-    setValues((prev) => ({ ...prev, ...patch }));
+  const updateValues = (patch) => setValues((prev) => ({ ...prev, ...patch }));
   const updateField = (key, val) =>
     setValues((prev) => ({
       ...prev,
@@ -914,10 +928,7 @@ export default function AddCheckDialog({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                bgcolor: alpha(
-                  theme.palette.primary.main,
-                  isDark ? 0.2 : 0.1,
-                ),
+                bgcolor: alpha(theme.palette.primary.main, isDark ? 0.2 : 0.1),
                 color: "primary.main",
                 flexShrink: 0,
                 mt: 0.15,
@@ -973,7 +984,7 @@ export default function AddCheckDialog({
                 <InputAdornment position="end">
                   <Typography
                     variant="caption"
-                    color="text.disabled"
+                    color="text.secondary"
                     sx={{ fontSize: 11.5, fontWeight: 500 }}
                   >
                     {unconfigured.length} available
@@ -1172,7 +1183,7 @@ export default function AddCheckDialog({
             >
               <Typography
                 variant="overline"
-                color="text.disabled"
+                color="text.secondary"
                 sx={{
                   px: 1,
                   pt: 0.25,
@@ -1221,7 +1232,7 @@ export default function AddCheckDialog({
 
               <Typography
                 variant="overline"
-                color="text.disabled"
+                color="text.secondary"
                 sx={{
                   px: 1,
                   pt: 0.25,
@@ -1359,6 +1370,7 @@ export default function AddCheckDialog({
                     </Typography>
                     <Box
                       component="span"
+                      data-testid={`group-count-${group.id}`}
                       sx={{
                         px: 0.75,
                         py: 0.1,
@@ -1588,7 +1600,9 @@ export default function AddCheckDialog({
                       borderRadius: 99,
                       fontSize: 12,
                       fontWeight: 600,
-                      color: "primary.main",
+                      color:
+                        theme.palette.status?.discovery?.fg ||
+                        (isDark ? "text.primary" : "primary.dark"),
                       bgcolor: alpha(
                         theme.palette.primary.main,
                         isDark ? 0.18 : 0.1,

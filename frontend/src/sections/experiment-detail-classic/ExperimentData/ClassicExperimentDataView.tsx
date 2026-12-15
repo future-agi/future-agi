@@ -177,7 +177,9 @@ function ClassicExperimentDataViewInner() {
   >({
     queryKey: ["experiment-classic-detail", experimentId],
     queryFn: () =>
-      axios.get(endpoints.develop.experiment.getExperimentDetails(experimentId)),
+      axios.get(
+        endpoints.develop.experiment.getExperimentDetails(experimentId),
+      ),
     enabled: Boolean(experimentId),
     select: (res) => res?.data?.result,
     refetchOnWindowFocus: false,
@@ -416,12 +418,19 @@ function ClassicExperimentDataViewInner() {
                 (child) => !(child?.col?.isAgent && !child?.col?.isFinal),
               );
           if (children.length > 0 && children[0].col?.group) {
+            const primaryCol =
+              children.find(
+                (child) =>
+                  !child?.col?.name?.endsWith("-reason") &&
+                  child?.col?.origin_type !== "evaluation_reason",
+              ) || children[0];
             groupedColumns.push({
-              headerName: children[0].col.group.name,
+              headerName: primaryCol.col.group.name,
               headerGroupComponent: CustomExperimentGroupHeader,
               children,
               headerGroupComponentParams: {
-                group: children[0].col.group,
+                group: primaryCol.col.group,
+                col: primaryCol.col,
               },
               headerClass: commonHeaderClass,
             });
