@@ -6,6 +6,7 @@ Old endpoints remain untouched until Phase 4 cutover.
 """
 
 from collections.abc import Mapping
+from functools import partial
 
 import structlog
 from django.conf import settings
@@ -1690,6 +1691,17 @@ class MemberRemoveAPIView(APIView):
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
+                    from accounts.key_cache import publish_key_revocation
+                    from accounts.models.user import OrgApiKey
+
+                    for api_key, secret_key in OrgApiKey.no_workspace_objects.filter(
+                        user_id=target_account.id,
+                        organization=organization,
+                    ).values_list("api_key", "secret_key"):
+                        if api_key and secret_key:
+                            transaction.on_commit(
+                                partial(publish_key_revocation, api_key, secret_key)
+                            )
                     audit_role = target_account.organization_role or "Member"
                     audit_level: int | None = legacy_target_level
                 else:
@@ -1754,6 +1766,24 @@ class MemberRemoveAPIView(APIView):
                         # Removal ends any invite still open for this person here, so
                         # a later invite starts fresh and brings a removed member back.
                         pending_invites.update(status=InviteStatus.CANCELLED)
+
+                        # Evict cached collector snapshots for this member's personal
+                        # keys in this organization on commit without affecting keys
+                        # held in other organizations.
+                        from accounts.key_cache import publish_key_revocation
+                        from accounts.models.user import OrgApiKey
+
+                        for (
+                            api_key,
+                            secret_key,
+                        ) in OrgApiKey.no_workspace_objects.filter(
+                            user_id=target_membership.user_id,
+                            organization=organization,
+                        ).values_list("api_key", "secret_key"):
+                            if api_key and secret_key:
+                                transaction.on_commit(
+                                    partial(publish_key_revocation, api_key, secret_key)
+                                )
 
                     audit_role = target_membership.role
                     audit_level = target_membership.level
