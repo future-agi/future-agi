@@ -276,7 +276,10 @@ class TestExperimentsTableView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             response = auth_client.post(
                 "/model-hub/experiments/",
@@ -474,7 +477,10 @@ class TestExperimentRerunView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             pre_resp = auth_client.post(
                 "/model-hub/experiments/re-run/",
@@ -522,7 +528,10 @@ class TestExperimentRerunView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
@@ -2174,7 +2183,10 @@ class TestRunAdditionalEvaluationsView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",

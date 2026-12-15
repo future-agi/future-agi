@@ -435,7 +435,6 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
             "cdc_004_call_execution_fields.sql",
             "cdc_005_eval_logger_retry_fields.sql",
             "cdc_006_datasets_experiments_v2_fields.sql",
-        "cdc_006_datasets_experiments_v2_fields.sql",
         )
         for table, col in upgrade.MIGRATIONS[name]
     ]

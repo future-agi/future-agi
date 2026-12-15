@@ -1752,9 +1752,12 @@ def source_client():
                 "pass_rate": "Nullable(Decimal(5,2))",
             }.get(
                 column,
-                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS, **EVAL_LOGGER_FIELDS, **DATASETS_V2_FIELDS}.get(
-                    (name, column), ("String",)
-                )[0],
+                {
+                    **AGENT_FIELDS,
+                    **CALL_EXECUTION_FIELDS,
+                    **EVAL_LOGGER_FIELDS,
+                    **DATASETS_V2_FIELDS,
+                }.get((name, column), ("String",))[0],
             )
             fields.append((column, data_type))
         profiles[name] = core.SourceTable(tuple(fields), ("id",))

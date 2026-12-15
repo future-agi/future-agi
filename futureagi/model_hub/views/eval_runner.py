@@ -26,10 +26,6 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.run_prompt.litellm_models import (
-    InvalidCustomModelKeyError,
-    LiteLLMModelManager,
-)
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 try:
@@ -97,7 +93,6 @@ from model_hub.services.http_evaluation_fence import (
     http_evaluation_write,
 )
 from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE
-from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 from model_hub.utils.eval_cell_status import prior_score_value
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,

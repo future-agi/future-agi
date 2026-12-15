@@ -1568,11 +1568,6 @@ class QueueArchiveResponseSerializer(serializers.Serializer):
     result = QueueArchiveResultSerializer()
 
 
-class QueueRemoveMemberResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField(default=True)
-    result = QueueRemoveMemberResultSerializer()
-
-
 class QueueAddItemsErrorSerializer(serializers.Serializer):
     error = serializers.CharField()
     source_type = serializers.CharField(required=False)

@@ -4086,7 +4086,10 @@ class AddExperimentEvalView(APIView):
             ):
                 return self._gm.bad_request(EXTERNAL_TEMPLATE_REFUSAL)
             workspace = request_workspace(request)
-            if _scoped_eval_template(organization, template_id, request=request) is None:
+            if (
+                _scoped_eval_template(organization, template_id, request=request)
+                is None
+            ):
                 return self._gm.not_found("Eval template not found")
             # Resolve the requested version against the accessible template before
             # any template/metric write, just as experiment creation does.

@@ -533,7 +533,8 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
                         id=col_id, status=StatusType.RUNNING.value, deleted=False
                     ).update(status=StatusType.COMPLETED.value)
                     logger.info(
-                        f"Updated column {col_id} to COMPLETED (no running cells)"
+                        "experiment_column_completed_no_running_cells",
+                        column_id=str(col_id),
                     )
 
         # Re-check: Single bulk query to check if any columns are still RUNNING

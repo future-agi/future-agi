@@ -75,7 +75,11 @@ def _request_workspace_filter(request, field_name="workspace"):
 
         # An authenticated empty scope matches nothing; otherwise every
         # workspace for an organization Admin or Owner, else none.
-        return empty_workspace_filter() if workspace_scope_is_empty() else no_workspace_q(request)
+        return (
+            empty_workspace_filter()
+            if workspace_scope_is_empty()
+            else no_workspace_q(request)
+        )
 
     if getattr(workspace, "is_default", False):
         return (
@@ -152,8 +156,6 @@ def _synthetic_credentials_refusal(gm, request, organization):
             code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
         )
     return None
-
-
 
 
 class CreateSyntheticDataset(APIView):

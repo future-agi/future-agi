@@ -14,6 +14,81 @@ except ImportError:
         pg_raw_scored_sql,
     )
 
+# Shared SQL expression for calculating model costs
+# This prevents duplication and ensures consistency across all cost calculations
+MODEL_COST_CALCULATION_SQL = """
+    CASE
+        -- GPT-4o models
+        WHEN os.model IN (
+            'gpt-4o',
+            'gpt-4o-audio-preview',
+            'gpt-4o-2024-11-20',
+            'gpt-4o-2024-08-06'
+        ) THEN (os.prompt_tokens * 0.0025 / 1000) + (os.completion_tokens * 0.01 / 1000)
+        WHEN os.model = 'gpt-4o-2024-05-13'
+            THEN (os.prompt_tokens * 0.005 / 1000) + (os.completion_tokens * 0.015 / 1000)
+
+        -- GPT-4o-mini models
+        WHEN os.model IN (
+            'gpt-4o-mini',
+            'gpt-4o-mini-2024-07-18'
+        ) THEN (os.prompt_tokens * 0.00015 / 1000) + (os.completion_tokens * 0.0006 / 1000)
+
+        -- O1 models
+        WHEN os.model IN (
+            'o1',
+            'o1-2024-12-17',
+            'o1-preview',
+            'o1-preview-2024-09-12'
+        ) THEN (os.prompt_tokens * 0.015 / 1000) + (os.completion_tokens * 0.06 / 1000)
+        WHEN os.model IN (
+            'o1-mini',
+            'o1-mini-2024-09-12'
+        ) THEN (os.prompt_tokens * 0.003 / 1000) + (os.completion_tokens * 0.012 / 1000)
+
+        -- GPT-4 models
+        WHEN os.model = 'chatgpt-4o-latest'
+            THEN (os.prompt_tokens * 0.005 / 1000) + (os.completion_tokens * 0.015 / 1000)
+        WHEN os.model IN (
+            'gpt-4-turbo',
+            'gpt-4-turbo-2024-04-09'
+        ) THEN (os.prompt_tokens * 0.01 / 1000) + (os.completion_tokens * 0.03 / 1000)
+        WHEN os.model = 'gpt-4'
+            THEN (os.prompt_tokens * 0.03 / 1000) + (os.completion_tokens * 0.06 / 1000)
+        WHEN os.model = 'gpt-4-32k'
+            THEN (os.prompt_tokens * 0.06 / 1000) + (os.completion_tokens * 0.12 / 1000)
+        WHEN os.model IN (
+            'gpt-4-0125-preview',
+            'gpt-4-1106-preview',
+            'gpt-4-vision-preview'
+        ) THEN (os.prompt_tokens * 0.01 / 1000) + (os.completion_tokens * 0.03 / 1000)
+
+        -- GPT-3.5 models
+        WHEN os.model = 'gpt-3.5-turbo-0125'
+            THEN (os.prompt_tokens * 0.0005 / 1000) + (os.completion_tokens * 0.0015 / 1000)
+        WHEN os.model = 'gpt-3.5-turbo-instruct'
+            THEN (os.prompt_tokens * 0.0015 / 1000) + (os.completion_tokens * 0.002 / 1000)
+        WHEN os.model = 'gpt-3.5-turbo-1106'
+            THEN (os.prompt_tokens * 0.001 / 1000) + (os.completion_tokens * 0.002 / 1000)
+        WHEN os.model IN (
+            'gpt-3.5-turbo-0613',
+            'gpt-3.5-turbo-0301'
+        ) THEN (os.prompt_tokens * 0.0015 / 1000) + (os.completion_tokens * 0.002 / 1000)
+        WHEN os.model = 'gpt-3.5-turbo-16k-0613'
+            THEN (os.prompt_tokens * 0.003 / 1000) + (os.completion_tokens * 0.004 / 1000)
+
+        -- Other models
+        WHEN os.model = 'davinci-002'
+            THEN (os.prompt_tokens * 0.002 / 1000) + (os.completion_tokens * 0.002 / 1000)
+        WHEN os.model = 'babbage-002'
+            THEN (os.prompt_tokens * 0.0004 / 1000) + (os.completion_tokens * 0.0004 / 1000)
+
+        -- Default to gpt-4o-mini pricing for unknown models
+        ELSE (os.prompt_tokens * 0.00015 / 1000) + (os.completion_tokens * 0.0006 / 1000)
+    END
+"""
+
+
 # Sort column ids the Evaluations > Usage grid sends, mapped to the fixed
 # expression ``get_all_templates`` orders by. No other value reaches its SQL.
 EVAL_TEMPLATE_SORT_COLUMNS = {
