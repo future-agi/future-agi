@@ -725,6 +725,8 @@ class WorkspaceInviteAPIView(APIView):
                             continue
 
                         # Create new user for this organization
+                        if first_workspace is None:
+                            continue
                         try:
                             username = email.split("@")[0]
                             name = re.sub(r"[0-9._-]+", " ", username)
@@ -802,7 +804,7 @@ class WorkspaceInviteAPIView(APIView):
                                 }
                             )
 
-                        except Exception as e:
+                        except (OSError, RuntimeError, ValueError, TypeError) as e:
                             logger.error(
                                 "workspace_invite_new_member_failed",
                                 organization_id=str(organization.id),
@@ -817,7 +819,12 @@ class WorkspaceInviteAPIView(APIView):
                         for subject, template, ctx, recipients in emails_to_send:
                             try:
                                 email_helper(subject, template, ctx, recipients)
-                            except Exception as exc:
+                            except (
+                                OSError,
+                                RuntimeError,
+                                ValueError,
+                                TypeError,
+                            ) as exc:
                                 logger.error(
                                     "workspace_invite_email_failed",
                                     organization_id=str(organization.id),
