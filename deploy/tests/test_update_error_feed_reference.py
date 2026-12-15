@@ -343,6 +343,14 @@ class ErrorFeedReferenceTests(unittest.TestCase):
         self.assertFalse(hasattr(driver,'_error_feed_reference_pending'))
         self.assertFalse(hasattr(driver,'_error_feed_reference'))
 
+    def test_prepare_allows_only_reviewed_post_0117_optional_fields(self):
+        self.assertIn('optional_fields={', s.ERROR_FEED_REFERENCE_PREPARE)
+        self.assertIn('required<={f.name for f in model._meta.concrete_fields}<=allowed', s.ERROR_FEED_REFERENCE_PREPARE)
+        for field in ('status_origin', 'status_changed_at', 'status_changed_by',
+                'status_revision', 'escalation_state', 'escalation_next_evaluation_at',
+                'occurred_at', 'occurrence_time_source'):
+            self.assertIn(field, s.ERROR_FEED_REFERENCE_PREPARE)
+
 
 if __name__ == '__main__':
     unittest.main()

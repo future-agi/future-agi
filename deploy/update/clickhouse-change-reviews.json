@@ -52,7 +52,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
       "before_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
-      "after_sha256": "9c1ad7b5671fffb17e83982091e97b4484747419a09644233df23234a6cadd56",
+      "after_sha256": "2aae32595156d9b3cc41b1be07ca0e51b6bbb4bb3762cbb6219764fb297e117c",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [

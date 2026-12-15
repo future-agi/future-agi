@@ -71,6 +71,7 @@ def test_startup_tighten_swallows_urllib3_max_retry_error(monkeypatch):
     from unittest.mock import MagicMock
 
     import urllib3
+
     from tfc.utils import storage_client
 
     storage_client._checked_bucket_policies.discard("offline-bucket")

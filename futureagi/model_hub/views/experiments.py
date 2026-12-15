@@ -3582,6 +3582,21 @@ class AddExperimentEvalView(APIView):
             # no template behind to block a retry with the same name.
             eval_dataset = experiment.snapshot_dataset or experiment.dataset
             raw_config = validated_data.get("config") or {}
+            if (
+                experiment.snapshot_dataset_id
+                and isinstance(raw_config, dict)
+                and isinstance(raw_config.get("mapping"), dict)
+            ):
+                column_mapping = _build_column_mapping_from_snapshot(
+                    experiment.snapshot_dataset
+                )
+                if column_mapping:
+                    raw_config = {
+                        **raw_config,
+                        "mapping": _translate_eval_mapping(
+                            raw_config["mapping"], column_mapping
+                        ),
+                    }
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
@@ -3625,7 +3640,7 @@ class AddExperimentEvalView(APIView):
                 )
                 new_config = template.config
                 runtime_config = normalize_eval_runtime_config(
-                    template.config, validated_data.get("config", {})
+                    template.config, raw_config
                 )
                 input_config = runtime_config.get("config", {})
                 input_params = runtime_config.get("params", {})
@@ -3641,11 +3656,11 @@ class AddExperimentEvalView(APIView):
                 template_id = new_template.id
                 template = new_template
 
-            logger.info(f"CONFIG: {validated_data.get('config')}")
+            logger.info("CONFIG: %s", raw_config)
             selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                    selected_template.config, raw_config
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
             except ValueError as e:

@@ -1744,6 +1744,54 @@ class TestAddExperimentEvalView:
             name="saved-tmpl-bad-col-eval", source_id=str(exp.id)
         ).exists()
 
+    def test_add_experiment_eval_translates_source_column_to_snapshot_column(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 4",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_col = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 4",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=snapshot_col,
+            status=StatusType.COMPLETED.value,
+        )
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "translated-col-eval",
+                    "template_id": str(eval_template.id),
+                    "config": {
+                        "mapping": {"output": str(output_column.id)},
+                        "params": {"min_words": 1, "max_words": 25},
+                    },
+                },
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="translated-col-eval", source_id=str(exp.id)
+        )
+        assert metric.config["mapping"]["output"] == str(snapshot_col.id)
+
 
 @pytest.fixture
 def own_knowledge_base(db, organization, workspace):

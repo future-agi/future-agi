@@ -667,16 +667,19 @@ def bootstrap_native(
             # Empty-server preflight cannot infer SELECT types before spans
             # exists. Verify that newly materialized prerequisite and all target
             # mappings before attaching any rollup/MV to future inserts.
-            if name == "spans" and "spans" in _inspect(client, database, definitions)[0]:
+            if (
+                name == "spans"
+                and "spans" in _inspect(client, database, definitions)[0]
+            ):
                 raise NativeBootstrapError(
                     "spans CREATE not visible; no rollup/MV creation attempted"
                 )
-        upgraded = ()
+        upgraded: tuple[str, ...] = ()
         if missing_span_cols:
             for statement in native_spans_upgrade_statements(database):
                 try:
                     client.command(statement)
-                except Exception:
+                except Exception:  # noqa: BLE001
                     raise NativeBootstrapError(
                         "native spans upgrade failed; partial state retained, no retry"
                     ) from None
