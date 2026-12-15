@@ -699,18 +699,17 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if rc.Metadata["account_pool_recorded"] == "true" {
 		return
 	}
-	rc.Metadata["account_pool_recorded"] = "true"
-
 	if err == nil && len(rc.Errors) > 0 {
 		err = rc.Errors[len(rc.Errors)-1]
 	}
+	// Gateway-local rate-limit refusals happen before dispatching to the
+	// pooled upstream account and must never cool down or mark the pool recorded.
+	if err != nil && (models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err)) {
+		return
+	}
+	rc.Metadata["account_pool_recorded"] = "true"
 
 	if err != nil {
-		// Gateway-local rate-limit refusals happen before dispatching to the
-		// pooled upstream account and must never cool down or poison the pool.
-		if models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err) {
-			return
-		}
 		status := explicitStatus
 		var hdrs http.Header
 		var apiErr *models.APIError

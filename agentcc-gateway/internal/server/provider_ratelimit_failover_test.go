@@ -989,3 +989,101 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 		t.Errorf("acct2 must NOT be cooling after gateway-local 429 blocked the hop")
 	}
 }
+
+// Regression test for r2: when a pooled primary fails (5xx) and model fallback
+// routes to a managed operator provider, stale account_pool_id metadata on rc
+// must NOT cause isOrgOwnedProvider to bypass the operator's provider rate limit.
+func TestProviderRateLimit_PoolToManagedModelFallbackEnforcesOperatorLimit(t *testing.T) {
+	var poolHits, managedHits atomic.Int32
+	poolUp := startNamedMockOpenAI(t, "pooled-xai", &poolHits, func(int32) int {
+		return http.StatusBadGateway
+	}, nil)
+	managedUp := startNamedMockOpenAI(t, "managed-openai", &managedHits, nil, nil)
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.RateLimiting.Enabled = true
+	cfg.Providers["xai"] = config.ProviderConfig{
+		BaseURL: poolUp.URL + "/v1", APIKey: "op-unused", APIFormat: "openai", Models: []string{"grok-4.5"},
+	}
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL: managedUp.URL + "/v1", APIKey: "op-openai", APIFormat: "openai", Models: []string{"gpt-4o"},
+		RateLimit: &config.ProviderRateLimitConfig{RPM: 1},
+	}
+	rawKey := "sk-agentcc-pool-to-managed-0123456789abcdef"
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name: "internal-pool", Key: rawKey, Owner: "admin", KeyType: "internal",
+		Metadata: map[string]string{"org_id": "org-pool-fb"},
+	}}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	tenants := tenant.NewStore()
+	_ = tenants.Set("org-pool-fb", &tenant.OrgConfig{
+		Routing: &tenant.RoutingConfig{
+			FallbackEnabled: true,
+			ModelFallbacks:  map[string][]string{"grok-4.5": {"gpt-4o"}},
+		},
+	})
+
+	limiter := ratelimit.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	rlPlugin := ratelimit.New(cfg.RateLimiting, keyStore, limiter)
+	t.Cleanup(rlPlugin.Stop)
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
+	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	srv.ready.Store(true)
+	t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+	caller := accountpool.Caller{WorkspaceID: "org-pool-fb", UserID: "admin", IsAdmin: true}
+	fb := false
+	strat := accountpool.StrategyPriorityFallback
+	if _, err := srv.accountPoolMgr.UpdatePolicy(caller, accountpool.UpdatePolicyRequest{
+		FallbackToBYOK: &fb, Strategy: &strat,
+	}); err != nil {
+		t.Fatalf("UpdatePolicy: %v", err)
+	}
+	if _, err := srv.accountPoolMgr.CreateAccount(caller, accountpool.CreateAccountRequest{
+		Provider: "xai", Label: "Primary", AuthType: accountpool.AuthTypeOAuth2,
+		Scope: accountpool.ScopeWorkspacePool, OAuthAccessToken: "oa-pool-fb-1",
+		Models: []string{"grok-4.5"}, Priority: 1,
+	}); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	send := func(model string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, model)))
+		req.Header.Set("Authorization", "Bearer "+rawKey)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	// Req #1: pooled xai fails 502 -> falls back to managed openai (gpt-4o) -> 200, spending operator RPM=1.
+	w1 := send("grok-4.5")
+	if w1.Code != http.StatusOK || !strings.Contains(w1.Body.String(), "from-managed-openai") {
+		t.Fatalf("req #1 (pool->managed fallback): %d %s, want 200 from-managed-openai", w1.Code, w1.Body.String())
+	}
+	// Req #2: pooled xai fails 502 -> fallback to managed openai MUST be refused by operator RPM=1
+	// (chainError surfaces primary's 502; managedHits must stay 1, never succeeding 200!).
+	w2 := send("grok-4.5")
+	if w2.Code == http.StatusOK {
+		t.Fatalf("req #2 (managed fallback over operator RPM=1) unexpectedly succeeded: %d %s", w2.Code, w2.Body.String())
+	}
+	if managedHits.Load() != 1 {
+		t.Fatalf("managed openai hits = %d, want 1 (operator RPM=1 bypassed on pool->managed fallback!)", managedHits.Load())
+	}
+	// Req #3: direct managed gpt-4o call gets 429 provider:openai, proving Req #1's
+	// pool->managed fallback charged the operator {prov:openai} bucket.
+	w3 := send("gpt-4o")
+	if w3.Code != http.StatusTooManyRequests || w3.Header().Get("x-agentcc-ratelimit-scope") != "provider:openai" {
+		t.Fatalf("req #3 (direct managed gpt-4o after fallback spent RPM=1): %d scope=%q %s, want 429 provider:openai",
+			w3.Code, w3.Header().Get("x-agentcc-ratelimit-scope"), w3.Body.String())
+	}
+}

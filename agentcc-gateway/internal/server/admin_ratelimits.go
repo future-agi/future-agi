@@ -22,15 +22,16 @@ func (h *Handlers) admitProviderRateLimit(ctx context.Context, rc *models.Reques
 // isOrgOwnedProvider reports whether adapter p is a customer BYOK / pooled
 // provider rather than the gateway operator's global provider instance for
 // providerID, so BYOK traffic never consumes or hits operator provider limits.
+// When p is non-nil, ownership is decided strictly by comparing p against the
+// operator registry instance so a failed pooled primary's stale account_pool_id
+// metadata never bypasses operator limits on a managed model fallback.
 func (h *Handlers) isOrgOwnedProvider(rc *models.RequestContext, providerID string, p any) bool {
-	if rc != nil && rc.Metadata != nil {
-		if rc.Metadata["account_pool_id"] != "" || rc.Metadata["org_provider"] == "true" {
-			return true
-		}
-	}
 	if h != nil && h.registry != nil && providerID != "" && p != nil {
 		global, ok := h.registry.GetProvider(providerID)
-		if !ok || any(global) != p {
+		return !ok || any(global) != p
+	}
+	if rc != nil && rc.Metadata != nil {
+		if rc.Metadata["account_pool_id"] != "" || rc.Metadata["org_provider"] == "true" {
 			return true
 		}
 	}
