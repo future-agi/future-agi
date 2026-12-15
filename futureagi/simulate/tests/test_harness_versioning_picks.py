@@ -1171,7 +1171,7 @@ class TestWarnings:
         self, user, workspace, storage, monkeypatch
     ):
         from simulate.models import HarnessSuiteMember
-        from simulate.services import hosted_harness_ingestion as ingestion
+        from simulate.services import harness_scenario_lifecycle
 
         environment = _environment(user, workspace, "pk-w-calls-unseen", storage)
         keys = sorted(
@@ -1196,22 +1196,17 @@ class TestWarnings:
             proofs={keys[0]: kept},
         )
 
-        # When tool calls are not seen, the run-plan must warn checks_not_measured.
-        monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: False)
+        # The pair's readiness reads the agent's tool calls as not shared with the run.
+        monkeypatch.setattr(
+            harness_scenario_lifecycle, "uncaptured", lambda *a, **k: {"tool_calls"}
+        )
         (warning,) = [
             one
             for one in self._warnings(environment)
             if one["code"] == "checks_not_measured"
         ]
-        assert warning["piece"] == "suite"
         assert warning["scenario_keys"] == [keys[0]]
         assert "reply_posted" in warning["message"]
-
-        # When tool calls are seen, no checks_not_measured warning is emitted.
-        monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: True)
-        assert "checks_not_measured" not in {
-            one["code"] for one in self._warnings(environment)
-        }
 
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage

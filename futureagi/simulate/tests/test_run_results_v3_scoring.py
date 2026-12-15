@@ -644,6 +644,27 @@ def test_the_runs_list_counts_a_trial_failed_only_by_unverified_checks_as_no_sco
     assert (outcome["outcome_status"], outcome["scored"]) == ("failed", 1)
 
 
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_passed_receipt_whose_call_has_no_score_as_no_score(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.services.harness_environment import receipt_outcome_counts
+    from simulate.tests.test_run_resume import _result
+
+    for call in calls:
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "no_score",
+        }
+        call.save(update_fields=["status", "call_metadata"])
+        _result(finished_run, call, status="passed")
+
+    tally = receipt_outcome_counts([finished_run.id])[finished_run.id]
+    assert tally["by_status"] == {"no_score": 2}
+
+
 def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
     task, own = sub_goal_entries(
         [

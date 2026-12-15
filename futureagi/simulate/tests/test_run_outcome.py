@@ -177,15 +177,3 @@ def test_the_analytics_and_runs_list_mappers_agree_on_a_run(
     )
 
     assert from_calls == from_receipts
-
-
-def test_receipt_outcome_expression_maps_passed_no_score_to_no_score():
-    from simulate.services.run_outcome import NO_SCORE, receipt_outcome_expressions
-
-    _, outcome = receipt_outcome_expressions()
-    no_score_when = next(
-        case for case in outcome.cases if case.result.value == NO_SCORE
-    )
-
-    assert ("status__in", ("passed", "failed")) in no_score_when.condition.children
-    assert ("call_outcome", NO_SCORE) in no_score_when.condition.children

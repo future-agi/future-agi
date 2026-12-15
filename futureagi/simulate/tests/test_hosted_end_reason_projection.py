@@ -38,7 +38,6 @@ def projected_call(monkeypatch):
     )
     return SimpleNamespace(
         call_metadata={},
-        provider_call_data=None,
         conversation_metrics_data={},
         ended_reason="old-reason",
         completed_at=None,
