@@ -850,8 +850,11 @@ its machine is isolated, has SSH off, has exactly the run's egress allowlist,
 has every HTTPS route behind a boxd sign-in and exposes no raw port.
 
 boxd sandboxes take no public callbacks. Each machine's HTTPS address
-requires a boxd sign-in and its SSH is off, the harness health check reports
-`public_ingress: false`, the hosted callback endpoint answers
+requires a boxd sign-in and its SSH is off, and the harness health check
+reports `public_ingress: false`. A job whose voice agent takes provider
+callbacks (agent mode `environment_backed` or `provider_import`) is refused
+when it is submitted or preflighted, with `422 ingress_unsupported`, before
+any sandbox starts. The hosted callback endpoint answers
 `501 ingress_unsupported`, and RL sessions answer `501 rl_ingress_unsupported`.
 
 To make the snapshot, create a new isolated machine (`--isolated`, or

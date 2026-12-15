@@ -7306,6 +7306,13 @@ class HostedHarnessGateway:
         # attempt or sandbox is created, whether or not the pause is on (a permanently
         # disallowed destination gets a permanent 422 rather than a transient 503 pause).
         refuse_disallowed_destination(job.payload)
+        # A job whose provider calls back into the sandbox needs public ingress; one queued
+        # under a provider without it stops here, before source, attempt or sandbox.
+        from simulate.services.hosted_harness_ingress import (
+            refuse_callbacks_without_ingress,
+        )
+
+        refuse_callbacks_without_ingress(job.payload)
         # A run or rerun that would call over the platform LiveKit project stops while
         # it is paused, before source, attempt or sandbox. Its credential names resolve
         # `auto` as the egress policy does; resolve_authored_connector below only ever

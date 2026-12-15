@@ -5678,6 +5678,9 @@ class HostedHarnessProvider:
             ]
         try:
             from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.hosted_harness_ingress import (
+                refuse_callbacks_without_ingress,
+            )
             from simulate.services.phone_telephony import (
                 refuse_while_platform_telephony_paused,
             )
@@ -5693,6 +5696,7 @@ class HostedHarnessProvider:
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             _refuse_unpaired_browser_build(connected_runtime, payload)
             # A replay answers with its job, whatever GitHub says now.
             replayed = find_replayed_job(
@@ -6142,7 +6146,10 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
-        from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.hosted_harness_ingress import (
+            _public_base_url,
+            refuse_callbacks_without_ingress,
+        )
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
@@ -6156,6 +6163,7 @@ class HostedHarnessProvider:
                 payload,
             )
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             organization = request_organization(request)
             if organization is not None:
                 _refuse_unpaired_browser_build(
