@@ -81,15 +81,18 @@ def billing(monkeypatch):
     monkeypatch.setitem(
         sys.modules, "ee.usage.services.metering", SimpleNamespace(check_usage=check)
     )
-    ledger = SimpleNamespace(
-        status=APICallStatusChoices.PROCESSING.value,
-        config="{}",
-        cost=0,
-        deducted_cost=0,
-        log_id="ledger-row",
-        save=MagicMock(),
-    )
-    log = MagicMock(return_value=ledger)
+
+    def _new_ledger(*_args, **_kwargs):
+        return SimpleNamespace(
+            status=APICallStatusChoices.PROCESSING.value,
+            config="{}",
+            cost=0,
+            deducted_cost=0,
+            log_id="ledger-row",
+            save=MagicMock(),
+        )
+
+    log = MagicMock(side_effect=_new_ledger)
     monkeypatch.setattr(
         "sdk.utils.evaluations.log_and_deduct_cost_for_api_request", log
     )
@@ -246,7 +249,7 @@ class TestSdkEvaluationHttpEndpointsFollowRequestOrganization:
         ids=["single", "batched"],
     )
     def test_http_async_new_eval_records_working_org_never_legacy_fk_org(
-        self, orgs, inputs, expected_count
+        self, orgs, inputs, expected_count, django_capture_on_commit_callbacks
     ):
         org_a, ws_a, org_b, ws_b = orgs
         _template(org_a, ws_a, eval_id=994010)
@@ -260,7 +263,11 @@ class TestSdkEvaluationHttpEndpointsFollowRequestOrganization:
                 patch(
                     "tfc.temporal.evaluations.start_evaluation_workflow"
                 ) as start_workflow,
+                patch(
+                    "tfc.temporal.evaluations.start_evaluation_batch_workflow"
+                ) as start_batch_workflow,
                 patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+                django_capture_on_commit_callbacks(execute=True),
             ):
                 response = APIClient().post(
                     NEW_EVAL_URL,
@@ -285,7 +292,16 @@ class TestSdkEvaluationHttpEndpointsFollowRequestOrganization:
         assert not Evaluation.no_workspace_objects.filter(
             user=user, organization=org_a
         ).exists()
-        assert start_workflow.call_count == expected_count
+        if expected_count == 1:
+            assert start_workflow.call_count == 1
+            start_batch_workflow.assert_not_called()
+        else:
+            start_workflow.assert_not_called()
+            start_batch_workflow.assert_called_once()
+            assert (
+                len(start_batch_workflow.call_args.kwargs["evaluation_ids"])
+                == expected_count
+            )
 
     def test_http_sync_new_eval_and_protect_use_working_org_never_legacy_fk_org(
         self, orgs, billing, monkeypatch
@@ -296,6 +312,10 @@ class TestSdkEvaluationHttpEndpointsFollowRequestOrganization:
         template_b = _template(org_b, ws_b, eval_id=994021)
         user = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
         key = user_key(user, org_b, ws_b)
+        monkeypatch.setattr(
+            "tfc.ee_gates.turing_oss_gate_response",
+            lambda *_args, **_kw: None,
+        )
         monkeypatch.setattr(
             "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
             lambda *args, **kwargs: {"total_cost": 0.0},

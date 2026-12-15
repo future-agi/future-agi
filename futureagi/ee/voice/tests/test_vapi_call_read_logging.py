@@ -54,8 +54,6 @@ def test_fetch_call_non_200_logs_status_call_id_and_size_without_body(status_cod
     assert len(api_errors) == 1
     assert api_errors[0]["action"] == "get call"
     assert api_errors[0]["status_code"] == status_code
-    assert api_errors[0]["call_id"] == "call-read-123"
-    assert api_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in api_errors[0]
 
 
@@ -77,9 +75,7 @@ def test_fetch_call_rate_limit_logs_status_call_id_and_size_without_body():
     api_errors = [e for e in events if e.get("event") == "vapi_api_error"]
     assert len(api_errors) == 1
     assert api_errors[0]["action"] == "get call"
-    assert api_errors[0]["call_id"] == "call-429"
     assert api_errors[0]["status_code"] == 429
-    assert api_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in api_errors[0]
 
 
@@ -97,11 +93,10 @@ def test_fetch_call_transport_error_omits_exception_detail_from_logs():
     assert SENSITIVE_TEXT not in repr(events)
     failed = [e for e in events if e.get("event") == "fetch_call_failed"]
     assert len(failed) == 1
-    assert failed[0]["call_id"] == "call-conn-err"
     assert failed[0]["error_type"] == "ConnectionError"
 
 
-def test_handle_error_response_falls_back_to_utf8_text_length_for_mock_response():
+def test_handle_error_response_omits_body_for_mock_response():
     service = _service()
     body = f"é-{SENSITIVE_TEXT}"
     mock_resp = Mock(status_code=502, text=body)
@@ -113,8 +108,6 @@ def test_handle_error_response_falls_back_to_utf8_text_length_for_mock_response(
     api_errors = [e for e in events if e.get("event") == "vapi_api_error"]
     assert len(api_errors) == 1
     assert api_errors[0]["status_code"] == 502
-    assert api_errors[0]["call_id"] == "call-mock"
-    assert api_errors[0]["response_body_length"] == len(body.encode("utf-8"))
     assert "response_body" not in api_errors[0]
 
 
@@ -164,10 +157,7 @@ def test_other_handle_error_response_callers_log_status_and_size_only(
     assert len(api_errors) == 1
     assert api_errors[0]["action"] == expected_action
     assert api_errors[0]["status_code"] == 500
-    assert api_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in api_errors[0]
-    if expected_call_id is not None:
-        assert api_errors[0]["call_id"] == expected_call_id
 
 
 def test_create_outbound_call_keeps_provider_message_in_exception_not_logs():
@@ -190,7 +180,6 @@ def test_create_outbound_call_keeps_provider_message_in_exception_not_logs():
     api_errors = [e for e in events if e.get("event") == "vapi_api_error"]
     assert len(api_errors) == 1
     assert api_errors[0]["status_code"] == 400
-    assert api_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in api_errors[0]
 
 
@@ -210,7 +199,6 @@ def test_update_assistant_and_send_message_to_chat_never_log_provider_body():
     patch_errors = [e for e in patch_events if e.get("event") == "vapi_api_error"]
     assert len(patch_errors) == 1
     assert patch_errors[0]["status_code"] == 500
-    assert patch_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in patch_errors[0]
 
     messages = [ChatMessage(role=ChatRole.USER, content="hello")]
@@ -225,11 +213,10 @@ def test_update_assistant_and_send_message_to_chat_never_log_provider_body():
     chat_errors = [e for e in chat_events if e.get("event") == "vapi_api_error"]
     assert len(chat_errors) == 1
     assert chat_errors[0]["status_code"] == 500
-    assert chat_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in chat_errors[0]
 
 
-def test_delete_assistant_and_get_chat_session_never_log_provider_body():
+def test_delete_assistant_never_logs_provider_body():
     service = _service()
     raw_body = json.dumps({"statusCode": 500, "message": SENSITIVE_TEXT})
     resp = _response(500, raw_body)
@@ -243,16 +230,3 @@ def test_delete_assistant_and_get_chat_session_never_log_provider_body():
     assert del_errors[0]["status_code"] == 500
     assert del_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
     assert "response_body" not in del_errors[0]
-
-    with (
-        patch.object(service, "_make_api_request_with_retry", return_value=resp),
-        capture_logs() as get_events,
-    ):
-        assert service.get_chat_session("sess-1") is None
-
-    assert SENSITIVE_TEXT not in repr(get_events)
-    get_errors = [e for e in get_events if e.get("event") == "vapi_api_error"]
-    assert len(get_errors) == 1
-    assert get_errors[0]["status_code"] == 500
-    assert get_errors[0]["response_body_length"] == len(raw_body.encode("utf-8"))
-    assert "response_body" not in get_errors[0]

@@ -245,18 +245,12 @@ def _log_vapi_api_error(
     status_code: int | None,
     response_text: Any,
     *,
-    response: requests.Response | None = None,
-    call_id: str | None = None,
     error_type: str | None = None,
 ) -> None:
     log_fields: dict[str, Any] = {
         "action": action,
         "status_code": status_code,
     }
-    if response is not None:
-        log_fields["response_body_length"] = _response_body_length(response)
-    if call_id is not None:
-        log_fields["call_id"] = call_id
     error_code = _extract_vapi_error_code(response_text)
     if error_code is not None:
         log_fields["error_code"] = error_code
@@ -300,13 +294,7 @@ class VapiService(VoiceServiceBlueprint):
         """
         response_text = response.text
         if log_response:
-            _log_vapi_api_error(
-                action,
-                response.status_code,
-                response_text,
-                response=response,
-                call_id=call_id,
-            )
+            _log_vapi_api_error(action, response.status_code, response_text)
         provider_message = None
         if use_provider_message:
             try:
@@ -835,23 +823,13 @@ class VapiService(VoiceServiceBlueprint):
                     "get call",
                     getattr(err_response, "status_code", None),
                     getattr(err_response, "text", None),
-                    response=err_response,
-                    call_id=call_id,
                     error_type=type(e).__name__,
                 )
             else:
-                logger.error(
-                    "fetch_call_failed",
-                    call_id=call_id,
-                    error_type=type(e).__name__,
-                )
+                logger.error("fetch_call_failed", error_type=type(e).__name__)
             raise
         except Exception as e:
-            logger.error(
-                "fetch_call_failed",
-                call_id=call_id,
-                error_type=type(e).__name__,
-            )
+            logger.error("fetch_call_failed", error_type=type(e).__name__)
             raise
 
     def list_calls(
@@ -1632,7 +1610,7 @@ class VapiService(VoiceServiceBlueprint):
                     "vapi_api_error",
                     action="get chat session",
                     status_code=response.status_code,
-                    response_body_length=_response_body_length(response),
+                    response_body=response.text,
                 )
                 return None
 

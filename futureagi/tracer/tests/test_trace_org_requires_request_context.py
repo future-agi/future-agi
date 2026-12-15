@@ -262,7 +262,7 @@ class TestTracerHttpEndpointsFollowRequestOrganization:
 
         def fake_sim_context(*, organization_id, **_kwargs):
             captured_org_ids.append(organization_id)
-            return None
+            return {}
 
         monkeypatch.setattr(
             "tracer.views.trace.V2AnalyticsQueryService", lambda: object()
