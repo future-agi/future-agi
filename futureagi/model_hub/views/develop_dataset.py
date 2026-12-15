@@ -1888,8 +1888,11 @@ class ColumnConfigView(APIView):
         responses={200: ColumnConfigResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, column_id):
+        from model_hub.utils.workspace_scope import request_workspace_filter
+
         column = get_object_or_404(
             Column,
+            request_workspace_filter(request, field_name="dataset__workspace"),
             id=column_id,
             dataset__organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -4920,9 +4923,13 @@ class GetCellDataView(APIView):
             # Get dataset
             # dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             # Get cells for specified rows and columns
             cells = Cell.objects.filter(
-                # dataset=dataset,
+                request_workspace_filter(
+                    request, field_name="column__dataset__workspace"
+                ),
                 row_id__in=row_ids,
                 column_id__in=column_ids,
                 deleted=False,
@@ -12010,7 +12017,14 @@ class AddVectorDBColumnView(APIView):
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
-            embedding_config = config.get("embedding_config", {})
+            from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+            raw_embedding_config = (
+                config.get("embedding_config") if isinstance(config, dict) else None
+            )
+            if _invalid_embedding_config(raw_embedding_config):
+                raise ValueError("Invalid embedding_config")
+            embedding_config = raw_embedding_config or {}
             embedding_type = embedding_config.get("type", "")
             if embedding_type == "openai":
                 embedding_vector = model_manager.get_embeddings(
@@ -12256,7 +12270,14 @@ class AddVectorDBColumnView(APIView):
         weaviate = load_extra("weaviate", "vectordb")
         AuthApiKey = weaviate.AuthApiKey
 
-        embedding_config = config.get("embedding_config", {})
+        from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+        raw_embedding_config = (
+            config.get("embedding_config") if isinstance(config, dict) else None
+        )
+        if _invalid_embedding_config(raw_embedding_config):
+            raise ValueError("Invalid embedding_config")
+        embedding_config = raw_embedding_config or {}
         embedding_type = embedding_config.get("type", "")
         key = None
         if embedding_type:
@@ -14099,6 +14120,49 @@ class MergeDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Source dataset not found")
+            if source_dataset.id == target_dataset.id:
+                return self._gm.bad_request(
+                    "Source and target datasets cannot be the same"
+                )
+
+            if selected_all_rows:
+                if row_ids and len(row_ids) > 0:
+                    source_rows = Row.objects.exclude(id__in=row_ids).filter(
+                        dataset=source_dataset, deleted=False
+                    )
+                else:
+                    source_rows = Row.objects.filter(
+                        dataset=source_dataset, deleted=False
+                    )
+            else:
+                source_rows = Row.objects.filter(
+                    id__in=row_ids, dataset=source_dataset, deleted=False
+                )
+                if source_rows.count() != len(row_ids):
+                    return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
+
+            new_rows_count = source_rows.count()
+            existing_rows_count = Row.objects.filter(
+                dataset=target_dataset, deleted=False
+            ).count()
+            if (
+                new_rows_count > 0
+                and log_and_deduct_cost_for_resource_request is not None
+            ):
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": existing_rows_count + new_rows_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Get max order of target dataset to append rows at the end
             last_row = (
@@ -14201,25 +14265,10 @@ class MergeDatasetView(APIView):
                 target_dataset.save()
 
             # Copy rows and cells in batches
-            if selected_all_rows:
-                if row_ids and len(row_ids) > 0:
-                    source_rows = Row.objects.exclude(id__in=row_ids).filter(
-                        dataset=source_dataset, deleted=False
-                    )
-                else:
-                    source_rows = Row.objects.filter(
-                        dataset=source_dataset, deleted=False
-                    )
-            else:
-                source_rows = Row.objects.filter(
-                    id__in=row_ids, dataset=source_dataset, deleted=False
-                )
-                if source_rows.count() != len(row_ids):
-                    return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
             batch_size = 1000
             current_order = max_order + 1
 
-            for i in range(0, source_rows.count(), batch_size):
+            for i in range(0, new_rows_count, batch_size):
                 batch_rows = source_rows[i : i + batch_size]
                 new_rows = []
                 new_cells = []
@@ -14272,7 +14321,7 @@ class MergeDatasetView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Datasets merged successfully",
-                    "rows_added": source_rows.count(),
+                    "rows_added": new_rows_count,
                     "new_columns_created": len(new_columns),
                     "columns_mapped": len(column_mapping) - len(new_columns),
                 }
@@ -18218,3 +18267,6 @@ class KnowledgeBaseRetryIndexingView(APIView):
                 "detail": "Re-indexing started",
             }
         )
+
+
+ExistingKnowledgeBaseView.post._read_query_post = True

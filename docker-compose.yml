@@ -238,7 +238,9 @@ services:
       FI_ERROR_FEED_KAFKA_BROKERS: ""
 
       # --- LLM gateway, mail, captcha --------------------------------------
-      AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      # Empty: bin/start makes random per-start tokens when .env leaves them
+      # unset (the gateway and the API both run in this container).
+      AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-}
       # Empty: bin/start makes one for this start (the gateway and the API
       # it posts request logs to both run in this container).
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
@@ -248,7 +250,7 @@ services:
       # the admin token, and posts its request logs there.
       AGENTCC_CONTROL_PLANE_URL: http://127.0.0.1:8000
       FI_BASE_URL: http://127.0.0.1:8000
-      AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that
       # started before the app (or missed an update) catches up. Which
@@ -263,7 +265,7 @@ services:
       AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: ${AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS:-false}
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
-      AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}
       AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}

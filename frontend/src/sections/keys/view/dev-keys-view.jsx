@@ -33,6 +33,11 @@ export default function DevKeysView() {
   // Stays true after the first open so the dialog keeps its close transition.
   const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
 
+  const handleSearchQueryChange = useCallback((value) => {
+    setSearchQuery(value);
+    setPage(0);
+  }, []);
+
   const handleCreateClick = useCallback(() => {
     setCreateApiKeyMounted(true);
     setOpenCreateApiKey(true);
@@ -207,7 +212,7 @@ export default function DevKeysView() {
       />
       <ApiKeyBar
         searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
+        setSearchQuery={handleSearchQueryChange}
         handleCreateClick={handleCreateClick}
       />
       {hasData ? (

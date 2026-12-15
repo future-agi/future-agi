@@ -634,6 +634,9 @@ def user_signup(request):
         )
 
         email = data.get("email", "")
+        local_part, sep, _domain = email.partition("@")
+        if not sep or not local_part or not local_part.isascii():
+            return _gm.bad_request("Please enter a valid email address.")
         email = email.lower()
 
         # Log and reject deprecated account-update parameters (security hardening)

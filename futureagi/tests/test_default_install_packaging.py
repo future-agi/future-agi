@@ -942,6 +942,8 @@ STANDALONE_OWN_BACKEND_ENV = {
     "TEMPORAL_NAMESPACE": "the in-container Temporal serves the default one",
     "WEBSOCKET_ENDPOINT": "the API runs in the app container",
     "CODE_EXECUTOR_URL": "bin/start points it at the nsjail executor when asked",
+    "AGENTCC_ADMIN_TOKEN": "bin/start generates a random token per start when unset",
+    "AGENTCC_INTERNAL_API_KEY": "bin/start generates a random key per start when unset",
     # Choices of the setup.
     "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
