@@ -510,7 +510,9 @@ services:
   # own `code-executor` name points at its built-in sandbox). nsjail allows
   # network access, as in the distributed stack.
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    # x-release-please-end
     profiles: ["sandbox"]
     privileged: true
     environment:

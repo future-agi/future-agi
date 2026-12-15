@@ -98,8 +98,11 @@ release's version tags by its first update. On a Distributed install that
 includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
 fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
 starting the pinned versions, even after `git pull`: keep upgrading with
-`bin/update`, or set the keys yourself (or empty them to follow `:latest`
-again) before re-running `./bin/install`.
+`bin/update`, or set the keys yourself (or empty them to run the release the
+checked-out compose files pin) before re-running `./bin/install`. bin/update
+refuses to apply a release while another service runs a `latest` or untagged
+image (a compose override, say) unless `FI_ALLOW_FLOATING_IMAGES=1` is set in
+the shell or the env file; a rollback and an automatic update only warn.
 
 ## Update a Standalone or Distributed install
 

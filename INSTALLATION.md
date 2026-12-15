@@ -785,9 +785,10 @@ Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
 services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
-means the release pinned in the checked-out `docker-compose.yml` for Standalone
-(`latest` for Distributed), a release such as `v1.42.0` pins it, and `local`
-means images built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
+means the release pinned in the checked-out compose file, a release such as
+`v1.42.0` pins it, and `local` means images built by `--from-source`.
+`./bin/install` and `./bin/update apply` refuse a `latest` or untagged image
+unless `FI_ALLOW_FLOATING_IMAGES=1` is set. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
@@ -1286,9 +1287,8 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. A Standalone install with empty version keys runs the release pinned in the
-checked-out `docker-compose.yml`, so it gets the new release this way (a
-Distributed one with empty keys follows `:latest`); one whose version keys are
+start. An install with empty version keys runs the release pinned in the
+checked-out compose file, so it gets the new release this way; one whose version keys are
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
 
