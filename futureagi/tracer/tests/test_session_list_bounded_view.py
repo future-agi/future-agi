@@ -18,6 +18,17 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.filter_attestation import applied_filter_attestation
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The organization of these requests has no database behind it. Its one
+    simulation-call lookup answers as an organization with no call does, so
+    a hydrated page whose rows name no call is served as stored."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: False,
+    )
+
+
 def _builder_class_mock(*, return_value=mock.DEFAULT, **kwargs):
     """Stub query construction, retaining real class-level admission policy."""
     from tracer.services.clickhouse.v2.query_builders.session_list import (
@@ -793,6 +804,8 @@ def test_user_detail_reverse_lookup_keeps_transport_safety_not_statement_caps(
 
     client = mock.MagicMock()
     client.query.return_value = SimpleNamespace(result_rows=[])
+    # The factory wraps client.query for tracing; keep the mock to inspect calls.
+    query = client.query
     client_factory = mock.MagicMock(return_value=client)
     monkeypatch.setattr(reader, "_client", None)
     monkeypatch.setattr(
@@ -838,7 +851,7 @@ def test_user_detail_reverse_lookup_keeps_transport_safety_not_statement_caps(
     assert client_factory.call_args.kwargs["settings"]["max_execution_time"] == 0
     assert client.timeout.read_timeout is None
     assert client.timeout.connect_timeout == 10
-    query_settings = client.query.call_args.kwargs["settings"]
+    query_settings = query.call_args.kwargs["settings"]
     assert query_settings["max_execution_time"] == 0
     assert query_settings["max_rows_to_read"] == 0
     assert query_settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024

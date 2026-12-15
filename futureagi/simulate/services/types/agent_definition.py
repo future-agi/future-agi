@@ -5,9 +5,10 @@ views/serializers and the service functions in
 ``simulate.services.agent_definition``.
 """
 
+from collections.abc import Collection, Mapping
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ProviderCredentialsInput(BaseModel):
@@ -26,12 +27,22 @@ class ProviderCredentialsInput(BaseModel):
     """
 
     provider: str
-    api_key: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
     assistant_id: str | None = None
     livekit_url: str | None = None
-    livekit_api_key: str | None = None
-    livekit_api_secret: str | None = None
+    livekit_api_key: str | None = Field(default=None, repr=False)
+    livekit_api_secret: str | None = Field(default=None, repr=False)
     livekit_agent_name: str | None = None
     livekit_config_json: dict[str, Any] | None = None
     livekit_max_concurrency: int | None = None
     provider_was_provided: bool = False
+
+    @classmethod
+    def from_request(
+        cls, data: Mapping[str, Any], submitted: Collection[str], fallback: str
+    ) -> "ProviderCredentialsInput":
+        """Keep explicit nulls and blanks, but not a serializer's defaults."""
+        fields = {k: data[k] for k in cls.model_fields if k in submitted and k in data}
+        fields["provider"] = fields.get("provider", fallback) or ""
+        fields["provider_was_provided"] = "provider" in submitted
+        return cls.model_validate(fields)

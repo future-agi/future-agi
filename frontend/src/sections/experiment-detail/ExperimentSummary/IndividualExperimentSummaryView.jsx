@@ -1,4 +1,4 @@
-import { Box, LinearProgress } from "@mui/material";
+import { Box } from "@mui/material";
 import React, { useMemo } from "react";
 import ExperimentSummaryTable from "./ExperimentSummaryTable";
 import ExperimentEvaluationChart from "./ExperimentEvaluationChart";
@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { ExperimentSummaryStaticColumnDefs } from "./tableConfig";
 import ExperimentEvalCellRenderer from "./CustomRenderers/ExperimentEvalCellRenderer";
 import RankWithIndexRenderer from "./CustomRenderers/RankWithIndexRenderer";
+import { LoadingScreen } from "src/components/loading-screen";
 
 const IndividualExperimentSummaryView = () => {
   const { individualExperimentId } = useParams();
@@ -45,7 +46,7 @@ const IndividualExperimentSummaryView = () => {
 
   const columns = useMemo(() => {
     let colData = [];
-    if (data?.metadata?.isWinnerChosen) {
+    if (data?.metadata?.is_winner_chosen || data?.metadata?.isWinnerChosen) {
       colData.push({
         field: "rank",
         headerCellRenderer: null,
@@ -74,7 +75,7 @@ const IndividualExperimentSummaryView = () => {
   }, [data]);
 
   if (isMetadataLoading || isSummaryLoading) {
-    return <LinearProgress />;
+    return <LoadingScreen />;
   }
 
   return (
@@ -92,11 +93,12 @@ const IndividualExperimentSummaryView = () => {
         columns={columns}
         rows={data?.table_data || data?.tableData}
         evalsList={data?.column_config || data?.columnConfig}
+        legacyExperimentId={summaryExperimentId}
       />
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {(data?.column_config || data?.columnConfig)?.map((col) => (
           <ExperimentEvaluationChart
-            key={col.id}
+            key={col.id ?? col.name}
             col={col}
             rows={data?.table_data || data?.tableData}
           />

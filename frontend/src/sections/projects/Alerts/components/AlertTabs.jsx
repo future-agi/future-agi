@@ -12,26 +12,44 @@ function AlertTab({ selected, onClick, index, title, completed }) {
       onClick={onClick}
       sx={{
         border: "1px solid",
-        borderRadius: theme.spacing(0.5),
-        padding: theme.spacing(0.5),
         borderColor: completed
-          ? "green.500"
+          ? "status.success.solid"
           : selected
-            ? "blue.500"
+            ? "primary.main"
             : "divider",
         width: "100%",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "flex-start",
+        // On a phone the two tabs are about 170px wide each, so a long step
+        // label wraps inside its tab instead of running past the border, and
+        // the tab grows to hold both lines.
+        [theme.breakpoints.down("sm")]: {
+          minWidth: 0,
+          height: "auto",
+          minHeight: 32,
+          whiteSpace: "normal",
+        },
       }}
     >
-      <Stack flexDirection={"row"} alignItems={"center"} gap={1}>
+      <Stack
+        flexDirection={"row"}
+        alignItems={"center"}
+        gap={1}
+        sx={{ [theme.breakpoints.down("sm")]: { minWidth: 0 } }}
+      >
         <Box
           sx={{
+            // The number keeps its square and stays centred in it while the
+            // label next to it wraps.
+            [theme.breakpoints.down("sm")]: {
+              flexShrink: 0,
+              textAlign: "center",
+            },
             height: theme.spacing(3.5),
             width: theme.spacing(3.5),
-            backgroundColor: completed ? "green.o10" : tagBackground,
+            backgroundColor: completed ? "status.success.bg" : tagBackground,
             ...(completed && {
               display: "flex",
               justifyContent: "center",
@@ -45,7 +63,7 @@ function AlertTab({ selected, onClick, index, title, completed }) {
               sx={{
                 height: 15,
                 width: 15,
-                bgcolor: "green.700",
+                bgcolor: "status.success.fg",
               }}
             />
           ) : (
@@ -62,6 +80,7 @@ function AlertTab({ selected, onClick, index, title, completed }) {
           variant="s1"
           color={"text.primary"}
           fontWeight={selected ? "fontWeightMedium" : "fontWeightRegular"}
+          sx={{ [theme.breakpoints.down("sm")]: { textAlign: "left" } }}
         >
           {title}
         </Typography>

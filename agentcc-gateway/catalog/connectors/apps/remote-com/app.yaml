@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "remote-com"
+version: "1.0.0"
+name: "Remote"
+description: "Global EOR, international payroll, time off, and contractor operations API."
+vendor:
+  name: "Remote Technology"
+  domains:
+    - "remote.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "eor"
+  - "global-payroll"
+  - "contractors"
+tags:
+  - "remote"
+  - "eor"
+  - "global-payroll"
+  - "expenses"
+docsUrl: "https://remote.com/resources/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://remote.com/resources/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

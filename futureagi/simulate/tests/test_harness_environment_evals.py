@@ -946,15 +946,19 @@ def test_a_broker_failure_stops_further_dispatch_and_clears_the_remaining_stamps
         )
     assert response.status_code == 202, response.content
     assert len(callbacks) == 1, "one on_commit callback for the whole batch"
-    # Four statements for the whole batch, not one quartet per call:
+    # Five statements for the whole batch, not one set per call:
     # `_clear_queued_stamps`'s own `transaction.atomic()` is a SAVEPOINT and
-    # a RELEASE SAVEPOINT, plus one `SELECT ... FOR UPDATE` and one bulk
+    # a RELEASE SAVEPOINT, plus the run-row `SELECT ... FOR UPDATE` (taken
+    # before the calls), the calls' `SELECT ... FOR UPDATE` and one bulk
     # `UPDATE`.
-    with django_assert_num_queries(4) as captured:
+    with django_assert_num_queries(5) as captured:
         callbacks[0]()
     # The unstamp path must not fetch the wide row for every locked call.
+    # Pick the call-table lock; the first FOR UPDATE is the run row's.
     select_sql = next(
-        q["sql"] for q in captured.captured_queries if "FOR UPDATE" in q["sql"]
+        q["sql"]
+        for q in captured.captured_queries
+        if "FOR UPDATE" in q["sql"] and "simulate_call_execution" in q["sql"]
     )
     assert "analysis_data" not in select_sql, (
         "the unstamp path must not fetch the wide row for every call in a failed batch"
@@ -1046,9 +1050,9 @@ def test_a_broker_failure_on_the_first_job_puts_the_run_back(
 # Same `django_capture_on_commit_callbacks(execute=True)` rule as above
 # applies to every test below that posts and expects a dispatch outcome.
 
-# The nine names the two cap tests bind. They are real catalog names, not
-# invented ones: `add_selected_eval` refuses any name that is not a key of
-# `evaluations/catalog/system_evals.yaml`, so a made-up placeholder name
+# The nine names the two cap tests bind. They are real offered names, not
+# invented ones: `add_selected_eval` refuses any name whose YAML does not set
+# `offered_in_environments`, so a made-up placeholder name
 # would come back 400 instead of filling the cap. All nine are offered for
 # voice, and `_template`'s default `("Conversation",)` is a voice-relevant
 # tag, so each one binds. `no_misselling` is deliberately not among them --
@@ -1602,7 +1606,7 @@ def test_queue_eval_for_finished_calls_refuses_a_cancelled_run(environment):
     eval_config = add_selected_eval(run_test, "no_misselling", "voice")
 
     with pytest.raises(ValueError, match="does not grade a cancelled run"):
-        queue_eval_for_finished_calls(execution, eval_config)
+        queue_eval_for_finished_calls(execution, eval_config, keep_replaced=True)
 
     call.refresh_from_db()
     assert "eval_queued" not in call.call_metadata
@@ -1864,6 +1868,8 @@ def test_tool_call_switch_toggles(env_client, user, workspace):
         "scenarios",
         "evaluations",
         "settings",
+        "actors_tab",
+        "composition",
     }
     environment.run_test.refresh_from_db()
     assert environment.run_test.enable_tool_evaluation is True

@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import PageHeader from "src/components/page-header";
 import { Helmet } from "react-helmet-async";
+import { useSearchParams } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
@@ -18,10 +20,14 @@ import {
   buttonStyles,
   getFilterOptions,
   filterAndSortProviders,
+  isVisibleProvider,
   normalizeProviderStatus,
+  providerMatchesSearch,
   emptyStateContent,
+  DIRECT_PROVIDER_CALL_NOTICE,
 } from "src/components/custom-model-dropdown/KeysHelper";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import EmptyState from "src/components/empty-state";
 import { ConfirmDialog } from "../../../components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import {
@@ -30,6 +36,7 @@ import {
 } from "src/hooks/use-delete-api-key";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ProviderKeyAuthBanner from "src/sections/settings/ai-providers/ProviderKeyAuthBanner";
 
 const normalizeCustomModel = (model = {}) => {
   const userModelId =
@@ -59,19 +66,41 @@ const normalizeCustomModel = (model = {}) => {
   };
 };
 
+// What a search on each category looks through, for "No … match".
+const NO_MATCH_NOUN = {
+  all: "AI providers",
+  default_model: "model providers",
+  cloud: "cloud providers",
+  custom: "custom models",
+};
+
 const ConfigureProviders = () => {
   const { role } = useAuthContext();
   const theme = useTheme();
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  // `?provider=typesafe` (a link from a feature that needs that key) opens
+  // the list already searched to that provider. A new or removed provider
+  // in the URL searches again; what the user types stands until then.
+  const [searchParams] = useSearchParams();
+  const provider = searchParams.get("provider") || "";
+  const [searchQuery, setSearchQuery] = useState(provider);
+  const [searchedProvider, setSearchedProvider] = useState(provider);
+  const [selectedFilter, setSelectedFilter] = useState("all");
+  if (provider !== searchedProvider) {
+    setSearchedProvider(provider);
+    setSearchQuery(provider);
+    // A linked provider shows its card whichever category was picked.
+    if (provider) setSelectedFilter("all");
+  }
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["api-key-status"],
     queryFn: () => axios.get(endpoints.develop.apiKey.status),
     select: (d) =>
-      (d.data?.result?.providers || []).map(normalizeProviderStatus),
+      (d.data?.result?.providers || [])
+        .map(normalizeProviderStatus)
+        .filter(isVisibleProvider),
   });
 
-  const [selectedFilter, setSelectedFilter] = useState("all");
   const searchDebounce = useDebounce(searchQuery.trim(), 300);
   const { data: customModalsData } = useQuery({
     queryKey: ["customModals"],
@@ -121,7 +150,7 @@ const ConfigureProviders = () => {
   );
 
   const filteredData = data?.filter((d) =>
-    (d.display_name ?? "").toLowerCase().includes(searchQuery.toLowerCase()),
+    providerMatchesSearch(d, searchQuery),
   );
 
   const containerStyles = useMemo(
@@ -178,7 +207,13 @@ const ConfigureProviders = () => {
   const keyCardsGridStyles = useMemo(
     () => ({
       display: "grid",
-      gridTemplateColumns: "repeat(3, minmax(250px, 1fr))",
+      // Three columns in the desktop shell; fewer in the compact Settings
+      // shell below md, so the cards never scroll sideways on a phone.
+      gridTemplateColumns: {
+        xs: "minmax(0, 1fr)",
+        sm: "repeat(2, minmax(250px, 1fr))",
+        md: "repeat(3, minmax(250px, 1fr))",
+      },
       gap:
         filteredData?.length === 1
           ? theme.spacing(6)
@@ -195,7 +230,7 @@ const ConfigureProviders = () => {
         width: "8px", // required
       },
       "&::-webkit-scrollbar-thumb": {
-        backgroundColor: "rgba(0, 0, 0, 0.3)",
+        backgroundColor: "var(--text-disabled)",
         borderRadius: "4px",
       },
       "&::-webkit-scrollbar-track": {
@@ -242,6 +277,12 @@ const ConfigureProviders = () => {
     <Box sx={containerStyles}>
       <ShowComponent condition={!isLoading}>
         <Box sx={outerBoxStyles}>
+          {/* Unsearched list: a search or ?provider= link can't hide it */}
+          <ProviderKeyAuthBanner providers={data} />
+          <Alert severity="info" role="note" sx={{ mb: 2, flexShrink: 0 }}>
+            {DIRECT_PROVIDER_CALL_NOTICE}
+          </Alert>
+
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
               {filterOptions.map((button, index) => {
@@ -278,7 +319,8 @@ const ConfigureProviders = () => {
                 disabled={!RolePermission.API_KEYS[PERMISSIONS.CREATE][role]}
                 startIcon={
                   <SvgColor
-                    sx={{ color: "text.primary", height: 16, width: 16 }}
+                    width={16}
+                    sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />
                 }
@@ -294,8 +336,24 @@ const ConfigureProviders = () => {
             </Box>
           </Box>
 
-          {/* Unified Empty State */}
-          <ShowComponent condition={isEmpty}>
+          {/* A search that matched nothing, else nothing added yet */}
+          {/* Gone as soon as the search is cleared, not after the debounce. */}
+          <ShowComponent
+            condition={
+              isEmpty && searchDebounce !== "" && searchQuery.trim() !== ""
+            }
+          >
+            <EmptyState
+              variant="no-results"
+              icon="solar:magnifer-linear"
+              title={`No ${NO_MATCH_NOUN[selectedFilter] ?? NO_MATCH_NOUN.all} match “${searchDebounce}”`}
+              onClearFilters={() => {
+                setSearchQuery("");
+                setSelectedFilter("all");
+              }}
+            />
+          </ShowComponent>
+          <ShowComponent condition={isEmpty && searchDebounce === ""}>
             <Box
               sx={{
                 gridColumn: "1 / -1",
@@ -309,11 +367,7 @@ const ConfigureProviders = () => {
               <EmptyLayout
                 icon="/assets/icons/navbar/hugeicons.svg"
                 title={emptyStateContent[selectedFilter]?.title}
-                description={
-                  searchDebounce !== ""
-                    ? `No relevant search results were found for '${searchDebounce}'`
-                    : emptyStateContent[selectedFilter]?.description
-                }
+                description={emptyStateContent[selectedFilter]?.description}
                 action={null}
               />
             </Box>
@@ -415,8 +469,9 @@ const ConfigureProviders = () => {
             sx={{ color: "common.white" }}
             startIcon={
               <SvgColor
+                width={2}
                 // @ts-ignore
-                sx={{ height: 2, width: 2, mt: -0.5 }}
+                sx={{ mt: -0.5 }}
                 src={"/assets/icons/ic_delete.svg"}
               />
             }
@@ -446,27 +501,11 @@ const AIProviders = () => {
           height: "100vh",
         }}
       >
-        <Box>
-          <Typography
-            sx={{
-              typography: "m2",
-              fontWeight: "fontWeightSemiBold",
-              color: "text.primary",
-            }}
-          >
-            AI Providers
-          </Typography>
-          <Typography
-            sx={{
-              typography: "s1",
-              fontWeight: "fontWeightRegular",
-              color: "text.primary",
-              marginTop: (theme) => theme.spacing(0.5),
-            }}
-          >
-            Manage your AI providers
-          </Typography>
-        </Box>
+        <PageHeader
+          title="AI Providers"
+          description="Manage your AI providers"
+          sx={{ mb: 0 }}
+        />
 
         <ConfigureProviders />
       </Box>

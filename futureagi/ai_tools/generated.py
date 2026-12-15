@@ -48,6 +48,19 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+def _error_code(status_code: int, data: dict | None) -> str:
+    # An agent an environment manages is refused with a 409 that tells the caller
+    # to change it from that environment: an expected refusal, not a broken tool.
+    # Other 409s keep the table's mapping.
+    if (
+        status_code == 409
+        and data is not None
+        and data.get("code") == "managed_by_environment"
+    ):
+        return error_codes.VALIDATION_ERROR
+    return _STATUS_TO_ERROR_CODE.get(status_code, error_codes.INTERNAL_ERROR)
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -77,6 +90,9 @@ class GeneratedAPITool(BaseTool):
         return bool(self.generated.annotations.get("readOnlyHint"))
 
     def run(self, raw_params: dict | None, context: ToolContext) -> ToolResult:
+        refusal = ToolResult.background_refusal(context)
+        if refusal is not None:
+            return refusal
         return self._invoke(self._coerce_params(raw_params or {}), context)
 
     def execute(
@@ -102,9 +118,7 @@ class GeneratedAPITool(BaseTool):
             return ToolResult.error(
                 str(exc),
                 data=data,
-                error_code=_STATUS_TO_ERROR_CODE.get(
-                    exc.status_code, error_codes.INTERNAL_ERROR
-                ),
+                error_code=_error_code(exc.status_code, data),
             )
         except Exception as exc:
             from ai_tools.error_codes import code_from_exception
@@ -238,6 +252,47 @@ def _fit_to_budget(result: Any, budget: int) -> tuple[Any, int, int] | None:
     return rebuild(items[:shown]), shown, len(items)
 
 
+def _strip_stale_exact_continuation(payload: Any) -> tuple[Any, bool]:
+    """Withhold exact-snapshot cursor metadata when rows were trimmed out.
+
+    A cursor signed for the full page starts after the last row the API
+    returned, not after the last row kept in the preview. Exposing it would
+    cause the caller to skip every omitted row.
+    """
+    if not isinstance(payload, dict):
+        return payload, False
+
+    stripped = False
+    updated = dict(payload)
+
+    metadata = updated.get("metadata")
+    if isinstance(metadata, dict) and (
+        metadata.get("next_cursor") is not None
+        or metadata.get("is_exact") is True
+        or metadata.get("snapshot_bound") is True
+    ):
+        new_meta = dict(metadata)
+        new_meta["next_cursor"] = None
+        new_meta["next_page_index"] = None
+        new_meta["is_exact"] = False
+        updated["metadata"] = new_meta
+        stripped = True
+
+    if (
+        updated.get("next_cursor") is not None
+        or updated.get("is_exact") is True
+        or updated.get("snapshot_bound") is True
+    ):
+        updated["next_cursor"] = None
+        if "next_page_index" in updated:
+            updated["next_page_index"] = None
+        if "is_exact" in updated:
+            updated["is_exact"] = False
+        stripped = True
+
+    return updated, stripped
+
+
 def render_result(result: Any) -> str:
     """Serialize an API result for the model. JSON keeps field names exact."""
     if result is None:
@@ -253,12 +308,23 @@ def render_result(result: Any) -> str:
         return text
 
     payload, shown, total = fitted
+    exact_cursor_withheld = False
+    if shown < total:
+        payload, exact_cursor_withheld = _strip_stale_exact_continuation(payload)
     text = _compact(payload)
     if shown < total:
-        text += (
-            f"\n[showing {shown} of {total} items — narrow the filters "
-            f"or fetch a specific id to see the rest]"
-        )
+        if exact_cursor_withheld:
+            text += (
+                f"\n[showing {shown} of {total} items — page was trimmed to fit so "
+                f"its exact continuation cursor was withheld to avoid skipping rows. "
+                f"Restart at page_index=0 with a smaller page_size (at most {shown}) "
+                f"to traverse every row without gaps]"
+            )
+        else:
+            text += (
+                f"\n[showing {shown} of {total} items — narrow the filters "
+                f"or fetch a specific id to see the rest]"
+            )
     return text
 
 
@@ -289,7 +355,9 @@ def register_generated_tools(
     registered: list[GeneratedAPITool] = []
     skipped: list[str] = []
     for generated in source.list_all():
-        if not _route_is_mounted(generated.request.get("path", "")):
+        if generated.requires_api_key or not _route_is_mounted(
+            generated.request.get("path", "")
+        ):
             skipped.append(generated.name)
             continue
         tool = GeneratedAPITool(generated, executor)

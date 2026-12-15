@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/realtime"
@@ -29,6 +29,9 @@ type RealtimeHandler struct {
 	maxMessageSize     int64
 	upgrader           websocket.Upgrader
 	logger             *slog.Logger
+	// known is the catalogue check of a gateway with keys
+	// (Handlers.catalogueKnows); nil when there is no catalogue.
+	known func(providerID, model string) bool
 }
 
 // NewRealtimeHandler creates a new handler for the realtime API.
@@ -46,7 +49,7 @@ func NewRealtimeHandler(tracker *realtime.SessionTracker, registry *providers.Re
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  cfg.ReadBufferSize,
 			WriteBufferSize: cfg.WriteBufferSize,
-			CheckOrigin: makeOriginChecker(cfg.AllowedOrigins),
+			CheckOrigin:     makeOriginChecker(cfg.AllowedOrigins),
 		},
 		logger: slog.Default(),
 	}
@@ -95,29 +98,56 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Extract API key for auth.
-	rawKey := ""
-	if authHeader := r.Header.Get("Authorization"); authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-		rawKey = authHeader[7:]
-	}
+	// Extract API key for auth: prefer the same header key KeyAuth checked (Bearer / x-api-key)
+	// before falling back to ?api_key=, and if KeyAuth already authenticated a key on this request,
+	// require the realtime key to match it so a caller cannot bypass KeyAuth's IP/scope checks.
+	rawKey := middleware.RequestAPIKey(r)
 	if rawKey == "" {
 		rawKey = r.URL.Query().Get("api_key")
 	}
 
 	// Validate API key through the key store.
 	orgID := "default"
+	var apiKey *auth.APIKey
 	if rh.keyStore != nil {
 		if rawKey == "" {
 			http.Error(w, `{"error":{"message":"API key is required","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
 		}
-		apiKey := rh.keyStore.Authenticate(rawKey)
+		if rh.keyStore.ConfigKeyPending(rawKey) {
+			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable,
+				Type: models.ErrTypeServer, Code: "key_list_not_loaded", Message: "Waiting for the first control-plane key list"})
+			return
+		}
+		if rh.keyStore.KeySyncPending(rawKey) {
+			models.WriteError(w, middleware.ErrGatewayStarting())
+			return
+		}
+		apiKey = rh.keyStore.Snapshot(rh.keyStore.Authenticate(rawKey))
 		if apiKey == nil {
 			http.Error(w, `{"error":{"message":"Invalid API key","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
 		}
+		if gateID, hasGateID := middleware.KeyIdentity(r.Context()); hasGateID && gateID.KeyID != "" && apiKey.ID != gateID.KeyID {
+			models.WriteError(w, models.ErrUnauthorized("Realtime API key must match the authenticated request key"))
+			return
+		}
 		if id, ok := apiKey.Metadata["org_id"]; ok && id != "" {
 			orgID = id
+		}
+		// The org-confinement guard chat applies (Handlers.orgProvidersOnly):
+		// a key limited to its org's providers never gets the gateway's own
+		// provider. A session is relayed with no budget, credits, guardrails
+		// or request log, so it is refused before any provider is resolved
+		// or a session slot taken; confinement through the org's own
+		// provider build is for the release that ships a realtime provider.
+		if apiKey.KeyType != "internal" && !middleware.IsLicenseAuthorized(r.Context()) {
+			models.WriteError(w, models.ErrForbidden(fmt.Sprintf("model %q is not available for this API key", model)))
+			return
+		}
+		if !apiKey.CanAccessModel(model) {
+			models.WriteError(w, models.ErrForbidden(fmt.Sprintf("model %q is not allowed for this API key", model)))
+			return
 		}
 	}
 
@@ -127,18 +157,27 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Resolve provider.
-	provider, err := rh.registry.Resolve(model)
+	// Resolve provider: on a gateway with keys only an internal key or a
+	// licence-authorized request gets here, and it is served only catalogue
+	// or configured models.
+	provider, err := rh.resolve(model)
 	if err != nil {
 		rh.tracker.Release(orgID)
 		http.Error(w, fmt.Sprintf(`{"error":{"message":"No provider for model %q","type":"not_found_error"}}`, model), http.StatusNotFound)
+		return
+	}
+	if apiKey != nil && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(provider.ID()) {
+		rh.tracker.Release(orgID)
+		models.WriteError(w, errKeyProviderDenied(provider.ID()))
 		return
 	}
 
 	rp, ok := provider.(providers.RealtimeProvider)
 	if !ok {
 		rh.tracker.Release(orgID)
-		http.Error(w, `{"error":{"message":"Provider does not support realtime API","type":"not_found_error"}}`, http.StatusNotImplemented)
+		models.WriteError(w, &models.APIError{Status: http.StatusNotImplemented,
+			Type: models.ErrTypeServer, Code: "realtime_not_supported",
+			Message: "Provider does not support realtime API; generic realtime is not supported, use a documented vendor speech route"})
 		return
 	}
 
@@ -146,13 +185,13 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 	providerURL, err := rp.RealtimeURL(model)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		http.Error(w, fmt.Sprintf(`{"error":{"message":"Failed to get provider URL: %s","type":"server_error"}}`, err), http.StatusBadGateway)
+		models.WriteError(w, models.ErrUpstreamProvider(http.StatusBadGateway, "Failed to get provider URL: "+models.RedactCredentials(err.Error())))
 		return
 	}
 	providerHeaders, err := rp.RealtimeHeaders(model)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		http.Error(w, fmt.Sprintf(`{"error":{"message":"Failed to get provider headers: %s","type":"server_error"}}`, err), http.StatusBadGateway)
+		models.WriteError(w, models.ErrUpstreamProvider(http.StatusBadGateway, "Failed to get provider headers: "+models.RedactCredentials(err.Error())))
 		return
 	}
 
@@ -164,18 +203,20 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Connect to upstream provider.
+	// Connect to upstream provider bound to the request context so client
+	// disconnect cancels the upstream WebSocket handshake immediately.
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
 		Subprotocols:     rp.RealtimeSubprotocols(),
 	}
-	providerConn, _, err := dialer.Dial(providerURL, providerHeaders)
+	providerConn, _, err := dialer.DialContext(r.Context(), providerURL, providerHeaders)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		closeMsg := websocket.FormatCloseMessage(4502, "Unable to connect to upstream provider: "+err.Error())
+		safeErr := models.RedactCredentials(err.Error())
+		closeMsg := websocket.FormatCloseMessage(4502, "Unable to connect to upstream provider: "+safeErr)
 		clientConn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(2*time.Second))
 		clientConn.Close()
-		rh.logger.Error("upstream connection failed", "model", model, "error", err)
+		rh.logger.Error("upstream connection failed", "model", model, "error", safeErr)
 		return
 	}
 
@@ -185,12 +226,22 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 	session := realtime.NewSession(sessionID, requestID, orgID, model, provider.ID(), clientConn, providerConn)
 	rh.tracker.Register(session)
 
-	// Session timeout.
+	// Session timeout and request-context cancellation watcher.
 	go func() {
+		var timeoutCh <-chan time.Time
+		if rh.maxSessionDuration > 0 {
+			timer := time.NewTimer(rh.maxSessionDuration)
+			defer timer.Stop()
+			timeoutCh = timer.C
+		}
 		select {
-		case <-time.After(rh.maxSessionDuration):
+		case <-timeoutCh:
 			if !session.IsClosed() {
 				session.Close("timeout")
+			}
+		case <-r.Context().Done():
+			if !session.IsClosed() {
+				session.Close("client_cancelled")
 			}
 		case <-session.StopChan():
 		}

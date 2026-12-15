@@ -29,6 +29,7 @@ import {
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -72,7 +73,33 @@ export default function GeneratePromptDrawer({
   };
 
   const { mutate: generatePrompt } = useMutation({
-    mutationFn: (prompt) => {
+    mutationFn: async (prompt) => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -98,7 +125,7 @@ export default function GeneratePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url: resolvedUrl,
           payload: {
             statement: prompt,
             type: "generate_prompt",
@@ -196,6 +223,8 @@ export default function GeneratePromptDrawer({
     generatePrompt(data?.prompt);
   };
 
+  const covered = useDrawerCovered(open);
+
   const handleClose = (force = false) => {
     const forceOrEvent = typeof force === "boolean" ? force : false;
     if (!forceOrEvent && (isDirty || promptGeneratingMode)) {
@@ -226,13 +255,13 @@ export default function GeneratePromptDrawer({
         anchor="right"
         open={open}
         onClose={handleClose}
+        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "590px",
+            width: "640px",
             position: "fixed",
             zIndex: 2,
-            boxShadow: "-10px 0px 100px #00000035",
             backgroundColor: "background.paper",
             overflow: "visible",
           },
@@ -280,7 +309,6 @@ export default function GeneratePromptDrawer({
             <IconButton
               onClick={handleClose}
               sx={{
-                padding: theme.spacing(0.5),
                 margin: 0,
               }}
             >
@@ -322,8 +350,6 @@ export default function GeneratePromptDrawer({
                     flexDirection: "row",
                     gap: theme.spacing(1),
                     backgroundColor: "background.neutral",
-                    borderRadius: theme.spacing(0.25),
-                    padding: theme.spacing(0.5, 1),
                     border: "1px solid",
                     borderColor: "divider",
                     transition: "border-color 200ms ease-in-out",
@@ -378,8 +404,6 @@ export default function GeneratePromptDrawer({
             fullWidth
             onClick={handleClose}
             sx={{
-              borderRadius: theme.spacing(1),
-              minHeight: theme.spacing(38 / 8),
               "&:hover": {
                 borderColor: "transparent !important",
               },
@@ -406,8 +430,6 @@ export default function GeneratePromptDrawer({
             variant="contained"
             color="primary"
             sx={{
-              borderRadius: theme.spacing(1),
-              minHeight: theme.spacing(38 / 8),
               color: "primary.contrastText",
             }}
           >

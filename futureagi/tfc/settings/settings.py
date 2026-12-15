@@ -15,10 +15,12 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -29,8 +31,20 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.runtime_setting_specs import (
     validate_runtime_numeric_settings as _validate_runtime_numeric_settings,
 )
+from tfc.settings.skill_load_via import (
+    parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
+)
 
 configure_structlog()
+
+
+def _env_int(name: str, default: int) -> int:
+    """Parse an integer environment variable, treating empty/blank values as unset."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -61,6 +75,12 @@ EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
         in ("1", "true", "yes", "on")
         else "tasks_xl"
     ),
+)
+
+# Enable on producers only after every worker polling the configured exact queue
+# supports the ordered, source-scoped and grouped-filter dashboard namespaces.
+DASHBOARD_V1_REFRESH_WORKERS_READY = (
+    os.getenv("DASHBOARD_V1_REFRESH_WORKERS_READY", "").strip().lower() == "true"
 )
 
 # Eval-usage API reads use ClickHouse in deployed environments. Keep the
@@ -114,7 +134,14 @@ _runtime_numeric_settings = _load_numeric_settings(
 )
 del _runtime_numeric_setting_specs
 _validate_runtime_numeric_settings(_runtime_numeric_settings)
+TRACER_SPAN_EXPORT_MAX_ROWS: int  # Populated from the validated specs below.
 globals().update(_runtime_numeric_settings)
+
+# B10 resolves the current source policy through the maintained optional-EE
+# boundary on every call. Missing policy support fails closed, never unlimited.
+METRICS_RETENTION_DAYS_PROVIDER = (
+    "tfc.capabilities.retention.current_trace_retention_days"
+)
 
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
@@ -164,7 +191,8 @@ REDIS_CACHE_SOCKET_TIMEOUT_SECONDS = float(
 
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DEBUG", "True" if _IS_LOCAL else "False").lower() in (
+# Technical error pages require an explicit DEBUG opt-in in every environment.
+DEBUG = os.getenv("DEBUG", "False").lower() in (
     "true",
     "1",
     "t",
@@ -176,7 +204,10 @@ DEBUG = os.getenv("DEBUG", "True" if _IS_LOCAL else "False").lower() in (
 # Open by default for self-host-friendly OSS conventions —
 # production deployments should tighten this via the ALLOWED_HOSTS env var
 # or enforce via a reverse proxy (nginx / Caddy / load balancer).
+from tfc.middleware.rl_host_routing import parse_rl_api_hosts  # noqa: E402
+
 ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
+RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
 # Default: permissive — any browser origin can hit the API. Production
@@ -220,6 +251,8 @@ CORS_ALLOW_HEADERS = (
         # before the POST because this is a non-simple header, so omitting it
         # here prevents the create request from ever reaching Django.
         "idempotency-key",
+        # Immutable Context continuations carry the credential-bound lease.
+        "x-context-resolution",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -256,15 +289,19 @@ INSTALLED_APPS = [
     "tracer",
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
+    "omega_hub.apps.OmegaHubConfig",
     "integrations",
+    "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
     "ai_tools",
     # MCP Server (protocol layer for external AI clients)
     "mcp_server",
     "agentcc",
+    "webhooks.apps.WebhooksConfig",
     "tfc.deployment_telemetry",
     "tfc.licensing",
     "tfc.capabilities",
+    "omega_rollout.apps.OmegaRolloutConfig",
     # gRPC framework
     "django_socio_grpc",
     # "djstripe"
@@ -276,7 +313,13 @@ INSTALLED_APPS = [
 # EE apps.
 #   - ee.usage: gated on presence only — it implements DeploymentMode.
 #   - ee feature modules: gated on presence AND deployment mode (EE/Cloud).
-from tfc.ee_loader import ee_feature_enabled, has_ee, is_cloud_env  # noqa: E402
+from tfc.ee_loader import (  # noqa: E402
+    api_schema_public,
+    ee_feature_enabled,
+    has_ee,
+    is_cloud_env,
+    topics_explore_setting,
+)
 
 if ee_feature_enabled("ee.falcon_ai"):
     INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
@@ -284,23 +327,31 @@ if has_ee("ee.usage"):
     INSTALLED_APPS.append("ee.usage")
 if has_ee("ee.licensing"):
     INSTALLED_APPS.append("ee.licensing")
+if has_ee("ee.cloud") and is_cloud_env():
+    INSTALLED_APPS.append("ee.cloud")
 if has_ee("ee.cloud.control_plane") and is_cloud_env():
     INSTALLED_APPS.append("ee.cloud.control_plane.apps.CloudControlPlaneConfig")
 
 # Site ID for django.contrib.sites
 SITE_ID = 1
 
+STARTUP_SCHEMA_GUARD_ENABLED = os.getenv(
+    "STARTUP_SCHEMA_GUARD_ENABLED", "false"
+).strip().lower() in ("true", "1", "yes")
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",  #
     "tfc.middleware.cors_origin.OriginCheckMiddleware",
+    "tfc.middleware.schema_readiness.SchemaReadinessMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "tfc.middleware.rl_host_routing.RlHostRoutingMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "tfc.telemetry.middleware.OTelContextMiddleware",  # OpenTelemetry context enrichment (after auth)
-    "django_structlog.middlewares.RequestMiddleware",  # Structured logging - adds request_id, ip, etc.
+    "tfc.logging.middleware.CallbackRequestMiddleware",  # Request-event formatting for OAuth callbacks.
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # 'tfc.middleware.debug_middleware.DebugMiddleware',
@@ -326,6 +377,12 @@ SWAGGER_SETTINGS = {
     "DEFAULT_INFO": "tfc.urls.info_api",
     "DEFAULT_AUTO_SCHEMA_CLASS": "tfc.utils.api_contracts.ManagementAPIAutoSchema",
     "SECURITY_DEFINITIONS": {
+        "ContextCredential": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Context <credential-id>.<secret>; never combine with API/secret keys.",
+        },
         "X-Api-Key": {"type": "apiKey", "in": "header", "name": "X-Api-Key"},
         "X-Secret-Key": {
             "type": "apiKey",
@@ -333,8 +390,38 @@ SWAGGER_SETTINGS = {
             "name": "X-Secret-Key",
         },
     },
+    # Keep the existing default schemes; Context is view-opt-in only.
+    "SECURITY_REQUIREMENTS": [{"X-Api-Key": []}, {"X-Secret-Key": []}],
     "USE_SESSION_AUTH": False,
 }
+
+
+def _env_switch(name: str, default: bool) -> bool:
+    """Read an on/off setting: unset or blank is ``default``.
+
+    Anything unreadable refuses to start rather than guessing which way a
+    typo was meant (the same rule as ``SAML_LOGIN_ENABLED``).
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# The Django admin at admin/. Off: its URLs are not registered, so every admin
+# path answers 404.
+ADMIN_ENABLED = _env_switch("ADMIN_ENABLED", True)
+# On: a staff user opens admin pages only after entering a code from the
+# authenticator app confirmed for their account in the product, once per
+# admin session (tfc/admin_site.py). Staff without one are refused.
+ADMIN_REQUIRE_2FA = _env_switch("ADMIN_REQUIRE_2FA", False)
 
 ROOT_URLCONF = "tfc.urls"
 
@@ -427,7 +514,7 @@ _direct_host = os.getenv("PG_DIRECT_HOST")
 if _direct_host:
     # Defensive: malformed env var should not crash Django at import time.
     try:
-        _lock_timeout_ms = int(os.getenv("PG_MIGRATION_LOCK_TIMEOUT_MS", "20000"))
+        _lock_timeout_ms = _env_int("PG_MIGRATION_LOCK_TIMEOUT_MS", 20000)
     except (TypeError, ValueError):
         _lock_timeout_ms = 20000
     DATABASES["default_direct"] = _pg_config(
@@ -469,15 +556,15 @@ CLICKHOUSE = {
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
     "CH_DUAL_WRITE": os.getenv("CH_DUAL_WRITE", "false").lower()
     in ("true", "1", "yes"),
-    "CH_BATCH_SIZE": int(os.getenv("CH_BATCH_SIZE", "1000")),
-    "CH_FLUSH_INTERVAL_SECONDS": int(os.getenv("CH_FLUSH_INTERVAL_SECONDS", "5")),
-    "CH_MAX_RETRIES": int(os.getenv("CH_MAX_RETRIES", "3")),
-    "CH_RETRY_DELAY_SECONDS": int(os.getenv("CH_RETRY_DELAY_SECONDS", "1")),
+    "CH_BATCH_SIZE": _env_int("CH_BATCH_SIZE", 1000),
+    "CH_FLUSH_INTERVAL_SECONDS": _env_int("CH_FLUSH_INTERVAL_SECONDS", 5),
+    "CH_MAX_RETRIES": _env_int("CH_MAX_RETRIES", 3),
+    "CH_RETRY_DELAY_SECONDS": _env_int("CH_RETRY_DELAY_SECONDS", 1),
     # Connection pool settings
-    "CH_POOL_SIZE": int(os.getenv("CH_POOL_SIZE", "10")),
-    "CH_CONNECT_TIMEOUT": int(os.getenv("CH_CONNECT_TIMEOUT", "10")),
-    "CH_SEND_TIMEOUT": int(os.getenv("CH_SEND_TIMEOUT", "300")),
-    "CH_RECEIVE_TIMEOUT": int(os.getenv("CH_RECEIVE_TIMEOUT", "300")),
+    "CH_POOL_SIZE": _env_int("CH_POOL_SIZE", 10),
+    "CH_CONNECT_TIMEOUT": _env_int("CH_CONNECT_TIMEOUT", 10),
+    "CH_SEND_TIMEOUT": _env_int("CH_SEND_TIMEOUT", 300),
+    "CH_RECEIVE_TIMEOUT": _env_int("CH_RECEIVE_TIMEOUT", 300),
     # Dedicated SOS/read-replica profiles may lock readonly=1 and every
     # resource ceiling server-side. Such profiles reject per-query setting
     # overrides, so the client must transmit none.
@@ -551,8 +638,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("accounts.authentication.APIKeyAuthentication",),
     "DEFAULT_RENDERER_CLASSES": ("rest_framework.renderers.JSONRenderer",),
     "DEFAULT_PARSER_CLASSES": (
-        "rest_framework.parsers.JSONParser",
+        "tfc.utils.drf_hardening.SafeJSONParser",
         "rest_framework.parsers.MultiPartParser",
+    ),
+    "DEFAULT_CONTENT_NEGOTIATION_CLASS": (
+        "tfc.utils.drf_hardening.BoundedContentNegotiation"
     ),
     "DEFAULT_PAGINATION_CLASS": "tfc.utils.pagination.ExtendedPageNumberPagination",
     "PAGE_SIZE": 10,  # Number of objects per page.
@@ -609,6 +699,7 @@ EMAIL_BACKEND = os.getenv(
         else "django.core.mail.backends.console.EmailBackend"
     ),
 )
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL"
 )  # if you don't already have this in settings
@@ -732,6 +823,12 @@ GCP_MARKETPLACE_DOUBLE_METRICS = {
     "enterprise_voice_simulation",
 }
 
+# Optional read-only public status mount. No updater/control access in the app.
+# Only /run/futureagi-host-update/status.json is accepted by the reader; an empty
+# value leaves existing installations healthy with reporting unconfigured.
+FI_HOST_UPDATE_STATUS_FILE = os.environ.get("FI_HOST_UPDATE_STATUS_FILE", "")
+FI_HOST_UPDATE_STATUS_SLOT = os.environ.get("FI_HOST_UPDATE_STATUS_SLOT", "")
+
 # EE license key (self-hosted only, JWT RS256)
 EE_LICENSE_KEY = os.environ.get("EE_LICENSE_KEY", "")
 EE_LICENSE_PUBLIC_KEY = os.environ.get("EE_LICENSE_PUBLIC_KEY", "").replace("\\n", "\n")
@@ -771,8 +868,24 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
 CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
+
+# Serve the API schema (/swagger.json, /swagger.yaml, /docs/) without signing
+# in. On by default for self-hosted installs, off on Future AGI Cloud.
+API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
+
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = topics_explore_setting()
+
+# Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
+# API. When set, the client address is read from X-Forwarded-For only through
+# them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
+# connection's own address is used.
+AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options
 
@@ -781,7 +894,23 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # a "rabbitmq" host that no longer ships; a legacy Celery worker needs
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
-CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+CELERY_RESULT_BACKEND = "tfc.result_backend:BatchedDatabaseBackend"
+# Keep the task below the Redis transport's one-hour visibility window.
+CELERY_TASK_ANNOTATIONS = {"celery.backend_cleanup": {"time_limit": 900}}
+# While results expire, beat schedules a daily celery.backend_cleanup task that
+# only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
+# and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
+# are the in-process broker no worker exists, so turn expiry off there.
+if all(
+    (os.getenv(name) or CELERY_BROKER_URL).startswith("memory://")
+    for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
+):
+    CELERY_RESULT_EXPIRES = None
+# Opt in on beat only after workers with bounded cleanup consume this queue.
+# Without an override, Celery routes cleanup to its normal default queue.
+_cleanup_queue = os.getenv("CELERY_RESULT_CLEANUP_QUEUE", "").strip()
+if _cleanup_queue:
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": _cleanup_queue}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -803,6 +932,23 @@ CELERY_IMPORTS = [
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Seconds a .delay()/.apply_async() made inside an activity waits to start its
+# workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
+TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = _admission_env_int(
+    "TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS", 60
+)
+
+# Start the run summary and Fix My Agent jobs under MarksFailedTaskWorkflow,
+# which marks a job's row failed when the job dies. Off: they start under the
+# shared TaskRunnerWorkflow, as before. Read only where a job is started (web).
+# Turn it on only once every worker of tasks_l runs a release that has the
+# class (workers register it whatever this says). Before rolling those workers
+# back past that release: turn it off, then wait out the longest of the two
+# jobs (the Fix My Agent job, OPTIMISER_RUN_TIME_LIMIT_SECONDS plus its queue
+# wait) so no run started under the class is left on a worker without it.
+TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED = os.getenv(
+    "TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 
 # Let the eval-task recovery sweep restart FAILED tasks as well as pending and
 # running ones. Default OFF, deliberately: a failed task's undrained entries are
@@ -821,6 +967,13 @@ EVAL_TASK_SWEEP_RECOVER_FAILED = os.getenv(
 CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
 ).lower() in ("true", "1", "yes")
+
+# How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
+# (default) sends them to the AgentCC gateway's /v1/systemone on
+# AGENTCC_INTERNAL_API_KEY, carrying the org's key for that call. "direct"
+# calls TypeSafe from the backend, for local dev without a gateway. Any other
+# value means "gateway".
+JEV_TRANSPORT = os.getenv("JEV_TRANSPORT", "gateway").strip().lower()
 
 # Hosted simulation runner (plan §9): when enabled, eligible runs are dispatched
 # to the simulation-runner worker which executes the released SDK, instead of the
@@ -867,6 +1020,28 @@ HOSTED_RUNNER_LEASED_ROOM_MAX_CASES = _admission_env_int(
 HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS = _admission_env_int(
     "HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS", 4 * 60 * 60
 )
+
+
+def _validated_queue_setting(name: str, value: str, allowed: set[str]) -> str:
+    normalized = value.strip()
+    if normalized not in allowed:
+        raise ValueError(f"{name} must be one of {sorted(allowed)}, got {value!r}")
+    return normalized
+
+
+SIMULATION_RUNNER_LAUNCH_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_launch"},
+)
+SIMULATION_RUNNER_POLL_TASK_QUEUE = _validated_queue_setting(
+    "SIMULATION_RUNNER_POLL_TASK_QUEUE",
+    os.getenv("SIMULATION_RUNNER_POLL_TASK_QUEUE", "simulation_runner"),
+    {"simulation_runner", "simulation_runner_poll"},
+)
+TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS = os.getenv(
+    "TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""
+).strip()
 
 # Structured logging configuration with django-structlog
 # This provides:
@@ -939,12 +1114,175 @@ VAPI_PHONE_NUMBER_ID = os.getenv("VAPI_PHONE_NUMBER_ID", "")
 # HMAC secret for webhook signature verification (configure in VAPI dashboard)
 VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
+# Span-row id redaction key: the backend and collector use it to key id tokens
+# in redacted spans. It is not an OIDC or sign-in token secret.
+ID_TOKEN_SECRET = os.getenv("ID_TOKEN_SECRET", "")
+# true: the tracer app refuses to start while ID_TOKEN_SECRET is empty. Default
+# false keeps plain entity tokens with one startup warning.
+FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
+    "FI_REQUIRE_ID_TOKEN_SECRET", "false"
+).strip().lower() in ("true", "1", "yes")
+
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
-ERROR_FEED_OMEGA_DELAY_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_DELAY_SECONDS", "60"))
-ERROR_FEED_OMEGA_LEASE_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_LEASE_SECONDS", "120"))
+# Optional verify-only previous internal service secret during rotation.
+INTERNAL_API_SECRET_PREVIOUS = os.getenv("INTERNAL_API_SECRET_PREVIOUS", "")
+
+
+def _voice_switch(name: str, raw: str) -> bool:
+    """A voice worker switch, on unless switched off. Anything unreadable
+    refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = raw.strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+def _not_the_shared_secret(
+    name: str,
+    value: str,
+    shared: str,
+    *,
+    forbidden_name: str = "INTERNAL_API_SECRET",
+) -> str:
+    """A voice worker secret or key, which must not equal a forbidden secret,
+    also when the two differ only in surrounding whitespace."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if value.strip() and value.strip() == shared.strip():
+        raise ImproperlyConfigured(f"{name} must differ from {forbidden_name}")
+    if (
+        forbidden_name == "INTERNAL_API_SECRET"
+        and value.strip()
+        and INTERNAL_API_SECRET_PREVIOUS.strip()
+        and value.strip() == INTERNAL_API_SECRET_PREVIOUS.strip()
+    ):
+        raise ImproperlyConfigured(
+            f"{name} must differ from INTERNAL_API_SECRET_PREVIOUS"
+        )
+    return value
+
+
+def _not_django_secret_key(name: str, value: str, secret_key: str) -> str:
+    """Voice signing keys must not reuse Django's SECRET_KEY."""
+    return _not_the_shared_secret(name, value, secret_key, forbidden_name="SECRET_KEY")
+
+
+# Signing key for per-call voice worker tokens; empty turns the tokens off.
+# Stripped once at settings load so whitespace-only values are consistently off.
+VOICE_CALL_TOKEN_KEY = _not_django_secret_key(
+    "VOICE_CALL_TOKEN_KEY",
+    _not_the_shared_secret(
+        "VOICE_CALL_TOKEN_KEY",
+        os.getenv("VOICE_CALL_TOKEN_KEY", "").strip(),
+        INTERNAL_API_SECRET,
+    ),
+    SECRET_KEY,
+)
+# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
+VOICE_CALL_TOKEN_KEY_FALLBACKS = [
+    _not_django_secret_key(
+        "VOICE_CALL_TOKEN_KEY_FALLBACKS",
+        _not_the_shared_secret(
+            "VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET
+        ),
+        SECRET_KEY,
+    )
+    for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
+]
+# Accepted by the LiveKit phone-resolution route only; empty disables it.
+VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
+    "VOICE_PHONE_RESOLUTION_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", "").strip(),
+    INTERNAL_API_SECRET,
+)
+
+
+def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
+    """The legacy switch, which may be off only while per-call tokens are on:
+    otherwise the worker's call routes would accept no credential at all."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not token_key.strip():
+        raise ImproperlyConfigured(
+            "VOICE_INTERNAL_LEGACY_SECRET can be false only while "
+            "VOICE_CALL_TOKEN_KEY is set"
+        )
+    return legacy_on
+
+
+def _voice_phone_resolution_credential(legacy_on: bool, phone_secret: str) -> bool:
+    """The phone-resolution legacy switch may be off only while
+    VOICE_PHONE_RESOLUTION_SECRET is set."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not phone_secret.strip():
+        raise ImproperlyConfigured(
+            "VOICE_PHONE_RESOLUTION_LEGACY_SECRET can be false only while "
+            "VOICE_PHONE_RESOLUTION_SECRET is set"
+        )
+    return legacy_on
+
+
+# Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
+VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
+    _voice_switch(
+        "VOICE_INTERNAL_LEGACY_SECRET",
+        os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+    ),
+    VOICE_CALL_TOKEN_KEY,
+)
+# Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_phone_resolution_credential(
+    _voice_switch(
+        "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+        os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+    ),
+    VOICE_PHONE_RESOLUTION_SECRET,
+)
+# Calculate in shadow mode until replay and managed source flows qualify writes.
+ERROR_FEED_ESCALATION_MODE = (
+    os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
+)
+# Per-transaction PostgreSQL limits on the escalation evaluator and sweep, in
+# milliseconds (0 = none). A bad value falls back to the default.
+ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000
+)
+ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 60_000
+)
+ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000
+)
+ERROR_FEED_ESCALATION_WORKSPACE_IDS = tuple(
+    value.strip()
+    for value in os.getenv("ERROR_FEED_ESCALATION_WORKSPACE_IDS", "").split(",")
+    if value.strip()
+)
+ERROR_FEED_ESCALATION_SOURCES = tuple(
+    value.strip()
+    for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
+    if value.strip()
+)
+ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
+ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
     os.getenv("ERROR_FEED_OMEGA_PROJECT_CONCURRENCY", "2")
+)
+ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
+    os.getenv(
+        "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
+        str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
+    )
 )
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
@@ -982,17 +1320,29 @@ ERROR_FEED_GROUPING_MERGE_BUDGET_USD = os.getenv(
 ERROR_FEED_GROUPING_DEBOUNCE_SECONDS = int(
     os.getenv("ERROR_FEED_GROUPING_DEBOUNCE_SECONDS", "5")
 )
+# Opt-in rollout flag for LSH candidate narrowing over large F6 candidate sets.
+# Off by default so grouping keeps exact cosine retrieval unless enabled.
+ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
+    "ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 
 # Hosted ALK control plane. HARNESS_PROVIDER chooses the public backend; the managed backend
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
-HARNESS_MAX_ARTIFACT_BYTES = int(os.getenv("HARNESS_MAX_ARTIFACT_BYTES", "1073741824"))
+HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
 ALK_HARNESS_SANDBOX_TOKEN = os.getenv("ALK_HARNESS_SANDBOX_TOKEN", "")
 GITHUB_APP_ID = os.getenv("GITHUB_APP_ID", "")
 GITHUB_APP_PRIVATE_KEY = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
+GITHUB_APP_WEBHOOK_SECRET = os.getenv("GITHUB_APP_WEBHOOK_SECRET", "")
+GITHUB_APP_SLUG = os.getenv("GITHUB_APP_SLUG", "")
+GITHUB_APP_CLIENT_ID = os.getenv("GITHUB_APP_CLIENT_ID", "")
+GITHUB_APP_CLIENT_SECRET = os.getenv("GITHUB_APP_CLIENT_SECRET", "")
+GITHUB_APP_FALLBACK_INSTALLATION_ID = os.getenv(
+    "GITHUB_APP_FALLBACK_INSTALLATION_ID", ""
+)
 ALK_HOSTED_SOURCE_MAX_BYTES = int(
     os.getenv("ALK_HOSTED_SOURCE_MAX_BYTES", str(256 * 1024 * 1024))
 )
@@ -1001,15 +1351,26 @@ ALK_HOSTED_BASE_EGRESS_DOMAINS = [
     for domain in os.getenv("ALK_HOSTED_BASE_EGRESS_DOMAINS", "").split(",")
     if domain.strip()
 ]
+# Sandbox snapshots whose hook may export a hosted run's spans. Empty means no run exports.
+ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS = [
+    name.strip()
+    for name in os.getenv("ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS", "").split(",")
+    if name.strip()
+]
+# Of those, the snapshots whose hook measures an agent that traces nothing itself
+# (deploy/env-reference.toml says when a snapshot may be listed).
+ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS = [
+    name.strip()
+    for name in os.getenv("ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS", "").split(",")
+    if name.strip()
+]
 # Hosted simulator credentials are platform configuration, not customer job input. Values are
 # resolved only while launching the sandbox and are never persisted on HostedHarnessJob. Model
-# calls go through AgentCC, so no model vendor's credential is listed here.
+# and speech calls go through AgentCC, so no model or speech vendor's credential is listed here.
 ALK_HOSTED_SIMULATOR_SECRET_ENV = {
     "SIMULATOR_LIVEKIT_URL": "LIVEKIT_URL",
     "SIMULATOR_LIVEKIT_API_KEY": "LIVEKIT_API_KEY",
     "SIMULATOR_LIVEKIT_API_SECRET": "LIVEKIT_API_SECRET",
-    "SIMULATOR_DEEPGRAM_API_KEY": "DEEPGRAM_API_KEY",
-    "SIMULATOR_CARTESIA_API_KEY": "CARTESIA_API_KEY",
     "SIMULATOR_LLM_PROVIDER": "SIMULATOR_LLM_PROVIDER",
     "SIMULATOR_LLM_MODEL": "SIMULATOR_LLM_MODEL",
     "SIMULATOR_STT_PROVIDER": "SIMULATOR_STT_PROVIDER",
@@ -1017,6 +1378,20 @@ ALK_HOSTED_SIMULATOR_SECRET_ENV = {
     "SIMULATOR_TTS_PROVIDER": "SIMULATOR_TTS_PROVIDER",
     "SIMULATOR_TTS_MODEL": "SIMULATOR_TTS_MODEL",
 }
+# Hosted cloud browser provider credentials are platform configuration for Future AGI-managed
+# browser provider accounts, resolved only at sandbox launch and never persisted on
+# HostedHarnessJob. Maps RemoteBrowserProvider value -> host environment variable name.
+ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+    "browserbase": "ALK_BROWSERBASE_API_KEY",
+    "steel": "ALK_STEEL_API_KEY",
+    "anchor": "ALK_ANCHOR_API_KEY",
+}
+# Operator-configured provider clients for the periodic remote-browser orphan sweeper.
+# Accepts a dotted import path (via env var) to a callable/mapping, a callable returning
+# {provider_name: client}, or a direct mapping; None disables provider sweeping.
+ALK_REMOTE_BROWSER_SWEEPER_CLIENTS = (
+    os.getenv("ALK_REMOTE_BROWSER_SWEEPER_CLIENTS") or None
+)
 # The platform's own outbound dialer: the LiveKit SIP trunk that places the PSTN call for a
 # phone target. Platform configuration, never customer input, so an empty value means no phone
 # run can be started and preflight says so rather than the run failing after authoring is paid for.
@@ -1030,6 +1405,9 @@ ALK_HOSTED_WEBRTC_EGRESS_CIDRS = [
 # provisioner to drop privileges to the bundle's declared svc-agent/svc-tools/svc-data users
 # (Popen(user=) needs CAP_SETUID); "svc-control" runs every process uniformly instead.
 ALK_HOSTED_SANDBOX_OS_USER = os.getenv("ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
+# After a user stop, how long cancel waits for the guest to seal the call in flight before deleting the sandbox: above
+# the guest's own bound (ALK_CANCEL_SEAL_SECONDS, 15 s) plus the time its runner takes to post the receipt.
+HARNESS_CANCEL_SEAL_SECONDS = float(os.getenv("HARNESS_CANCEL_SEAL_SECONDS") or 45)
 # Optional per-source pre-authored environment bundle store: <dir>/<owner>__<repo>/manifest.json.
 # A stopgap delivery path until in-sandbox bundle authoring lands; empty disables it.
 ALK_HOSTED_BUNDLE_DIR = os.getenv("ALK_HOSTED_BUNDLE_DIR", "")
@@ -1038,25 +1416,42 @@ ALK_HOSTED_EGRESS_UNRESTRICTED = os.getenv(
 ).lower() in ("1", "true", "yes")
 # Fresh hosted jobs perform contract, environment and scenario authoring before the call-runtime
 # budget begins. Keep that bounded work separate from the customer's maximum call duration.
-ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = int(
-    os.getenv("ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", "10800")
+# Values left unset are derived to fit ALK_E2B_MAX_TTL_SECONDS when it is set; a value an
+# operator sets is kept, and preflight refuses it when it exceeds the provider limit.
+_HOSTED_LIFETIMES = resolve_hosted_lifetimes(os.environ)
+ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = (
+    _HOSTED_LIFETIMES.authoring_max_duration_seconds
+)
+# How long a Validate (a check of an environment's cases) may run before it is stopped: generous, so a suite of a
+# thousand cases is proved; cases a stopped check did not reach keep their earlier proofs.
+HARNESS_VALIDATION_CHECK_SECONDS = int(
+    os.getenv("HARNESS_VALIDATION_CHECK_SECONDS", "") or 7200
 )
 # Derived from the budget above so the two cannot disagree.
-ALK_HOSTED_AUTHORING_TIMEOUT = int(
-    os.getenv("ALK_HOSTED_AUTHORING_TIMEOUT", "")
-    or ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS + 300
-)
+ALK_HOSTED_AUTHORING_TIMEOUT = _HOSTED_LIFETIMES.authoring_timeout_seconds
 # Sandbox lifetime is a separate infrastructure envelope. A customer's call-runtime limit must
-# never shorten fresh authoring; two hours is the hosted default/minimum.
-ALK_HOSTED_SANDBOX_TTL_SECONDS = int(
-    os.getenv("ALK_HOSTED_SANDBOX_TTL_SECONDS", "7200")
+# never shorten fresh authoring; two hours is the hosted default, lowered only to fit a
+# provider limit below it.
+ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
+# Platform-wide concurrent hosted E2B sandbox admission cap across all backend and worker
+# processes (backed by shared Redis ZSET leases). Default 80 leaves headroom on a 100-slot
+# E2B plan; set 0 explicitly to disable platform-side admission limiting.
+_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW = os.getenv(
+    "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", ""
+).strip()
+ALK_HOSTED_SANDBOX_MAX_CONCURRENT = (
+    max(0, int(_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW))
+    if _ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW
+    else 80
 )
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.
-ALK_HOSTED_CHAT_TTL_SECONDS = int(os.getenv("ALK_HOSTED_CHAT_TTL_SECONDS", "1800"))
+ALK_HOSTED_CHAT_TTL_SECONDS = _env_int("ALK_HOSTED_CHAT_TTL_SECONDS", 1800)
 # Off sends a fresh build through the staged authoring pipeline instead of the builder session.
-ALK_HOSTED_BUILDER_SESSION = os.getenv("ALK_HOSTED_BUILDER_SESSION", "true").strip().lower() not in (
+ALK_HOSTED_BUILDER_SESSION = os.getenv(
+    "ALK_HOSTED_BUILDER_SESSION", "true"
+).strip().lower() not in (
     "0",
     "false",
     "no",
@@ -1068,6 +1463,27 @@ DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
 DAYTONA_ORGANIZATION_ID = os.getenv("DAYTONA_ORGANIZATION_ID") or None
+# Bound compressed uploads and their inflated contents independently.
+HARNESS_BUNDLE_UPLOAD_MAX_BYTES = int(
+    os.getenv("HARNESS_BUNDLE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
+)
+HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES = min(
+    HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+    int(
+        os.getenv(
+            "HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES",
+            str(HARNESS_BUNDLE_UPLOAD_MAX_BYTES),
+        )
+    ),
+)
+# Bundle generator versions supported by the sandbox, not its ALK package version.
+# Comma-separated to allow overlapping compatibility during sandbox rollouts.
+HARNESS_BUNDLE_GENERATOR_VERSIONS = tuple(
+    version.strip()
+    for version in os.getenv("HARNESS_BUNDLE_GENERATOR_VERSIONS", "2").split(",")
+    if version.strip()
+)
+
 ALK_DAYTONA_SNAPSHOT = os.getenv("ALK_DAYTONA_SNAPSHOT", "")
 ALK_DAYTONA_SNAPSHOT_DIGEST = os.getenv("ALK_DAYTONA_SNAPSHOT_DIGEST", "")
 # Local certification escape hatch: Daytona builds an ephemeral sandbox directly from the
@@ -1077,15 +1493,122 @@ ALK_DAYTONA_DOCKERFILE = os.getenv("ALK_DAYTONA_DOCKERFILE", "")
 E2B_API_KEY = os.getenv("E2B_API_KEY", "")
 ALK_E2B_TEMPLATE_REFERENCE = os.getenv("ALK_E2B_TEMPLATE_REFERENCE", "")
 ALK_E2B_TEMPLATE_BUILD_ID = os.getenv("ALK_E2B_TEMPLATE_BUILD_ID", "")
+ALK_E2B_DESKTOP_TEMPLATE_REFERENCE = os.getenv("ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "")
+ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID = os.getenv("ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID", "")
 # E2B allocates resources at template-build time. Admission fails closed when a request exceeds
 # the configured template profile. The continuous-runtime limit is plan-specific and therefore
 # has no implicit default; deployment must set it explicitly before selecting E2B.
-ALK_E2B_TEMPLATE_CPU_UNITS = int(os.getenv("ALK_E2B_TEMPLATE_CPU_UNITS", "4"))
-ALK_E2B_TEMPLATE_MEMORY_MB = int(os.getenv("ALK_E2B_TEMPLATE_MEMORY_MB", "8192"))
-ALK_E2B_TEMPLATE_DISK_GB = int(os.getenv("ALK_E2B_TEMPLATE_DISK_GB", "10"))
-ALK_E2B_MAX_TTL_SECONDS = int(os.getenv("ALK_E2B_MAX_TTL_SECONDS", "0"))
+ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
+ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
+ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
+ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
+# template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
+AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
+# A person's own coding agent submits a fix that an Epoch verifies. Turn it on together with
+# an engine template that runs verify mode; off, its routes answer 404.
+AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = os.getenv(
+    "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+AGENT_FIX_ENGINE_COMMAND = os.getenv(
+    "AGENT_FIX_ENGINE_COMMAND", "node /opt/agent-improvement/platform-entry.mjs"
+)
+# Fixes running at once, on the platform and in one organization; the rest wait as queued. Size
+# these for sandboxes and models: a fix holds about 4 sandboxes at its peak (the engine and one
+# for each check run side by side). Two claims can race past a cap by a few fixes.
+AGENT_FIX_MAX_RUNNING = _env_int("AGENT_FIX_MAX_RUNNING", 10)
+AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
+# Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
+AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
+AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
+AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+)
+AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
+# Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
+# times out in queue). When positive, a fix whose time limit plus
+# AGENT_FIX_TOKEN_GRACE_SECONDS is longer waits that long instead.
+AGENT_FIX_MAX_QUEUED_SECONDS = _env_int("AGENT_FIX_MAX_QUEUED_SECONDS", 0)
+# Sandboxes one fix may use in all; an engine that dies is started again after a pause.
+AGENT_FIX_MAX_SANDBOX_ATTEMPTS = _env_int("AGENT_FIX_MAX_SANDBOX_ATTEMPTS", 3)
+# Conversations a fix's check run holds at once. Every run of a fix asks for the same, so
+# its arms stay comparable.
+AGENT_FIX_CHECK_RUN_PARALLELISM = _env_int("AGENT_FIX_CHECK_RUN_PARALLELISM", 6)
+# Pack multiple Epoch check-run repeats (trials=N) into one sandbox to cut peak E2B
+# sandboxes per Epoch. Canonical values: "" / "off" (default, unpacked), "candidate", "all".
+AGENT_FIX_PACK_REPEATS_MODES = frozenset({"off", "candidate", "all"})
+AGENT_FIX_PACK_REPEATS = os.getenv("AGENT_FIX_PACK_REPEATS", "").strip().lower()
+if (
+    AGENT_FIX_PACK_REPEATS
+    and AGENT_FIX_PACK_REPEATS not in AGENT_FIX_PACK_REPEATS_MODES
+):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        f"AGENT_FIX_PACK_REPEATS must be one of {sorted(AGENT_FIX_PACK_REPEATS_MODES)} or empty"
+    )
+# The engine reports at least every minute; silent this long, it is treated as dead.
+AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS = int(
+    os.getenv("AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS", "600")
+)
+# A check run reserves this much of a fix's budget for each scenario execution, for its
+# simulation (unseeded voice runs use the higher voice floor), and the last for each
+# platform eval a winner's grading may run on it.
+AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = os.getenv(
+    "AGENT_FIX_WORST_CASE_USD_PER_EXECUTION", "0.05"
+)
+AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION = os.getenv(
+    "AGENT_FIX_VOICE_WORST_CASE_USD_PER_EXECUTION", "0.40"
+)
+AGENT_FIX_WORST_CASE_USD_PER_EVAL = os.getenv(
+    "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"
+)
+# Failing cases a fix needs at launch. A third are held back, and a fix proven only on the
+# cases it was made on can pass by chance, so this leaves the 4 that verifying it takes.
+AGENT_FIX_MIN_FAILING_CASES = _env_int("AGENT_FIX_MIN_FAILING_CASES", 12)
+# Scenarios an environment's suite may hold from Error Feed issues: each one guards every
+# later epoch there, so Run Epoch from an issue asks for older ones to go first.
+AGENT_FIX_ISSUE_SCENARIOS_MAX = _env_int("AGENT_FIX_ISSUE_SCENARIOS_MAX", 36)
+# Models the engine may call through its fix's API; Future AGI pays for them. The list holds
+# the engine's planner, coder and reviewer, and the backups its profile moves to when one
+# loses a call.
+AGENT_FIX_ENGINE_MODELS = os.getenv(
+    "AGENT_FIX_ENGINE_MODELS",
+    "anthropic/claude-opus-5.5,deepseek/deepseek-v4.1-flash,openai/gpt-6.1-sol,"
+    "openai/gpt-6-luna,anthropic/claude-sonnet-5.5",
+).split(",")
+# How long past the fix's deadline its token still works, for the final report.
+AGENT_FIX_TOKEN_GRACE_SECONDS = _env_int("AGENT_FIX_TOKEN_GRACE_SECONDS", 600)
+# How long one of the engine's model calls may take at the gateway.
+AGENT_FIX_MODEL_TIMEOUT_SECONDS = int(
+    os.getenv("AGENT_FIX_MODEL_TIMEOUT_SECONDS", "900")
+)
+# Limits on what an engine may upload: a candidate's unpacked tree.
+AGENT_FIX_MAX_TREE_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_TREE_BYTES", str(128 * 1024 * 1024))
+)
+AGENT_FIX_MAX_TREE_FILES = _env_int("AGENT_FIX_MAX_TREE_FILES", 20000)
+# The tar.gz an outside attempt uploads, before it is read: half the unpacked limit.
+AGENT_FIX_MAX_UPLOAD_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
+)
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
+)
+# Steady-state poll backoff and mid-run diagnostics cadence for simulation_only runs.
+HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_INITIAL_SECONDS", "15")
+)
+HOSTED_HARNESS_SIM_POLL_MAX_SECONDS = float(
+    os.getenv("HOSTED_HARNESS_SIM_POLL_MAX_SECONDS", "60")
+)
+HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS = int(
+    os.getenv("HOSTED_HARNESS_SIM_DIAGNOSTICS_INTERVAL_SECONDS", "300")
 )
 
 # Scenario parallelism (W>1) admission belt (C4 §5, decisions D12/D23/D24).
@@ -1101,9 +1624,418 @@ HARNESS_PARALLELISM_ENABLED = os.getenv("HARNESS_PARALLELISM_ENABLED", "").lower
     "true",
     "yes",
 )
-HARNESS_MAX_WORLD_SLOTS = int(os.getenv("HARNESS_MAX_WORLD_SLOTS", "8"))
+HARNESS_MAX_WORLD_SLOTS = _env_int("HARNESS_MAX_WORLD_SLOTS", 8)
+# Environment versioning: decides whether an environment without versions starts getting
+# them, and gates their UI. An environment that has versions always records new ones, and
+# readers decide by data (pins present or not), never by this flag.
+HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
+
+def _rl_admissions_open() -> bool:
+    """RL front door kill switch: off refuses new trainer sessions, first episodes and runs,
+    while sessions already running finish (a drain). On unless explicitly switched off;
+    anything unreadable refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_ADMISSIONS_OPEN", "").strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("RL_ADMISSIONS_OPEN must be true or false")
+
+
+RL_ADMISSIONS_OPEN = _rl_admissions_open()
+
+
+def _rl_max_live_sandboxes() -> int:
+    """Sandboxes one organization's trainers may hold at once: a positive whole number, 20
+    when unset. Zero, a negative number or a typo refuses to start, as 0 would refuse every
+    session with a message that the places are in use."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_MAX_LIVE_SANDBOXES", "").strip()
+    if not value:
+        return 20
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise ImproperlyConfigured(
+            f"RL_MAX_LIVE_SANDBOXES must be a positive whole number, not {value!r}"
+        )
+    return cap
+
+
+RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
+
+
+def _rl_positive_int(name: str, default: int) -> int:
+    """A positive whole number from the environment, ``default`` when unset. Zero, a negative
+    number or a typo refuses to start, as ``RL_MAX_LIVE_SANDBOXES`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise ImproperlyConfigured(
+            f"{name} must be a positive whole number, not {value!r}"
+        )
+    return number
+
+
+def _rl_flag(name: str, default: bool) -> bool:
+    """A true/false switch from the environment, ``default`` when unset; anything else refuses
+    to start, as ``RL_ADMISSIONS_OPEN`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Blind test evaluation of a trainer's checkpoint. Caps bound how often one
+# organization scores a test split; the rest bound one evaluation's time and sandboxes.
+RL_TEST_EVALUATIONS_PER_DAY = _rl_positive_int("RL_TEST_EVALUATIONS_PER_DAY", 10)
+RL_TEST_EVALUATIONS_PER_TARGET = _rl_positive_int("RL_TEST_EVALUATIONS_PER_TARGET", 50)
+RL_TEST_EVALUATION_PARALLELISM = _rl_positive_int("RL_TEST_EVALUATION_PARALLELISM", 4)
+# Test trials an organization runs at once across all its evaluations. They use the same
+# RL_MAX_LIVE_SANDBOXES places as training, so evaluations take at most this many and training
+# keeps the rest (20 - 8 = 12 by default); further trials wait their turn.
+RL_TEST_EVALUATION_ORG_SANDBOXES = _rl_positive_int(
+    "RL_TEST_EVALUATION_ORG_SANDBOXES", 8
+)
+RL_TEST_EVALUATION_MAX_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_MAX_SECONDS", 3 * 60 * 60
+)
+RL_TEST_EVALUATION_EPISODE_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_EPISODE_SECONDS", 15 * 60
+)
+RL_TEST_EVALUATION_MAX_TURNS = _rl_positive_int("RL_TEST_EVALUATION_MAX_TURNS", 50)
+RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS", 120
+)
+RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = _rl_positive_int(
+    "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT", 90
+)
+if RL_TEST_EVALUATION_ORG_SANDBOXES > RL_MAX_LIVE_SANDBOXES:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_ORG_SANDBOXES must not exceed RL_MAX_LIVE_SANDBOXES"
+    )
+if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
+    )
+
+
+def _sandbox_int_range(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a whole number between {minimum} and {maximum}, not {value!r}"
+        ) from exc
+    if number < minimum or number > maximum:
+        raise ImproperlyConfigured(
+            f"{name} must be between {minimum} and {maximum}, not {value!r}"
+        )
+    return number
+
+
+HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = _rl_positive_int(
+    "HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT", 100
+)
+HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
+    "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT", 10, minimum=0, maximum=50
+)
+HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS", 15
+)
+if HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS < HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS must be >= HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS"
+    )
+HOSTED_SANDBOX_MAX_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900
+)
+HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20
+)
+HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600
+)
+HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900
+)
+# Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
+# organization's own environment. policy_only on a ready release is never gated.
+RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
+RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
+    "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
+)
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
+# Validate before Save on every draft save where validation is available, not only once a change was decided: the
+# Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
+HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
+    "HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE", "true"
+).lower() in ("1", "true", "yes")
+# A pinned run that misses the bundle cache certifies its own bundle; off, it runs the
+# environment's default pair as before.
+HARNESS_BUNDLE_CERTIFY_ENABLED = os.getenv(
+    "HARNESS_BUNDLE_CERTIFY_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Actors and test conditions (faults): the cast editor, actor endpoints and fault edits. Off until the sandbox
+# template carries an agent-learning-kit release that plays actors and applies faults.
+HARNESS_ACTORS_ENABLED = os.getenv("HARNESS_ACTORS_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
+
+def _actors_share(text: str) -> tuple[float, float]:
+    """`HARNESS_ACTORS_SHARE` as `(min, max)`: "<min>-<max>", each a share from 0 to 1, min not above max."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    low, _, high = text.strip().partition("-")
+    try:
+        share = (float(low), float(high))
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"HARNESS_ACTORS_SHARE must read <min>-<max>, such as 0.15-0.25; got {text!r}"
+        ) from exc
+    if not 0 <= share[0] <= share[1] <= 1:
+        raise ImproperlyConfigured(
+            f"HARNESS_ACTORS_SHARE needs 0 <= min <= max <= 1; got {text!r}"
+        )
+    return share
+
+
+# The default share of scenarios that include an actor, sent to the harness while actors are on; read and checked only
+# then, so a bad value never stops a deployment that has actors off.
+HARNESS_ACTORS_SHARE = (
+    _actors_share(os.getenv("HARNESS_ACTORS_SHARE", "0.15-0.25"))
+    if HARNESS_ACTORS_ENABLED
+    else (0.15, 0.25)
+)
+# Raising agent-change nudges; only takes effect while versioning is enabled.
+HARNESS_VERSIONING_NUDGES_ENABLED = os.getenv(
+    "HARNESS_VERSIONING_NUDGES_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Run readiness offers its Fix groups; only takes effect while versioning is enabled.
+HARNESS_READINESS_FIX_ENABLED = os.getenv(
+    "HARNESS_READINESS_FIX_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Accepting source.subfolder on a build; on by default for monorepo subfolder support.
+HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
+    "HARNESS_SOURCE_SUBFOLDER_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Fast static source inspection in build preflight and scan start (subfolder,
+# language, committed secrets, env reads, entrypoints); short-circuits preflight
+# before live credential probes when a static blocker is found.
+HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = os.getenv(
+    "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Guarding connected-agent reuse when the caller submits credential_values:
+# compares submitted values against stored values via PlatformSecretResolver +
+# hmac.compare_digest and forks a non-activated child version if any differ.
+HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = os.getenv(
+    "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Structured harness failure attribution, customer-safe public failure projection,
+# platform-internal incident refs, and billing relief for platform faults.
+HARNESS_FAILURE_ATTRIBUTION_ENABLED = os.getenv(
+    "HARNESS_FAILURE_ATTRIBUTION_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Typed build questions during authoring/validation (10m warm window, exit-76 park/resume,
+# secret-safe relaunch).
+HARNESS_TYPED_QUESTIONS_ENABLED = os.getenv(
+    "HARNESS_TYPED_QUESTIONS_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Server-side free-text gate (D6): reject user_message and adjust while an environment
+# build turn is running (design and customization conversations remain exempt).
+HARNESS_BUILD_FREE_TEXT_BLOCKED = os.getenv(
+    "HARNESS_BUILD_FREE_TEXT_BLOCKED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+# Warm wait window for typed build questions, clamped to 60..900 seconds.
+HARNESS_BUILD_QUESTION_WARM_SECONDS = max(
+    60,
+    min(
+        900,
+        int(os.getenv("HARNESS_BUILD_QUESTION_WARM_SECONDS", "600") or "600"),
+    ),
+)
+# Days a parked build waits for a user answer before expiring as question_unanswered.
+HARNESS_BUILD_PARK_TTL_DAYS = max(
+    1, int(os.getenv("HARNESS_BUILD_PARK_TTL_DAYS", "7") or "7")
+)
+# Per-org rollout flags for ALK build-repair levers (live schema capture, install ladder,
+# observe launch, observe request shape). On by default; when HARNESS_ALK_FEATURE_ORG_IDS
+# is non-empty, only listed organization IDs receive enabled features.
+HARNESS_ALK_LIVE_SCHEMA_ENABLED = os.getenv(
+    "HARNESS_ALK_LIVE_SCHEMA_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+HARNESS_ALK_INSTALL_LADDER_ENABLED = os.getenv(
+    "HARNESS_ALK_INSTALL_LADDER_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+HARNESS_ALK_OBSERVE_LAUNCH_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_LAUNCH_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
+HARNESS_ALK_FEATURE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("HARNESS_ALK_FEATURE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Reading every new code version of an Agents-page agent in the sandbox before its
+# check; only once the sandbox's agent-learning-kit has the read-only mode. Off, a
+# version keeps today's check and its document arrives with its first build.
+HARNESS_AGENT_READING_ENABLED = os.getenv(
+    "HARNESS_AGENT_READING_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Charging a customer for each reading of an agent and each scan for agents. Off, nothing
+# is charged for any reading, background ones included, and one log line per reading says
+# what it would have cost. Not to be turned on until the rule for which outcomes are
+# charged is built: today a reading is charged before its outcome is known, so a failed
+# or "not supported" reading would be charged too.
+HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
+    "HARNESS_AGENT_READING_CHARGE_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Starting a build from a version's stored reading instead of reading the agent
+# again; only once the sandbox's agent-learning-kit takes --seed-contract.
+HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
+    "HARNESS_SEED_CONTRACT_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Container-image world inspection/proof/sealing ("World from your image"). Off by
+# default until execution moves from in-process web workers to hosted sandbox jobs
+# (`python -m fi.alk.harness.container_image`).
+HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
+    os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
+# Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
+# creation, chat, page and API runs, reruns and resumes are refused before any write,
+# and every launch is refused, so runs started another way end failed with no call.
+# Chat and LiveKit agents still run; classic Run Test voice calls are not covered.
+HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
+    "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
+).lower() in ("1", "true", "yes")
+
+
+def _dial_prefix_list(name: str) -> list[str]:
+    return [entry.strip() for entry in os.getenv(name, "").split(",") if entry.strip()]
+
+
+def _optional_positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "invalid_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    if value <= 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "non_positive_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    return value
+
+
+# Outbound SIP dial destination policy (TH-12113).
+# Comma-separated E.164 prefixes (e.g. "+1,+44,+91" and "+1900,+1976,+1876").
+# When both are empty, any valid E.164 destination is allowed with a warning
+# (OSS self-hosters pay for their own trunk; Cloud sets both in Helm).
+# Carrier-side geo permissions on the outbound trunk remain the primary control.
+PLATFORM_DIAL_ALLOWED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_ALLOWED_PREFIXES"
+)
+PLATFORM_DIAL_BLOCKED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_BLOCKED_PREFIXES"
+)
+# Optional per-run cap on PSTN calls (scenarios * trials) for jobs that dial over
+# platform phone telephony; applies in OSS as well. Unset / None disables the cap.
+PLATFORM_DIAL_MAX_CALLS_PER_RUN: int | None = _optional_positive_env_int(
+    "PLATFORM_DIAL_MAX_CALLS_PER_RUN"
+)
+# How long one reading of an agent, or one scan for the agents in a source, may run.
+ALK_HOSTED_READING_TIMEOUT = _env_int("ALK_HOSTED_READING_TIMEOUT", 2400)
+
+
+def _reading_call_limit() -> int:
+    """Most model calls one reading of an agent may make, its readers' calls included.
+    Empty, zero, a negative number or anything but a whole number means 60, so a bad
+    value never stops settings import."""
+    limit = _admission_env_int("ALK_HOSTED_READING_MAX_MODEL_CALLS", 60)
+    return limit if limit > 0 else 60
+
+
+ALK_HOSTED_READING_MAX_MODEL_CALLS = _reading_call_limit()
 # Most scenarios × trials one simulation Run may submit.
-HARNESS_MAX_EXECUTIONS_PER_RUN = int(os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "200"))
+HARNESS_MAX_EXECUTIONS_PER_RUN = int(
+    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "4000")
+)
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
 # Comma-separated allowlist of provider runtime identifiers certified for W>1.
@@ -1123,7 +2055,15 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Fallback concurrency when a LiveKit agent's credentials don't specify one.
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
-DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+DEFAULT_LIVEKIT_MAX_CONCURRENCY = _env_int("DEFAULT_LIVEKIT_MAX_CONCURRENCY", 2)
+# Off: a voice key saved before version bindings existed (no provider/version stamp)
+# keeps working on a same-destination Save and Version Sync as it does today; it is
+# never stamped as a binding. A change of destination (provider, assistant, LiveKit
+# server or dispatch name) still needs fresh credentials. On: such a key must be
+# re-entered with its provider and assistant first.
+VOICE_CREDENTIAL_REENTRY_ENFORCED = os.getenv(
+    "VOICE_CREDENTIAL_REENTRY_ENFORCED", ""
+).lower() in ("1", "true", "yes")
 
 # Third-party provider URLs for WebRTC bridge connectors
 VAPI_API_URL = os.getenv("VAPI_API_URL", "https://api.vapi.ai/call")
@@ -1193,11 +2133,45 @@ BASE_URL = os.getenv(
         else "http://localhost:8000"
     ),
 )
+
+
+def _is_https_url(url: str | None) -> bool:
+    return urlsplit(url or "").scheme.lower() == "https"
+
+
+# The session and CSRF cookies (the admin site's sign-in) are sent only over
+# https when the API is served over https, the scheme its sign-in callbacks
+# use. An install served over plain http keeps them usable there.
+SESSION_COOKIE_SECURE = _is_https_url(BASE_URL)
+CSRF_COOKIE_SECURE = _is_https_url(BASE_URL)
+SESSION_COOKIE_HTTPONLY = True
 WEBSOCKET_ENDPOINT = os.getenv("WEBSOCKET_ENDPOINT", f"{BASE_URL}/call-websocket/")
+
+
+def _sdk_api_url(environ, base_url):
+    """The API URL an SDK outside the stack calls (its FI_BASE_URL): BASE_URL
+    when the operator set it (the API's public URL), else the URL the UI calls
+    (VITE_HOST_API), else the published BACKEND_PORT on localhost, else
+    ``base_url``. BASE_URL's own default stays http://localhost:8000 because
+    in-container callers use it, while ./bin/install moves the published port
+    when 8000 is taken."""
+    port = (environ.get("BACKEND_PORT") or "").strip()
+    url = (
+        (environ.get("BASE_URL") or "").strip()
+        or (environ.get("VITE_HOST_API") or "").strip()
+        or (f"http://localhost:{port}" if port else "")
+        or base_url
+    )
+    return url.rstrip("/")
+
+
+# The in-app SDK snippet hands this out as FI_BASE_URL on a self-hosted install.
+FI_API_PUBLIC_URL = _sdk_api_url(os.environ, BASE_URL)
 # fi-collector's OTLP/HTTP endpoint as an SDK outside the stack reaches it. The
-# SDKs default FI_BASE_URL to Future AGI Cloud, so the in-app SDK snippet and
-# the setup screen hand this out on a self-hosted install. Compose and the Helm
-# chart set it; the default is the port both compose files publish.
+# SDKs default to Future AGI Cloud, so on a self-hosted install the in-app SDK
+# snippet and the setup screen hand this out as FI_TRACES_URL, next to
+# FI_API_PUBLIC_URL as FI_BASE_URL. Compose and the Helm chart set it; the
+# default is the port both compose files publish.
 FI_COLLECTOR_PUBLIC_URL = (
     os.getenv("FI_COLLECTOR_PUBLIC_URL", "").strip() or "http://localhost:4318"
 ).rstrip("/")
@@ -1240,6 +2214,10 @@ _extra_csrf = os.getenv("EXTRA_CSRF_ORIGINS", "")
 if _extra_csrf:
     CSRF_TRUSTED_ORIGINS += [o.strip() for o in _extra_csrf.split(",") if o.strip()]
 
+from tfc.middleware.rl_host_routing import apply_rl_api_hosts  # noqa: E402
+
+apply_rl_api_hosts(RL_API_HOSTS, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS)
+
 AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
 MICROSOFT_CALLBACK_URL = f"{BASE_URL}/saml2_auth/microsoft/callback/"
@@ -1274,6 +2252,8 @@ FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstr
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
 get_started_url = f"{APP_BASE_URL}/dashboard/get-started"
 default_error_next_url = f"{APP_BASE_URL}/auth/jwt/login?denied=true"
+# A refused Google Cloud Marketplace sign-up goes back to its sign-up page.
+marketplace_signup_next_url = f"{APP_BASE_URL}/auth/jwt/register"
 get_entity_id = f"{_ssl}{APP_URL}"
 SLACK_CLIENT_ID = os.getenv("SLACK_CLIENT_ID", "")
 SLACK_CLIENT_SECRET = os.getenv("SLACK_CLIENT_SECRET", "")
@@ -1292,7 +2272,7 @@ def _saml_setting(name: str, default: int, *, maximum: int | None = None) -> int
     from django.core.exceptions import ImproperlyConfigured
 
     try:
-        value = int(os.getenv(name, str(default)))
+        value = _env_int(name, default)
     except ValueError as exc:
         raise ImproperlyConfigured(f"{name} must be an integer") from exc
     if value < 1 or (maximum is not None and value > maximum):
@@ -1356,7 +2336,11 @@ AUTH0_ALGORITHM = "RS256"
 GITHUB_API_ENDPOINT = "https://api.github.com"
 GITHUB_OAUTH_URL = "https://github.com/login/oauth"
 GOOGLE_USERINFO_API = "https://www.googleapis.com/oauth2/v1/userinfo"
+GOOGLE_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 MICROSOFT_OAUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0"
+MICROSOFT_OAUTH_JWKS_URL = (
+    "https://login.microsoftonline.com/common/discovery/v2.0/keys"
+)
 MICROSOFT_GRAPH_API = "https://graph.microsoft.com/v1.0"
 
 
@@ -1382,10 +2366,57 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+# Sign-up can ask for a higher score than login and token refresh; unset, it
+# uses RECAPTCHA_MIN_SCORE.
+RECAPTCHA_SIGNUP_MIN_SCORE = float(
+    os.getenv("RECAPTCHA_SIGNUP_MIN_SCORE", "") or RECAPTCHA_MIN_SCORE
+)
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
 
-# Integration encryption key (Fernet) for storing external platform credentials
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = int(
+    os.getenv("SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY", "20") or "20"
+)
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY", "500") or "500"
+)
+
+# Lets an organization turn back on an account turned off before deactivation
+# sources were recorded, when it holds the account's only membership.
+ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
+    "ACCOUNT_REACTIVATE_UNSOURCED", "false"
+).lower() in ("true", "1", "yes")
+
+# Integration encryption key(s) (Fernet) for storing external platform credentials.
+# Supports multi-key rotation (newest key first): INTEGRATION_ENCRYPTION_KEYS
+# (comma-separated), comma-separated INTEGRATION_ENCRYPTION_KEY, or
+# INTEGRATION_ENCRYPTION_KEY + INTEGRATION_ENCRYPTION_PREVIOUS_KEYS.
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
-if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
+INTEGRATION_ENCRYPTION_KEYS = os.getenv("INTEGRATION_ENCRYPTION_KEYS", "")
+INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = os.getenv(
+    "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", ""
+)
+INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+if (
+    not INTEGRATION_ENCRYPTION_KEY
+    and not INTEGRATION_ENCRYPTION_KEYS
+    and env_type == "local"
+):
     # Generate a throwaway key for local dev so the app starts without config.
     # Data encrypted with this key is lost on restart — production MUST set
     # INTEGRATION_ENCRYPTION_KEY as an env var.
@@ -1395,7 +2426,11 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
     INTEGRATION_ENCRYPTION_KEY = base64.urlsafe_b64encode(
         _secrets.token_bytes(32)
     ).decode()
+    INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
+PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
+    os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
@@ -1408,7 +2443,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # ~160 MB at the default) while its consumer is behind or stopped; XADD trims
 # unread events beyond it. A positive integer, as fi-collector requires.
 from tfc.ee_loader import usage_event_consumer_available  # noqa: E402
-from tfc.utils.env import env_int  # noqa: E402
+from tfc.utils.env import env_datetime, env_int  # noqa: E402
 
 _usage_events = os.getenv("USAGE_EVENTS_ENABLED", "").strip().lower()
 USAGE_EVENTS_ENABLED = (
@@ -1417,6 +2452,15 @@ USAGE_EVENTS_ENABLED = (
     else usage_event_consumer_available()
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
+
+# Orgs created at or after this instant see only Environments in Simulate. Set it
+# to the start of the deploy that introduces the restriction, in UTC, the same
+# value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
+# first release with the restriction) reached self-hosted installs; blank
+# restricts no org.
+RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
+    "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
+)
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -1428,6 +2472,7 @@ CHANNEL_LAYER_BACKEND, CHANNEL_LAYERS = channel_layer_settings(
 )
 
 
+CACHES: dict[str, dict[str, Any]]
 if os.getenv("DJANGO_CACHE_BACKEND") == "locmem":
     CACHES = {
         "default": {
@@ -1442,6 +2487,8 @@ else:
             "LOCATION": os.getenv("REDIS_CACHE_URL", f"{REDIS_URL}"),
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                # Never use unsigned pickle serialization for Redis cache values.
+                "SERIALIZER": "tfc.utils.redis_serializer.SignedSafeCacheSerializer",
                 "SOCKET_CONNECT_TIMEOUT": REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS,
                 "SOCKET_TIMEOUT": REDIS_CACHE_SOCKET_TIMEOUT_SECONDS,
             },
@@ -1450,6 +2497,14 @@ else:
         }
     }
 
+# Schema responses can be several MB. Bound their storage separately from
+# application data; replacing a worker also discards its previous schema.
+CACHES["openapi"] = {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "openapi-responses",
+    "OPTIONS": {"MAX_ENTRIES": 12},
+}
+
 # Authentication Security Settings
 MAX_LOGIN_ATTEMPTS = 10  # Maximum failed login attempts before account lockout
 ACCOUNT_LOCKOUT_DURATION = 1800  # 30 minutes in seconds
@@ -1457,9 +2512,21 @@ FAILED_ATTEMPTS_TIMEOUT = 3600  # 1 hour in seconds
 MAX_LOGIN_ATTEMPTS_PER_HOUR = 10  # Rate limiting per IP
 IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
-FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# Bounded in-memory upload limits to prevent unauthenticated memory DoS.
+# Larger multipart file uploads stream to TemporaryFileUploadHandler on disk.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
+)  # 10 MiB default
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024))
+)  # 25 MiB default
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")
@@ -1476,10 +2543,49 @@ GRPC_FRAMEWORK = {
     ],
 }
 
+
 # WebAuthn / Passkeys
-WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID", "localhost")
+def _normalize_webauthn_origin(raw_url: str) -> str:
+    raw = (raw_url or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return raw
+
+
+def _resolve_webauthn_settings():
+    primary_raw = (
+        os.getenv("WEBAUTHN_ORIGIN", "").strip()
+        or os.getenv("FRONTEND_BASE_URL", "").strip()
+        or os.getenv("FRONTEND_URL", "").strip()
+        or os.getenv("APP_URL", "").strip()
+        or "http://localhost:3000"
+    )
+    primary_origin = _normalize_webauthn_origin(primary_raw) or "http://localhost:3000"
+    parsed_primary = urlsplit(primary_origin)
+    default_rp_id = parsed_primary.hostname or "localhost"
+    rp_id = os.getenv("WEBAUTHN_RP_ID", "").strip() or default_rp_id
+
+    allowed: list[str] = []
+    for candidate in [
+        primary_origin,
+        _normalize_webauthn_origin(os.getenv("FRONTEND_BASE_URL", "")),
+        _normalize_webauthn_origin(os.getenv("FRONTEND_URL", "")),
+        _normalize_webauthn_origin(os.getenv("APP_URL", "")),
+        *(
+            _normalize_webauthn_origin(item)
+            for item in os.getenv("WEBAUTHN_ALLOWED_ORIGINS", "").split(",")
+        ),
+    ]:
+        if candidate and candidate not in allowed:
+            allowed.append(candidate)
+    return rp_id, primary_origin, allowed
+
+
+WEBAUTHN_RP_ID, WEBAUTHN_ORIGIN, WEBAUTHN_ALLOWED_ORIGINS = _resolve_webauthn_settings()
 WEBAUTHN_RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "FutureAGI")
-WEBAUTHN_ORIGIN = os.getenv("WEBAUTHN_ORIGIN", "http://localhost:3031")
 
 # 2FA challenge token TTLs (seconds)
 TWO_FACTOR_CHALLENGE_TTL = 300  # 5 minutes
@@ -1545,7 +2651,7 @@ PROPERTY_CATALOG_CH_HOST = os.getenv(
     "PROPERTY_CATALOG_CH_HOST",
     CLICKHOUSE_V2.get("CH25_HOST") or CLICKHOUSE.get("CH_HOST") or "localhost",
 ).strip()
-PROPERTY_CATALOG_CH_PORT = int(os.getenv("PROPERTY_CATALOG_CH_PORT", "9000"))
+PROPERTY_CATALOG_CH_PORT = _env_int("PROPERTY_CATALOG_CH_PORT", 9000)
 PROPERTY_CATALOG_CH_USER = os.getenv(
     "PROPERTY_CATALOG_CH_USER", "observed_catalog_reader"
 ).strip()
@@ -1561,6 +2667,25 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
+# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
+# Default False so deploying application code BEFORE an operator applies 040
+# emits zero references to the 6 additive `spans` pointer columns or the
+# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
+FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
+    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+).strip().lower() in ("1", "true", "yes", "on")
+
+# Operational SQL workbench budgets, not edition/pricing entitlements.
+from .sql_workbench import (  # noqa: E402,F401
+    SQL_WORKBENCH_AUDIT_RETENTION_DAYS,
+    SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
+    SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
+    SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
+    SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
+    SQL_WORKBENCH_RESULT_CACHE_SECONDS,
+)
+
 # Where the eval runner reads span data from.
 #   "postgres"   — current behavior; reads from tracer_observation_span (Django ORM)
 #   "clickhouse" — reads span data from CH 25.3 via the hybrid loader
@@ -1569,3 +2694,225 @@ CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger
 # Default is "postgres" so cutover is opt-in. Flip to "clickhouse" only after
 # the backfill + validator pass and a soak period.
 EVAL_SPAN_READ_SOURCE = os.getenv("EVAL_SPAN_READ_SOURCE", "postgres").lower()
+
+# Concurrent Jev calls per worker process (ee/jev/client.py). Instant eval
+# drains up to 32 rows at once, so a worker that serves it wants at least that.
+JEV_MAX_CONCURRENT = max(1, int(os.getenv("JEV_MAX_CONCURRENT") or 8))
+# Seconds one Jev answer may take, its retries and waits included, and the
+# retries after a failed call that may succeed (a timeout, a rate limit). Both
+# can only be lowered: at most 90 seconds and 2 retries. Like the other Jev and
+# Instant eval numbers here, an empty value (``NAME=`` in .env) is the default.
+JEV_TOTAL_DEADLINE = max(1, min(int(os.getenv("JEV_TOTAL_DEADLINE") or 90), 90))
+JEV_MAX_RETRIES = max(0, min(int(os.getenv("JEV_MAX_RETRIES") or 2), 2))
+# TypeSafe's API for JEV_TRANSPORT=direct; empty means https://api.typesafe.ai.
+# The gateway transport never reads it.
+TYPESAFE_BASE_URL = os.getenv("TYPESAFE_BASE_URL", "").strip()
+
+# Instant eval at scale (tracer/views/instant_eval_scale.py). The server refuses
+# a run above MAX_ROWS, holds one above CONFIRM_ROWS for the person to confirm
+# (with what it costs, where it is billed), and lets an organization run at
+# most MAX_ACTIVE_PER_ORG at a time. Each is at least 1: a 0 or a negative
+# would refuse (or hold) every run.
+INSTANT_EVAL_MAX_ROWS = max(1, int(os.getenv("INSTANT_EVAL_MAX_ROWS") or 100000))
+INSTANT_EVAL_CONFIRM_ROWS = max(1, int(os.getenv("INSTANT_EVAL_CONFIRM_ROWS") or 5000))
+INSTANT_EVAL_MAX_ACTIVE_PER_ORG = max(
+    1, int(os.getenv("INSTANT_EVAL_MAX_ACTIVE_PER_ORG") or 2)
+)
+# Rows a run is assumed to read a minute, for the time estimate before it
+# starts (a run's page shows the measured rate once answers land).
+INSTANT_EVAL_ASSUMED_ROWS_PER_MIN = max(
+    1.0, float(os.getenv("INSTANT_EVAL_ASSUMED_ROWS_PER_MIN") or 300)
+)
+# Seconds a Users estimate (asked again on every filter edit) may spend
+# counting users the list decides one by one before it reports a lower bound,
+# and seconds a start may spend finishing that count. 0.5-30 and 1-600.
+INSTANT_EVAL_USERS_ESTIMATE_BUDGET_S = max(
+    0.5, min(float(os.getenv("INSTANT_EVAL_USERS_ESTIMATE_BUDGET_S") or 3), 30.0)
+)
+INSTANT_EVAL_USERS_RUN_BUDGET_S = max(
+    1.0, min(float(os.getenv("INSTANT_EVAL_USERS_RUN_BUDGET_S") or 60), 600.0)
+)
+
+# The Insights agent's evidence broker (ee/agenthub/insights/broker.py): the
+# secret its run-scoped capabilities are signed with (empty keeps runs on the
+# agent's insights-agent/v1 contract), the previous one while a new one rolls
+# out, where the worker stores the unit snapshots the web pods serve
+# (ee/agenthub/insights/evidence_store.py: "local", a directory of each host,
+# empty: <tmp>/insights-evidence, and how large it may grow; or "object", a
+# private bucket every pod reads, never the upload bucket), and whether media
+# outside the platform's own storage may be fetched for the agent to view
+# (off by default).
+INSIGHTS_EVIDENCE_SECRET = os.getenv("INSIGHTS_EVIDENCE_SECRET", "")
+INSIGHTS_EVIDENCE_SECRET_PREVIOUS = os.getenv("INSIGHTS_EVIDENCE_SECRET_PREVIOUS", "")
+INSIGHTS_EVIDENCE_STORE = (
+    os.getenv("INSIGHTS_EVIDENCE_STORE", "").strip().lower() or "local"
+)
+INSIGHTS_EVIDENCE_BUCKET = os.getenv("INSIGHTS_EVIDENCE_BUCKET", "").strip()
+# Which object storage holds the evidence bucket: empty follows STORAGE_BACKEND;
+# "gcs" puts it on GCS (GCS_HMAC_* keys) while the rest of the platform stays
+# where STORAGE_BACKEND says, e.g. a deployment whose uploads are still on S3.
+INSIGHTS_EVIDENCE_STORAGE_BACKEND = (
+    os.getenv("INSIGHTS_EVIDENCE_STORAGE_BACKEND", "").strip().lower()
+)
+INSIGHTS_EVIDENCE_CACHE_DIR = os.getenv("INSIGHTS_EVIDENCE_CACHE_DIR", "").strip()
+INSIGHTS_EVIDENCE_CACHE_MAX_BYTES = max(
+    1, int(os.getenv("INSIGHTS_EVIDENCE_CACHE_MAX_BYTES") or 2 * 1024**3)
+)
+INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
+    "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
+).strip().lower() in ("1", "true", "yes", "on")
+
+
+# Skills v1.1 operational rollout (core OSS, not license gates). Protection
+# always remains enforced, including while paid tests/GitHub are disabled.
+# Before enabling: verify provider transports, provision tasks_l in the same
+# Temporal namespace as the API, and install the model_hub schedules. The
+# standalone supervisor enables FI_EMBEDDED_TEMPORAL_WORKER; embedded.py polls
+# all generic queues including tasks_l and registers schedules on reconnect.
+# Do not exclude tasks_l via TEMPORAL_EXCLUDED_QUEUES or set
+# REGISTER_TEMPORAL_SCHEDULES=false. Distributed deployments need the existing
+# tasks_l worker (start_temporal_worker --queue tasks_l) and schedule registration;
+# default-only workers cannot execute Skills jobs. No new container is required.
+SKILLS_TESTING_ENABLED = os.getenv("SKILLS_TESTING_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Independent from model testing: keep paid assistance off until original-key
+# recovery and non-destructive apply/delete journeys are qualified. Enabling
+# text comparisons must never enable paid generation as a side effect.
+SKILLS_ASSIST_ENABLED = os.getenv("SKILLS_ASSIST_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Enable only after isolated-credential SDK/CLI conformance. Disabling this
+# never disables legacy label protection, quarantine checks or credential revoke.
+SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CONSUMPTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Campaign persistence does not qualify the repository executor or enable rollouts.
+SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+
+
+def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """Read the B7 skill-load kill switch (a JSON object, blank denies nothing).
+
+    Keys are "*" (every workspace) or a workspace UUID; values are lists of
+    fi.skill.load.via values whose skill.load rows every Runtime and Observe
+    reader drops at read time, including rows already stored. A typo refuses
+    to start rather than silently denying nothing.
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return _parse_skill_load_via_denylist(os.getenv("SKILLS_LOAD_VIA_DENYLIST", ""))
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+# Read once at start-up: adding or lifting an entry needs a restart (§7.4).
+SKILLS_LOAD_VIA_DENYLIST = _skills_load_via_denylist()
+# Approved standard catalog IDs only, after live credential/tool/usage/deadline
+# verification. Empty by default; no managed/global/environment-key fallback.
+SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")
+# Exact wire shape is model_hub.services.skills_hub.v11.limits.DEFAULT_LIMITS:
+# profiles.quick/repeated contain integer *_seconds, *_bytes, *_tokens ceilings;
+# global admission ceilings are integers; max_estimated_cost_usd is an 18,8
+# decimal STRING (default "25.00000000"). Overrides lower integer ceilings;
+# repetitions are fixed. Invalid overrides fail closed at local plan validation.
+SKILLS_TEST_LIMITS = json.loads(os.getenv("SKILLS_TEST_LIMITS", "{}"))
+SKILLS_PAYLOAD_RETENTION_DAYS = _bounded_env_int(
+    "SKILLS_PAYLOAD_RETENTION_DAYS", 30, minimum=7, maximum=90
+)
+# Anonymous egress shares harness:gh-calls:<UTC hour>, capped globally at 50.
+# Distributed Redis/Memcached is required; cache failure disables GitHub work.
+SKILLS_GITHUB_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_HOURLY_BUDGET", 10, minimum=0, maximum=10
+)
+SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_ORG_HOURLY_BUDGET", 3, minimum=0, maximum=3
+)
+# Skills content bounds a self-hosted deployment may tune; unset or blank keeps
+# the default. model_hub.services.skills_hub.limits reads them once per process
+# and derives the rest: the uncompressed import bound is twice the ZIP bound,
+# the multipart bound adds 1 MiB of framing to it and loose files per import
+# follow SKILLS_MAX_FILES. A download stays fixed at 50 skills and 100 MiB.
+# Writes, imports, publishing and test runs of drafts check these bounds;
+# downloads, file paging, test runs of published versions, checkpoints and
+# context compiles of stored skills and drafts check the larger of each bound
+# and its default, so lowering one keeps content stored under the defaults
+# readable and lets authors shrink a draft stored under them. A skill stored
+# under a raised bound stops downloading, and a draft stored under one can no
+# longer be edited and must be discarded, if that bound is lowered below it.
+# Files stay within Django's 1000-file upload cap (DATA_UPLOAD_MAX_NUMBER_FILES)
+# and a version stays well below the 16 MiB test-snapshot ceiling.
+SKILLS_MAX_FILES = env_int("SKILLS_MAX_FILES", 200, minimum=1, maximum=1000)
+SKILLS_MAX_FILE_BYTES = env_int(
+    "SKILLS_MAX_FILE_BYTES", 512 * 1024, minimum=1024, maximum=8 * 1024 * 1024
+)
+SKILLS_MAX_VERSION_BYTES = env_int(
+    "SKILLS_MAX_VERSION_BYTES",
+    2 * 1024 * 1024,
+    minimum=64 * 1024,
+    maximum=8 * 1024 * 1024,
+)
+SKILLS_MAX_ZIP_BYTES = env_int(
+    "SKILLS_MAX_ZIP_BYTES",
+    10 * 1024 * 1024,
+    minimum=1024 * 1024,
+    maximum=25 * 1024 * 1024,
+)
+SKILLS_MAX_IMPORT_SKILLS = env_int(
+    "SKILLS_MAX_IMPORT_SKILLS", 50, minimum=1, maximum=100
+)
+SKILLS_MAX_TAGS = env_int("SKILLS_MAX_TAGS", 20, minimum=1, maximum=100)
+
+
+def _validate_skills_limits() -> None:
+    """One file must fit a version, and one version must fit an import ZIP.
+
+    A version larger than the ZIP bound could not be uploaded again as one ZIP.
+    The ZIPs the migration export import packs server-side are exempt from the
+    ZIP bound, so their framing needs no headroom here.
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    if SKILLS_MAX_FILE_BYTES > SKILLS_MAX_VERSION_BYTES:
+        raise ImproperlyConfigured(
+            "SKILLS_MAX_FILE_BYTES must be at most SKILLS_MAX_VERSION_BYTES "
+            f"({SKILLS_MAX_VERSION_BYTES}); got {SKILLS_MAX_FILE_BYTES}"
+        )
+    if SKILLS_MAX_VERSION_BYTES > SKILLS_MAX_ZIP_BYTES:
+        raise ImproperlyConfigured(
+            "SKILLS_MAX_VERSION_BYTES must be at most SKILLS_MAX_ZIP_BYTES "
+            f"({SKILLS_MAX_ZIP_BYTES}); got {SKILLS_MAX_VERSION_BYTES}"
+        )
+
+
+_validate_skills_limits()
+
+# Migration notice: existing Skills retain unprotected labels ([]); only newly
+# created identities default to protected production. Admin opt-in is audited.
+# System keys retain published reads/unprotected pushes, but never inherit the
+# authenticator's synthetic user's private drafts/jobs or protected privileges.
+
+# The browser's refresh-token cookie: see tfc/settings/refresh_cookie.py.
+from . import refresh_cookie as _refresh_cookie  # noqa: E402
+
+MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
+# One header more than the fixed-length tuple above, hence the ignore.
+CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+(
+    FI_REFRESH_COOKIE_SAMESITE,
+    FI_REFRESH_COOKIE_DOMAIN,
+    FI_REFRESH_COOKIE_PATH,
+) = _refresh_cookie.refresh_cookie_options()

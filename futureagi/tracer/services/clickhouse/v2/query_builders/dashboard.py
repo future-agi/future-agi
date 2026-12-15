@@ -192,6 +192,12 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     # table. The locked production read-only identity has no dictionary grants.
     _direct_trace_project_scope_available: bool = True
 
+    _eval_span_storage_key = (
+        "project_id, observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id"
+    )
+    _eval_root_tiebreaker = "s.observation_type, s.service_name"
+
     # CH25 spans is partitioned by toDate(start_time). Do not inherit the
     # legacy created_at partition hint: it is redundant for correctness and
     # makes root metric queries ineligible for proj_root_spans.
@@ -279,13 +285,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     def candidate_estimate_statement(sql: str) -> str | None:
         """Return ``EXPLAIN ESTIMATE`` over this statement's own candidate CTE.
 
-        The identity-discovery CTE is the part-scanning half of an exact
-        filtered read: the replay half only resolves the identities it yields.
-        Estimating it therefore has to read the same text the statement will
-        execute, not a reconstruction of it, so the body is lifted verbatim
-        out of the rendered SQL and the caller reuses the statement's own
-        parameters. ``None`` means this statement embeds no candidate CTE (no
-        exhaustive raw witness), so there is nothing cheap to estimate.
+        For span replay the probe covers identity discovery; for eval attributes
+        it covers the key-scoped root election. Lift the body verbatim so the
+        probe uses the statement's own scope and parameters. A statement with
+        no candidate CTE has no estimate.
         """
 
         marker = f"WITH {_EXACT_REPLAY_CANDIDATE_CTE} AS ("
@@ -314,6 +317,21 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                     return f"EXPLAIN ESTIMATE {body}" if body else None
             index += 1
         return None
+
+    def _eval_root_rows(
+        self, usage_trace_candidates: str, per_metric_filters: list[dict]
+    ) -> str:
+        roots = super()._eval_root_rows(usage_trace_candidates, per_metric_filters)
+        if self._latest_state_spans_required and self._exact_filter_candidate_plan(
+            per_metric_filters
+        ):
+            # Estimate the same bounded source that supplies the attribute maps.
+            # Keep the elected row intact: key and version do not resolve ties.
+            return (
+                f"WITH {_EXACT_REPLAY_CANDIDATE_CTE} AS ({roots}) "
+                f"SELECT * FROM {_EXACT_REPLAY_CANDIDATE_CTE}"
+            )
+        return roots
 
     def _exact_filter_replay_source(
         self,
@@ -406,7 +424,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         root_witness = (
             "\n                  AND (dashboard_candidate_source.parent_span_id IS NULL "
             "OR dashboard_candidate_source.parent_span_id = '')"
-            if root_only else ""
+            if root_only
+            else ""
         )
         source_alias = "spans" if alias == "spans" else alias
         # Two legs, one Map read. The candidate leg already decompresses
@@ -722,10 +741,13 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         if not isinstance(values, list) or len(values) != 2:
             return False
         try:
-            return tuple(
-                datetime.fromisoformat(value) if isinstance(value, str) else value
-                for value in values
-            ) == self.parse_time_range()
+            return (
+                tuple(
+                    datetime.fromisoformat(value) if isinstance(value, str) else value
+                    for value in values
+                )
+                == self.parse_time_range()
+            )
         except (TypeError, ValueError):
             return False
 
@@ -768,7 +790,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             else None
         )
         scalar_filters = [
-            item for item in self.global_filters + per_metric_filters
+            item
+            for item in self.global_filters + per_metric_filters
             if not self._is_redundant_time_filter(item)
         ]
         local_scalar_filters = all(
@@ -787,7 +810,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             previous = getattr(self, "_exact_metric_presence", None)
             attribute_map = attribute_maps.get(metric.get("attribute_type", "number"))
             self._exact_metric_presence = (
-                (attribute_map, _validate_attribute_key(metric.get("attribute_key", "")))
+                (
+                    attribute_map,
+                    _validate_attribute_key(metric.get("attribute_key", "")),
+                )
                 if attribute_map is not None
                 else None
             )
@@ -836,7 +862,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         group_columns = ["time_bucket"]
         live_columns = ["start_time", "metric_value"]
         if breakdown_map is not None:
-            params["_custom_bd_key_0"] = _validate_attribute_key(scalar_breakdown["name"])
+            params["_custom_bd_key_0"] = _validate_attribute_key(
+                scalar_breakdown["name"]
+            )
             breakdown_state = f""",
                             mapContains(custom_metric_source.{breakdown_map}, %(_custom_bd_key_0)s),
                             custom_metric_source.{breakdown_map}[%(_custom_bd_key_0)s]"""
@@ -1082,7 +1110,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         for index, (metric, sql, params) in enumerate(prepared):
             parsed = (
                 self._parse_simple_metric_query(sql)
-                if not annotation and metric.get("type", "system_metric")
+                if not annotation
+                and metric.get("type", "system_metric")
                 in {"system_metric", "custom_attribute"}
                 else None
             )
@@ -1105,17 +1134,20 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             if len(indices) > 1:
                 dimensions, tail, query_settings, params = key
                 sql, columns = self._render_metric_group_sql(
-                    dimensions=dimensions, value_expressions=tuple(values),
-                    tail=tail, query_settings=query_settings,
+                    dimensions=dimensions,
+                    value_expressions=tuple(values),
+                    tail=tail,
+                    query_settings=query_settings,
                 )
                 plan = DashboardMetricGroupQuery(
-                    sql=sql, params=dict(params),
+                    sql=sql,
+                    params=dict(params),
                     metrics=tuple(prepared[index][0] for index in indices),
-                    value_columns=columns, has_breakdown=len(dimensions) == 2,
+                    value_columns=columns,
+                    has_breakdown=len(dimensions) == 2,
                 )
             plans.append((tuple(indices), plan))
         return plans
-
 
     def build_compatible_metric_group_query(
         self,
@@ -1124,13 +1156,23 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     ) -> DashboardMetricGroupQuery | None:
         """Preserve the all-or-none group API for existing callers."""
         metrics = tuple(self.metrics)
-        if len(metrics) < 2 or any(
-            metric.get("type", "system_metric") not in {"system_metric", "custom_attribute"}
-            for metric in metrics
-        ) or any(bd.get("type") == "annotation" for bd in self.breakdowns):
+        if (
+            len(metrics) < 2
+            or any(
+                metric.get("type", "system_metric")
+                not in {"system_metric", "custom_attribute"}
+                for metric in metrics
+            )
+            or any(bd.get("type") == "annotation" for bd in self.breakdowns)
+        ):
             return None
         prepared = tuple(
-            (metric, *self._build_metric_query_for_snapshot_mode(metric, latest_state=latest_state))
+            (
+                metric,
+                *self._build_metric_query_for_snapshot_mode(
+                    metric, latest_state=latest_state
+                ),
+            )
             for metric in metrics
         )
         groups = self.group_prepared_metric_queries(prepared)

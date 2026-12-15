@@ -1,6 +1,5 @@
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   Typography,
   Box,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -64,11 +64,11 @@ export default function SavePromptModal() {
   const handleSavePrompt = () => {};
 
   return (
-    <Dialog
+    <ClosableDialog
       open={true}
       PaperProps={{
         sx: {
-          minWidth: "570px",
+          minWidth: "560px",
           borderRadius: "8px",
           padding: "16px",
           display: "flex",
@@ -94,7 +94,7 @@ export default function SavePromptModal() {
             color: "text.primary",
           }}
         >
-          <Iconify icon="akar-icons:cross" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </DialogTitle>
 
@@ -222,7 +222,6 @@ export default function SavePromptModal() {
           variant="outlined"
           sx={{
             minWidth: "180px",
-            minHeight: "38px",
             "&:hover": {
               borderColor: "divider",
             },
@@ -242,7 +241,6 @@ export default function SavePromptModal() {
           type="submit"
           sx={{
             minWidth: "180px",
-            minHeight: "38px",
           }}
           disabled={!isValid}
         >
@@ -255,6 +253,6 @@ export default function SavePromptModal() {
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }

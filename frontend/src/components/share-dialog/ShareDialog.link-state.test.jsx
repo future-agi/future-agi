@@ -8,6 +8,7 @@ import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
   useGetSharedLinks: vi.fn(),
+  useGetSharedLinkDetail: vi.fn(),
   useCreateSharedLink: vi.fn(),
   useUpdateSharedLink: vi.fn(),
   useAddSharedLinkAccess: vi.fn(),
@@ -101,6 +102,11 @@ beforeEach(() => {
     .fn()
     .mockResolvedValue({ data: [activeLink], isError: false, isSuccess: true });
   mocks.useGetSharedLinks.mockReturnValue(linksState());
+  mocks.useGetSharedLinkDetail.mockImplementation((id) => ({
+    data: id ? { id, access_list: [] } : undefined,
+    isLoading: false,
+    isError: false,
+  }));
   mocks.useCreateSharedLink.mockReturnValue(createState());
   mocks.useUpdateSharedLink.mockReturnValue(updateState());
   mocks.useAddSharedLinkAccess.mockReturnValue({
@@ -286,6 +292,18 @@ describe("ShareDialog retry (R2, R3)", () => {
     expect(createMutate.mock.calls[1][0]).toMatchObject({
       access_type: "restricted",
     });
+  });
+
+  it("reads the status the axios interceptor actually rejects with", () => {
+    mocks.useGetSharedLinks.mockReturnValue(
+      linksState({
+        data: undefined,
+        isError: true,
+        error: { statusCode: 401, message: "Authentication required" },
+      }),
+    );
+    render(dialog());
+    expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
   });
 
   it("AC08: known statuses map to safe copy and server text is never rendered", () => {

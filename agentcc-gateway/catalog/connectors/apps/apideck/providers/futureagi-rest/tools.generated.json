@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.apideck.com",
+    "sha256": "a68a2698fc3f6203de919f1bf85883eda70be1bac40625801c679cd4646250cd"
+  },
+  "tools": [
+    {
+      "name": "list_vault_connections",
+      "title": "List Apideck vault connections",
+      "description": "Retrieve a paginated list of vault connections from Apideck.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/connections/{unified_api}/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API category"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_connection",
+      "title": "Get Apideck vault connection",
+      "description": "Fetch full details for one Apideck vault connection by vault_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/connections/{unified_api}/{service_id}/{vault_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API category"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "vault_connection_id": {
+            "type": "string",
+            "description": "Apideck vault connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id",
+          "vault_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_connection",
+      "title": "Create Apideck vault connection",
+      "description": "Create a new vault connection record in Apideck.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vault/connections/{unified_api}/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API category"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Connector configuration"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Connection enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id",
+          "settings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vault_connection",
+      "title": "Update Apideck vault connection",
+      "description": "Update fields on an existing Apideck vault connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vault/connections/{unified_api}/{service_id}/{vault_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API category"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "vault_connection_id": {
+            "type": "string",
+            "description": "Apideck vault connection identifier"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Connector configuration"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Connection enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id",
+          "vault_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vault_connection",
+      "title": "Delete Apideck vault connection",
+      "description": "Permanently delete a vault connection from Apideck.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/vault/connections/{unified_api}/{service_id}/{vault_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API category"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "vault_connection_id": {
+            "type": "string",
+            "description": "Apideck vault connection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id",
+          "vault_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vault_consumers",
+      "title": "List Apideck vault consumers",
+      "description": "Retrieve a paginated list of vault consumers from Apideck.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/consumers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault consumers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_consumer",
+      "title": "Get Apideck vault consumer",
+      "description": "Fetch full details for one Apideck vault consumer by vault_consumer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/consumers/{vault_consumer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_consumer_id": {
+            "type": "string",
+            "description": "Apideck vault consumer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "vault_consumer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_consumer",
+      "title": "Create Apideck vault consumer",
+      "description": "Create a new vault consumer record in Apideck.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vault/consumers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "consumer_id": {
+            "type": "string",
+            "description": "Tenant consumer ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Consumer metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "consumer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vault_consumer",
+      "title": "Update Apideck vault consumer",
+      "description": "Update fields on an existing Apideck vault consumer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vault/consumers/{vault_consumer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_consumer_id": {
+            "type": "string",
+            "description": "Apideck vault consumer identifier"
+          },
+          "consumer_id": {
+            "type": "string",
+            "description": "Tenant consumer ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Consumer metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "vault_consumer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_apideck_webhooks",
+      "title": "List Apideck apideck webhooks",
+      "description": "Retrieve a paginated list of apideck webhooks from Apideck.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webhook/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum apideck webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_apideck_webhook",
+      "title": "Get Apideck apideck webhook",
+      "description": "Fetch full details for one Apideck apideck webhook by apideck_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webhook/webhooks/{apideck_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "apideck_webhook_id": {
+            "type": "string",
+            "description": "Apideck apideck webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "apideck_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_apideck_webhook",
+      "title": "Create Apideck apideck webhook",
+      "description": "Create a new apideck webhook record in Apideck.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webhook/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "API category"
+          },
+          "delivery_url": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Subscribed events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "delivery_url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_apideck_webhook",
+      "title": "Update Apideck apideck webhook",
+      "description": "Update fields on an existing Apideck apideck webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/webhook/webhooks/{apideck_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "apideck_webhook_id": {
+            "type": "string",
+            "description": "Apideck apideck webhook identifier"
+          },
+          "unified_api": {
+            "type": "string",
+            "description": "API category"
+          },
+          "delivery_url": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Subscribed events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "apideck_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vault_logs",
+      "title": "List Apideck vault logs",
+      "description": "Retrieve a paginated list of vault logs from Apideck.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "consumer_id": {
+            "type": "string",
+            "description": "Consumer ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_log",
+      "title": "Get Apideck vault log",
+      "description": "Fetch full details for one Apideck vault log by vault_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/logs/{vault_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "consumer_id": {
+            "type": "string",
+            "description": "Consumer ID"
+          },
+          "vault_log_id": {
+            "type": "string",
+            "description": "Apideck vault log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "vault_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vault_logs",
+      "title": "Search Apideck vault logs",
+      "description": "Search and filter Apideck vault logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vault/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "consumer_id": {
+            "type": "string",
+            "description": "Consumer ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for vault logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_session",
+      "title": "Create Apideck Vault session",
+      "description": "Generate a hosted Vault session URI for a customer to authorize apps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vault/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "consumer_id": {
+            "type": "string",
+            "description": "Consumer ID"
+          },
+          "redirect_uri": {
+            "type": "string",
+            "description": "Return URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "consumer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_connection_state",
+      "title": "Validate Apideck connection",
+      "description": "Verify live OAuth token health for a customer's Vault connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/vault/connections/{unified_api}/{service_id}/token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unified_api": {
+            "type": "string",
+            "description": "Unified API slug"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unify.apideck.com",
+        "required": [
+          "unified_api",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

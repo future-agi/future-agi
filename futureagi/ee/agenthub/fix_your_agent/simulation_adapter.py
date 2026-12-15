@@ -1,9 +1,10 @@
 import json
 import statistics
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
+from agentic_eval.core.llm.llm import LLM
 from ee.agenthub.fix_your_agent.metrics_config import METRICS_CONFIG
 from ee.agenthub.fix_your_agent.simulation_prompts import (
     AGENT_LEVEL_FROM_CLUSTERS_PROMPT_CHAT,
@@ -18,7 +19,6 @@ from ee.agenthub.fix_your_agent.simulation_prompts import (
     SYSTEM_LEVEL_ANALYSIS_PROMPT_CHAT,
     SYSTEM_LEVEL_ANALYSIS_PROMPT_VOICE,
 )
-from agentic_eval.core.llm.llm import LLM
 
 logger = structlog.get_logger(__name__).bind(tag="FIX_YOUR_AGENT")
 
@@ -57,7 +57,7 @@ class SimulationAdapter:
             messages=messages, model=self.llm.model_name, **kwargs
         )
 
-    def _parse_json(self, text: str) -> Dict[str, Any]:
+    def _parse_json(self, text: str) -> dict[str, Any]:
         """Parse an LLM response into a JSON dict."""
         try:
             import json_repair
@@ -81,8 +81,8 @@ class SimulationAdapter:
             return {}
 
     def _normalize_chat_aggregate_metrics_for_prompt(
-        self, chat_aggregate: Dict[str, Any]
-    ) -> Dict[str, float]:
+        self, chat_aggregate: dict[str, Any]
+    ) -> dict[str, float]:
         """
         Filter chat aggregate metrics for prompt usage.
 
@@ -92,12 +92,12 @@ class SimulationAdapter:
         - keeps only numeric values, and
         - drops metrics excluded from prompt construction.
         """
-        normalized: Dict[str, float] = {}
+        normalized: dict[str, float] = {}
         for key, raw_value in (chat_aggregate or {}).items():
             if key in PROMPT_EXCLUDED_METRIC_KEYS:
                 continue
 
-            value: Optional[float]
+            value: float | None
             if isinstance(raw_value, (int, float)):
                 value = float(raw_value)
             else:
@@ -113,13 +113,13 @@ class SimulationAdapter:
     # =================================================================
     def _select_clusters_for_agent_level(
         self,
-        cluster_dict_by_eval: Dict[str, List[Dict[str, Any]]],
+        cluster_dict_by_eval: dict[str, list[dict[str, Any]]],
         max_fail_per_eval: int,
         max_success_per_eval: int,
         max_total_clusters: int,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Select a bounded subset of clusters for the agent-level prompt."""
-        selected: List[Dict[str, Any]] = []
+        selected: list[dict[str, Any]] = []
 
         for eval_name, clusters in cluster_dict_by_eval.items():
             if not clusters:
@@ -147,14 +147,14 @@ class SimulationAdapter:
 
         return selected
 
-    def _format_clusters_block(self, clusters: List[Dict[str, Any]]) -> str:
+    def _format_clusters_block(self, clusters: list[dict[str, Any]]) -> str:
         """Format cluster summaries into an LLM-friendly block."""
         if not clusters:
             return (
                 "No cluster summaries were provided from the evaluation explanations."
             )
 
-        lines: List[str] = []
+        lines: list[str] = []
         for idx, c in enumerate(clusters):
             eval_name = c.get("eval_name", "") or c.get("dimension_name", "")
             theme = (c.get("theme") or "").strip()
@@ -221,16 +221,16 @@ class SimulationAdapter:
     def _generate_agent_level_analysis_from_clusters(
         self,
         *,
-        cluster_dict_by_eval: Dict[str, Any],
+        cluster_dict_by_eval: dict[str, Any],
         modality: str,
         prompt_template: str,
         max_fail_per_eval: int,
         max_success_per_eval: int,
         max_total_clusters: int,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Shared implementation for agent-level analysis using cluster summaries."""
         # Normalize input shape: combine failure_clusters + success_clusters if present.
-        normalized: Dict[str, List[Dict[str, Any]]] = {}
+        normalized: dict[str, list[dict[str, Any]]] = {}
         for eval_name, val in cluster_dict_by_eval.items():
             if isinstance(val, dict) and (
                 "failure_clusters" in val or "success_clusters" in val
@@ -253,7 +253,7 @@ class SimulationAdapter:
 
         # Build a map from local cluster index -> member_ids (call ids)
         # Handle both snake_case and camelCase input just in case.
-        cluster_members_map: Dict[int, List[str]] = {}
+        cluster_members_map: dict[int, list[str]] = {}
         for idx, c in enumerate(selected_clusters):
             raw_member_ids = c.get("member_ids") or c.get("memberIds") or []
             if isinstance(raw_member_ids, list):
@@ -283,7 +283,7 @@ class SimulationAdapter:
         )
 
         # Normalize to list[str] for working_well
-        def _to_str_list(value: Any) -> List[str]:
+        def _to_str_list(value: Any) -> list[str]:
             if isinstance(value, list):
                 return [str(v) for v in value]
             if isinstance(value, str):
@@ -295,7 +295,7 @@ class SimulationAdapter:
         # actionable_recommendations should be a list of objects; preserve structure
         actionable_raw = parsed.get("actionable_recommendations") or []
         if isinstance(actionable_raw, list):
-            actionable_recommendations: List[Dict[str, Any]] = []
+            actionable_recommendations: list[dict[str, Any]] = []
             for item in actionable_raw:
                 if not isinstance(item, dict):
                     # Ignore non-dict entries to keep schema clean.
@@ -325,7 +325,7 @@ class SimulationAdapter:
                 raw_cluster_ids = (
                     item.get("cluster_ids") or item.get("clusterIds") or []
                 )
-                cluster_ids: List[int] = []
+                cluster_ids: list[int] = []
                 if isinstance(raw_cluster_ids, list):
                     for cid in raw_cluster_ids:
                         try:
@@ -365,11 +365,11 @@ class SimulationAdapter:
 
     def generate_agent_level_analysis_voice(
         self,
-        cluster_dict_by_eval: Dict[str, Any],
+        cluster_dict_by_eval: dict[str, Any],
         max_fail_per_eval: int = 2,
         max_success_per_eval: int = 2,
         max_total_clusters: int = 10,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate agent-level recommendations from evaluation clusters."""
         return self._generate_agent_level_analysis_from_clusters(
             cluster_dict_by_eval=cluster_dict_by_eval,
@@ -382,11 +382,11 @@ class SimulationAdapter:
 
     def generate_agent_level_analysis_chat(
         self,
-        cluster_dict_by_eval: Dict[str, Any],
+        cluster_dict_by_eval: dict[str, Any],
         max_fail_per_eval: int = 2,
         max_success_per_eval: int = 2,
         max_total_clusters: int = 10,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Chat agent-level recommendations from evaluation clusters."""
         return self._generate_agent_level_analysis_from_clusters(
             cluster_dict_by_eval=cluster_dict_by_eval,
@@ -419,8 +419,8 @@ class SimulationAdapter:
         return "unknown"
 
     def _default_eval_semantics(
-        self, eval_id: str, template: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        self, eval_id: str, template: dict[str, Any]
+    ) -> dict[str, Any]:
         """Return deterministic fallback semantics for one eval template."""
         raw_type = str(template.get("output_type") or "").strip()
         normalized_type = self._normalize_eval_output_type(raw_type)
@@ -455,15 +455,15 @@ class SimulationAdapter:
 
     def _infer_eval_semantics(
         self,
-        eval_templates: Dict[str, Dict[str, Any]],
+        eval_templates: dict[str, dict[str, Any]],
         batch_size: int = 15,
-    ) -> Dict[str, Dict[str, Any]]:
+    ) -> dict[str, dict[str, Any]]:
         """Infer how to interpret eval outputs for domain aggregation."""
         if not eval_templates:
             return {}
 
-        eval_ids: List[str] = list(eval_templates.keys())
-        semantics_by_id: Dict[str, Dict[str, Any]] = {}
+        eval_ids: list[str] = list(eval_templates.keys())
+        semantics_by_id: dict[str, dict[str, Any]] = {}
 
         total_batches = (len(eval_ids) + batch_size - 1) // batch_size
         logger.info(
@@ -474,8 +474,8 @@ class SimulationAdapter:
         )
         for start_idx in range(0, len(eval_ids), batch_size):
             batch_ids = eval_ids[start_idx : start_idx + batch_size]
-            batch_payload: List[Dict[str, Any]] = []
-            local_id_map: Dict[str, str] = {}
+            batch_payload: list[dict[str, Any]] = []
+            local_id_map: dict[str, str] = {}
 
             for local_idx, global_eval_id in enumerate(batch_ids, start=1):
                 local_eval_id = str(local_idx)
@@ -613,7 +613,7 @@ class SimulationAdapter:
                 choice_sem = item.get("choice_semantics") or {}
                 bad_choices_raw = choice_sem.get("bad_choices") or []
 
-                def _to_str_list(values: Any) -> List[str]:
+                def _to_str_list(values: Any) -> list[str]:
                     if not isinstance(values, list):
                         return []
                     return [
@@ -631,7 +631,7 @@ class SimulationAdapter:
                             for v in allowed
                             if isinstance(v, (str, int, float)) and str(v).strip()
                         }
-                        filtered: List[str] = []
+                        filtered: list[str] = []
                         for v in bad_choices:
                             mapped = allowed_norm.get(str(v).strip().lower())
                             if mapped and mapped not in filtered:
@@ -671,12 +671,12 @@ class SimulationAdapter:
 
     def _compute_branch_eval_stats(
         self,
-        scenario_details: List[Dict[str, Any]],
-        eval_semantics: Optional[Dict[str, Dict[str, Any]]] = None,
-        eval_templates_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
+        scenario_details: list[dict[str, Any]],
+        eval_semantics: dict[str, dict[str, Any]] | None = None,
+        eval_templates_by_id: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Aggregate evaluation outcomes per branch_category."""
-        branches: Dict[str, Dict[str, Any]] = {}
+        branches: dict[str, dict[str, Any]] = {}
         eval_templates_by_id = eval_templates_by_id or {}
 
         for scenario in scenario_details or []:
@@ -871,7 +871,7 @@ class SimulationAdapter:
         for branch in branches.values():
             total_pass_fail = 0
             total_fail = 0
-            all_scores: List[float] = []
+            all_scores: list[float] = []
 
             for eval_stats in branch["evals"].values():
                 pf_total = eval_stats["pass_count"] + eval_stats["fail_count"]
@@ -897,12 +897,12 @@ class SimulationAdapter:
 
     def _select_top_branches_for_domain_analysis(
         self,
-        branch_stats: Dict[str, Any],
+        branch_stats: dict[str, Any],
         min_calls: int,
         max_branches: int,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Select a bounded subset of branches for the domain prompt."""
-        candidates: List[Dict[str, Any]] = []
+        candidates: list[dict[str, Any]] = []
         for branch in branch_stats.values():
             call_count = len(branch.get("call_execution_ids") or [])
             if call_count < min_calls:
@@ -929,7 +929,7 @@ class SimulationAdapter:
 
     def _build_domain_performance_block(
         self,
-        selected_branches: List[Dict[str, Any]],
+        selected_branches: list[dict[str, Any]],
         max_evals_per_branch: int,
         *,
         modality: str,
@@ -937,11 +937,10 @@ class SimulationAdapter:
         """Build a compact performance summary for the domain prompt."""
         if not selected_branches:
             return (
-                "No branch-level evaluation data was available for "
-                "domain analysis.\n"
+                "No branch-level evaluation data was available for domain analysis.\n"
             )
 
-        lines: List[str] = []
+        lines: list[str] = []
         lines.append("## Branch Performance Summary\n")
 
         for branch in selected_branches:
@@ -976,7 +975,7 @@ class SimulationAdapter:
             )
 
             # Rank evaluations within the branch to keep the block compact.
-            eval_summaries: List[Dict[str, Any]] = []
+            eval_summaries: list[dict[str, Any]] = []
             for eval_stats in evals.values():
                 pf_total = eval_stats["pass_count"] + eval_stats["fail_count"]
                 fail_rate = (
@@ -1075,8 +1074,8 @@ class SimulationAdapter:
 
     def _generate_domain_level_analysis(
         self,
-        scenarios: List[Dict[str, Any]],
-        eval_templates: Optional[List[Dict[str, Any]]] = None,
+        scenarios: list[dict[str, Any]],
+        eval_templates: list[dict[str, Any]] | None = None,
         *,
         modality: str,
         prompt_template: str,
@@ -1084,11 +1083,11 @@ class SimulationAdapter:
         min_calls: int,
         max_branches: int,
         max_evals_per_branch: int,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate domain-level recommendations grouped by branch_category."""
         scenarios = scenarios or []
         eval_templates = eval_templates or []
-        eval_templates_by_id: Dict[str, Dict[str, Any]] = {
+        eval_templates_by_id: dict[str, dict[str, Any]] = {
             str(t["eval_id"]): t
             for t in eval_templates
             if isinstance(t, dict)
@@ -1115,7 +1114,7 @@ class SimulationAdapter:
             )
             return {"actionable_recommendations": []}
 
-        eval_semantics: Dict[str, Dict[str, Any]] = {}
+        eval_semantics: dict[str, dict[str, Any]] = {}
         if eval_templates_by_id:
             try:
                 eval_semantics = self._infer_eval_semantics(
@@ -1186,7 +1185,7 @@ class SimulationAdapter:
             return {"actionable_recommendations": []}
 
         # Assign small, deterministic ids for LLM reference
-        group_id_to_branch_category: Dict[str, str] = {}
+        group_id_to_branch_category: dict[str, str] = {}
         for idx, branch in enumerate(selected_branches, start=1):
             group_id = f"G{idx}"
             branch["group_id"] = group_id
@@ -1219,20 +1218,20 @@ class SimulationAdapter:
             parsed = {}
 
         raw_recs = parsed.get("actionable_recommendations") or []
-        domain_recommendations: List[Dict[str, Any]] = []
+        domain_recommendations: list[dict[str, Any]] = []
 
         def _normalize_priority(value: Any) -> str:
             v = str(value or "").strip().lower()
             return v if v in {"high", "medium", "low"} else "medium"
 
-        def _normalize_string_list(value: Any, max_items: int) -> List[str]:
+        def _normalize_string_list(value: Any, max_items: int) -> list[str]:
             if isinstance(value, str):
                 items = [value]
             elif isinstance(value, list):
                 items = value
             else:
                 return []
-            out: List[str] = []
+            out: list[str] = []
             for item in items:
                 if not isinstance(item, (str, int, float)):
                     continue
@@ -1249,7 +1248,7 @@ class SimulationAdapter:
                 continue
 
             group_id = rec.get("group_id") or rec.get("groupId")
-            branch_category: Optional[str] = None
+            branch_category: str | None = None
             if isinstance(group_id, str) and group_id.strip():
                 group_id = group_id.strip()
                 branch_category = group_id_to_branch_category.get(group_id)
@@ -1291,14 +1290,14 @@ class SimulationAdapter:
                 raw_eval_names = rec.get("eval_templates") or rec.get("evalNames")
             requested_eval_names = _normalize_string_list(raw_eval_names, max_items=10)
 
-            known_eval_names: List[str] = [
+            known_eval_names: list[str] = [
                 str(e.get("config_name") or "").strip()
                 for e in (stats.get("evals") or {}).values()
                 if isinstance(e, dict) and str(e.get("config_name") or "").strip()
             ]
             known_by_lower = {n.lower(): n for n in known_eval_names}
 
-            normalized_eval_names: List[str] = []
+            normalized_eval_names: list[str] = []
             for name in requested_eval_names:
                 mapped = known_by_lower.get(name.lower())
                 if mapped and mapped not in normalized_eval_names:
@@ -1327,14 +1326,14 @@ class SimulationAdapter:
 
     def generate_domain_level_analysis_voice(
         self,
-        scenarios: List[Dict[str, Any]],
-        eval_templates: Optional[List[Dict[str, Any]]] = None,
+        scenarios: list[dict[str, Any]],
+        eval_templates: list[dict[str, Any]] | None = None,
         *,
         eval_semantics_batch_size: int = 10,
         min_calls: int = 2,
         max_branches: int = 5,
         max_evals_per_branch: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate domain-level recommendations grouped by branch_category."""
         return self._generate_domain_level_analysis(
             scenarios,
@@ -1349,14 +1348,14 @@ class SimulationAdapter:
 
     def generate_domain_level_analysis_chat(
         self,
-        scenarios: List[Dict[str, Any]],
-        eval_templates: Optional[List[Dict[str, Any]]] = None,
+        scenarios: list[dict[str, Any]],
+        eval_templates: list[dict[str, Any]] | None = None,
         *,
         eval_semantics_batch_size: int = 10,
         min_calls: int = 2,
         max_branches: int = 5,
         max_evals_per_branch: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate domain-level recommendations grouped by branch_category."""
         return self._generate_domain_level_analysis(
             scenarios,
@@ -1372,28 +1371,28 @@ class SimulationAdapter:
     # =================================================================
     # SYSTEM LEVEL ANALYSIS
     # =================================================================
-    def _get_metric_cfg(self, key: str) -> Dict[str, Any]:
+    def _get_metric_cfg(self, key: str) -> dict[str, Any]:
         """Get metric config by key (empty dict if missing)."""
         return METRICS_CONFIG.get(key, {})
 
     def _metric_enabled_for_modality(
-        self, cfg: Dict[str, Any], *, modality: str
+        self, cfg: dict[str, Any], *, modality: str
     ) -> bool:
         modalities = cfg.get("modalities") or ["voice"]
         return str(modality).lower() in {str(m).lower() for m in modalities}
 
     def _flatten_per_scenario_metrics(
-        self, scenario_details: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+        self, scenario_details: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         """Flatten per-call metrics into a single dict per scenario."""
         scenario_details = scenario_details or []
-        flattened: List[Dict[str, Any]] = []
+        flattened: list[dict[str, Any]] = []
 
         for scenario in scenario_details:
             call_id = scenario.get("call_execution_id")
             base_metrics = scenario.get("metrics") or {}
 
-            flat: Dict[str, Any] = {}
+            flat: dict[str, Any] = {}
 
             # Copy all existing per-call metrics
             for k, v in base_metrics.items():
@@ -1419,9 +1418,9 @@ class SimulationAdapter:
 
     def _compute_human_comparable_averages(
         self,
-        aggregated_metrics: Dict[str, float],
-        scenario_details: List[Dict[str, Any]],
-    ) -> Dict[str, float]:
+        aggregated_metrics: dict[str, float],
+        scenario_details: list[dict[str, Any]],
+    ) -> dict[str, float]:
         """Compute agg_* metrics suitable for human-benchmark comparison."""
 
         def _safe_mean(values) -> float:
@@ -1495,8 +1494,8 @@ class SimulationAdapter:
         return f"{value:.4f}"
 
     def _select_extreme_metric_values(
-        self, values: List[float], metric_key: str, max_display: int = 5
-    ) -> List[float]:
+        self, values: list[float], metric_key: str, max_display: int = 5
+    ) -> list[float]:
         """Select extreme metric values using a simple IQR rule."""
         if len(values) < 4:
             return []
@@ -1525,8 +1524,8 @@ class SimulationAdapter:
 
     def _build_metrics_summary_block(
         self,
-        aggregated_metrics: Dict[str, float],
-        scenario_details: List[Dict[str, Any]],
+        aggregated_metrics: dict[str, float],
+        scenario_details: list[dict[str, Any]],
         *,
         modality: str = "voice",
     ) -> str:
@@ -1585,7 +1584,7 @@ class SimulationAdapter:
         # ---------- Per-scenario distributions ----------
         # Dynamically collect all metrics that are configured as per_scenario
         # in METRICS_CONFIG.issue_group.category.
-        per_call_keys: List[str] = []
+        per_call_keys: list[str] = []
         for key, cfg in METRICS_CONFIG.items():
             ig = cfg.get("issue_group")
             if isinstance(ig, dict) and ig.get("category") == "per_scenario":
@@ -1605,7 +1604,7 @@ class SimulationAdapter:
             label = cfg.get("label", key)
             desc = cfg.get("description", "")
 
-            values: List[float] = []
+            values: list[float] = []
             for m in per_call_metrics:
                 v = m.get(key)
                 if isinstance(v, (int, float)):
@@ -1631,7 +1630,7 @@ class SimulationAdapter:
 
         # ---------- Rich system latency metrics (if present) ----------
         # Dynamically collect all metrics that are configured as system_latency.
-        rich_latency_keys: List[str] = []
+        rich_latency_keys: list[str] = []
         for key, cfg in METRICS_CONFIG.items():
             ig = cfg.get("issue_group")
             if isinstance(ig, dict) and ig.get("category") == "system_latency":
@@ -1639,7 +1638,7 @@ class SimulationAdapter:
                     continue
                 rich_latency_keys.append(key)
 
-        def _has_latency(m: Dict[str, Any]) -> bool:
+        def _has_latency(m: dict[str, Any]) -> bool:
             # Flattened case: metrics already contain keys like 'turn', 'model', etc.
             if any(k in m for k in rich_latency_keys):
                 return True
@@ -1655,7 +1654,7 @@ class SimulationAdapter:
             metrics_block += "\n## System Latency Metrics Breakdown\n"
 
             # Collect per-scenario system latency averages
-            per_latency_values: Dict[str, List[float]] = {
+            per_latency_values: dict[str, list[float]] = {
                 k: [] for k in rich_latency_keys
             }
 
@@ -1704,13 +1703,13 @@ class SimulationAdapter:
 
     def _compute_issue_groups_for_calls(
         self,
-        scenario_details: List[Dict[str, Any]],
+        scenario_details: list[dict[str, Any]],
         *,
         modality: str = "voice",
-    ) -> Dict[str, Dict[str, Any]]:
+    ) -> dict[str, dict[str, Any]]:
         """Group calls into deterministic issue groups from METRICS_CONFIG."""
         # 1) Build metadata for each issue_group_id from METRICS_CONFIG
-        issue_group_meta: Dict[str, Dict[str, Any]] = {}
+        issue_group_meta: dict[str, dict[str, Any]] = {}
 
         for metric_key, cfg in METRICS_CONFIG.items():
             if not self._metric_enabled_for_modality(cfg, modality=modality):
@@ -1737,7 +1736,7 @@ class SimulationAdapter:
                 }
 
         # Prepare sets for call ids per issue group
-        group_to_calls: Dict[str, set] = {gid: set() for gid in issue_group_meta.keys()}
+        group_to_calls: dict[str, set] = {gid: set() for gid in issue_group_meta.keys()}
 
         def _violates(value: float, threshold: float, op: str) -> bool:
             try:
@@ -1809,11 +1808,11 @@ class SimulationAdapter:
         return issue_group_meta
 
     def _build_issue_groups_block_for_prompt(
-        self, issue_groups: Dict[str, Dict[str, Any]]
+        self, issue_groups: dict[str, dict[str, Any]]
     ) -> str:
         """Build the issue groups block for the system prompt."""
         # Collect only groups with at least one call
-        non_empty: List[Dict[str, Any]] = []
+        non_empty: list[dict[str, Any]] = []
         for issue_group_id, data in issue_groups.items():
             if not isinstance(data, dict):
                 continue
@@ -1849,7 +1848,7 @@ class SimulationAdapter:
             )
         )
 
-        lines: List[str] = []
+        lines: list[str] = []
         lines.append("## Issue Groups (Deterministic Buckets)\n")
         lines.append(
             "Each issue group is a deterministic bucket of executions that violate a "
@@ -1891,14 +1890,14 @@ class SimulationAdapter:
 
     def _build_human_benchmark_block_for_prompt(
         self,
-        agg_metrics_for_human_comparison: Dict[str, float],
+        agg_metrics_for_human_comparison: dict[str, float],
         *,
         modality: str,
     ) -> str:
         """
         Build a metrics summary block for comparing the agent to human benchmarks.
         """
-        lines: List[str] = []
+        lines: list[str] = []
         matched_any = False
 
         for key, value in agg_metrics_for_human_comparison.items():
@@ -1943,9 +1942,9 @@ class SimulationAdapter:
 
     def generate_system_level_analysis_voice(
         self,
-        scenarios: List[Dict[str, Any]],
-        aggregate_metrics: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        scenarios: list[dict[str, Any]],
+        aggregate_metrics: dict[str, Any],
+    ) -> dict[str, Any]:
         """Generate system-level recommendations from metrics and issue groups."""
         # Normalize inputs
         scenarios = scenarios or []
@@ -2013,7 +2012,7 @@ class SimulationAdapter:
 
         # Normalize actionable_recommendations and attach call_execution_ids
         raw_recommendations = system_result.get("actionable_recommendations") or []
-        system_recommendations: List[Dict[str, Any]] = []
+        system_recommendations: list[dict[str, Any]] = []
         if isinstance(raw_recommendations, list):
             for rec in raw_recommendations:
                 if isinstance(rec, dict):
@@ -2026,7 +2025,7 @@ class SimulationAdapter:
                 # Normalize issue_group_ids to a list of strings
                 if isinstance(raw_issue_group_ids, (str, int)):
                     raw_issue_group_ids = [raw_issue_group_ids]
-                normalized_issue_group_ids: List[str] = []
+                normalized_issue_group_ids: list[str] = []
                 for issue_group_id in raw_issue_group_ids:
                     if issue_group_id is None:
                         continue
@@ -2091,9 +2090,9 @@ class SimulationAdapter:
 
     def generate_system_level_analysis_chat(
         self,
-        scenarios: List[Dict[str, Any]],
-        aggregate_metrics: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        scenarios: list[dict[str, Any]],
+        aggregate_metrics: dict[str, Any],
+    ) -> dict[str, Any]:
         """Generate chat system-level recommendations from chat metrics and issue groups."""
         scenarios = scenarios or []
         aggregate_metrics = aggregate_metrics or {}
@@ -2157,7 +2156,7 @@ class SimulationAdapter:
             system_result = {}
 
         raw_recommendations = system_result.get("actionable_recommendations") or []
-        system_recommendations: List[Dict[str, Any]] = []
+        system_recommendations: list[dict[str, Any]] = []
         if isinstance(raw_recommendations, list):
             for rec in raw_recommendations:
                 if isinstance(rec, dict):
@@ -2168,7 +2167,7 @@ class SimulationAdapter:
                 raw_issue_group_ids = rec.get("issue_group_ids") or []
                 if isinstance(raw_issue_group_ids, (str, int)):
                     raw_issue_group_ids = [raw_issue_group_ids]
-                normalized_issue_group_ids: List[str] = []
+                normalized_issue_group_ids: list[str] = []
                 for issue_group_id in raw_issue_group_ids:
                     if issue_group_id is None:
                         continue
@@ -2234,13 +2233,13 @@ class SimulationAdapter:
     # =================================================================
     def _build_overall_insights_block(
         self,
-        agent_level: Dict[str, Any],
-        domain_level: Dict[str, Any],
-        system_level: Dict[str, Any],
+        agent_level: dict[str, Any],
+        domain_level: dict[str, Any],
+        system_level: dict[str, Any],
     ) -> str:
         """Build a compact cross-analysis summary block for overall insights."""
 
-        def _coerce_str_list(value: Any, max_items: int) -> List[str]:
+        def _coerce_str_list(value: Any, max_items: int) -> list[str]:
             if isinstance(value, str):
                 items = [value]
             elif isinstance(value, list):
@@ -2248,7 +2247,7 @@ class SimulationAdapter:
             else:
                 return []
 
-            out: List[str] = []
+            out: list[str] = []
             for v in items:
                 if not isinstance(v, (str, int, float)):
                     continue
@@ -2260,10 +2259,10 @@ class SimulationAdapter:
                     break
             return out
 
-        def _coerce_dict_list(value: Any, max_items: int) -> List[Dict[str, Any]]:
+        def _coerce_dict_list(value: Any, max_items: int) -> list[dict[str, Any]]:
             if not isinstance(value, list):
                 return []
-            out: List[Dict[str, Any]] = []
+            out: list[dict[str, Any]] = []
             for v in value:
                 if isinstance(v, dict):
                     out.append(v)
@@ -2274,7 +2273,7 @@ class SimulationAdapter:
         def _has_content(text: Any) -> bool:
             return isinstance(text, str) and bool(text.strip())
 
-        sections: List[str] = []
+        sections: list[str] = []
 
         # 1) Agent-level (first)
         agent_working = _coerce_str_list(
@@ -2288,7 +2287,7 @@ class SimulationAdapter:
             max_items=3,
         )
         if agent_working or agent_recs:
-            lines: List[str] = []
+            lines: list[str] = []
             lines.append("## Agent-Level Analysis")
             if agent_working:
                 lines.append("Working well:")
@@ -2405,9 +2404,9 @@ class SimulationAdapter:
     def _generate_overall_insights(
         self,
         *,
-        agent_level: Dict[str, Any],
-        domain_level: Dict[str, Any],
-        system_level: Dict[str, Any],
+        agent_level: dict[str, Any],
+        domain_level: dict[str, Any],
+        system_level: dict[str, Any],
         modality: str,
         prompt_template: str,
     ) -> str:
@@ -2444,9 +2443,9 @@ class SimulationAdapter:
 
     def generate_overall_insights_voice(
         self,
-        agent_level: Dict[str, Any],
-        domain_level: Dict[str, Any],
-        system_level: Dict[str, Any],
+        agent_level: dict[str, Any],
+        domain_level: dict[str, Any],
+        system_level: dict[str, Any],
     ) -> str:
         """Generate a short overall insights summary from analysis outputs."""
         return self._generate_overall_insights(
@@ -2459,9 +2458,9 @@ class SimulationAdapter:
 
     def generate_overall_insights_chat(
         self,
-        agent_level: Dict[str, Any],
-        domain_level: Dict[str, Any],
-        system_level: Dict[str, Any],
+        agent_level: dict[str, Any],
+        domain_level: dict[str, Any],
+        system_level: dict[str, Any],
     ) -> str:
         """Chat variant of overall insights (prompt swap only)."""
         return self._generate_overall_insights(

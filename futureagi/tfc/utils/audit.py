@@ -52,6 +52,14 @@ def get_current_actor():
     user = getattr(_thread_locals, "current_user", None)
     if user and hasattr(user, "is_authenticated") and user.is_authenticated:
         return user
+    # DRF JWT and API-key authentication execute after Django middleware, so
+    # AuditMiddleware observes AnonymousUser while workspace_context binds the
+    # authenticated user during DRF authentication.
+    from tfc.middleware.workspace_context import get_current_user
+
+    ctx_user = get_current_user()
+    if ctx_user and hasattr(ctx_user, "is_authenticated") and ctx_user.is_authenticated:
+        return ctx_user
     return None
 
 
@@ -82,13 +90,17 @@ def mute_audit_signals():
 # ---------------------------------------------------------------------------
 
 
+_UNSET = object()
+
+
 def log_audit(
-    *, organization, action, scope, target_id, changes=None, metadata=None, actor=None
+    *, organization, action, scope, target_id, changes=None, metadata=None, actor=_UNSET
 ):
     """
     Create an AuditLog entry.
 
-    If `actor` is not supplied, falls back to the thread-local current user.
+    If `actor` is omitted, falls back to the thread-local current user.
+    Passing `actor=None` explicitly records a system/deleted-user entry.
     Import AuditLog lazily to avoid circular imports.
     """
     if is_audit_muted():
@@ -96,7 +108,7 @@ def log_audit(
 
     from accounts.models.audit_log import AuditLog
 
-    if actor is None:
+    if actor is _UNSET:
         actor = get_current_actor()
 
     try:

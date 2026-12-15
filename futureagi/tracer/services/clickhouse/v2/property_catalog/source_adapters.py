@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from tracer.constants.dashboard import TEXT_ANNOTATION_AGGREGATIONS
 from tracer.services.configured_value_options import configured_value_options
+from tracer.services.derived_metrics import list_filter_capabilities
+from tracer.utils.filter_operators import FILTER_TYPE_ALLOWED_OPS
 from tracer.utils.property_registry import canonical_system_attribute_name
 
 from .codec import combine_search_text
@@ -17,6 +19,9 @@ from .models import (
     PropertyKind,
     PropertyRole,
 )
+
+if TYPE_CHECKING:
+    from django.db.models import Q
 
 _SYSTEM_PROPERTY_SPECS = (
     ("traces", "project", "Project", "string", "", ""),
@@ -683,6 +688,109 @@ def _dataset_column_definition(row: Mapping[str, Any]) -> PropertyDefinition:
     )
 
 
+_METRIC_CONTEXT_LEVELS = {
+    "sessions": ("conversation",),
+    "spans": ("span",),
+    # Trace fields stay off until their measured gate is satisfied.
+    "traces": (),
+    "users": ("conversation", "user"),
+    "task_sessions": ("conversation",),
+    "task_spans": ("span",),
+    "task_traces": (),
+    "task": (),
+    "tasks": (),
+}
+_METRIC_VERSION_FIELDS = (
+    "id",
+    "version",
+    "kind",
+    "level",
+    "user_rule",
+    "value_type",
+    "unit",
+    "value_format",
+    "value_labels",
+    "definition_hash",
+    "group_dims",
+)
+
+
+def _metric_context(query):
+    return query.get("context") or query.get("source", "")
+
+
+def _metric_definition(row: Mapping[str, Any], *, context: str) -> PropertyDefinition:
+    """Project one active version, never the latest (possibly draft) version."""
+    version = {
+        field: row[f"active_version__{field}"] for field in _METRIC_VERSION_FIELDS
+    }
+    level, kind = version["level"], version["kind"]
+    value_type = version["value_type"]
+    unit, value_format = version["unit"], version["value_format"]
+    projection = ""
+    display_level = level
+    filterable = True
+    if context == "users":
+        display_level = "user"
+        if level == "conversation":
+            projection, value_type = "per_user", "number"
+            if kind == "share":
+                unit, value_format = "%", "percent"
+            elif kind == "count":
+                unit, value_format = "", "number"
+        elif level == "user":
+            projection = "user_metric"
+            value_type = "boolean" if kind in {"share", "count"} else "number"
+            filterable = list_filter_capabilities.USER_LEVEL_METRIC_FILTER_ON_USERS
+    labels = (
+        {
+            "match": version["value_labels"].get("match", "Counts"),
+            "other": version["value_labels"].get("other", "Doesn't count"),
+        }
+        if value_type == "boolean"
+        else {}
+    )
+    primary = (
+        "users"
+        if context == "users"
+        else {"conversation": "sessions", "span": "spans"}[level]
+    )
+    return PropertyDefinition(
+        property_kind=PropertyKind.METRIC_FIELD,
+        source_key=str(row["id"]),
+        category=PropertyCategory.METRIC,
+        # Append a family; never reorder existing identities/keysets.
+        category_rank=5,
+        source_rank=0,
+        definition_source="derived_metric",
+        primary_source=primary,
+        source_tokens=("metric", primary),
+        value_adapter="metric_field",
+        name=str(row["id"]),
+        display_name=_relational_display_name(row, fallback_prefix="Metric"),
+        value_type=value_type,
+        output_type=value_type,
+        role=PropertyRole.METRIC,
+        details={
+            "metric_id": str(row["id"]),
+            "project_id": str(row["project_id"]),
+            "version_id": str(version["id"]),
+            "version": version["version"],
+            "kind": kind,
+            "level": display_level,
+            "source_level": level,
+            "projection": projection,
+            "unit": unit,
+            "value_format": value_format,
+            "value_labels": labels,
+            "definition_hash": version["definition_hash"],
+            "group_dims": version["group_dims"],
+            "operators": sorted(FILTER_TYPE_ALLOWED_OPS[value_type]),
+            "filterable": filterable,
+        },
+    )
+
+
 def _dataset_type_contract(data_type: str) -> tuple[str, PropertyRole]:
     if data_type in {"float", "integer"}:
         return "number", PropertyRole.METRIC
@@ -767,6 +875,9 @@ def definition_metric(definition):
         output_type=definition.output_type,
         role=str(definition.role),
     )
+    if definition.property_kind is PropertyKind.METRIC_FIELD:
+        # METRIC_FIELD uses the full namespaced id, not the bare metric UUID.
+        metric["column_id"] = definition.property_id
     return metric
 
 
@@ -783,7 +894,11 @@ def source_matches(source, primary_source, tokens):
 
 def definition_matches(definition, query):
     return (
-        (not query.get("category") or query["category"] == definition.category)
+        (
+            not query.get("level")
+            or query["level"] == definition.details.get("source_level")
+        )
+        and (not query.get("category") or query["category"] == definition.category)
         and (
             not query.get("property_kind")
             or query["property_kind"] == definition.property_kind
@@ -806,6 +921,134 @@ def definition_matches(definition, query):
     )
 
 
+def scope_entity_id(value: Any) -> Any:
+    """Extract a UUID/PK identifier from a model instance or raw ID value."""
+    if value is None or value == "":
+        return None
+    entity_id = getattr(value, "id", getattr(value, "pk", value))
+    if entity_id is None or entity_id == "":
+        return None
+    return entity_id
+
+
+def workspace_organization_id(workspace: Any) -> Any:
+    """Extract the organization identifier from a workspace object without DB access."""
+    if workspace is None:
+        return None
+    organization_id = getattr(workspace, "organization_id", None)
+    if organization_id is not None and organization_id != "":
+        return organization_id
+    return scope_entity_id(getattr(workspace, "organization", None))
+
+
+def eval_template_scope_q(
+    organization_id: Any,
+    workspace_id: Any,
+    *,
+    prefix: str = "",
+) -> Q:
+    """Return a lazy ORM predicate enforcing canonical EvalTemplate visibility.
+
+    - Global system templates (``organization_id IS NULL`` and ``owner == "system"``)
+      remain visible regardless of workspace.
+    - Explicitly workspace-owned templates match only when their workspace is active
+      and non-deleted in the organization. When no workspace is supplied, ownership
+      resolves to the organization's active, non-deleted default workspace.
+    - Legacy same-organization templates without a workspace belong only to the
+      organization's active, non-deleted default workspace.
+    """
+    from django.db.models import Exists, Q
+
+    from accounts.models.workspace import Workspace
+    from model_hub.models.choices import OwnerChoices
+
+    org_id = scope_entity_id(organization_id)
+    ws_id = scope_entity_id(workspace_id)
+    system_template = Q(
+        **{
+            f"{prefix}organization_id__isnull": True,
+            f"{prefix}owner": OwnerChoices.SYSTEM.value,
+        }
+    )
+    if org_id is None:
+        return system_template
+
+    active_workspaces = Workspace.no_workspace_objects.filter(
+        organization_id=org_id,
+        is_active=True,
+        deleted=False,
+    )
+    if ws_id is None:
+        active_default = active_workspaces.filter(is_default=True)
+        explicit_owned = Q(
+            **{
+                f"{prefix}organization_id": org_id,
+                f"{prefix}workspace_id__in": active_default.values("id"),
+            }
+        )
+        legacy_default = Q(
+            **{
+                f"{prefix}organization_id": org_id,
+                f"{prefix}workspace_id__isnull": True,
+            }
+        ) & Q(Exists(active_default))
+        return system_template | explicit_owned | legacy_default
+
+    active_requested = active_workspaces.filter(id=ws_id)
+    explicit_owned = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}workspace_id": ws_id,
+        }
+    ) & Q(Exists(active_requested))
+    legacy_default = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}workspace_id__isnull": True,
+        }
+    ) & Q(Exists(active_requested.filter(is_default=True)))
+    return system_template | explicit_owned | legacy_default
+
+
+def simulation_agent_workspace_q(
+    organization_id: Any,
+    workspace_id: Any,
+    *,
+    prefix: str = "",
+) -> Q:
+    """Return a lazy ORM predicate scoping simulation agents to a workspace.
+
+    Agents with an explicit workspace match that workspace directly. Legacy
+    agents with ``workspace_id IS NULL`` belong only to the organization's
+    active, non-deleted default workspace.
+    """
+    from django.db.models import Exists, Q
+
+    from accounts.models.workspace import Workspace
+
+    org_id = scope_entity_id(organization_id)
+    ws_id = scope_entity_id(workspace_id)
+    if org_id is None or ws_id is None:
+        return Q(pk__in=[])
+
+    active_default = Workspace.no_workspace_objects.filter(
+        id=ws_id,
+        organization_id=org_id,
+        is_default=True,
+        is_active=True,
+        deleted=False,
+    )
+    agent_scope = Q(
+        **{
+            f"{prefix}organization_id": org_id,
+            f"{prefix}deleted": False,
+        }
+    )
+    explicit = Q(**{f"{prefix}workspace_id": ws_id})
+    legacy = Q(**{f"{prefix}workspace_id__isnull": True}) & Q(Exists(active_default))
+    return agent_scope & (explicit | legacy)
+
+
 class CurrentDefinitionSource:
     """Bounded current metadata reads. No projection, watermark, or build transaction."""
 
@@ -826,6 +1069,79 @@ class CurrentDefinitionSource:
         ):
             return read()
 
+    def _metric_families(self, scope, query):
+        from django.db.models import F
+
+        from tracer.models.derived_metric import DerivedMetric
+
+        # A dataset/agent picker must not acquire unrelated project fields.
+        if (
+            scope.get("dataset_id")
+            or scope.get("agent_definition_id")
+            or query.get("source", "")
+            not in {"", "all", "both", "sessions", "spans", "traces", "users"}
+        ):
+            return
+        context = _metric_context(query)
+        levels = _METRIC_CONTEXT_LEVELS.get(context, ())
+        if context in {"", "all", "both"}:
+            levels = ("conversation", "span")
+        # User fields require an explicit Users context. A transport/source
+        # alias alone cannot opt a task or Sessions picker into user grain.
+        if query.get("context") != "users":
+            levels = tuple(level for level in levels if level != "user")
+        if query.get("level"):
+            levels = tuple(level for level in levels if level == query["level"])
+        if not levels:
+            return
+        org, workspace = scope["organization_id"], scope["workspace_id"]
+        metrics = DerivedMetric.no_workspace_objects.filter(
+            organization_id=org,
+            workspace_id=workspace,
+            project_id__in=scope["project_ids"],
+            project__organization_id=org,
+            project__workspace_id=workspace,
+            project__deleted=False,
+            active_version__metric_id=F("id"),
+            active_version__level__in=levels,
+        )
+        # One SQL join reads the pointer and all its semantics atomically.
+        fields = (
+            "id",
+            "name",
+            "project_id",
+            *(f"active_version__{field}" for field in _METRIC_VERSION_FIELDS),
+        )
+        for primary, level in (
+            ("sessions", "conversation"),
+            ("spans", "span"),
+            ("users", "user"),
+        ):
+            if context == "users":
+                # One Users family holds both projections and native user rules.
+                yield (
+                    5,
+                    0,
+                    "users",
+                    "metric",
+                    "metric_field",
+                    metrics,
+                    fields,
+                    lambda row: _metric_definition(row, context=context),
+                )
+                break
+            if level in levels:
+                yield (
+                    5,
+                    0,
+                    primary,
+                    "metric",
+                    "metric_field",
+                    metrics.filter(active_version__level=level),
+                    fields,
+                    lambda row: _metric_definition(row, context=context),
+                )
+
     def _families(self, scope, query):
         from django.db.models import Exists, OuterRef, Q
 
@@ -834,17 +1150,14 @@ class CurrentDefinitionSource:
         from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
         from model_hub.models.run_prompt import PromptEvalConfig
         from model_hub.models.score import Score
-        from simulate.models import SimulateEvalConfig
+        from simulate.models import AgentDefinition, SimulateEvalConfig
+        from simulate.services.voice_binding import workspace_id_scope_q
         from tracer.models.custom_eval_config import CustomEvalConfig
 
         org, workspace = scope["organization_id"], scope["workspace_id"]
         projects = scope["project_ids"]
-        template_tenant = (
-            Q(eval_template__organization_id__isnull=True)
-            | Q(eval_template__organization_id=org)
-        ) & (
-            Q(eval_template__workspace_id=workspace)
-            | Q(eval_template__workspace_id__isnull=True)
+        template_tenant = eval_template_scope_q(
+            org, workspace, prefix="eval_template__"
         )
         configs = CustomEvalConfig.no_workspace_objects.filter(
             template_tenant,
@@ -933,8 +1246,8 @@ class CurrentDefinitionSource:
         else:
             relationships = configs.filter(eval_template_id=OuterRef("pk"))
             templates = EvalTemplate.no_workspace_objects.filter(
-                Q(organization_id=org) | Q(organization_id__isnull=True),
-            ).filter(Q(workspace_id=workspace) | Q(workspace_id__isnull=True))
+                eval_template_scope_q(org, workspace)
+            )
             dataset_relationships = dataset_configs.filter(template_id=OuterRef("pk"))
             prompt_relationships = prompt_configs.filter(
                 eval_template_id=OuterRef("pk")
@@ -964,14 +1277,17 @@ class CurrentDefinitionSource:
             )
         agent_id = scope.get("agent_definition_id")
         if agent_id:
+            agents = AgentDefinition.no_workspace_objects.filter(
+                workspace_id_scope_q(workspace, org)
+            )
             simulations = SimulateEvalConfig.no_workspace_objects.filter(
                 template_tenant,
+                run_test__agent_definition_id__in=agents.values("id"),
                 run_test__organization_id=org,
                 run_test__workspace_id=workspace,
                 run_test__deleted=False,
                 run_test__agent_definition_id=agent_id,
                 run_test__agent_definition__organization_id=org,
-                run_test__agent_definition__workspace_id=workspace,
                 run_test__agent_definition__deleted=False,
                 eval_template__deleted=False,
             )
@@ -1038,6 +1354,7 @@ class CurrentDefinitionSource:
             ("id", "name", "data_type"),
             _dataset_column_definition,
         )
+        yield from self._metric_families(scope, query)
 
     def _matching_families(self, scope, query):
         """Share scope, search and role predicates between pages and counts."""
@@ -1055,7 +1372,11 @@ class CurrentDefinitionSource:
             if (
                 (query.get("category") and query["category"] != category)
                 or (query.get("property_kind") and query["property_kind"] != kind)
-                or not source_matches(query.get("source", ""), primary, ())
+                or (query.get("level") and kind != "metric_field")
+                or (
+                    kind != "metric_field"
+                    and not source_matches(query.get("source", ""), primary, ())
+                )
             ):
                 continue
             role = query.get("role")
@@ -1123,10 +1444,17 @@ class CurrentDefinitionSource:
             definitions.extend(convert(row) for row in rows)
         return tuple(sorted(definitions, key=definition_order)[:limit])
 
-    def resolve(self, *, scope, property_id, source=""):
+    def resolve(self, *, scope, property_id, source="", context=""):
+        from tracer.services.derived_metrics.predicates import decode_metric_field_id
         from tracer.utils.property_registry import parse_property_registry_id
 
-        decoded = parse_property_registry_id(property_id)
+        if property_id.startswith("metric_field:"):
+            decoded = {
+                "property_kind": "metric_field",
+                "metric_name": decode_metric_field_id(property_id),
+            }
+        else:
+            decoded = parse_property_registry_id(property_id)
         if decoded["property_kind"] == "system_attribute":
             return next(
                 (
@@ -1140,12 +1468,13 @@ class CurrentDefinitionSource:
             "property_kind": decoded["property_kind"],
             "source": source,
             "per_eval_config": decoded["property_kind"] == "eval_config",
+            "context": context,
         }
         for _, _, primary, _, kind, queryset, fields, convert in self._families(
             scope, query
         ):
-            if kind != decoded["property_kind"] or not source_matches(
-                source, primary, ()
+            if kind != decoded["property_kind"] or (
+                kind != "metric_field" and not source_matches(source, primary, ())
             ):
                 continue
             row = self._read(

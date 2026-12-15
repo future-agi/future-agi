@@ -1,4 +1,5 @@
-"""``dedup_via_limit_by`` must reproduce ``spans FINAL`` exactly (TH-7226).
+"""The LIMIT 1 BY dedup (``dedup_via_limit_by`` opt-ins, and always-on for
+``get()``) must reproduce ``spans FINAL`` exactly.
 
 Three rules, each silent when broken: is_deleted filtered AFTER the dedup (else
 deleted rows resurrect), the full sorting key as the dedup key, and every column
@@ -44,20 +45,29 @@ def _reader_with(client) -> CHSpanReader:
 
 
 def _dedup_reads():
-    """(label, callable) for each annotation-path read that opts in."""
+    """(label, callable) for each read resolved via LIMIT 1 BY."""
     return [
         (
             "roots_by_trace_ids",
             lambda r: r.roots_by_trace_ids(
-                ["t1", "t2"], include_heavy=False, dedup_via_limit_by=True
+                ["t1", "t2"],
+                include_heavy=False,
+                dedup_via_limit_by=True,
+                project_id="p1",
             ),
         ),
         (
             "list_by_ids",
             lambda r: r.list_by_ids(
-                ["s1", "s2"], include_heavy=True, dedup_via_limit_by=True
+                ["s1", "s2"],
+                include_heavy=True,
+                dedup_via_limit_by=True,
+                project_id="p1",
             ),
         ),
+        # Always non-FINAL: a FINAL point-read's cost tracks the partition's
+        # part count, not the one target row (see CHSpanReader.get).
+        ("get", lambda r: r.get("s1", project_id="p1")),
     ]
 
 
@@ -123,6 +133,31 @@ def test_every_column_is_named_for_the_outer_projection(label, call):
     assert ", ''," not in projection
 
 
+def test_get_is_single_row_and_scoped():
+    """get() keeps its point-read contract: one row, id + tenant predicates."""
+    client = _RecordingClient()
+    _reader_with(client).get("s1", project_id="p1")
+    assert client.sql.rstrip().endswith("LIMIT 1")
+    assert "id = %(span_id)s" in client.sql
+    assert "project_id = %(pid)s" in client.sql
+    # Heavy columns stay real — eval mapping reads attributes_extra.
+    assert "'' AS attributes_extra" not in client.sql
+
+
+def test_get_project_ids_stays_non_final_and_orders_newest_first():
+    """get(span_id, project_ids=...) stays non-FINAL and picks newest live copy."""
+    client = _RecordingClient()
+    _reader_with(client).get("s1", project_ids=["p1", "p2"])
+    assert "FINAL" not in client.sql
+    assert "id = %(span_id)s" in client.sql
+    assert "project_id IN %(pids)s" in client.sql
+    assert "_version AS _dedup_version" in client.sql
+    assert client.sql.rstrip().endswith(
+        "ORDER BY _dedup_version DESC, project_id_str DESC,"
+        " trace_id DESC, start_time DESC LIMIT 1"
+    )
+
+
 # ── the constant vs the live table ─────────────────────────────────────────────
 
 
@@ -172,9 +207,7 @@ def test_limit_by_matches_final_including_deleted_rows():
 
     table = f"th7226_probe_{uuid.uuid4().hex[:8]}"
     config = get_v2_config()
-    _require_safe_ch25_test_target(
-        host=config["host"], database=config["database"]
-    )
+    _require_safe_ch25_test_target(host=config["host"], database=config["database"])
     ch = clickhouse_connect.get_client(
         host=config["host"],
         port=config["http_port"],

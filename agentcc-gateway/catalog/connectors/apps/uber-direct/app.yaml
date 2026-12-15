@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uber-direct"
+version: "1.0.0"
+name: "Uber Direct"
+description: "Dispatch white-label same-day local courier deliveries with live map tracking via Uber Direct."
+vendor:
+  name: "Uber Technologies"
+  domains:
+    - "uber.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "last-mile"
+  - "on-demand-delivery"
+  - "couriers"
+tags:
+  - "uber-direct"
+  - "same-day"
+  - "couriers"
+  - "local-delivery"
+docsUrl: "https://developer.uber.com/docs/deliveries/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.uber.com/docs/deliveries/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,745 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/analytics-apis/docs/2.0",
+    "sha256": "4dba6aeda93c774ade390d22c9b257e8360b55b4483ef129a5dc92efcad3bc13"
+  },
+  "tools": [
+    {
+      "name": "list_report_suites",
+      "title": "List Adobe Analytics report suites",
+      "description": "Retrieve a paginated list of report suites from Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/collections/suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsids": {
+            "type": "string",
+            "description": "Comma-separated report suite IDs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum report suites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_report_suites_item",
+      "title": "Get Adobe Analytics report suites item",
+      "description": "Fetch full details for one Adobe Analytics report suites item by report_suites_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/collections/suites/{report_suites_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsids": {
+            "type": "string",
+            "description": "Comma-separated report suite IDs"
+          },
+          "report_suites_item_id": {
+            "type": "string",
+            "description": "Adobe Analytics report suites item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "report_suites_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_report_suites",
+      "title": "Search Adobe Analytics report suites",
+      "description": "Search and filter Adobe Analytics report suites by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/collections/suites/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsids": {
+            "type": "string",
+            "description": "Comma-separated report suite IDs"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for report suites"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adobe_segments",
+      "title": "List Adobe Analytics adobe segments",
+      "description": "Retrieve a paginated list of adobe segments from Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_segment",
+      "title": "Get Adobe Analytics adobe segment",
+      "description": "Fetch full details for one Adobe Analytics adobe segment by adobe_segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/segments/{adobe_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "adobe_segment_id": {
+            "type": "string",
+            "description": "Adobe Analytics adobe segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "adobe_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adobe_segment",
+      "title": "Create Adobe Analytics adobe segment",
+      "description": "Create a new adobe segment record in Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{company_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segment name"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Segment container definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "name",
+          "rsid",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adobe_segment",
+      "title": "Update Adobe Analytics adobe segment",
+      "description": "Update fields on an existing Adobe Analytics adobe segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{company_id}/segments/{adobe_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "adobe_segment_id": {
+            "type": "string",
+            "description": "Adobe Analytics adobe segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segment name"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Segment container definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "adobe_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adobe_segment",
+      "title": "Delete Adobe Analytics adobe segment",
+      "description": "Permanently delete a adobe segment from Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{company_id}/segments/{adobe_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "adobe_segment_id": {
+            "type": "string",
+            "description": "Adobe Analytics adobe segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "adobe_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calculated_metrics",
+      "title": "List Adobe Analytics calculated metrics",
+      "description": "Retrieve a paginated list of calculated metrics from Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/calculatedmetrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum calculated metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_calculated_metric",
+      "title": "Get Adobe Analytics calculated metric",
+      "description": "Fetch full details for one Adobe Analytics calculated metric by calculated_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/calculatedmetrics/{calculated_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "calculated_metric_id": {
+            "type": "string",
+            "description": "Adobe Analytics calculated metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "calculated_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_calculated_metric",
+      "title": "Create Adobe Analytics calculated metric",
+      "description": "Create a new calculated metric record in Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{company_id}/calculatedmetrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Calculated metric name"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Metric formula JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "name",
+          "rsid",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_calculated_metric",
+      "title": "Update Adobe Analytics calculated metric",
+      "description": "Update fields on an existing Adobe Analytics calculated metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{company_id}/calculatedmetrics/{calculated_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "calculated_metric_id": {
+            "type": "string",
+            "description": "Adobe Analytics calculated metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Calculated metric name"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Metric formula JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "calculated_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adobe_dimensions",
+      "title": "List Adobe Analytics adobe dimensions",
+      "description": "Retrieve a paginated list of adobe dimensions from Adobe Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe dimensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "rsid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_dimension",
+      "title": "Get Adobe Analytics adobe dimension",
+      "description": "Fetch full details for one Adobe Analytics adobe dimension by adobe_dimension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/dimensions/{adobe_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "adobe_dimension_id": {
+            "type": "string",
+            "description": "Adobe Analytics adobe dimension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "rsid",
+          "adobe_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_adobe_dimensions",
+      "title": "Search Adobe Analytics adobe dimensions",
+      "description": "Search and filter Adobe Analytics adobe dimensions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{company_id}/dimensions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for adobe dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "rsid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_ranked_report",
+      "title": "Run Adobe Analytics ranked report",
+      "description": "Execute a real-time Analysis Workspace ranked breakdown report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{company_id}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "dimension": {
+            "type": "string",
+            "description": "Dimension ID"
+          },
+          "metric_container": {
+            "type": "object",
+            "description": "Metrics and filters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "rsid",
+          "dimension",
+          "metric_container"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_segment_def",
+      "title": "Validate Adobe segment definition",
+      "description": "Check compatibility of a segment JSON with a report suite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{company_id}/segments/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Global company ID"
+          },
+          "rsid": {
+            "type": "string",
+            "description": "Report suite ID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Segment definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://analytics.adobe.io",
+        "required": [
+          "company_id",
+          "rsid",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

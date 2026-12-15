@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
+from tfc.utils.email_fields import IDNAEmailField
 
 ACCOUNTS_ERROR_RESULT_SCHEMA = {
     "type": "object",
@@ -11,7 +12,6 @@ ACCOUNTS_ERROR_RESULT_SCHEMA = {
         "error_code": {"type": "string"},
         "message": {"type": "string"},
         "blocked": {"type": "boolean"},
-        "remaining_attempts": {"type": "integer"},
         "block_time": {"type": "integer"},
         "block_time_remaining": {"type": "integer"},
     },
@@ -44,7 +44,7 @@ class AccountsJSONRequestSerializer(serializers.Serializer):
 
 
 class SignupRequestSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     full_name = serializers.CharField()
     company_name = serializers.CharField(required=False, allow_blank=True)
     password = serializers.CharField(required=False, allow_blank=True, write_only=True)
@@ -84,23 +84,18 @@ class AccountsAccessTokenResponseSerializer(serializers.Serializer):
 
 
 class LoginRequestSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     password = serializers.CharField()
     remember_me = serializers.BooleanField(required=False, default=False)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
 
 
 class TokenRefreshRequestSerializer(serializers.Serializer):
-    refresh = serializers.CharField()
+    # The web app sends none: its refresh token is in the fi_refresh cookie
+    # (accounts/middleware/refresh_cookie.py).
+    refresh = serializers.CharField(required=False, allow_blank=True)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
     localhost_bypass = serializers.BooleanField(required=False, default=False)
-
-
-class RedisKeyRequestSerializer(serializers.Serializer):
-    access_token_id = serializers.CharField()
-    key = serializers.CharField()
-    value = serializers.JSONField(required=False)
-    expiry = serializers.IntegerField(required=False, min_value=1)
 
 
 class TimezoneRequestSerializer(serializers.Serializer):
@@ -109,6 +104,36 @@ class TimezoneRequestSerializer(serializers.Serializer):
 
 class TimezoneResponseSerializer(serializers.Serializer):
     timezone = serializers.CharField()
+
+
+class EmailLinkQuerySerializer(serializers.Serializer):
+    """Query of an emailed notification link: the token signs who and what."""
+
+    token = serializers.CharField(
+        allow_blank=True, help_text="Signed token from the emailed link."
+    )
+
+
+class SnoozeLinkQuerySerializer(EmailLinkQuerySerializer):
+    days = serializers.IntegerField(
+        required=False, help_text="Days to pause realtime digests, 1 to 30 (default 7)."
+    )
+
+
+class SnoozeRequestSerializer(serializers.Serializer):
+    """Form body of the snooze page's Pause button."""
+
+    action = serializers.ChoiceField(choices=["snooze"], required=False)
+
+
+class EmailUnsubscribeRequestSerializer(serializers.Serializer):
+    """Form body of the unsubscribe page's buttons, or a mail client's RFC 8058
+    one-click POST, which sends ``List-Unsubscribe=One-Click`` and no
+    ``action`` and means unsubscribe. A POST with neither changes nothing."""
+
+    action = serializers.ChoiceField(
+        choices=["unsubscribe", "resubscribe"], required=False
+    )
 
 
 class AccountsMessageResultSerializer(serializers.Serializer):
@@ -158,7 +183,7 @@ class AccountsDirectMessageResponseSerializer(serializers.Serializer):
 
 class AccountsUserProfileResponseSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True, allow_null=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
 
 
@@ -166,27 +191,6 @@ class AccountsBulkUserMutationItemSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
     message = serializers.CharField(required=False)
     error = serializers.CharField(required=False)
-
-
-class AccountsRedisSetResultSerializer(serializers.Serializer):
-    message = serializers.CharField()
-    key = serializers.CharField()
-    value = serializers.JSONField()
-
-
-class AccountsRedisSetResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = AccountsRedisSetResultSerializer()
-
-
-class AccountsRedisDeleteResultSerializer(serializers.Serializer):
-    message = serializers.CharField()
-    key = serializers.CharField()
-
-
-class AccountsRedisDeleteResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = AccountsRedisDeleteResultSerializer()
 
 
 class PublicRegionConfigSerializer(serializers.Serializer):
@@ -259,6 +263,7 @@ class WorkspaceSummarySerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     is_default = serializers.BooleanField(required=False)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class OrganizationSelectionItemSerializer(serializers.Serializer):
@@ -352,7 +357,7 @@ class AdditionalOrganizationCreateResponseSerializer(serializers.Serializer):
 
 class AWSMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
-    user_email = serializers.EmailField()
+    user_email = IDNAEmailField()
 
 
 class AWSMarketplaceSignupResponseSerializer(serializers.Serializer):
@@ -360,9 +365,19 @@ class AWSMarketplaceSignupResponseSerializer(serializers.Serializer):
     result = AWSMarketplaceSignupResultSerializer()
 
 
+class AWSMarketplaceLaunchClaimResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    linked = serializers.BooleanField()
+
+
+class AWSMarketplaceLaunchClaimResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AWSMarketplaceLaunchClaimResultSerializer()
+
+
 class GCPMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
-    user_email = serializers.EmailField()
+    user_email = IDNAEmailField()
 
 
 class GCPMarketplaceSignupResponseSerializer(serializers.Serializer):
@@ -394,7 +409,7 @@ class UserFullNameUpdateRequestSerializer(serializers.Serializer):
 
 
 class PasswordResetInitiateRequestSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
 
 
 class PasswordResetInitiateResultSerializer(serializers.Serializer):
@@ -421,6 +436,23 @@ class PasswordResetConfirmRequestSerializer(serializers.Serializer):
     repeat_password = serializers.CharField(write_only=True)
 
 
+class ChangePasswordRequestSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+    repeat_password = serializers.CharField(write_only=True)
+
+
+class ChangePasswordResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    access = serializers.CharField(required=False)
+    refresh = serializers.CharField(required=False)
+
+
+class ChangePasswordResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ChangePasswordResultSerializer()
+
+
 class AcceptInvitationRequestSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True)
     repeat_password = serializers.CharField(write_only=True)
@@ -434,9 +466,7 @@ class WorkspaceCreateRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     display_name = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
-    emails = serializers.ListField(
-        child=serializers.EmailField(), required=False, default=list
-    )
+    emails = serializers.ListField(child=IDNAEmailField(), required=False, default=list)
     role = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -444,6 +474,7 @@ class WorkspaceUpdateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
     display_name = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class WorkspaceMembersRequestSerializer(serializers.Serializer):
@@ -458,12 +489,16 @@ class AWSMarketplaceTokenFormSerializer(serializers.Serializer):
 
 class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
     onboarding_token = serializers.CharField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     full_name = serializers.CharField()
 
 
 class AWSMarketplaceLaunchRequestSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
+
+
+class AWSMarketplaceLaunchClaimRequestSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, trim_whitespace=True)
 
 
 class GCPMarketplaceTokenFormSerializer(serializers.Serializer):
@@ -472,7 +507,7 @@ class GCPMarketplaceTokenFormSerializer(serializers.Serializer):
 
 class GCPMarketplaceSignupRequestSerializer(serializers.Serializer):
     onboarding_token = serializers.CharField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     full_name = serializers.CharField()
 
 
@@ -624,6 +659,9 @@ class SecretKeyListItemSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     enabled = serializers.BooleanField()
     type = serializers.CharField()
+    can_switch = serializers.BooleanField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    is_expired = serializers.BooleanField()
 
 
 class SecretKeyListResultSerializer(serializers.Serializer):
@@ -643,6 +681,7 @@ class SecretKeyCreateResultSerializer(serializers.Serializer):
     masked_api_key = serializers.CharField()
     secret_key = serializers.CharField()
     masked_secret_key = serializers.CharField()
+    expires_at = serializers.DateTimeField(allow_null=True)
 
 
 class SecretKeyCreateResponseSerializer(serializers.Serializer):
@@ -652,7 +691,7 @@ class SecretKeyCreateResponseSerializer(serializers.Serializer):
 
 class AcceptInvitationPreviewResponseSerializer(serializers.Serializer):
     valid = serializers.BooleanField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     org_name = serializers.CharField()
 
 
@@ -670,7 +709,7 @@ class UserInfoTwoFactorMethodsSerializer(serializers.Serializer):
 
 class UserInfoResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
     organization_role = serializers.CharField(allow_blank=True, allow_null=True)
     organization = UserInfoOrganizationSerializer(allow_null=True)
@@ -696,6 +735,7 @@ class UserInfoResponseSerializer(serializers.Serializer):
     two_factor_methods = UserInfoTwoFactorMethodsSerializer(required=False)
     org_2fa_required = serializers.BooleanField(required=False)
     org_2fa_grace_ends_at = serializers.DateTimeField(required=False)
+    restrict_simulate_to_environments = serializers.BooleanField()
 
 
 class AccountOrganizationDetailSerializer(serializers.Serializer):
@@ -713,7 +753,7 @@ class AccountOrganizationDetailSerializer(serializers.Serializer):
 
 class AccountUserItemResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
     organization_role = serializers.CharField(allow_blank=True, allow_null=True)
     organization = AccountOrganizationDetailSerializer(allow_null=True)
@@ -721,27 +761,6 @@ class AccountUserItemResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
     role = serializers.CharField(allow_blank=True, allow_null=True)
     goals = serializers.ListField(child=serializers.CharField(), required=False)
-
-
-class AccountsPaginatedUserResponseSerializer(serializers.Serializer):
-    count = serializers.IntegerField()
-    next = serializers.CharField(allow_null=True)
-    previous = serializers.CharField(allow_null=True)
-    results = AccountUserItemResponseSerializer(many=True)
-    total_pages = serializers.IntegerField()
-    current_page = serializers.IntegerField()
-    total_queries = serializers.IntegerField(required=False)
-
-
-class AppsmithUserCreateResponseSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    password = serializers.CharField()
-    organization_name = serializers.CharField()
-    send_credential = serializers.BooleanField()
-
-
-class AppsmithPasswordUpdateResponseSerializer(serializers.Serializer):
-    password = serializers.CharField()
 
 
 class WorkspaceAdminSummarySerializer(serializers.Serializer):
@@ -771,7 +790,7 @@ class WorkspaceListPaginatedResponseSerializer(serializers.Serializer):
 
 
 class WorkspaceInviteResultItemSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     status = serializers.CharField()
     workspaces = serializers.ListField(child=serializers.UUIDField())
     select_all = serializers.BooleanField()
@@ -779,7 +798,7 @@ class WorkspaceInviteResultItemSerializer(serializers.Serializer):
 
 
 class WorkspaceInviteErrorItemSerializer(serializers.Serializer):
-    email = serializers.EmailField(required=False)
+    email = IDNAEmailField(required=False)
     error = serializers.CharField()
 
 
@@ -799,7 +818,7 @@ class WorkspaceInviteResponseSerializer(serializers.Serializer):
 class UserListItemResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     role = serializers.CharField(allow_blank=True, allow_null=True)
     status = serializers.CharField()
     start_date = serializers.CharField(allow_blank=True)
@@ -858,7 +877,7 @@ class DeleteUserResponseSerializer(serializers.Serializer):
 class DeactivateUserResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_id = serializers.UUIDField()
-    user_email = serializers.EmailField()
+    user_email = IDNAEmailField()
     user_name = serializers.CharField(allow_blank=True, allow_null=True)
 
 
@@ -888,7 +907,7 @@ class TeamWorkspaceSummarySerializer(serializers.Serializer):
 
 class TeamUserItemResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
     organization_role = serializers.CharField(allow_blank=True, allow_null=True)
     organization = AccountOrganizationDetailSerializer(required=False, allow_null=True)
@@ -916,12 +935,22 @@ class TeamUsersResponseSerializer(serializers.Serializer):
 
 class TeamCreateErrorItemSerializer(serializers.Serializer):
     index = serializers.IntegerField(required=False)
-    email = serializers.EmailField(required=False)
+    email = IDNAEmailField(required=False)
     error = serializers.CharField()
 
 
+class TeamCreatedMemberResponseSerializer(AccountUserItemResponseSerializer):
+    goals = serializers.ListField(
+        child=serializers.CharField(), required=False, allow_null=True
+    )
+    invite_email_warning = serializers.CharField(
+        required=False,
+        help_text="Member was added, but the invitation email could not be sent.",
+    )
+
+
 class TeamCreateResultSerializer(serializers.Serializer):
-    created_members = AccountUserItemResponseSerializer(many=True)
+    created_members = TeamCreatedMemberResponseSerializer(many=True)
     workspace = WorkspaceSummarySerializer()
     errors = TeamCreateErrorItemSerializer(many=True, required=False)
 
@@ -929,6 +958,31 @@ class TeamCreateResultSerializer(serializers.Serializer):
 class TeamCreateResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = TeamCreateResultSerializer()
+
+
+class TeamCreateErrorResultField(AccountsErrorResultField):
+    """Preserve validation strings and structured per-member partial outcomes."""
+
+    class Meta:
+        swagger_schema_fields = {
+            **ACCOUNTS_ERROR_RESULT_SCHEMA,
+            "properties": {
+                **ACCOUNTS_ERROR_RESULT_SCHEMA["properties"],
+                "created_members": {
+                    "type": "array",
+                    "items": {"$ref": "#/definitions/TeamCreatedMemberResponse"},
+                },
+                "workspace": {"$ref": "#/definitions/WorkspaceSummary"},
+                "errors": {
+                    "type": "array",
+                    "items": {"$ref": "#/definitions/TeamCreateErrorItem"},
+                },
+            },
+        }
+
+
+class TeamCreateErrorResponseSerializer(AccountsErrorResponseSerializer):
+    result = TeamCreateErrorResultField(required=False, allow_null=True)
 
 
 class TeamRemoveResultSerializer(serializers.Serializer):
@@ -947,6 +1001,7 @@ class WorkspaceManagementItemSerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
     is_default = serializers.BooleanField()
+    allow_production_scenarios = serializers.BooleanField()
     member_count = serializers.IntegerField()
     created_at = serializers.CharField()
     created_by = serializers.CharField(allow_blank=True, allow_null=True)
@@ -964,15 +1019,15 @@ class WorkspaceManagementListResponseSerializer(serializers.Serializer):
 
 
 class WorkspaceCreateUserErrorSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     error = serializers.CharField()
 
 
 class WorkspaceCreateResultSerializer(serializers.Serializer):
     workspace = WorkspaceSummarySerializer()
     message = serializers.CharField()
-    added_users = serializers.ListField(child=serializers.EmailField())
-    created_users = serializers.ListField(child=serializers.EmailField())
+    added_users = serializers.ListField(child=IDNAEmailField())
+    created_users = serializers.ListField(child=IDNAEmailField())
     total_users_added = serializers.IntegerField()
     total_users_created = serializers.IntegerField()
     failed_users = WorkspaceCreateUserErrorSerializer(many=True)
@@ -1005,7 +1060,7 @@ class WorkspaceDeleteResponseSerializer(serializers.Serializer):
 
 class WorkspaceMemberItemSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
     role = serializers.CharField()
     joined_at = serializers.CharField()
@@ -1024,14 +1079,14 @@ class WorkspaceMembersListResponseSerializer(serializers.Serializer):
 
 
 class WorkspaceMemberAddedItemSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     name = serializers.CharField(allow_blank=True, allow_null=True)
     role = serializers.CharField()
     action = serializers.CharField()
 
 
 class WorkspaceMemberAddErrorSerializer(serializers.Serializer):
-    email = serializers.EmailField(required=False, allow_blank=True)
+    email = IDNAEmailField(required=False, allow_blank=True)
     error = serializers.CharField()
 
 

@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "reddit"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/reddit/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Reddit OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://www.reddit.com/api/v1/authorize"
+    tokenUrl: "https://www.reddit.com/api/v1/access_token"
+    scopes:
+      - "identity"
+      - "read"
+      - "submit"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "get_identity"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.reddit.com/dev/api/"
+    format: "openapi-3"
+    sha256: "3887648624b149b95d99bca212ef7620f16f874e7592d499e546babfa4ef62d8"
+    licence: "Vendor API specification at reddit.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -91,6 +91,13 @@ def route(monkeypatch):
     projects.filter.return_value = projects.exclude.return_value = projects
     projects.values_list.return_value = [P]
     monkeypatch.setattr(view, "_project_queryset_for_request", lambda request: projects)
+    # The list asks whether the organization has a simulation call, which
+    # decides whether a hydrated page's traces are read for the recording
+    # gate; this organization has no database behind it and no call.
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
     monkeypatch.setattr(view.AnnotationsLabels.objects, "filter", lambda *a, **k: [])
     monkeypatch.setattr(
         view.TraceSessionView, "_fetch_session_names", lambda *a, **k: {}
@@ -280,7 +287,10 @@ def public_list(route):
                 )
             elif "SELECT count() AS total" in sql:
                 phase, rows = "count", [{"total": 1}]
-            elif "sum(total_tokens) AS total_tokens" in sql:
+            elif (
+                "candidate_session_ids" in params
+                and "session_attribute_number_list" in sql
+            ):
                 # One statement carries the aggregates, the messages and the
                 # root attribute payloads the page used to read three times.
                 assert "AS first_message" in sql

@@ -10,6 +10,10 @@ import ImagesCellRenderer from "./CellRenderers/ImagesCellRenderer";
 import AudioCellRenderer from "./CellRenderers/AudioCellRenderer";
 import RunningSkeletonRenderer from "./CellRenderers/RunningSkeletonRenderer";
 import ErrorCellRenderer from "./CellRenderers/ErrorCellRenderer";
+import {
+  hasErroredExperimentOutput,
+  isFailedExperimentStatus,
+} from "src/sections/experiment-detail/ExperimentData/Common";
 import EvaluateCellRendererWrapper from "./CellRenderers/EvaluateCellRendererWrapper";
 import AnnotationArrayCellRenderer from "./CellRenderers/AnnotationArrayCellRenderer";
 import CellMarkdown from "../CellMarkdown";
@@ -25,7 +29,7 @@ import {
   RefreshStatus,
 } from "./CellRenderers/cellRendererHelper";
 import { useRowHover } from "src/hooks/use-row-hover";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsCodeEvalColumn } from "./useIsCodeEvalColumn";
 import JsonCellRenderer from "./CellRenderers/JsonCellRenderer";
 import FileCellRenderer from "./CellRenderers/FileCellRenderer";
 import PersonaCellRenderer from "./CellRenderers/PersonaCellRenderer";
@@ -51,36 +55,13 @@ const CustomCellRender = (props) => {
   const isFutureAgiEval = evalTag.includes("futureagi");
 
   // Detect code-eval columns so we can hide "Add feedback" — code evals
-  // don't expose a feedback surface. We look up the eval_type via the
-  // cached saved-evals list (queryKey set in getEvalsList.jsx). The
-  // cache stores the raw axios response (not the `select`-transformed
-  // data), so we have to dig through `data.data.result.evals`. This is
-  // a synchronous read from the react-query cache so it adds no network
-  // cost when the cache is already populated by EvaluationDrawer or
-  // DatapointDrawerV2.
-  const queryClient = useQueryClient();
-  const isCodeEvalColumn = (() => {
-    const sourceId = column?.sourceId || column?.source_id;
-    if (!sourceId) return false;
-    const queries = queryClient.getQueriesData({
-      queryKey: ["develop", "user-eval-list"],
-    });
-    for (const [, raw] of queries) {
-      // Support both shapes: raw axios response and select-transformed.
-      const evals =
-        raw?.data?.result?.evals || raw?.result?.evals || raw?.evals || [];
-      const match = evals.find(
-        (e) =>
-          e.id === sourceId ||
-          e.user_eval_id === sourceId ||
-          e.userEvalId === sourceId,
-      );
-      if (match) {
-        return (match.eval_type || match.evalType) === "code";
-      }
-    }
-    return false;
-  })();
+  // don't expose a feedback surface. The eval_type comes from the cached
+  // saved-evals list (queryKey set in getEvalsList.jsx), which the grid
+  // warms on open. The cell subscribes to that list, so it updates when the
+  // list arrives after the cell has rendered; it adds no network cost.
+  const isCodeEvalColumn = useIsCodeEvalColumn(
+    column?.sourceId || column?.source_id,
+  );
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
   const choicesMap = props?.column?.colDef?.col?.choices_map;
@@ -177,13 +158,11 @@ const CustomCellRender = (props) => {
           <Button
             onClick={() => setExpanded(!expanded)}
             sx={{
-              textTransform: "none",
               p: 0,
               mt: 0.5,
               minWidth: "auto",
               color: "text.primary",
               textDecoration: "underline",
-              fontSize: "14px",
               "&:hover": {
                 backgroundColor: "transparent",
               },
@@ -282,10 +261,33 @@ const CustomCellRender = (props) => {
 
   // run_prompt/node-type cells skip a per-cell "running" status, so fall back to
   // the column status — but only for cells with no data yet, so finished cells render.
+  const isEvaluationCell =
+    originType === OriginTypes.EVALUATION ||
+    originType === OriginTypes.OPTIMISATION_EVALUATION;
+  const experimentStatus =
+    props?.context?.experimentStatus ?? props?.experimentStatus;
+  const outputColumnIds = props?.context?.outputColumnIds;
+  const evalBlockedByFailure =
+    isEvaluationCell &&
+    (isFailedExperimentStatus(experimentStatus) ||
+      (props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT &&
+        hasErroredExperimentOutput(props?.data, outputColumnIds)));
+
   if (
     status === StatusTypes.RUNNING ||
     (!cellData && RefreshStatus.includes(column?.status))
   ) {
+    if (evalBlockedByFailure) {
+      const failureMessage = "Eval failed because output was not generated.";
+      return (
+        <ErrorCellRenderer
+          valueReason={failureMessage}
+          formattedValueReason={() => failureMessage}
+          props={props}
+          onRerun={props?.onRerun}
+        />
+      );
+    }
     return (
       <RunningSkeletonRenderer
         originType={props.colDef.col.originType}
@@ -505,6 +507,11 @@ CustomCellRender.propTypes = {
   editable: PropTypes.bool,
   originOfColumn: PropTypes.string,
   onRerun: PropTypes.func,
+  context: PropTypes.shape({
+    experimentStatus: PropTypes.string,
+    outputColumnIds: PropTypes.arrayOf(PropTypes.string),
+  }),
+  experimentStatus: PropTypes.string,
 };
 
 export default React.memo(CustomCellRender);

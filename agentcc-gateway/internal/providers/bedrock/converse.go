@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 func isInferenceProfile(modelID string) bool {
@@ -107,7 +109,8 @@ type converseToolResult struct {
 }
 
 type converseToolConfig struct {
-	Tools []converseTool `json:"tools"`
+	Tools      []converseTool `json:"tools"`
+	ToolChoice map[string]any `json:"toolChoice,omitempty"`
 }
 
 type converseTool struct {
@@ -118,6 +121,8 @@ type converseToolSpec struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	InputSchema converseSchema `json:"inputSchema"`
+	// Strict is the Converse ToolSpecification's optional strict flag.
+	Strict *bool `json:"strict,omitempty"`
 }
 
 type converseSchema struct {
@@ -127,7 +132,7 @@ type converseSchema struct {
 type converseResponse struct {
 	Output     converseOutput `json:"output"`
 	StopReason string         `json:"stopReason"`
-	Usage      converseUsage  `json:"usage"`
+	Usage      *converseUsage `json:"usage"`
 }
 
 type converseOutput struct {
@@ -135,9 +140,9 @@ type converseOutput struct {
 }
 
 type converseUsage struct {
-	InputTokens  int `json:"inputTokens"`
-	OutputTokens int `json:"outputTokens"`
-	TotalTokens  int `json:"totalTokens"`
+	InputTokens  *int `json:"inputTokens"`
+	OutputTokens *int `json:"outputTokens"`
+	TotalTokens  int  `json:"totalTokens"`
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
@@ -200,7 +205,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	if len(req.Tools) > 0 {
 		tc := &converseToolConfig{}
 		for _, t := range req.Tools {
-			if t.Type != "function" {
+			if !t.IsFunction() {
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{
@@ -208,6 +213,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
 					InputSchema: converseSchema{JSON: t.Function.Parameters},
+					Strict:      t.Function.Strict,
 				},
 			})
 		}
@@ -220,6 +226,14 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
 	}
 
+	if cr.ToolConfig != nil {
+		var mode string
+		if json.Unmarshal(req.ToolChoice, &mode) == nil && mode == "required" {
+			cr.ToolConfig.ToolChoice = map[string]any{"any": struct{}{}}
+		} else if tc := translateToolChoice(req.ToolChoice); tc != nil && tc.Type == "tool" {
+			cr.ToolConfig.ToolChoice = map[string]any{"tool": map[string]string{"name": tc.Name}}
+		}
+	}
 	return cr, modelID
 }
 
@@ -417,11 +431,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 			Message:      msg,
 			FinishReason: mapStopReason(resp.StopReason),
 		}},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		},
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -451,13 +461,13 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock converse: reading response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "bedrock converse: reading response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -473,6 +483,10 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 }
 
 func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	// The nested stream owns its routing fields before its caller can return.
+	// Nested payloads remain read-only for the call's lifetime.
+	snapshot := *req
+	req = &snapshot
 	chunks := make(chan models.StreamChunk, 64)
 	errs := make(chan error, 1)
 
@@ -509,7 +523,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -531,7 +545,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 				}
 				return
 			}
@@ -575,7 +589,7 @@ type converseStreamState struct {
 
 func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	if msg.Headers[":message-type"] == "exception" {
-		return nil, false, fmt.Errorf("bedrock converse exception: %s", string(msg.Payload))
+		return nil, false, fmt.Errorf("bedrock converse exception: %s", privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted))
 	}
 	if msg.Headers[":message-type"] != "event" {
 		return nil, false, nil
@@ -623,7 +637,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 				Index:    idx,
 				ID:       e.Start.ToolUse.ToolUseID,
 				Type:     "function",
-				Function: &models.FunctionCall{Name: e.Start.ToolUse.Name, Arguments: ""},
+				Function: &models.FunctionCallDelta{Name: e.Start.ToolUse.Name, Arguments: ""},
 			}}}}},
 		}, false, nil
 
@@ -660,7 +674,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 				Created: s.created,
 				Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{
 					Index:    idx,
-					Function: &models.FunctionCall{Arguments: e.Delta.ToolUse.Input},
+					Function: &models.FunctionCallDelta{Arguments: e.Delta.ToolUse.Input},
 				}}}}},
 			}, false, nil
 		}
@@ -682,10 +696,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 
 	case "metadata":
 		var e struct {
-			Usage struct {
-				InputTokens  int `json:"inputTokens"`
-				OutputTokens int `json:"outputTokens"`
-			} `json:"usage"`
+			Usage *converseUsage `json:"usage"`
 		}
 		json.Unmarshal(msg.Payload, &e)
 		return &models.StreamChunk{
@@ -694,11 +705,7 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 			Model:   s.model,
 			Created: s.created,
 			Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{}}},
-			Usage: &models.Usage{
-				PromptTokens:     e.Usage.InputTokens,
-				CompletionTokens: e.Usage.OutputTokens,
-				TotalTokens:      e.Usage.InputTokens + e.Usage.OutputTokens,
-			},
+			Usage:   e.Usage.toUsage(),
 		}, true, nil
 	}
 

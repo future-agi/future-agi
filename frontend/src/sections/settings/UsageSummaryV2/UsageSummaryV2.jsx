@@ -7,6 +7,7 @@
  * - Daily time-series charts + workspace drill-down
  */
 
+import EmptyState from "src/components/empty-state";
 import { useState, useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,51 +19,71 @@ import {
   Chip,
   Alert,
   Collapse,
-  Paper,
   Tooltip,
   useTheme,
   alpha,
   ToggleButtonGroup,
   ToggleButton,
   IconButton,
+  ButtonBase,
+  Button,
 } from "@mui/material";
+import Section from "src/components/section";
+import MetricStrip from "src/components/metric-strip";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
+import { seriesColor } from "src/theme/data-colors";
+import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 
 // ── Config ────────────────────────────────────────────────────────────────
 
 const DIMENSION_CONFIG = {
-  storage: { icon: "mdi:database", color: "#3b82f6", label: "Storage" },
-  ai_credits: { icon: "mdi:chip", color: "#8b5cf6", label: "AI Credits" },
+  storage: {
+    icon: "solar:database-linear",
+    colorIndex: 1,
+    label: "Storage",
+  },
+  ai_credits: {
+    icon: "solar:cpu-linear",
+    colorIndex: 0,
+    label: "AI Credits",
+  },
   gateway_requests: {
-    icon: "mdi:swap-horizontal",
-    color: "#06b6d4",
+    icon: "solar:transfer-horizontal-linear",
+    colorIndex: 2,
     label: "Gateway Requests",
   },
   gateway_cache_hits: {
-    icon: "mdi:lightning-bolt",
-    color: "#14b8a6",
+    icon: "solar:bolt-linear",
+    colorIndex: 6,
     label: "Gateway Cache Hits",
   },
   text_sim_tokens: {
-    icon: "mdi:text-box-search-outline",
-    color: "#f59e0b",
+    icon: "solar:file-search-linear",
+    colorIndex: 3,
     label: "Text Simulation",
   },
   voice_sim_minutes: {
-    icon: "mdi:microphone-outline",
-    color: "#ef4444",
+    icon: "solar:microphone-3-linear",
+    colorIndex: 5,
     label: "Voice Simulation",
   },
   tracing_events: {
-    icon: "mdi:chart-timeline-variant",
-    color: "#ec4899",
+    icon: "solar:chart-2-linear",
+    colorIndex: 4,
     label: "Tracing Events",
   },
 };
+
+// Each dimension keeps one data-palette slot so its colour matches everywhere.
+const dimensionColor = (theme, config) =>
+  config.colorIndex === undefined
+    ? undefined
+    : seriesColor(theme, config.colorIndex);
 
 function getSingularUnit(unit) {
   if (!unit) return "unit";
@@ -151,7 +172,7 @@ function UsageGauge({ current, projected, freeAllowance, color }) {
         sx={{
           height: 8,
           borderRadius: 4,
-          bgcolor: alpha(theme.palette.text.primary, 0.06),
+          bgcolor: "action.selected",
           position: "relative",
           overflow: "hidden",
         }}
@@ -219,94 +240,21 @@ UsageGauge.propTypes = {
   color: PropTypes.string,
 };
 
-// ── Stat Card ─────────────────────────────────────────────────────────────
-
-function StatCard({ icon, label, value, subtitle, color, tooltip }) {
-  const theme = useTheme();
-  const content = (
-    <Paper
-      variant="outlined"
-      sx={{
-        p: 2.5,
-        borderRadius: 2,
-        flex: 1,
-        minWidth: 160,
-        position: "relative",
-        overflow: "hidden",
-        transition: "border-color 0.2s, box-shadow 0.2s",
-        "&:hover": {
-          borderColor: color || theme.palette.primary.main,
-          boxShadow: `0 0 0 1px ${alpha(color || theme.palette.primary.main, 0.2)}`,
-        },
-      }}
-    >
-      <Stack direction="row" spacing={1.5} alignItems="flex-start">
-        <Box
-          sx={{
-            width: 40,
-            height: 40,
-            borderRadius: 1.5,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: alpha(color || theme.palette.primary.main, 0.1),
-            flexShrink: 0,
-          }}
-        >
-          <Iconify
-            icon={icon}
-            width={22}
-            sx={{ color: color || theme.palette.primary.main }}
-          />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h5" fontWeight={700} noWrap>
-            {value}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" noWrap>
-            {label}
-          </Typography>
-          {subtitle && (
-            <Typography
-              variant="caption"
-              display="block"
-              color="text.secondary"
-              noWrap
-            >
-              {subtitle}
-            </Typography>
-          )}
-        </Box>
-      </Stack>
-    </Paper>
-  );
-
-  if (tooltip) {
-    return (
-      <Tooltip title={tooltip} arrow placement="top">
-        {content}
-      </Tooltip>
-    );
-  }
-  return content;
-}
-
-StatCard.propTypes = {
-  icon: PropTypes.string.isRequired,
-  label: PropTypes.string.isRequired,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-  subtitle: PropTypes.string,
-  color: PropTypes.string,
-  tooltip: PropTypes.string,
-};
-
 // ── Dimension Product Card ────────────────────────────────────────────────
 
 function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const theme = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  // Open "How this was billed" by default when the meter actually billed
+  // something, so users can see which tier they are in without a click.
+  const hasBillableBreakdown =
+    Array.isArray(dim.tier_breakdown) &&
+    dim.tier_breakdown.length > 0 &&
+    (Number(dim.estimated_cost || 0) > 0 ||
+      (Number(dim.free_allowance || 0) > 0 &&
+        Number(dim.current_usage || 0) > Number(dim.free_allowance || 0)));
+  const [expanded, setExpanded] = useState(hasBillableBreakdown);
   const config = DIMENSION_CONFIG[dim.key] || {};
-  const color = config.color || theme.palette.primary.main;
+  const color = dimensionColor(theme, config) || theme.palette.primary.main;
   const periodFreeAllowance = getPeriodAllowance(
     dim.free_allowance,
     periodMonthCount,
@@ -334,19 +282,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const isOverFree = usagePct > 100;
 
   return (
-    <Paper
-      variant="outlined"
-      sx={{
-        p: 0,
-        borderRadius: 2,
-        overflow: "hidden",
-        transition: "border-color 0.2s, box-shadow 0.2s",
-        "&:hover": {
-          borderColor: alpha(color, 0.4),
-          boxShadow: `0 0 0 1px ${alpha(color, 0.1)}`,
-        },
-      }}
-    >
+    <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
       <Box sx={{ p: 2.5 }}>
         {/* Row 1: Product name + spend */}
         <Stack
@@ -359,22 +295,22 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
               sx={{
                 width: 40,
                 height: 40,
-                borderRadius: 1.5,
+                borderRadius: "8px",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                bgcolor: alpha(color, 0.1),
+                bgcolor: "background.neutral",
                 flexShrink: 0,
               }}
             >
               <Iconify
-                icon={config.icon || "mdi:chart-donut"}
-                width={22}
+                icon={config.icon || "solar:pie-chart-2-linear"}
+                width={20}
                 sx={{ color }}
               />
             </Box>
             <Box>
-              <Typography variant="subtitle1" fontWeight={700}>
+              <Typography variant="subtitle1" fontWeight={600}>
                 {dim.display_name}
               </Typography>
               <Stack direction="row" spacing={0.5} alignItems="center">
@@ -384,7 +320,6 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                     size="small"
                     color="warning"
                     variant="filled"
-                    sx={{ height: 20, fontSize: "0.675rem" }}
                   />
                 )}
                 {dim.free_allowance > 0 && !isOverFree && (
@@ -400,7 +335,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
           </Stack>
 
           <Stack alignItems="flex-end" sx={{ textAlign: "right" }}>
-            <Typography variant="h6" fontWeight={700}>
+            <Typography variant="h6" fontWeight={600}>
               {fCurrency(dim.estimated_cost)}
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -461,7 +396,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
           {projectedUsage > currentUsage && (
             <Stack direction="row" spacing={0.5} alignItems="center">
               <Iconify
-                icon="mdi:trending-up"
+                icon="solar:graph-up-linear"
                 width={14}
                 sx={{ color: "text.disabled" }}
               />
@@ -475,9 +410,12 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
         {/* Expandable tier breakdown */}
         {dim.tier_breakdown && dim.tier_breakdown.length > 0 && (
           <Box mt={1.5}>
-            <Box
+            <ButtonBase
+              component="div"
               onClick={() => setExpanded(!expanded)}
               sx={{
+                justifyContent: "flex-start",
+                textAlign: "left",
                 cursor: "pointer",
                 display: "inline-flex",
                 alignItems: "center",
@@ -490,7 +428,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                 {expanded ? "Hide" : "View"} pricing tiers
               </Typography>
               <Iconify
-                icon="mdi:chevron-down"
+                icon="solar:alt-arrow-down-linear"
                 sx={{
                   fontSize: 16,
                   color: "primary.main",
@@ -498,14 +436,14 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                   transition: "transform 0.2s",
                 }}
               />
-            </Box>
+            </ButtonBase>
             <Collapse in={expanded}>
               <Box
                 sx={{
                   mt: 1,
                   p: 1.5,
-                  borderRadius: 1.5,
-                  bgcolor: alpha(theme.palette.text.primary, 0.02),
+                  borderRadius: "8px",
+                  bgcolor: "background.neutral",
                   border: "1px solid",
                   borderColor: "divider",
                 }}
@@ -593,7 +531,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
           </Box>
         )}
       </Box>
-    </Paper>
+    </Section>
   );
 }
 
@@ -767,6 +705,7 @@ export default function UsageSummaryV2() {
     await queryClient.invalidateQueries({
       queryKey: ["v2-workspace-breakdown"],
     });
+    await queryClient.invalidateQueries({ queryKey: runPolicyKey });
     setIsRefreshing(false);
   }, [queryClient]);
 
@@ -792,12 +731,20 @@ export default function UsageSummaryV2() {
 
   // Derived values
   const planLabel = useMemo(() => {
-    if (!overview) return "";
+    if (!overview || !overview.plan) return "—";
     if (overview.plan === "free") return "Free";
     if (overview.plan === "payg") return "Pay-as-you-go";
+    if (
+      overview.plan_display_name &&
+      ["developer", "team", "business", "enterprise", "startup"].includes(
+        String(overview.plan || "").toLowerCase(),
+      )
+    ) {
+      return overview.plan_display_name;
+    }
     if (overview.plan_display_name)
       return `Pay-as-you-go + ${overview.plan_display_name}`;
-    return overview.plan;
+    return overview.plan || "—";
   }, [overview]);
 
   const daysRemaining = useMemo(() => {
@@ -852,11 +799,23 @@ export default function UsageSummaryV2() {
     );
   }
 
+  const addonFeesUsd =
+    typeof overview?.addon_fees_usd === "number"
+      ? overview.addon_fees_usd
+      : typeof overview?.addon_fee_usd === "number"
+        ? overview.addon_fee_usd
+        : 0;
+  const planAndAddonFeeTotal = Number(
+    overview?.platform_fee ?? addonFeesUsd ?? 0,
+  );
+  const showPlanAndAddonFeesRow =
+    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+
   return (
     <Box>
       {/* Pending add-on cancellation notice */}
       {overview?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
+        <Alert severity="warning" sx={{ mb: 2 }}>
           You&apos;ve requested to cancel your add-on. Your plan will become
           inactive
           {overview.cancel_at
@@ -871,21 +830,12 @@ export default function UsageSummaryV2() {
         <Alert
           key={banner.id}
           severity={banner.type === "error" ? "error" : "warning"}
-          sx={{ mb: 2, borderRadius: 2 }}
+          sx={{ mb: 2 }}
           action={
             banner.action && (
-              <Typography
-                variant="caption"
-                component="a"
-                href={banner.action.url}
-                sx={{
-                  color: "inherit",
-                  textDecoration: "underline",
-                  cursor: "pointer",
-                }}
-              >
+              <Button size="small" color="inherit" href={banner.action.url}>
                 {banner.action.label}
-              </Typography>
+              </Button>
             )
           }
         >
@@ -901,7 +851,7 @@ export default function UsageSummaryV2() {
         sx={{ mb: 4 }}
       >
         <Box>
-          <Typography variant="h4" fontWeight={800}>
+          <Typography variant="h4" fontWeight={600}>
             Usage & Billing
           </Typography>
           <Stack direction="row" spacing={1.5} alignItems="center" mt={1}>
@@ -909,7 +859,6 @@ export default function UsageSummaryV2() {
               label={planLabel}
               size="small"
               sx={{
-                fontWeight: 600,
                 bgcolor: alpha(theme.palette.primary.main, 0.1),
                 color: theme.palette.primary.main,
                 border: "none",
@@ -925,7 +874,6 @@ export default function UsageSummaryV2() {
                 label={`${daysRemaining} days left`}
                 size="small"
                 variant="outlined"
-                sx={{ fontWeight: 500, fontSize: "0.7rem" }}
               />
             )}
           </Stack>
@@ -937,20 +885,29 @@ export default function UsageSummaryV2() {
           </Typography>
           <Typography
             variant="h3"
-            fontWeight={800}
+            fontWeight={600}
             sx={{
               lineHeight: 1,
               mt: 0.5,
-              background:
-                theme.palette.mode === "dark"
-                  ? "linear-gradient(135deg, #fff 0%, #94a3b8 100%)"
-                  : "linear-gradient(135deg, #1e293b 0%, #475569 100%)",
-              WebkitBackgroundClip: "text",
-              WebkitTextFillColor: "transparent",
+              color: "text.primary",
             }}
           >
-            {fCurrency(overview?.total_with_platform || 0)}
+            {overview?.total_with_platform == null
+              ? "—"
+              : fCurrency(overview.total_with_platform)}
           </Typography>
+          {typeof overview?.projected_total_usd === "number" &&
+            Number.isFinite(overview.projected_total_usd) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mt={0.5}
+                data-testid="usage-projected-total"
+              >
+                Projected {fCurrency(overview.projected_total_usd)}
+              </Typography>
+            )}
           {overview?.platform_fee > 0 && (
             <Typography
               variant="caption"
@@ -959,6 +916,17 @@ export default function UsageSummaryV2() {
               mt={0.5}
             >
               Includes {fCurrency(overview.platform_fee)} platform fee
+            </Typography>
+          )}
+          {addonFeesUsd > 0 && (
+            <Typography
+              variant="caption"
+              color="text.disabled"
+              display="block"
+              mt={0.25}
+              data-testid="usage-addon-fee"
+            >
+              Includes {fCurrency(addonFeesUsd)} add-on fees
             </Typography>
           )}
         </Box>
@@ -978,11 +946,7 @@ export default function UsageSummaryV2() {
           size="small"
         >
           {TIME_RANGES.map((tr) => (
-            <ToggleButton
-              key={tr.value}
-              value={tr.value}
-              sx={{ px: 2, py: 0.5, fontSize: "0.75rem" }}
-            >
+            <ToggleButton key={tr.value} value={tr.value}>
               {tr.label}
             </ToggleButton>
           ))}
@@ -995,7 +959,7 @@ export default function UsageSummaryV2() {
               disabled={isRefreshing}
             >
               <Iconify
-                icon="mdi:refresh"
+                icon="solar:refresh-linear"
                 width={20}
                 sx={
                   isRefreshing
@@ -1013,52 +977,42 @@ export default function UsageSummaryV2() {
           </Tooltip>
           <Tooltip title="Export usage data as CSV" arrow>
             <IconButton size="small" onClick={handleExportCSV}>
-              <Iconify icon="mdi:download" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={20} />
             </IconButton>
           </Tooltip>
         </Stack>
       </Stack>
 
       {/* ── Score Cards Row ── */}
-      <Stack
-        direction="row"
-        spacing={2}
-        sx={{ mb: 4, flexWrap: "wrap" }}
-        useFlexGap
-      >
-        <StatCard
-          icon="mdi:receipt-text-outline"
-          label="Usage charges"
-          value={fCurrency(overview?.total_estimated_cost || 0)}
-          subtitle="this billing period"
-          color="#3b82f6"
-          tooltip="Total charges from metered usage across all dimensions"
-        />
-        <StatCard
-          icon="mdi:piggy-bank-outline"
-          label="Free tier savings"
-          value={freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0"}
-          subtitle="included with your plan"
-          color="#22c55e"
-          tooltip="How much you're saving from free tier allowances"
-        />
-        <StatCard
-          icon="mdi:pulse"
-          label="Active products"
-          value={`${activeDimensions}`}
-          subtitle={`of ${overview?.dimensions?.length || 0} available`}
-          color="#8b5cf6"
-          tooltip="Products with usage this billing period"
-        />
-        <StatCard
-          icon="mdi:calendar-clock-outline"
-          label="Days remaining"
-          value={daysRemaining !== null ? `${daysRemaining}` : "—"}
-          subtitle="in billing period"
-          color="#f59e0b"
-          tooltip="Days left in the current billing cycle"
-        />
-      </Stack>
+      <MetricStrip
+        sx={{ mb: 4 }}
+        items={[
+          {
+            label: "Usage charges",
+            value: fCurrency(overview?.total_estimated_cost || 0),
+            hint: "this billing period",
+            tooltip: "Total charges from metered usage across all dimensions",
+          },
+          {
+            label: "Free tier savings",
+            value: freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0",
+            hint: "included with your plan",
+            tooltip: "How much you're saving from free tier allowances",
+          },
+          {
+            label: "Active products",
+            value: `${activeDimensions}`,
+            hint: `of ${overview?.dimensions?.length || 0} available`,
+            tooltip: "Products with usage this billing period",
+          },
+          {
+            label: "Days remaining",
+            value: daysRemaining !== null ? `${daysRemaining}` : "—",
+            hint: "in billing period",
+            tooltip: "Days left in the current billing cycle",
+          },
+        ]}
+      />
 
       {/* ── Products Section ── */}
       <Stack
@@ -1067,7 +1021,7 @@ export default function UsageSummaryV2() {
         alignItems="center"
         mb={1.5}
       >
-        <Typography variant="h6" fontWeight={700}>
+        <Typography variant="h6" fontWeight={600}>
           Products
         </Typography>
         <GaugeLegend />
@@ -1082,32 +1036,78 @@ export default function UsageSummaryV2() {
             periodMonthCount={periodMonthCount}
           />
         ))}
+        {showPlanAndAddonFeesRow && (
+          <Section
+            variant="panel"
+            sx={{ p: 2.5 }}
+            data-testid="usage-plan-and-addon-fees-row"
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={2}
+            >
+              <Box>
+                <Typography variant="subtitle1" fontWeight={600}>
+                  Plan &amp; add-on fees
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {[
+                    overview?.plan_minimum_usd > 0
+                      ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
+                          overview?.plan_minimum_prorated ? " (prorated)" : ""
+                        }`
+                      : null,
+                    addonFeesUsd > 0
+                      ? Array.isArray(overview?.addons) &&
+                        overview.addons.length > 0
+                        ? overview.addons
+                            .map(
+                              (a) =>
+                                `${a.display_name || a.key} (${fCurrency(
+                                  a.monthly_usd,
+                                )})`,
+                            )
+                            .join(" · ")
+                        : `Add-ons ${fCurrency(addonFeesUsd)}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Recurring plan and add-on charges"}
+                </Typography>
+              </Box>
+              <Stack alignItems="flex-end" sx={{ textAlign: "right" }}>
+                <Typography
+                  variant="h6"
+                  fontWeight={600}
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {fCurrency(planAndAddonFeeTotal)}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {getPeriodCaption(timeRange)}
+                </Typography>
+              </Stack>
+            </Stack>
+          </Section>
+        )}
       </Stack>
 
       {/* Empty state */}
       {(!overview?.dimensions || overview.dimensions.length === 0) && (
-        <Paper
-          variant="outlined"
-          sx={{
-            p: 5,
-            textAlign: "center",
-            borderStyle: "dashed",
-            borderRadius: 2,
-          }}
-        >
-          <Iconify
-            icon="mdi:chart-donut"
-            width={56}
-            sx={{ color: "text.disabled", mb: 1.5 }}
+        <Section variant="panel" sx={{ p: 0 }}>
+          <EmptyState
+            icon="solar:pie-chart-2-linear"
+            title="No usage data yet"
+            description="Start using FutureAGI features and your usage will appear here."
+            sx={{ pt: 6, pb: 6 }}
           />
-          <Typography variant="h6" color="text.secondary" gutterBottom>
-            No usage data yet
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Start using FutureAGI features and your usage will appear here.
-          </Typography>
-        </Paper>
+        </Section>
       )}
+
+      {/* ── Simulation Per-Run Credit Limit ── */}
+      <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
       {overview?.dimensions?.length > 0 && (
@@ -1140,7 +1140,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
 
   return (
     <Box mt={5}>
-      <Typography variant="h6" fontWeight={700} mb={2}>
+      <Typography variant="h6" fontWeight={600} mb={2}>
         Usage details
       </Typography>
 
@@ -1154,9 +1154,13 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
               key={dim.key}
               icon={
                 <Iconify
-                  icon={dc.icon || "mdi:chart-donut"}
+                  icon={dc.icon || "solar:pie-chart-2-linear"}
                   width={16}
-                  sx={{ color: isActive ? "common.white" : dc.color }}
+                  sx={{
+                    color: isActive
+                      ? "common.white"
+                      : dimensionColor(theme, dc),
+                  }}
                 />
               }
               label={dim.display_name}
@@ -1165,9 +1169,9 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
               size="small"
               sx={{
                 cursor: "pointer",
-                fontWeight: isActive ? 600 : 400,
                 ...(isActive && {
-                  bgcolor: config.color || theme.palette.primary.main,
+                  bgcolor:
+                    dimensionColor(theme, config) || theme.palette.primary.main,
                   color: "common.white",
                   "& .MuiChip-icon": { color: "common.white" },
                 }),
@@ -1178,7 +1182,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
       </Stack>
 
       {/* Chart */}
-      <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 2, mb: 3 }}>
+      <Section variant="panel" sx={{ p: 2.5, mb: 3 }}>
         <Stack
           direction="row"
           justifyContent="space-between"
@@ -1201,10 +1205,10 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           freeAllowance={selected.free_allowance}
           displayUnit={selected.display_unit}
         />
-      </Paper>
+      </Section>
 
       {/* Workspace breakdown */}
-      <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 2 }}>
+      <Section variant="panel" sx={{ p: 2.5 }}>
         <Typography variant="subtitle2" fontWeight={600} mb={2}>
           Usage by workspace — {selected.display_name}
         </Typography>
@@ -1214,7 +1218,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           periodEnd={periodEnd}
           displayUnit={selected.display_unit}
         />
-      </Paper>
+      </Section>
     </Box>
   );
 }

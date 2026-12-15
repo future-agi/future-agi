@@ -1,15 +1,24 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render } from "src/utils/test-utils";
+import { render, userEvent, waitFor } from "src/utils/test-utils";
 import { screen, fireEvent, act } from "@testing-library/react";
 
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import EvalPickerCreateNew from "./EvalPickerCreateNew";
 
-const { capturedProps, enqueueSnackbarSpy } = vi.hoisted(() => ({
-  capturedProps: { simulation: null, tracing: null, dataset: null },
-  enqueueSnackbarSpy: vi.fn(),
-}));
+const { capturedProps, enqueueSnackbarSpy, updateDraftSpy } = vi.hoisted(
+  () => ({
+    capturedProps: {
+      simulation: null,
+      tracing: null,
+      dataset: null,
+      instruction: null,
+      output: null,
+    },
+    enqueueSnackbarSpy: vi.fn(),
+    updateDraftSpy: vi.fn(async () => ({})),
+  }),
+);
 
 vi.mock("src/sections/evals/components/SimulationTestMode", () => {
   const M = React.forwardRef((props, _ref) => {
@@ -44,13 +53,20 @@ vi.mock("src/sections/evals/components/TestPlayground", () => {
   return { default: M };
 });
 
+vi.mock("src/api/evaluations/decision-models", () => ({
+  default: () => ({ data: [] }),
+  decisionModelsQueryKey: ["eval-decision-models"],
+}));
 vi.mock("src/sections/evals/components/ModelSelector", () => ({
   default: () => <div />,
   FAGI_MODEL_VALUES: new Set(),
 }));
 
 vi.mock("src/sections/evals/components/InstructionEditor", () => ({
-  default: () => <div />,
+  default: (props) => {
+    capturedProps.instruction = props;
+    return <div />;
+  },
 }));
 
 vi.mock("src/sections/evals/components/LLMPromptEditor", () => ({
@@ -62,7 +78,10 @@ vi.mock("src/sections/evals/components/CodeEvalEditor", () => ({
 }));
 
 vi.mock("src/sections/evals/components/OutputTypeConfig", () => ({
-  default: () => <div />,
+  default: (props) => {
+    capturedProps.output = props;
+    return <div />;
+  },
 }));
 
 vi.mock("src/sections/evals/components/FewShotExamples", () => ({
@@ -102,7 +121,7 @@ vi.mock("src/sections/evals/hooks/useCreateEval", () => ({
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
   useUpdateEval: () => ({
     mutate: vi.fn(),
-    mutateAsync: vi.fn(async () => ({})),
+    mutateAsync: updateDraftSpy,
   }),
 }));
 
@@ -120,6 +139,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
     ...actual,
     useFeatureAllowed: () => ({ allowed: true, isLoading: false }),
     useFeatureLocked: () => ({ locked: false, isLoading: false }),
+    useFeatureDenied: () => false,
     useCapabilities: () => ({ data: undefined, isLoading: false }),
   };
 });
@@ -152,6 +172,55 @@ const renderWithSource = (
       <EvalPickerCreateNew onBack={() => {}} onSave={onSave} />
     </EvalPickerProvider>,
   );
+
+it("creates and attaches a decision rubric without dropping its connection or typed mapping", async () => {
+  const onSave = vi.fn();
+  const route = "decision/openrouter/openai/gpt-6-luna-decisions";
+  updateDraftSpy.mockClear();
+  renderWithSource("dataset", { onSave });
+  await screen.findByText("Draft");
+  await act(async () => {
+    capturedProps.instruction.onModelChange(route);
+    capturedProps.instruction.onModeChange("quick");
+    capturedProps.instruction.onChange("Rate the response {{input}}");
+    capturedProps.output.onOutputTypeChange("percentage");
+    capturedProps.dataset.onReadyChange(true, { input: "output" });
+  });
+  await userEvent.type(
+    screen.getByPlaceholderText("e.g. hallucination_detector"),
+    "decision_quality",
+  );
+  expect(
+    screen.getByRole("button", { name: "Save & Add Evaluation" }),
+  ).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Add level" }));
+  await userEvent.type(screen.getByLabelText("Level 0"), "Incorrect");
+  await userEvent.click(screen.getByRole("button", { name: "Add level" }));
+  await userEvent.type(screen.getByLabelText("Level 1"), "Correct");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Save & Add Evaluation" }),
+  );
+  await waitFor(() => expect(onSave).toHaveBeenCalled());
+  expect(updateDraftSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      model: route,
+      publish: true,
+      jev_mapping: expect.objectContaining({
+        question_type: "score",
+        score: { levels: ["Incorrect", "Correct"] },
+      }),
+    }),
+  );
+  expect(onSave).toHaveBeenCalledWith(
+    expect.objectContaining({
+      model: route,
+      config: expect.objectContaining({
+        model: route,
+        jev_mapping: expect.objectContaining({ question_type: "score" }),
+      }),
+    }),
+  );
+});
 
 describe("EvalPickerCreateNew — onReadyChange wiring (TH-5013 regression)", () => {
   beforeEach(() => {
@@ -294,6 +363,74 @@ describe("EvalPickerCreateNew — requireInputs", () => {
   });
 });
 
+// The new eval's name is reused as the binding name when it is added, and
+// the binding name is capped at 50 characters. A longer name must be
+// stopped before the template is published, not after.
+describe("EvalPickerCreateNew — name length limit", () => {
+  beforeEach(() => {
+    capturedProps.simulation = null;
+    enqueueSnackbarSpy.mockClear();
+    updateDraftSpy.mockClear();
+  });
+
+  const LENGTH_ERROR = "Name must be 50 characters or fewer";
+
+  const fillCodeEval = async (name) => {
+    await screen.findByText("Draft");
+    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
+    // fireEvent.change sets the value directly, so maxlength does not
+    // truncate it and validate() sees the full name.
+    fireEvent.change(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+      { target: { value: name } },
+    );
+    await act(async () => {
+      capturedProps.simulation.onReadyChange(true, { input: "output" });
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save & Add Evaluation" }),
+      );
+    });
+  };
+
+  it("limits the name input to 50 characters", () => {
+    renderWithSource("simulation");
+    expect(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+    ).toHaveAttribute("maxlength", "50");
+  });
+
+  it("blocks a name longer than 50 characters before publishing", async () => {
+    const onSave = vi.fn();
+    renderWithSource("simulation", { onSave });
+
+    await fillCodeEval("a".repeat(51));
+
+    expect(await screen.findByText(LENGTH_ERROR)).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(updateDraftSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ publish: true }),
+    );
+  });
+
+  it("saves a name of exactly 50 characters", async () => {
+    const onSave = vi.fn();
+    const name = "a".repeat(50);
+    renderWithSource("simulation", { onSave });
+
+    await fillCodeEval(name);
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name })),
+    );
+    expect(screen.queryByText(LENGTH_ERROR)).toBeNull();
+    expect(updateDraftSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ name, publish: true }),
+    );
+  });
+});
+
 describe("EvalPickerCreateNew — composite mode", () => {
   it("offers composite by default", () => {
     renderWithSource("simulation");
@@ -314,5 +451,28 @@ describe("EvalPickerCreateNew — composite mode", () => {
     expect(screen.queryByRole("tab", { name: "Composite" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Single" })).toBeNull();
     expect(screen.getByText("Eval details")).toBeInTheDocument();
+  });
+});
+
+describe("EvalPickerCreateNew — working copy prop", () => {
+  it.each([
+    ["dataset", "dataset"],
+    ["task", "tracing"],
+    ["tracing", "tracing"],
+    ["simulation", "simulation"],
+  ])(
+    "passes useWorkingCopy=true to %s test mode in single-eval creation",
+    (source, captureKey) => {
+      capturedProps[captureKey] = null;
+      renderWithSource(source);
+      expect(capturedProps[captureKey]?.useWorkingCopy).toBe(true);
+    },
+  );
+
+  it("passes useWorkingCopy=false when creating a composite evaluation", () => {
+    capturedProps.simulation = null;
+    renderWithSource("simulation");
+    fireEvent.click(screen.getByRole("tab", { name: "Composite" }));
+    expect(capturedProps.simulation?.useWorkingCopy).toBe(false);
   });
 });

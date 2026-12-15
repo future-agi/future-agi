@@ -14,7 +14,12 @@ import axios, { readQuery, endpoints } from "src/utils/axios";
 import { Box, Skeleton } from "@mui/material";
 import EvaluationCell from "src/sections/projects/LLMTracing/Renderers/EvaluationCell";
 import { evalColumnMinWidth } from "src/sections/projects/LLMTracing/evalCellModel";
-import { AGENT_TYPES, isLiveKitProvider, VOICE_TRANSPORT } from "./constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+  isLiveKitProvider,
+  VOICE_TRANSPORT,
+} from "./constants";
 import AnnotationHeaderCellRenderer from "./CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "./NewAnnotationCellRenderer";
 import {
@@ -92,11 +97,12 @@ export const emptyAgentSteps = [
 export const createAgentDefinitionSchema = (options) => {
   const keysRequired = options?.keysRequired || false;
   const agentDefinitionId = options?.agentDefinitionId;
+  const isSourceAgent = options?.agentKind === "source";
   return z
     .object({
       // Basic Information
       agentType: z.string().min(1, "Agent type is required"),
-      agentName: z.string().min(1, "Agent name is required"),
+      agentName: z.string().trim().min(1, "Agent name is required"),
       languages: z
         .array(z.string())
         .min(1, "At least one language is required"),
@@ -108,6 +114,10 @@ export const createAgentDefinitionSchema = (options) => {
       // apiEndpoint: z.string().optional(),
       authenticationMethod: z.string().optional(),
       apiKey: z.string().optional(),
+      // Write-only Vapi public key: blank keeps the saved key, removing sends null.
+      vapiPublicKey: z.string().optional(),
+      removeVapiPublicKey: z.boolean().optional(),
+      hasVapiPublicKey: z.boolean().optional(),
       observabilityEnabled: z.boolean().default(false),
       username: z.string().optional(),
       password: z.string().optional(),
@@ -122,7 +132,10 @@ export const createAgentDefinitionSchema = (options) => {
         .optional(),
 
       // Behaviour
-      description: z.string().min(1, "Description is required"),
+      // A code agent keeps its instructions in its stored Agent, so its description can be empty.
+      description: isSourceAgent
+        ? z.string().trim()
+        : z.string().trim().min(1, "Description is required"),
       knowledgeBase: z.string().optional(),
       countryCode: z.string().optional(),
       contactNumber: z.string().optional(),
@@ -222,34 +235,63 @@ export const createAgentDefinitionSchema = (options) => {
         }
       }
 
+      // A new LiveKit or phone agent's prompt is never read from the agent
+      // itself: its builds are written from this one. An empty one is refused
+      // above. An "others" agent is a phone agent only when it is reached by
+      // its number, with no assistant ID, as the server reads it. Saving an
+      // existing agent (one with an id) is checked as before.
+      const phoneTarget =
+        data.provider === "others" &&
+        data.voiceTransport === VOICE_TRANSPORT.TELEPHONY &&
+        !!data.contactNumber?.trim() &&
+        !data.assistantId?.trim();
+      const promptError =
+        !agentDefinitionId &&
+        !isSourceAgent &&
+        data.agentType === AGENT_TYPES.VOICE &&
+        (isLiveKitProvider(data.provider) || phoneTarget) &&
+        data.description
+          ? connectPromptError(data.description)
+          : null;
+      if (promptError) {
+        ctx.addIssue({
+          path: ["description"],
+          message: promptError,
+          code: z.ZodIssueCode.custom,
+        });
+      }
+
       if (isLiveKitProvider(data.provider)) {
-        if (!data.livekitUrl || data.livekitUrl.trim() === "") {
-          ctx.addIssue({
-            path: ["livekitUrl"],
-            message: "LiveKit Server URL is required",
-            code: z.ZodIssueCode.custom,
-          });
-        }
-        if (!data.livekitApiKey || data.livekitApiKey.trim() === "") {
-          ctx.addIssue({
-            path: ["livekitApiKey"],
-            message: "LiveKit API Key is required",
-            code: z.ZodIssueCode.custom,
-          });
-        }
-        if (!data.livekitApiSecret || data.livekitApiSecret.trim() === "") {
-          ctx.addIssue({
-            path: ["livekitApiSecret"],
-            message: "LiveKit API Secret is required",
-            code: z.ZodIssueCode.custom,
-          });
-        }
-        if (!data.livekitAgentName || data.livekitAgentName.trim() === "") {
-          ctx.addIssue({
-            path: ["livekitAgentName"],
-            message: "Agent Name is required",
-            code: z.ZodIssueCode.custom,
-          });
+        // A code agent only carries the word livekit; its credentials are not on this form.
+        if (!isSourceAgent) {
+          if (!data.livekitUrl || data.livekitUrl.trim() === "") {
+            ctx.addIssue({
+              path: ["livekitUrl"],
+              message: "LiveKit Server URL is required",
+              code: z.ZodIssueCode.custom,
+            });
+          }
+          if (!data.livekitApiKey || data.livekitApiKey.trim() === "") {
+            ctx.addIssue({
+              path: ["livekitApiKey"],
+              message: "LiveKit API Key is required",
+              code: z.ZodIssueCode.custom,
+            });
+          }
+          if (!data.livekitApiSecret || data.livekitApiSecret.trim() === "") {
+            ctx.addIssue({
+              path: ["livekitApiSecret"],
+              message: "LiveKit API Secret is required",
+              code: z.ZodIssueCode.custom,
+            });
+          }
+          if (!data.livekitAgentName || data.livekitAgentName.trim() === "") {
+            ctx.addIssue({
+              path: ["livekitAgentName"],
+              message: "Agent Name is required",
+              code: z.ZodIssueCode.custom,
+            });
+          }
         }
       } else if (data.provider === "others") {
         // if (data.authenticationMethod === "api_key") {
@@ -279,7 +321,9 @@ export const createAgentDefinitionSchema = (options) => {
       } else {
         if (
           data.agentType === AGENT_TYPES.VOICE &&
-          (data.observabilityEnabled || keysRequired || !data.inbound)
+          ((!isSourceAgent && data.observabilityEnabled) ||
+            keysRequired ||
+            !data.inbound)
         ) {
           if (!data?.authenticationMethod) {
             ctx.addIssue({
@@ -369,6 +413,9 @@ export const defaultAgentDefinitionValues = {
   agentName: "",
   provider: "",
   apiKey: "",
+  vapiPublicKey: "",
+  removeVapiPublicKey: false,
+  hasVapiPublicKey: false,
   assistantId: "",
   description: "",
   languages: ["en"],
@@ -390,12 +437,14 @@ export const defaultAgentDefinitionValues = {
   livekitConfigJson: "",
   livekitMaxConcurrency: 5,
   _livekitCredentialsValid: false,
+  // Future AGI Cloud skipped the check: not verified, but the step may go on.
+  _livekitCredentialsSkipped: false,
 };
 
 export const icon = (name) => (
   <SvgColor
     src={`/assets/icons/agent/${name}.svg`}
-    sx={{ width: 20, height: 20 }}
+    sx={{ width: 16, height: 16 }}
   />
 );
 
@@ -542,7 +591,7 @@ const LoadingSkeleton = () => {
       width="80%"
       sx={{
         mx: 1,
-        borderRadius: 0.5,
+        borderRadius: "4px",
       }}
       height={15}
     />
@@ -822,7 +871,8 @@ export const getCallLogsColumnDefs = (
       headerName: voiceColumnLabel("gen_ai.usage.total_tokens"),
       field: "gen_ai.usage.total_tokens",
       flex: 0,
-      minWidth: 220,
+      // Fit input, output, total, and icons without clipping leading digits.
+      minWidth: 300,
       cellRenderer: VoiceTokenCell,
     },
     {
@@ -1083,8 +1133,7 @@ export const useCallLogs = ({
         }
       : {
           retry: (failureCount, queryError) =>
-            !isListCursorContinuationLimitError(queryError) &&
-            failureCount < 1,
+            !isListCursorContinuationLimitError(queryError) && failureCount < 1,
         }),
   });
   return { queryKey, data, isLoading, error };
@@ -1203,17 +1252,20 @@ export const useCallExecutionDetail = (callExecutionId, enabled = false) => {
 // trace id can exist in several projects.
 export const useVoiceCallDetail = (
   traceId,
-  { enabled = false, projectId } = {},
+  { enabled = false, projectId, expectedSpanId } = {},
 ) => {
   return useQuery({
-    queryKey: projectId
-      ? ["voiceCallDetail", traceId, projectId]
-      : ["voiceCallDetail", traceId],
+    queryKey: expectedSpanId
+      ? ["voiceCallDetail", traceId, projectId, expectedSpanId]
+      : projectId
+        ? ["voiceCallDetail", traceId, projectId]
+        : ["voiceCallDetail", traceId],
     queryFn: () =>
       axios.get(endpoints.project.getVoiceCallDetail, {
         params: {
           trace_id: traceId,
           ...(projectId ? { project_id: projectId } : {}),
+          ...(expectedSpanId ? { expected_span_id: expectedSpanId } : {}),
         },
       }),
     enabled: !!traceId && enabled,

@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class ExecutionLocation(str, Enum):
+class ExecutionLocation(StrEnum):
     LOCAL = "local"
     FUTUREAGI_SERVICE = "futureagi_service"
     HYBRID = "hybrid"
 
 
-class GraceBehavior(str, Enum):
+class GraceBehavior(StrEnum):
     ALLOWED = "allowed"
     DENIED = "denied"
 
 
-class AirGapBehavior(str, Enum):
+class AirGapBehavior(StrEnum):
     AVAILABLE = "available"
     UNAVAILABLE = "unavailable"
     DEGRADED = "degraded"
@@ -31,7 +31,9 @@ class FeatureDefinition:
     # Two-tier gating: requires_license=True features are cloud-plan products
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
-    # license off-cloud — reserved for managed compute and the error feed.
+    # license off-cloud — reserved for managed compute, the error feed,
+    # Instant eval, Insights, Epoch (fix_my_agent), and Enterprise security /
+    # governance / retention / privacy features.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
@@ -102,6 +104,19 @@ FEATURE_TURING_MODELS = FeatureDefinition(
     air_gap_behavior=AirGapBehavior.UNAVAILABLE,
 )
 
+# Jev runs on the org's own TypeSafe key (Settings -> AI Providers), so no
+# FutureAGI service or managed credits are involved; it still needs TypeSafe.
+# Community: every self-hosted install runs it, licensed or not. It stays a
+# paid feature so Cloud resolves it through the plan (has_jev_models).
+FEATURE_JEV_MODELS = FeatureDefinition(
+    id="jev_models",
+    display_name="Jev Models",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+    air_gap_behavior=AirGapBehavior.UNAVAILABLE,
+)
+
 FEATURE_PROTECT = FeatureDefinition(
     id="protect",
     oss_locked=True,
@@ -158,9 +173,30 @@ FEATURE_ERROR_FEED = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
+# Instant eval and Insights are Enterprise-only, like the error feed:
+# self-hosted needs a licence that lists them, Cloud a plan that does.
+FEATURE_INSTANT_EVAL = FeatureDefinition(
+    id="instant_eval",
+    oss_locked=True,
+    display_name="Instant eval",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_INSIGHTS = FeatureDefinition(
+    id="insights",
+    oss_locked=True,
+    display_name="Insights",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
 FEATURE_FIX_MY_AGENT = FeatureDefinition(
     id="fix_my_agent",
-    display_name="Fix My Agent",
+    oss_locked=True,
+    display_name="Epoch",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -176,7 +212,16 @@ FEATURE_OPTIMIZATION = FeatureDefinition(
 
 FEATURE_SCIM = FeatureDefinition(
     id="scim",
+    oss_locked=True,
     display_name="SCIM",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_SAML_SSO = FeatureDefinition(
+    id="saml_sso",
+    display_name="SAML SSO",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -184,6 +229,7 @@ FEATURE_SCIM = FeatureDefinition(
 
 FEATURE_PROJECT_RBAC = FeatureDefinition(
     id="project_rbac",
+    oss_locked=True,
     display_name="Project RBAC",
     oss_baseline=False,
     requires_license=True,
@@ -192,6 +238,7 @@ FEATURE_PROJECT_RBAC = FeatureDefinition(
 
 FEATURE_CUSTOM_ROLES = FeatureDefinition(
     id="custom_roles",
+    oss_locked=True,
     display_name="Custom Roles",
     oss_baseline=False,
     requires_license=True,
@@ -200,6 +247,7 @@ FEATURE_CUSTOM_ROLES = FeatureDefinition(
 
 FEATURE_AUDIT_LOGS = FeatureDefinition(
     id="audit_logs",
+    oss_locked=True,
     display_name="Audit Logs",
     oss_baseline=False,
     requires_license=True,
@@ -208,6 +256,7 @@ FEATURE_AUDIT_LOGS = FeatureDefinition(
 
 FEATURE_DATA_MASKING = FeatureDefinition(
     id="data_masking",
+    oss_locked=True,
     display_name="Data Masking",
     oss_baseline=False,
     requires_license=True,
@@ -216,6 +265,7 @@ FEATURE_DATA_MASKING = FeatureDefinition(
 
 FEATURE_CUSTOM_BRAND = FeatureDefinition(
     id="custom_brand",
+    oss_locked=True,
     display_name="Custom Branding",
     oss_baseline=False,
     requires_license=True,
@@ -224,6 +274,7 @@ FEATURE_CUSTOM_BRAND = FeatureDefinition(
 
 FEATURE_EXTENDED_RETENTION = FeatureDefinition(
     id="extended_retention",
+    oss_locked=True,
     display_name="Extended Retention",
     oss_baseline=False,
     requires_license=True,
@@ -232,6 +283,7 @@ FEATURE_EXTENDED_RETENTION = FeatureDefinition(
 
 FEATURE_DEDICATED_SUPPORT = FeatureDefinition(
     id="dedicated_support",
+    oss_locked=True,
     display_name="Dedicated Support",
     oss_baseline=False,
     requires_license=True,
@@ -269,9 +321,12 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_SYNTHETIC_DATA,
     FEATURE_SCENARIOS,
     FEATURE_ERROR_FEED,
+    FEATURE_INSTANT_EVAL,
+    FEATURE_INSIGHTS,
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
+    FEATURE_SAML_SSO,
     FEATURE_PROJECT_RBAC,
     FEATURE_CUSTOM_ROLES,
     FEATURE_AUDIT_LOGS,
@@ -281,6 +336,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_DEDICATED_SUPPORT,
     FEATURE_AGREEMENT_METRICS,
     FEATURE_REQUIRED_LABELS,
+    FEATURE_JEV_MODELS,
 )
 
 
@@ -295,8 +351,10 @@ PAID_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.requires_license
 )
 
-# Paid features that stay license-gated even off-cloud (managed compute +
-# the error feed). Everything else in PAID_FEATURES is free on self-hosted.
+# Paid features that stay license-gated even off-cloud (managed compute,
+# Error Feed, Instant eval, Insights, Epoch, and Enterprise security /
+# governance / retention / privacy features). Everything else in
+# PAID_FEATURES, Jev included, is free on self-hosted.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.oss_locked
 )

@@ -8,6 +8,7 @@ from typing import Any
 from django.db import models
 from django.utils import timezone
 
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.observation_span import EndUser, ObservationSpan
 from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -266,6 +267,9 @@ def _end_user_queryset(
         organization_id=organization_id,
         deleted=False,
     )
+    if not workspace and withholds_workspace_rows():
+        # A request that reads no workspace rows reads no end user.
+        return qs.none()
     if workspace:
         qs = qs.filter(_workspace_q(workspace))
     if project_id:
@@ -288,6 +292,9 @@ def _span_queryset(
         project__organization_id=organization_id,
         end_user__isnull=False,
     ).filter(_span_time_q(start_date, end_date))
+    if not workspace and withholds_workspace_rows():
+        # A request that reads no workspace rows reads no span.
+        return qs.none()
     if workspace:
         qs = qs.filter(
             project__in=_project_ids_for_workspace(organization_id, workspace)

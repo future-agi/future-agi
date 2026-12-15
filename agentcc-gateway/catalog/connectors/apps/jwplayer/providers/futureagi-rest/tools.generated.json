@@ -1,0 +1,775 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.jwplayer.com/platform/reference/introduction",
+    "sha256": "db8f60ee9cafc20d2c81af9f84b8aad4ef57f8abf6646f99dd4369a269ad99ad"
+  },
+  "tools": [
+    {
+      "name": "list_jwp_media",
+      "title": "List JW Player jwp media",
+      "description": "Retrieve a paginated list of jwp media from JW Player.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site property ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jwp media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jwp_media_item",
+      "title": "Get JW Player jwp media item",
+      "description": "Fetch full details for one JW Player jwp media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site property ID"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "JW Player jwp media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jwp_media_item",
+      "title": "Create JW Player jwp media item",
+      "description": "Create a new jwp media item record in JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site property ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "JW Player media title"
+          },
+          "upload_method": {
+            "type": "string",
+            "description": "direct or fetch ingest mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "title",
+          "upload_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jwp_media_item",
+      "title": "Update JW Player jwp media item",
+      "description": "Update fields on an existing JW Player jwp media item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/sites/{site_id}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site property ID"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "JW Player jwp media item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "JW Player media title"
+          },
+          "upload_method": {
+            "type": "string",
+            "description": "direct or fetch ingest mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jwp_media_item",
+      "title": "Delete JW Player jwp media item",
+      "description": "Permanently delete a jwp media item from JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/sites/{site_id}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site property ID"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "JW Player jwp media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_playlist_feeds",
+      "title": "List JW Player playlist feeds",
+      "description": "Retrieve a paginated list of playlist feeds from JW Player.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum playlist feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_playlist_feed",
+      "title": "Get JW Player playlist feed",
+      "description": "Fetch full details for one JW Player playlist feed by playlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "playlist_id": {
+            "type": "string",
+            "description": "JW Player playlist feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_playlist_feed",
+      "title": "Create JW Player playlist feed",
+      "description": "Create a new playlist feed record in JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Playlist title"
+          },
+          "playlist_type": {
+            "type": "string",
+            "description": "manual or dynamic feed type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "title",
+          "playlist_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_playlist_feed",
+      "title": "Update JW Player playlist feed",
+      "description": "Update fields on an existing JW Player playlist feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/sites/{site_id}/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "playlist_id": {
+            "type": "string",
+            "description": "JW Player playlist feed identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Playlist title"
+          },
+          "playlist_type": {
+            "type": "string",
+            "description": "manual or dynamic feed type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_playlist_feed",
+      "title": "Delete JW Player playlist feed",
+      "description": "Permanently delete a playlist feed from JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/sites/{site_id}/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "playlist_id": {
+            "type": "string",
+            "description": "JW Player playlist feed identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ad_schedules",
+      "title": "List JW Player ad schedules",
+      "description": "Retrieve a paginated list of ad schedules from JW Player.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/advertising/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ad schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ad_schedule",
+      "title": "Get JW Player ad schedule",
+      "description": "Fetch full details for one JW Player ad schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/advertising/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "JW Player ad schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ad_schedule",
+      "title": "Create JW Player ad schedule",
+      "description": "Create a new ad schedule record in JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/advertising/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "VAST/VMAP ad schedule name"
+          },
+          "ad_client": {
+            "type": "string",
+            "description": "vast or googima ad client"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "name",
+          "ad_client"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ad_schedule",
+      "title": "Delete JW Player ad schedule",
+      "description": "Permanently delete a ad schedule from JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/sites/{site_id}/advertising/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "JW Player ad schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_player_configs",
+      "title": "List JW Player player configs",
+      "description": "Retrieve a paginated list of player configs from JW Player.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum player configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_player_config",
+      "title": "Get JW Player player config",
+      "description": "Fetch full details for one JW Player player config by player_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sites/{site_id}/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "player_id": {
+            "type": "string",
+            "description": "JW Player player config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_player_config",
+      "title": "Create JW Player player config",
+      "description": "Create a new player config record in JW Player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Custom player skin title"
+          },
+          "autostart": {
+            "type": "boolean",
+            "description": "Enable muted autoplay"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retranscode_jwp_media",
+      "title": "Re-transcode JW Player media",
+      "description": "Queue fresh ABR renditions for an existing JW Player media item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/media/{media_id}/reupload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Media ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_jwp_analytics",
+      "title": "Query JW Player stream metrics",
+      "description": "Aggregate plays, ad impressions, and completion rates across properties.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sites/{site_id}/analytics/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "JW Player site ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jwplayer.com",
+        "required": [
+          "site_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

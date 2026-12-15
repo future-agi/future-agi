@@ -75,8 +75,12 @@ export function toCreditExhaustion(error) {
  *
  * @param {Object} options
  * @param {string} options.feature - Feature name for analytics segmentation (e.g., "evals", "gateway")
+ * @param {boolean} options.openUpgradeInNewTab - Open the pricing page in a new tab instead of navigating away
  */
-export function useCreditExhaustion({ feature = "unknown" } = {}) {
+export function useCreditExhaustion({
+  feature = "unknown",
+  openUpgradeInNewTab = false,
+} = {}) {
   const navigate = useNavigate();
   const [exhaustionError, setExhaustionError] = useState(null);
 
@@ -108,9 +112,17 @@ export function useCreditExhaustion({ feature = "unknown" } = {}) {
       error_code: extractCreditErrorCode(exhaustionError),
       target_plan: exhaustionError?.upgradeCta?.plan,
     });
-    navigate(paths.dashboard.settings.pricing);
+    if (openUpgradeInNewTab) {
+      window.open(
+        paths.dashboard.settings.pricing,
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } else {
+      navigate(paths.dashboard.settings.pricing);
+    }
     setExhaustionError(null);
-  }, [exhaustionError, feature, navigate]);
+  }, [exhaustionError, feature, navigate, openUpgradeInNewTab]);
 
   const handleDismiss = useCallback(() => {
     trackPostHogEvent("credits_nudge_dismissed", {
