@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/Route53/latest/APIReference/",
+    "sha256": "ed7a0271f2e6190378a91fc417b2306718b0ade588bc1b214da8fb549a5272f0"
+  },
+  "tools": [
+    {
+      "name": "list_hosted_zones",
+      "title": "List Amazon Route 53 hosted zones",
+      "description": "Retrieve a paginated list of hosted zones from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/hostedzone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hosted zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hosted_zone",
+      "title": "Get Amazon Route 53 hosted zone",
+      "description": "Fetch full details for one Amazon Route 53 hosted zone by zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/hostedzone/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Amazon Route 53 hosted zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hosted_zone",
+      "title": "Create Amazon Route 53 hosted zone",
+      "description": "Create a new hosted zone record in Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2013-04-01/hostedzone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "DNS domain name"
+          },
+          "CallerReference": {
+            "type": "string",
+            "description": "Idempotency token"
+          },
+          "PrivateZone": {
+            "type": "boolean",
+            "description": "Private VPC zone flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "Name",
+          "CallerReference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hosted_zone",
+      "title": "Delete Amazon Route 53 hosted zone",
+      "description": "Permanently delete a hosted zone from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2013-04-01/hostedzone/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Amazon Route 53 hosted zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r53_health_checks",
+      "title": "List Amazon Route 53 r53 health checks",
+      "description": "Retrieve a paginated list of r53 health checks from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/healthcheck"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r53 health checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r53_health_check",
+      "title": "Get Amazon Route 53 r53 health check",
+      "description": "Fetch full details for one Amazon Route 53 r53 health check by health_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/healthcheck/{health_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "health_check_id": {
+            "type": "string",
+            "description": "Amazon Route 53 r53 health check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "health_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r53_health_check",
+      "title": "Create Amazon Route 53 r53 health check",
+      "description": "Create a new r53 health check record in Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2013-04-01/healthcheck"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Type": {
+            "type": "string",
+            "description": "HTTP, HTTPS, TCP, or CALCULATED"
+          },
+          "FullyQualifiedDomainName": {
+            "type": "string",
+            "description": "Endpoint hostname"
+          },
+          "Port": {
+            "type": "integer",
+            "description": "Probe port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "Type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_r53_health_check",
+      "title": "Update Amazon Route 53 r53 health check",
+      "description": "Update fields on an existing Amazon Route 53 r53 health check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2013-04-01/healthcheck/{health_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "health_check_id": {
+            "type": "string",
+            "description": "Amazon Route 53 r53 health check identifier"
+          },
+          "Type": {
+            "type": "string",
+            "description": "HTTP, HTTPS, TCP, or CALCULATED"
+          },
+          "FullyQualifiedDomainName": {
+            "type": "string",
+            "description": "Endpoint hostname"
+          },
+          "Port": {
+            "type": "integer",
+            "description": "Probe port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "health_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r53_health_check",
+      "title": "Delete Amazon Route 53 r53 health check",
+      "description": "Permanently delete a r53 health check from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2013-04-01/healthcheck/{health_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "health_check_id": {
+            "type": "string",
+            "description": "Amazon Route 53 r53 health check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "health_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_traffic_policies",
+      "title": "List Amazon Route 53 traffic policies",
+      "description": "Retrieve a paginated list of traffic policies from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/trafficpolicy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum traffic policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_traffic_policy",
+      "title": "Get Amazon Route 53 traffic policy",
+      "description": "Fetch full details for one Amazon Route 53 traffic policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/trafficpolicy/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Amazon Route 53 traffic policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_traffic_policy",
+      "title": "Create Amazon Route 53 traffic policy",
+      "description": "Create a new traffic policy record in Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2013-04-01/trafficpolicy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Traffic policy name"
+          },
+          "Document": {
+            "type": "string",
+            "description": "Routing JSON policy document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "Name",
+          "Document"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_traffic_policy",
+      "title": "Delete Amazon Route 53 traffic policy",
+      "description": "Permanently delete a traffic policy from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2013-04-01/trafficpolicy/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Amazon Route 53 traffic policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_query_log_configs",
+      "title": "List Amazon Route 53 query log configs",
+      "description": "Retrieve a paginated list of query log configs from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/queryloggingconfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum query log configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_query_log_config",
+      "title": "Get Amazon Route 53 query log config",
+      "description": "Fetch full details for one Amazon Route 53 query log config by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/queryloggingconfig/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Amazon Route 53 query log config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_query_log_config",
+      "title": "Create Amazon Route 53 query log config",
+      "description": "Create a new query log config record in Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2013-04-01/queryloggingconfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "HostedZoneId": {
+            "type": "string",
+            "description": "Target hosted zone ID"
+          },
+          "CloudWatchLogsLogGroupArn": {
+            "type": "string",
+            "description": "Log group ARN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "HostedZoneId",
+          "CloudWatchLogsLogGroupArn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_query_log_config",
+      "title": "Delete Amazon Route 53 query log config",
+      "description": "Permanently delete a query log config from Amazon Route 53.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2013-04-01/queryloggingconfig/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Amazon Route 53 query log config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "change_r53_record_sets",
+      "title": "Apply Route 53 DNS change batch",
+      "description": "Create, upsert, or delete DNS resource record sets in a hosted zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2013-04-01/hostedzone/{zone_id}/rrset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Hosted zone ID"
+          },
+          "ChangeBatch": {
+            "type": "object",
+            "description": "DNS change actions payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "zone_id",
+          "ChangeBatch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_r53_dns_answer",
+      "title": "Test Route 53 DNS answer",
+      "description": "Simulate how Route 53 resolves a DNS query for a zone and record type.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2013-04-01/testdnsanswer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hostedzoneid": {
+            "type": "string",
+            "description": "Hosted zone ID"
+          },
+          "recordname": {
+            "type": "string",
+            "description": "Record FQDN"
+          },
+          "recordtype": {
+            "type": "string",
+            "description": "DNS record type (A/CNAME/TXT)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://route53.amazonaws.com",
+        "required": [
+          "hostedzoneid",
+          "recordname",
+          "recordtype"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

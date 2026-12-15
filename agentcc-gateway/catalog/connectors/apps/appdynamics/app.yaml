@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appdynamics"
+version: "1.0.0"
+name: "Cisco AppDynamics"
+description: "Inspect Cisco AppDynamics business transactions, application tiers, health rules, and snapshots."
+vendor:
+  name: "Cisco"
+  domains:
+    - "appdynamics.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "observability"
+  - "application-monitoring"
+tags:
+  - "appdynamics"
+  - "cisco"
+  - "transactions"
+  - "health-rules"
+docsUrl: "https://docs.appdynamics.com/appd/24.x/latest/en/extend-appdynamics/appdynamics-apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.appdynamics.com/appd/24.x/latest/en/extend-appdynamics/appdynamics-apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

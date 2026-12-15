@@ -22,6 +22,9 @@ from accounts.authentication import (
 from accounts.services import auth_security_rate as admission
 
 ADDRESS = "203.0.113.40"
+# Without listed proxies a private connection address is an unlisted proxy in
+# front of many clients; a routable one is a client of its own.
+UNLISTED_PROXY = "10.0.0.40"
 # A proxy range that lists none of the peers below, so each is keyed on its
 # own address and the peer budget applies.
 PROXIES = "198.51.100.0/24"
@@ -212,8 +215,15 @@ def test_without_listed_proxies_one_address_cannot_lock_out_other_accounts(
     failed = _middleware(400)
     with capture_logs() as logs:
         for n in range(10):
-            assert failed(_post(email=f"user{n}@example.test")).status_code == 400
-        other = failed(_post("/accounts/signup/", email="other@example.test"))
+            assert (
+                failed(
+                    _post(email=f"user{n}@example.test", peer=UNLISTED_PROXY)
+                ).status_code
+                == 400
+            )
+        other = failed(
+            _post("/accounts/signup/", email="other@example.test", peer=UNLISTED_PROXY)
+        )
     assert other.status_code == 400
     skipped = [e for e in logs if e["event"] == "auth_admission_peer_budget_skipped"]
     assert skipped == [
@@ -304,7 +314,8 @@ def test_redis_path_releases_the_keys_it_reserved(
     settings, redis_store, proxies, key_count
 ):
     settings.AUTH_TRUSTED_PROXY_CIDRS = proxies
-    assert _middleware(200)(_post()).status_code == 200
+    peer = UNLISTED_PROXY if not proxies else ADDRESS
+    assert _middleware(200)(_post(peer=peer)).status_code == 200
     reserve, release = redis_store.calls
     assert reserve[:2] == (admission._RESERVE, key_count)
     assert release == (admission._RELEASE, key_count, reserve[2])
@@ -330,9 +341,20 @@ def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
     settings.AUTH_TRUSTED_PROXY_CIDRS = ""
     failed = _middleware(400)
     for n in range(10):
-        assert failed(_post(email=f"user{n}@example.test")).status_code == 400
-    assert failed(_post(email="user0@example.test")).status_code == 400
-    assert failed(_post(email="user0@example.test")).status_code == 429
+        assert (
+            failed(
+                _post(email=f"user{n}@example.test", peer=UNLISTED_PROXY)
+            ).status_code
+            == 400
+        )
+    assert (
+        failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code
+        == 400
+    )
+    assert (
+        failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code
+        == 429
+    )
     assert {numkeys for _, numkeys, _ in redis_store.calls} == {1}
 
 

@@ -1,4 +1,6 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
@@ -45,6 +47,7 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
 } from "./DashboardSkillValuePicker";
@@ -122,13 +125,17 @@ import {
 
 import {
   DEFAULT_DECIMALS,
+  DISTRIBUTION_CHART_TYPE,
+  buildDistributionQueryConfig,
   escapeHtml,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getAutoDecimals,
+  getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
+  isDistributionQuery,
   getPlottedChartSeries,
   getChartTimeWindow,
   getTableBucketPlan,
@@ -136,12 +143,15 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  buildHorizontalBarRows,
   getSeriesScalar,
   groupPieSeries,
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
   getVisibleIndices,
+  getSavedSeriesAxisSide,
+  setSavedSeriesAxisSide,
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
@@ -291,6 +301,12 @@ const CHART_TYPES = [
     icon: "solar:hashtag-linear",
     group: "other",
   },
+  {
+    label: "Distribution",
+    value: "distribution",
+    icon: "solar:chart-2-linear",
+    group: "other",
+  },
 ];
 
 // Curated list of unit presets shown in the widget editor's Unit
@@ -340,7 +356,7 @@ const METRIC_CATEGORIES = [
   },
   {
     key: "simulation",
-    label: "Simulate",
+    label: "Environments",
     icon: "solar:bot-linear",
     source: "simulation",
   },
@@ -502,7 +518,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
     both: "Traces, Datasets",
     traces: "Traces",
     datasets: "Datasets",
-    simulation: "Simulate",
+    simulation: "Environments",
     users: "Users",
     sessions: "Sessions",
     prompts: "Prompts",
@@ -1940,11 +1956,13 @@ function AggregationPicker({
   onChange,
   extraOptions,
   allowedAggregations,
+  disabled = false,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [showPercentiles, setShowPercentiles] = useState(false);
 
   const handleOpen = (e) => {
+    if (disabled) return;
     setAnchorEl(e.currentTarget);
     setShowPercentiles(false);
   };
@@ -1986,10 +2004,15 @@ function AggregationPicker({
         label={current?.label || value}
         size="small"
         variant="outlined"
-        onClick={handleOpen}
-        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        onDelete={handleOpen}
-        sx={{ mt: 1, cursor: "pointer" }}
+        disabled={disabled}
+        onClick={disabled ? undefined : handleOpen}
+        deleteIcon={
+          disabled ? undefined : (
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          )
+        }
+        onDelete={disabled ? undefined : handleOpen}
+        sx={{ mt: 1, cursor: disabled ? "default" : "pointer" }}
       />
       <Popper
         open={open}
@@ -2122,6 +2145,7 @@ AggregationPicker.propTypes = {
     }),
   ),
   allowedAggregations: PropTypes.arrayOf(PropTypes.string),
+  disabled: PropTypes.bool,
 };
 
 const inferFilterValueStorageType = (value, configuredType) => {
@@ -2416,6 +2440,7 @@ export function FilterValuePickerPopup({
         {canSpecifyExactValue && (
           <ButtonBase
             component="div"
+            {...replayBlockProps()}
             data-widget-filter-exact-value={exactSearchValue}
             onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{
@@ -3148,7 +3173,7 @@ function WidgetEditorBody() {
       scale: "linear",
     },
     xAxis: { visible: true, label: "" },
-    seriesAxis: {}, // { [seriesIndex]: "left" | "right" }
+    seriesAxis: {}, // { [series key]: "left" | "right" }; see getSeriesAxisKey
   });
   // Tracks the unit value we last auto-applied to ``axisConfig.leftY``.
   // Stored (rather than a single boolean) so we can tell the difference
@@ -3163,9 +3188,16 @@ function WidgetEditorBody() {
       ...prev,
       [axis]: { ...prev[axis], [key]: val },
     }));
-  const setSeriesAxis = (si, side) =>
+  // Saves the side under the series' stable key. `allSeries` is the unfiltered
+  // preview list, which maps any index-keyed entries onto stable keys.
+  const setSeriesAxis = (series, side, allSeries) =>
     setAxisConfig((prev) => {
-      const newSeriesAxis = { ...prev.seriesAxis, [si]: side };
+      const newSeriesAxis = setSavedSeriesAxisSide(
+        prev.seriesAxis,
+        allSeries,
+        series,
+        side,
+      );
       const hasAnyRight = Object.values(newSeriesAxis).some(
         (s) => s === "right",
       );
@@ -3209,7 +3241,13 @@ function WidgetEditorBody() {
         setTimePreset(initialTime.timePreset);
         setCustomDateRange(initialTime.customDateRange);
         setGranularity(qc.granularity || "day");
-        setChartType(cc.chartType || cc.chart_type || "line");
+        // A distribution query only charts as a distribution, whatever chart
+        // type was saved beside it.
+        setChartType(
+          isDistributionQuery(qc)
+            ? DISTRIBUTION_CHART_TYPE
+            : cc.chartType || cc.chart_type || "line",
+        );
         // Restore axis config if saved
         const savedAxis = cc.axis_config;
         if (savedAxis) {
@@ -3458,9 +3496,16 @@ function WidgetEditorBody() {
     return base;
   };
 
+  // Other chart types send no query_mode at all, so their queries (and cached
+  // results) are unchanged.
+  const isDistributionChart = chartType === DISTRIBUTION_CHART_TYPE;
+  const distributionConfigError = isDistributionChart
+    ? getDistributionConfigError(metrics, breakdowns)
+    : null;
+
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
-    return {
+    const queryConfig = {
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3473,6 +3518,9 @@ function WidgetEditorBody() {
         .filter((b) => b.id)
         .map((b) => buildBreakdownPayload(b)),
     };
+    return isDistributionChart
+      ? buildDistributionQueryConfig(queryConfig)
+      : queryConfig;
   }, [
     widgetProjectIds,
     timePreset,
@@ -3481,11 +3529,13 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    isDistributionChart,
   ]);
 
   const previewQueryConfig = buildQueryConfig();
   // A query the editor must not preview or save: skill filters apply only to
-  // trace metrics, and an incomplete custom range sends no time_range.
+  // trace metrics, an incomplete custom range sends no time_range, and a
+  // distribution the backend would refuse is explained instead of sent.
   const skillFilterOnUnsupportedMetric = metrics.some(
     (m) =>
       !supportsDashboardSkillFilter(m) &&
@@ -3499,6 +3549,8 @@ function WidgetEditorBody() {
       "Choose a metric that supports the skill filter, or remove the filter.";
   } else if (metrics.length > 0 && !previewQueryConfig.time_range) {
     previewBlocker = "Select a valid custom date range.";
+  } else if (distributionConfigError) {
+    previewBlocker = distributionConfigError;
   }
   const canPreview = metrics.length > 0 && previewBlocker == null;
   const previewQuerySignature = JSON.stringify(previewQueryConfig);
@@ -4166,8 +4218,11 @@ function WidgetEditorBody() {
   const previewResult = activeExactPreview?.result;
   const { renderableMetrics: previewRenderableMetrics, series: previewSeries } =
     useMemo(
-      () => getDashboardMetricSeriesState(previewResult?.metrics),
-      [previewResult?.metrics],
+      () =>
+        getDashboardMetricSeriesState(previewResult?.metrics, {
+          distribution: isDistributionChart,
+        }),
+      [previewResult?.metrics, isDistributionChart],
     );
 
   // Current selection as stable keys for persistence; null = all visible.
@@ -4237,9 +4292,15 @@ function WidgetEditorBody() {
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
 
+  // A distribution always counts (see buildDistributionQueryConfig), whatever
+  // aggregation the metric keeps for other chart types.
   const aggColumnLabel = useMemo(
-    () => getAggColumnLabel(metrics, ALL_AGGREGATIONS),
-    [metrics],
+    () =>
+      getAggColumnLabel(
+        isDistributionChart ? [{ aggregation: "count" }] : metrics,
+        ALL_AGGREGATIONS,
+      ),
+    [metrics, isDistributionChart],
   );
 
   // Filtered series for chart — respects checkbox visibility, preserving original colors
@@ -4248,7 +4309,8 @@ function WidgetEditorBody() {
     return previewSeries.filter((_, i) => visibleSeries.has(i));
   }, [previewSeries, visibleSeries]);
 
-  // See WidgetChart.jsx: series_axis is keyed by the unfiltered index.
+  // Unfiltered indices of the visible series. resolveWidgetAxisPlan reads a
+  // series_axis map that has only numeric keys through them.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(previewSeries, visibleSeries),
     [previewSeries, visibleSeries],
@@ -4806,30 +4868,23 @@ function WidgetEditorBody() {
     leftAxisFormatConfig,
   ]);
 
-  // Horizontal bar: aggregate each series into one bar
+  // Horizontal bar / stacked bar: shared row builder
   const barData = useMemo(() => {
     if (!isHorizontal) return null;
-    const categories = chartSeries.map((s) => {
-      const name = s.name || "";
-      return name.length > 25 ? name.slice(0, 22) + "..." : name;
+    const { rows, maxVal } = buildHorizontalBarRows(chartSeries, {
+      stacked: isStacked,
     });
-    const values = chartSeries.map((s) => {
-      // Same aggregation-aware value the metric card, table and pie use, so
-      // one widget cannot read differently per chart type.
-      const value = getSeriesScalar(s.data, s.aggregation);
-      return {
-        value,
-        numericValue: value == null ? 0 : value,
-      };
+    const categories = rows.map((r) => {
+      const name = r.label || "";
+      return name.length > 25 ? name.slice(0, 22) + "..." : name;
     });
     return {
       categories,
-      series: [
-        { name: "Value", data: values.map((item) => item.numericValue) },
-      ],
-      rows: values,
+      series: [{ name: "Value", data: rows.map((r) => r.numericTotal) }],
+      rows,
+      maxVal,
     };
-  }, [isHorizontal, chartSeries]);
+  }, [isHorizontal, isStacked, chartSeries]);
 
   const showChart = viewMode !== "table" && chartHeight > 0;
   const _showTable = true;
@@ -5195,6 +5250,14 @@ function WidgetEditorBody() {
               disabled={previewBlocker != null}
               onClick={() => {
                 setMoreMenuAnchor(null);
+                // As with Save, a distribution the backend would refuse is
+                // explained instead of sent.
+                if (distributionConfigError) {
+                  enqueueSnackbar(distributionConfigError, {
+                    variant: "warning",
+                  });
+                  return;
+                }
                 const source = dashboard?.widgets?.find(
                   (w) => w.id === widgetId,
                 );
@@ -5221,6 +5284,11 @@ function WidgetEditorBody() {
                     enqueueSnackbar("Widget duplicated", {
                       variant: "success",
                     });
+                  })
+                  .catch(() => {
+                    enqueueSnackbar("Failed to duplicate widget", {
+                      variant: "error",
+                    });
                   });
               }}
             >
@@ -5238,8 +5306,11 @@ function WidgetEditorBody() {
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5270,14 +5341,17 @@ function WidgetEditorBody() {
             <ListItemText>Export CSV</ListItemText>
           </MenuItem>
           <MenuItem
-            onClick={() => {
+            onClick={async () => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5291,8 +5365,11 @@ function WidgetEditorBody() {
                 ];
               });
               const csv = [header, ...rows].map((r) => r.join("\t")).join("\n");
-              navigator.clipboard.writeText(csv);
-              enqueueSnackbar("Copied to clipboard", { variant: "success" });
+              const ok = await copyToClipboard(csv);
+              enqueueSnackbar(
+                ok ? "Copied to clipboard" : "Couldn't copy to clipboard",
+                { variant: ok ? "success" : "error" },
+              );
             }}
           >
             <ListItemIcon>
@@ -5465,20 +5542,40 @@ function WidgetEditorBody() {
 
             <Box sx={{ flex: 1, minWidth: 0 }} />
 
-            {/* Granularity dropdown */}
-            <FormControl size="small" sx={{ minWidth: 80 }}>
-              <Select
-                value={granularity}
-                onChange={(e) => setGranularity(e.target.value)}
-                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
-              >
-                {allowedGranularities.map((g) => (
-                  <MenuItem key={g.value} value={g.value}>
-                    {g.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            {/* Granularity dropdown. A distribution is one histogram over the
+                whole range, so it has no granularity to pick. */}
+            <CustomTooltip
+              show={isDistributionChart}
+              size="small"
+              title="A score distribution covers the whole time range, so it has no granularity"
+              placement="bottom"
+            >
+              {/* The tooltip listens on a wrapper, not on the disabled select
+                  itself. Inline-flex keeps the wrapper the select's own size,
+                  so the row is unchanged when no tooltip is shown. */}
+              <Box component="span" sx={{ display: "inline-flex" }}>
+                <FormControl
+                  size="small"
+                  sx={{ minWidth: 80 }}
+                  disabled={isDistributionChart}
+                >
+                  <Select
+                    value={granularity}
+                    onChange={(e) => setGranularity(e.target.value)}
+                    sx={{
+                      fontSize: "12px",
+                      "& .MuiSelect-select": { py: 0.7 },
+                    }}
+                  >
+                    {allowedGranularities.map((g) => (
+                      <MenuItem key={g.value} value={g.value}>
+                        {g.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
+            </CustomTooltip>
 
             {/* Chart type dropdown */}
             <FormControl size="small" sx={{ minWidth: 120 }}>
@@ -5607,10 +5704,7 @@ function WidgetEditorBody() {
             !previewPreparing &&
             !previewFailureBlocksRendering
               ? (() => {
-                  const maxVal = Math.max(
-                    ...barData.series[0].data.map(Math.abs),
-                    1,
-                  );
+                  const maxVal = barData.maxVal || 1;
                   const allIndicesBar = previewSeries.map((_, idx) => idx);
                   const toggleBarSeries = (si) => {
                     const current = visibleSeries || new Set(allIndicesBar);
@@ -5730,23 +5824,20 @@ function WidgetEditorBody() {
                             </Typography>
                           </Box>
                           {/* Bar rows */}
-                          <Box sx={{ flex: 1, overflow: "auto", px: 2 }}>
+                          <Box
+                            data-testid="horizontal-bar-chart"
+                            data-stacked={String(isStacked)}
+                            sx={{ flex: 1, overflow: "auto", px: 2 }}
+                          >
                             {barData.rows.map((row, i) => {
-                              const val = row.numericValue;
-                              const color = getSeriesColor(
-                                chartSeries[i]?.name,
-                                seriesColorMap,
-                                palette,
-                              );
-                              const pct =
-                                maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
                               const fmtVal =
-                                row.value == null
+                                row.total == null
                                   ? "—"
-                                  : formatValFn(row.value);
+                                  : formatValFn(row.total);
                               return (
                                 <Box
-                                  key={i}
+                                  key={row.key}
+                                  data-testid="horizontal-bar-row"
                                   sx={{
                                     display: "flex",
                                     alignItems: "center",
@@ -5769,10 +5860,7 @@ function WidgetEditorBody() {
                                       whiteSpace: "nowrap",
                                       pr: 1.5,
                                     }}
-                                    title={
-                                      chartSeries[i]?.name ||
-                                      barData.categories[i]
-                                    }
+                                    title={row.label || barData.categories[i]}
                                   >
                                     {barData.categories[i]}
                                   </Typography>
@@ -5791,17 +5879,49 @@ function WidgetEditorBody() {
                                         bgcolor: "action.hover",
                                         borderRadius: "4px",
                                         overflow: "hidden",
+                                        display: "flex",
                                       }}
                                     >
-                                      <Box
-                                        sx={{
-                                          height: "100%",
-                                          width: `${Math.max(pct, 1)}%`,
-                                          bgcolor: color,
-                                          borderRadius: "4px",
-                                          transition: "width 0.4s ease",
-                                        }}
-                                      />
+                                      {row.segments.map((seg, segIdx) => {
+                                        const color = getSeriesColor(
+                                          seg.colorKey,
+                                          seriesColorMap,
+                                          palette,
+                                        );
+                                        const pct =
+                                          maxVal > 0
+                                            ? (Math.abs(seg.numericValue) /
+                                                maxVal) *
+                                              100
+                                            : 0;
+                                        const segWidth = isStacked
+                                          ? pct
+                                          : Math.max(pct, 1);
+                                        return (
+                                          <Box
+                                            key={seg.key}
+                                            data-testid="horizontal-bar-segment"
+                                            title={
+                                              isStacked
+                                                ? `${seg.name}: ${seg.value == null ? "—" : formatValFn(seg.value)}`
+                                                : undefined
+                                            }
+                                            sx={{
+                                              height: "100%",
+                                              width: `${segWidth}%`,
+                                              bgcolor: color,
+                                              borderRadius: isStacked
+                                                ? segIdx === 0 &&
+                                                  row.segments.length === 1
+                                                  ? "4px"
+                                                  : 0
+                                                : "4px",
+                                              transition: "width 0.4s ease",
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                        );
+                                      })}
                                     </Box>
                                     <Typography
                                       variant="body2"
@@ -6230,6 +6350,18 @@ function WidgetEditorBody() {
                         colorFor={pieColorFor}
                         baseFormatConfig={leftAxisFormatConfig}
                         fallbackDecimals={autoDecimals}
+                      />
+                    ) : isDistributionChart ? (
+                      <WidgetScoreDistribution
+                        series={previewSeries[0]}
+                        unscoredCount={
+                          previewRenderableMetrics[0]?.metric?.unscored_count
+                        }
+                        color={getSeriesColor(
+                          previewSeries[0]?.name,
+                          seriesColorMap,
+                          palette,
+                        )}
                       />
                     ) : outOfRangeWarning ? (
                       <Box
@@ -6670,14 +6802,16 @@ function WidgetEditorBody() {
                                   zIndex: 2,
                                 }}
                               >
-                                {format(
-                                  new Date(pt.x),
-                                  granularity === "minute"
-                                    ? "HH:mm"
-                                    : granularity === "hour"
-                                      ? "MMM d HH:mm"
-                                      : "MMM d",
-                                )}
+                                {isDistributionChart
+                                  ? pt.x
+                                  : format(
+                                      new Date(pt.x),
+                                      granularity === "minute"
+                                        ? "HH:mm"
+                                        : granularity === "hour"
+                                          ? "MMM d HH:mm"
+                                          : "MMM d",
+                                    )}
                               </th>
                             ))}
                           </tr>
@@ -7077,10 +7211,11 @@ function WidgetEditorBody() {
                         </IconButton>
                       </Stack>
                       <AggregationPicker
-                        value={m.aggregation}
+                        value={isDistributionChart ? "count" : m.aggregation}
                         onChange={(val) =>
                           handleUpdateMetricAggregation(i, val)
                         }
+                        disabled={isDistributionChart}
                         allowedAggregations={m.allowedAggregations}
                         extraOptions={
                           m.source === "datasets" ||
@@ -8135,7 +8270,7 @@ function WidgetEditorBody() {
 
             {rightTab === 1 && (
               <Box sx={{ p: 2, overflow: "auto" }}>
-                {isPie || isTable || isMetricCard ? (
+                {isPie || isTable || isMetricCard || isDistributionChart ? (
                   <Typography
                     variant="body2"
                     color="text.secondary"
@@ -8145,7 +8280,9 @@ function WidgetEditorBody() {
                       ? "Pie charts do not have axis settings"
                       : isTable
                         ? "Table view does not have axis settings"
-                        : "Metric cards do not have axis settings"}
+                        : isDistributionChart
+                          ? "Distribution charts do not have axis settings"
+                          : "Metric cards do not have axis settings"}
                   </Typography>
                 ) : (
                   <>
@@ -8224,8 +8361,14 @@ function WidgetEditorBody() {
                                 { label: "L", value: "left" },
                                 { label: "R", value: "right" },
                               ]}
-                              value={axisConfig.seriesAxis[si] || "left"}
-                              onChange={(v) => setSeriesAxis(si, v)}
+                              value={getSavedSeriesAxisSide(
+                                axisConfig.seriesAxis,
+                                s,
+                                si,
+                              )}
+                              onChange={(v) =>
+                                setSeriesAxis(s, v, previewSeries)
+                              }
                               theme={theme}
                             />
                           </Stack>

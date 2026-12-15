@@ -240,6 +240,8 @@ export interface HarnessEnvironmentSeed {
   callExecutionId?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
+  /** With `chatEval`: the run's live eval config. */
+  evalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -319,7 +321,12 @@ export interface HarnessEnvironmentSeedOptions {
    * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
    * ended in `outcome`. Not with `trial`. An empty list is refused.
    */
-  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed'; eval?: 'passed' | 'failed' | 'input_missing' }[];
+  /**
+   * With `chatCalls`: the run gets a live eval config named `name`, and every chat call must carry `eval`, its
+   * result for that eval, stored as the eval writer stores it (`input_missing`: the eval had no input to grade).
+   */
+  chatEval?: { name: string };
   /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
   completedRuns?: CompletedRunSeedInput[];
   /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
@@ -352,6 +359,7 @@ export function buildHarnessEnvironmentSeedOptions(
     workers: opts.workers ?? null,
     refund_worker_budget: opts.refundWorkerBudget ?? false,
     chat_calls: opts.chatCalls ?? null,
+    chat_eval: opts.chatEval ?? null,
     completed_runs: opts.completedRuns
       ? opts.completedRuns.map((run) => ({
         outcomes: run.outcomes,
@@ -571,8 +579,8 @@ def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
     suffix = os.environ["SEED_SUFFIX"]
-    # A real trace id: the Traces tab lists the call's spans, and a step opens only a trace it lists.
-    trace_id = uuid.uuid4().hex
+    # A real trace id: hyphenated UUID matches collector spans.trace_id and trace.py detail reads.
+    trace_id = str(uuid.uuid4())
     agent = AgentDefinition.objects.create(
         agent_name=f"e2e-participants-agent-{suffix}",
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,
@@ -2730,4 +2738,170 @@ export function seedAgentConstraintsJourney(opts: {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+const SANDBOX_CAPACITY_QUEUE_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessJob,
+    RunTest,
+    SandboxSlot,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+
+
+def make_job(organization, workspace, run_test, name, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={"source": {"kind": "archive"}, "metadata": {"name": name}},
+        **fields,
+    )
+
+
+def waiting_run(organization, workspace, run_test, agent, environment, scenario, name, enqueued_at):
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.PENDING,
+        total_scenarios=1,
+        total_calls=1,
+    )
+    run_job = make_job(
+        organization,
+        workspace,
+        run_test,
+        name,
+        environment=environment,
+        test_execution=execution,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+        current_stage="waiting_for_capacity",
+        current_attempt_number=0,
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.REGISTERED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    slot = SandboxSlot.no_workspace_objects.create(
+        organization=organization,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(run_job.id),
+        state=SandboxSlot.State.WAITING,
+        wait_reason=SandboxSlot.WaitReason.ORG_CAPACITY,
+        enqueued_at=enqueued_at,
+        wait_heartbeat_at=timezone.now(),
+    )
+    return execution, run_job, slot
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-capq-agent-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM sandbox capacity queue seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    scenario = Scenarios.objects.create(
+        name=f"e2e-capq-scenario-{suffix}",
+        description="e2e SIM sandbox capacity queue scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-capq-run-{suffix}",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+    env_name = f"e2e-capq-env-{suffix}"
+    environment = make_job(organization, workspace, run_test, env_name)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    first_exec, first_job, first_slot = waiting_run(
+        organization, workspace, run_test, agent, environment, scenario, env_name,
+        now - timedelta(seconds=20),
+    )
+    second_exec, second_job, second_slot = waiting_run(
+        organization, workspace, run_test, agent, environment, scenario, env_name,
+        now - timedelta(seconds=10),
+    )
+    print(json.dumps({
+        "environmentId": str(environment.id),
+        "envName": env_name,
+        "runTestId": str(run_test.id),
+        "firstExecutionId": str(first_exec.id),
+        "firstJobId": str(first_job.id),
+        "firstSlotId": str(first_slot.id),
+        "secondExecutionId": str(second_exec.id),
+        "secondJobId": str(second_job.id),
+        "secondSlotId": str(second_slot.id),
+    }))
+
+
+main()
+`;
+
+export interface SandboxCapacityQueueSeed {
+  environmentId: string;
+  envName: string;
+  runTestId: string;
+  firstExecutionId: string;
+  firstJobId: string;
+  firstSlotId: string;
+  secondExecutionId: string;
+  secondJobId: string;
+  secondSlotId: string;
+}
+
+export function seedSandboxCapacityQueueJourney(opts: {
+  organizationId: string;
+  workspaceId: string;
+}): SandboxCapacityQueueSeed {
+  return runInlineSeed<SandboxCapacityQueueSeed>(
+    'e2e-capq-',
+    SANDBOX_CAPACITY_QUEUE_SEED_SCRIPT,
+    opts,
+  );
 }

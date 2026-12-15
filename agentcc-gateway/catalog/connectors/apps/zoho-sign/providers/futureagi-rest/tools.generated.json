@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zoho.com/sign/api/",
+    "sha256": "523e748312121d6640d731eb57322010b487cbf63d5409e4d59ab30165b995e6"
+  },
+  "tools": [
+    {
+      "name": "list_zs_requests",
+      "title": "List Zoho Sign zs requests",
+      "description": "Retrieve a paginated list of zs requests from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "inprogress/completed/recalled/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zs requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zs_request",
+      "title": "Get Zoho Sign zs request",
+      "description": "Fetch full details for one Zoho Sign zs request by zs_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests/{zs_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "inprogress/completed/recalled/declined"
+          },
+          "zs_request_id": {
+            "type": "string",
+            "description": "Zoho Sign zs request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zs_requests",
+      "title": "Search Zoho Sign zs requests",
+      "description": "Search and filter Zoho Sign zs requests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "inprogress/completed/recalled/declined"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zs requests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zs_request",
+      "title": "Create Zoho Sign zs request",
+      "description": "Create a new zs request record in Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "inprogress/completed/recalled/declined"
+          },
+          "request_name": {
+            "type": "string",
+            "description": "Signature packet name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Signer sequence actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "request_name",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zs_request",
+      "title": "Update Zoho Sign zs request",
+      "description": "Update fields on an existing Zoho Sign zs request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/requests/{zs_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "inprogress/completed/recalled/declined"
+          },
+          "zs_request_id": {
+            "type": "string",
+            "description": "Zoho Sign zs request identifier"
+          },
+          "request_name": {
+            "type": "string",
+            "description": "Signature packet name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Signer sequence actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zs_templates",
+      "title": "List Zoho Sign zs templates",
+      "description": "Retrieve a paginated list of zs templates from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zs templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zs_template",
+      "title": "Get Zoho Sign zs template",
+      "description": "Fetch full details for one Zoho Sign zs template by zs_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{zs_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "zs_template_id": {
+            "type": "string",
+            "description": "Zoho Sign zs template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zs_template",
+      "title": "Create Zoho Sign zs template",
+      "description": "Create a new zs template record in Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Role placeholders",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "template_name",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zs_template",
+      "title": "Delete Zoho Sign zs template",
+      "description": "Permanently delete a zs template from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/templates/{zs_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "zs_template_id": {
+            "type": "string",
+            "description": "Zoho Sign zs template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zs_sign_forms",
+      "title": "List Zoho Sign zs sign forms",
+      "description": "Retrieve a paginated list of zs sign forms from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signforms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active forms"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zs sign forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zs_sign_form",
+      "title": "Get Zoho Sign zs sign form",
+      "description": "Fetch full details for one Zoho Sign zs sign form by zs_sign_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/signforms/{zs_sign_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active forms"
+          },
+          "zs_sign_form_id": {
+            "type": "string",
+            "description": "Zoho Sign zs sign form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_sign_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zs_sign_form",
+      "title": "Create Zoho Sign zs sign form",
+      "description": "Create a new zs sign form record in Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/signforms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active forms"
+          },
+          "form_name": {
+            "type": "string",
+            "description": "Public SignForm title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Backing template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "form_name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zs_sign_form",
+      "title": "Delete Zoho Sign zs sign form",
+      "description": "Permanently delete a zs sign form from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/signforms/{zs_sign_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active forms"
+          },
+          "zs_sign_form_id": {
+            "type": "string",
+            "description": "Zoho Sign zs sign form identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_sign_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zs_folders",
+      "title": "List Zoho Sign zs folders",
+      "description": "Retrieve a paginated list of zs folders from Zoho Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sort_order": {
+            "type": "string",
+            "description": "ASC or DESC"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zs folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zs_folder",
+      "title": "Get Zoho Sign zs folder",
+      "description": "Fetch full details for one Zoho Sign zs folder by zs_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders/{zs_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sort_order": {
+            "type": "string",
+            "description": "ASC or DESC"
+          },
+          "zs_folder_id": {
+            "type": "string",
+            "description": "Zoho Sign zs folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "zs_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zs_folders",
+      "title": "Search Zoho Sign zs folders",
+      "description": "Search and filter Zoho Sign zs folders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sort_order": {
+            "type": "string",
+            "description": "ASC or DESC"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zs folders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recall_zs_request",
+      "title": "Recall Zoho Sign Request",
+      "description": "Recall an in-progress signature request before completion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/requests/{request_id}/recall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Zoho Sign request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_zs_completion_cert",
+      "title": "Download Zoho Sign Certificate",
+      "description": "Fetch the cryptographic completion certificate PDF for a signed doc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/requests/{request_id}/completioncertificate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Zoho Sign request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sign.zoho.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

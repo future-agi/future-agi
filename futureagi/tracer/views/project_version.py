@@ -39,7 +39,11 @@ from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
 from tfc.routers import primary_required, uses_db
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixin,
+    no_rows_q,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -83,6 +87,10 @@ def _get_request_organization(request):
 def _project_workspace_scope_q(request, project_prefix="project__"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
+        # A request that reads no workspace rows reads no project; otherwise
+        # the caller's organization filter is the whole scope.
+        if withholds_workspace_rows(request):
+            return no_rows_q()
         return Q()
 
     workspace_field = f"{project_prefix}workspace"
@@ -226,6 +234,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
+        if (
+            getattr(self.request, "workspace", None) is None
+            and getattr(self.request, "organization", None) is None
+        ):
+            return ProjectVersion.objects.none()
+
         project_version_id = self.kwargs.get("pk")
 
         request_organization = _get_request_organization(self.request)

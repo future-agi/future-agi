@@ -186,7 +186,11 @@ describe("create simulation event", () => {
     fireEvent.click(screen.getByRole("button", { name: /add evaluations/i }));
     fireEvent.click(screen.getByRole("button", { name: /save evaluation/i }));
     fireEvent.click(next);
-    fireEvent.click(screen.getByRole("button", { name: /run simulation/i }));
+    // The last step's button creates the simulation (it does not start a
+    // run), so it reads "Create Simulation".
+    fireEvent.click(
+      screen.getByRole("button", { name: /^create simulation$/i }),
+    );
 
     const expectedPayload = {
       name: markers.name,

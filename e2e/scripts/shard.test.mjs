@@ -107,7 +107,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   // the last shard runs the flow catalog check and Python/TS SDK live suites.
   assert.deepEqual(
     startingLoads(8, "distributed", "true"),
-    [0, 155, 200, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
+    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
   );
   for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(
@@ -122,7 +122,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
   assert.deepEqual(
     startingLoads(6, "standalone", "true"),
-    [0, 115, 240, 0, 0, LAST_SHARD_LOADS.standalone],
+    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
   );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
@@ -483,6 +483,22 @@ test("the committed durations split the real spec files into CI shards of simila
   assert.deepEqual(SPEC_GLOBS, ["flows/**/*.spec.ts", "harness/**/*.spec.ts"]);
 });
 
+test("the README states the shard counts the workflow sets", () => {
+  const workflow = parseYaml(
+    readFileSync(
+      new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
+    .replace(/\s+/g, " ");
+  for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
+    const stated = readme.match(new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"));
+    assert.ok(stated, `README names ${name} with its current count`);
+    assert.equal(stated[1], workflow.env[name], name);
+  }
+});
+
 // --- parity ---------------------------------------------------------------
 
 const spec = (file, line, title, results) => ({
@@ -806,7 +822,7 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
 });
 
 test("the receipts cutoff ends every read's retries", () => {
-  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60);
   // Only `receipts` sets it, from its own start.
   assert.match(
     readFileSync(
@@ -1049,12 +1065,12 @@ test("the report reads both listings again until they show every shard and recei
   );
   assert.equal(
     SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
-    90,
+    180,
   );
   assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
   assert.match(
     s.error.message,
-    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+    /^after 180 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
   );
   // Every job listed, one receipt not yet: it waits for that receipt too.
   s = settle({
@@ -2065,7 +2081,10 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     );
   }
   // Every Skills job must pass; the registered journeys only when this run selected any.
-  const check = receipts.steps[0];
+  const check = receipts.steps.find(
+    (step) => step.name === "Every Skills job finished as this run requires",
+  );
+  assert.ok(check, "missing Skills receipts gate step");
   const result = (overrides, journeys) => {
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),

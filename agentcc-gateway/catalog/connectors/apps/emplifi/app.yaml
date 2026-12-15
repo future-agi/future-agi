@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "emplifi"
+version: "1.0.0"
+name: "Emplifi"
+description: "Unified social media marketing and analytics cloud for cross-network publishing and benchmarks."
+vendor:
+  name: "Emplifi"
+  domains:
+    - "emplifi.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-marketing"
+  - "social-analytics"
+  - "ugc"
+tags:
+  - "socialbakers"
+  - "benchmarks"
+  - "publishing"
+  - "social-cx"
+docsUrl: "https://api.emplifi.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.emplifi.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

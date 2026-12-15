@@ -25,6 +25,7 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.refresh_cookie import cookie_refresh_token
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -50,7 +51,9 @@ from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
     login_attempt_keys,
+    peer_signin_failure_count,
     record_login_failure,
+    record_peer_signin_failure,
     release_account_attempt,
     reserve_account_attempt,
 )
@@ -60,6 +63,7 @@ from accounts.services.token_service import (
     issue_tokens,
     lock_current_user,
 )
+from accounts.throttles import TokenRefreshRateThrottle
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -74,9 +78,9 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
-from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.client_ip import get_auth_peer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -89,17 +93,6 @@ def _hash_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
     check would, so every case does the same work: one hash."""
     make_password(password)
-
-
-def _local_host_request(request):
-    """A request to a local install (Host contains "localhost").
-
-    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
-    header cannot turn reCAPTCHA off there.
-    """
-    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
-        return False
-    return "localhost" in request.get_host()
 
 
 @transaction.atomic
@@ -124,12 +117,49 @@ def _finish_password_step(user, remember_me):
         }
     else:
         result = issue_tokens(user)
+    from accounts.views.signup import record_confirmed_signup_domain
+
+    record_confirmed_signup_domain(user)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)
     except Exception:
         logger.exception("login_config_save_failed", user_id=str(user.pk))
     return result
+
+
+def _select_login_membership(user):
+    """Pick the active organization membership to land in on password login.
+
+    Precedence:
+    1. The user's last selected organization (``selected_organization_id`` or
+       ``currentOrganizationId`` in ``user.config``), if they still hold an
+       active membership in it.
+    2. Otherwise, the active membership with the highest organization role
+       level (``level_or_legacy``: Owner > Admin > Member > Viewer), breaking
+       ties by oldest ``created_at`` and ``pk``.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    memberships = list(
+        OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
+        .select_related("organization")
+        .order_by("created_at", "pk")
+    )
+    if not memberships:
+        return None
+
+    config = user.config if isinstance(user.config, dict) else {}
+    preferred_org_id = config.get("selected_organization_id") or config.get(
+        "currentOrganizationId"
+    )
+    if preferred_org_id:
+        preferred_str = str(preferred_org_id)
+        for membership in memberships:
+            if str(membership.organization_id) == preferred_str:
+                return membership
+
+    return max(memberships, key=lambda m: m.level_or_legacy)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -157,6 +187,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # account. An email with no account is counted the same way. A
         # verified password clears this peer's count and the account count.
         failures = record_login_failure(email, client_ip)
+        record_peer_signin_failure(client_ip)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
         # Only this peer's count is reported: the account count includes others.
         account_blocked = account_failures >= account_failure_limit()
@@ -184,7 +215,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -205,7 +235,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reserved_for = None
         try:
             validated_data = request.validated_data
-            email = validated_data["email"].lower()
+            raw_email = validated_data["email"]
+            email = raw_email.lower()
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
@@ -222,21 +253,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not _local_host_request(request):
-                if not verify_recaptcha(recaptcha_token, action="login"):
-                    # A refused token is the client's outcome, not a server
-                    # fault; verify_recaptcha already logs outages at error.
-                    logger.warning("login_recaptcha_failed")
-                    return self._gm.bad_request(
-                        {
-                            "error": "reCAPTCHA verification failed",
-                            "error_code": "LOGIN_RECAPTCHA_FAILED",
-                        }
-                    )
-                else:
-                    logger.debug("recaptcha verification passed")
-            else:
-                logger.info("login_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="login"):
+                logger.warning("login_recaptcha_failed")
+                return self._gm.bad_request(
+                    {
+                        "error": "reCAPTCHA verification failed",
+                        "error_code": "LOGIN_RECAPTCHA_FAILED",
+                    }
+                )
 
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
@@ -250,7 +274,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
-                user = User.objects.select_related("organization").get(email=email)
+                from accounts.services.invite_identity import resolve_account_by_email
+
+                user = resolve_account_by_email(raw_email)
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
@@ -303,21 +329,29 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # A verified password clears this peer's attempts and block, and the
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
+            prior_account_peer_failures = int(cache.get(attempts_key) or 0)
             cache.delete_many([block_key, attempts_key, account_attempts_key])
+            prior_source_failures = max(
+                prior_account_peer_failures,
+                peer_signin_failure_count(
+                    client_ip,
+                    reserved=bool(getattr(request, "_auth_admission_reserved", False)),
+                ),
+            )
+            if prior_source_failures > 0:
+                import hashlib
+
+                logger.info(
+                    "signin_verified_after_source_failures",
+                    account_ref=hashlib.sha256(str(user.id).encode()).hexdigest()[:16],
+                    prior_failures=prior_source_failures,
+                    requires_two_factor=bool(tokens.get("requires_two_factor")),
+                )
             reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
-            from accounts.models.organization_membership import OrganizationMembership
-
-            _first_active_membership = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=user, is_active=True
-                )
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
+            _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:
@@ -345,11 +379,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 OrganizationInvite,
             )
 
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+            OrganizationInvite.pending_for(user).filter(organization=_login_org).update(
+                status=InviteStatus.ACCEPTED, accepted_by=user
+            )
 
             response = Response(tokens, status=status.HTTP_200_OK)
 
@@ -427,6 +459,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 class CustomTokenRefreshView(APIView):
     _gm = GeneralMethods()
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshRateThrottle]
 
     @validated_request(
         request_serializer=TokenRefreshRequestSerializer,
@@ -442,23 +475,15 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = _local_host_request(request)
-            # Only allow localhost_bypass in DEBUG mode
-            localhost_bypass = (
-                validated_data.get("localhost_bypass", False) and settings.DEBUG
-            )
+            if not verify_recaptcha(recaptcha_token, action="refresh"):
+                logger.warning("refresh_recaptcha_failed")
+                return self._gm.bad_request("Verification failed.")
 
-            if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token, action="refresh"):
-                    # Client outcome; outages are logged by verify_recaptcha.
-                    logger.warning("refresh_recaptcha_failed")
-                    return self._gm.bad_request("Verification failed.")
-                else:
-                    logger.debug("Refresh recaptcha verification passed")
-            else:
-                logger.info("refresh_recaptcha_skipped", reason="local_host")
-
-            encrypted_refresh_token = validated_data["refresh"]
+            # The web app's refresh token is in the fi_refresh cookie, which
+            # accounts/middleware/refresh_cookie.py reads; other clients send it.
+            encrypted_refresh_token = validated_data.get(
+                "refresh"
+            ) or cookie_refresh_token(request)
             if not encrypted_refresh_token:
                 return self._gm.bad_request("Refresh token is required.")
 
@@ -520,15 +545,24 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token
+                # Create new access token. It keeps the refresh token's
+                # origin, so a support session stays one after a refresh.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=refresh_token_obj.auth_origin,
+                    refresh_family=(
+                        refresh_token_obj.refresh_family or refresh_token_obj.id
+                    ),
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
             new_access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(new_access_token.id)}
+                {
+                    "user_id": str(user.id),
+                    "id": str(new_access_token.id),
+                    "refresh_id": str(refresh_token_obj.id),
+                }
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
@@ -676,7 +710,15 @@ def get_user_info(request):
         or user.config.get("defaultWorkspaceId")
     )
 
-    if current_workspace_id:
+    if has_no_workspace_access(request):
+        # Authentication resolved no workspace for this caller (below
+        # organization Admin, with no seat in a workspace of the organization),
+        # so none is named, not even the organization's default workspace.
+        data["default_workspace_id"] = None
+        data["default_workspace_name"] = None
+        data["default_workspace_display_name"] = None
+        data["default_workspace_role"] = None
+    elif current_workspace_id:
         try:
             current_workspace = Workspace.objects.get(
                 id=current_workspace_id, organization=current_org, is_active=True
@@ -704,34 +746,52 @@ def get_user_info(request):
             )
 
         except Workspace.DoesNotExist:
-            # Fallback to default workspace if current workspace not found
+            # Fallback to an accessible workspace if the pinned workspace was removed.
+            fallback_workspace = None
             try:
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
-                if not user.can_access_workspace(default_workspace):
-                    raise Workspace.DoesNotExist
-                data["default_workspace_id"] = str(default_workspace.id)
-                data["default_workspace_name"] = default_workspace.name
+                if user.can_access_workspace(default_workspace):
+                    fallback_workspace = default_workspace
+            except Workspace.DoesNotExist:
+                pass
+
+            if fallback_workspace is None:
+                for ws_mem in (
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=user,
+                        workspace__organization=current_org,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("workspace")
+                    .order_by("pk")
+                ):
+                    if user.can_access_workspace(ws_mem.workspace):
+                        fallback_workspace = ws_mem.workspace
+                        break
+
+            if fallback_workspace is not None:
+                data["default_workspace_id"] = str(fallback_workspace.id)
+                data["default_workspace_name"] = fallback_workspace.name
                 data["default_workspace_display_name"] = (
-                    default_workspace.display_name or default_workspace.name
+                    fallback_workspace.display_name or fallback_workspace.name
                 )
 
-                # Get user's role in default workspace
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=default_workspace, user=user, is_active=True
+                        workspace=fallback_workspace, user=user, is_active=True
                     )
                     workspace_role = workspace_membership.role
                 except WorkspaceMembership.DoesNotExist:
                     workspace_role = None
 
-                # Determine effective role based on hierarchy
                 data["default_workspace_role"] = get_effective_workspace_role(
                     current_org_role, workspace_role
                 )
-
-            except Workspace.DoesNotExist:
+            else:
                 data["default_workspace_id"] = None
                 data["default_workspace_name"] = None
                 data["default_workspace_display_name"] = None
@@ -908,6 +968,15 @@ def get_user_checks(user, *, organization=None, workspace=None):
     keys_qs = _workspace_scope_queryset(
         keys_qs, workspace, organization_id=organization_id
     )
+    has_provider_key = keys_qs.exists()
+    if not has_provider_key and organization_id:
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+            organization_id=organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
@@ -940,7 +1009,7 @@ def get_user_checks(user, *, organization=None, workspace=None):
         invite_exists = invite_qs.exists()
 
     return {
-        "keys": keys_qs.exists(),
+        "keys": has_provider_key,
         "dataset": datasets_qs.exists(),
         "evaluation": evaluations_qs.exists(),
         "experiment": experiments_qs.exists(),

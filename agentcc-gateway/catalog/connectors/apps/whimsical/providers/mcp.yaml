@@ -1,0 +1,68 @@
+# Whimsical's hosted MCP server. Cited pages (saved 2026-11-21):
+#   https://whimsical.com/mcp  sha256 07ca12417336e16d71b2d520c20a88e0d0853a65dc453449755cfe8c9d8a1606  (2026-11-21)
+#   https://mcp.whimsical.com/.well-known/oauth-protected-resource  sha256 9bbc87bd1411568f3badb4878f1463266916268060f47dd79757ac4de74e6bdc  (2026-11-21)
+#   https://mcp.whimsical.com/.well-known/oauth-authorization-server  sha256 cc4f66ad5f44d6ebb7d846f7aaa194a4c3d7031f9d809115bba98cff2401acb2  (2026-11-21)
+# Its authorization server advertises a registration endpoint, so clients
+# register dynamically, with PKCE S256 required and scopes profile, mcp:read
+# and mcp:write. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: whimsical
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.whimsical.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://api.whimsical.com/v1/oauth.authorize
+    tokenUrl: https://api.whimsical.com/v1/oauth.token
+    scopes: [profile, "mcp:read", "mcp:write"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://whimsical.com/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://whimsical.com/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.whimsical.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.whimsical.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

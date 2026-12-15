@@ -17,11 +17,18 @@ const RETURNS = { id: "env-returns", name: "Returns line", agent_type: "chat" };
 // An environment with epochs, none of them on the page: older than every one.
 const ARCHIVE = { id: "env-archive", name: "Archive line", agent_type: "chat" };
 
-const inEnv = (fix: AgentFixRunApi, env: typeof BOOKING, id: string) => ({
+const inEnv = (
+  fix: AgentFixRunApi,
+  env: typeof BOOKING,
+  id: string,
+): AgentFixRunApi => ({
   ...fix,
   id,
   environment_id: env.id,
-  environment: { ...fix.environment, name: env.name },
+  environment: {
+    ...(fix.environment ?? { version: 1, default_agent_version_id: "ver-1" }),
+    name: env.name,
+  },
 });
 
 // Newest first, as the server lists them: two environments, interleaved.
@@ -40,17 +47,21 @@ let served: AgentFixRunApi[];
 let menu: (typeof BOOKING)[];
 // A list that has just changed its filter has no data yet, so names no environment.
 let menuLostOnFilter: boolean;
+let listError: Error | null = null;
+const refetchMock = vi.fn();
 const asked: { envId: string; search: string }[] = [];
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useWorkspaceFixRuns: ({ envId = "", search = "" }) => {
     asked.push({ envId, search });
-    const fixes = served.filter(
-      (f) =>
-        (!envId || f.environment_id === envId) &&
-        (!search ||
-          f.environment?.name.toLowerCase().includes(search.toLowerCase())),
-    );
+    const fixes = listError
+      ? []
+      : served.filter(
+          (f) =>
+            (!envId || f.environment_id === envId) &&
+            (!search ||
+              f.environment?.name.toLowerCase().includes(search.toLowerCase())),
+        );
     const environmentCounts: Record<string, number> = {};
     fixes.forEach((f) => {
       environmentCounts[f.environment_id] =
@@ -62,7 +73,9 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
       environmentCounts,
       environments: menuLostOnFilter && envId ? [] : menu,
       isLoading: false,
-      error: null,
+      isFetching: false,
+      error: listError,
+      refetch: refetchMock,
     };
   },
 }));
@@ -117,6 +130,8 @@ describe("EpochsPage", () => {
     served = ALL;
     menu = [BOOKING, RETURNS];
     menuLostOnFilter = false;
+    listError = null;
+    refetchMock.mockReset();
     window.history.replaceState(null, "", PAGE);
     asked.length = 0;
   });
@@ -333,5 +348,38 @@ describe("EpochsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Verify a change" }));
     expect(screen.getByText("Verify change drawer")).toBeInTheDocument();
+  });
+
+  it("renders the DS ErrorState with a working Retry button when loading fails", async () => {
+    const user = userEvent.setup();
+    listError = new Error("HTTP 500");
+    show();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load epochs");
+    await user.click(screen.getByRole("button", { name: /Retry/i }));
+    expect(refetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows queue rank next to Queued in EpochsTable", () => {
+    const queued = FIX_RUN_FIXTURES.find(
+      (f: AgentFixRunApi) => f.id === "fix-queued",
+    )!;
+    served = [
+      {
+        ...inEnv(queued, BOOKING, "fix-q1"),
+        queue: {
+          position: 2,
+          ahead: 1,
+          reason: "platform_capacity",
+          estimated_wait_seconds: 180,
+        },
+      },
+    ];
+    show();
+
+    expect(screen.getByTestId("epoch-queue-position-fix-q1")).toHaveTextContent(
+      "· #2",
+    );
   });
 });
