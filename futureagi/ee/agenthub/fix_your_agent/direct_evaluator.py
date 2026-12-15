@@ -93,6 +93,8 @@ class DirectEvaluator:
         eval_source: str = "dataset_optimization",
         template_variables: Optional[Set[str]] = None,
         max_parallel_evals: int = 5,
+        api_key: str | dict | None = None,
+        api_key_provider: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
@@ -102,6 +104,8 @@ class DirectEvaluator:
         self.eval_source = eval_source
         self.template_variables = template_variables
         self.max_parallel_evals = max_parallel_evals
+        self.api_key = api_key
+        self.api_key_provider = api_key_provider
 
         logger.info(
             "DirectEvaluator initialized",
@@ -420,6 +424,28 @@ class DirectEvaluator:
 
         return result
 
+    def _build_execution_call_kwargs(self) -> dict[str, Any]:
+        """Build model and workspace credential kwargs for execution calls."""
+        api_key = self.api_key
+        provider = self.api_key_provider
+        if api_key is None and self.organization is not None:
+            from simulate.utils.llm import get_credentials_for_model
+
+            api_key, provider = get_credentials_for_model(
+                model_name=self.execution_model,
+                organization_id=self.organization.id,
+                workspace_id=self.workspace.id if self.workspace else None,
+            )
+        if api_key is None:
+            return {"model": self.execution_model}
+        if provider:
+            from simulate.utils.llm import litellm_credential_kwargs
+
+            return litellm_credential_kwargs(self.execution_model, api_key, provider)
+        if isinstance(api_key, str):
+            return {"model": self.execution_model, "api_key": api_key}
+        raise ValueError("Execution model credentials require a known provider")
+
     async def _call_llm_async(self, prompt: str) -> str:
         logger.info(
             f"DirectEvaluator._call_llm_async called",
@@ -427,13 +453,14 @@ class DirectEvaluator:
             prompt_len=len(prompt),
         )
         try:
+            call_kwargs = self._build_execution_call_kwargs()
             response = await litellm.acompletion(
                 temperature=0.1,
                 seed=47,
-                model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
                 # Reasoning models reject a fixed temperature or seed.
                 drop_params=True,
+                **call_kwargs,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -648,6 +675,9 @@ class DirectEvaluator:
             config = template_config.copy()
             # An ordinary evaluator is never given a decision model.
             refuse_decision_model(config.get("model"))
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

@@ -1,0 +1,609 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://smartcar.com/docs/api/",
+    "sha256": "7d9521c9e6c1f0aba7c1a0ebc81c14b425947e22aff38fbdb76f8246f085efb1"
+  },
+  "tools": [
+    {
+      "name": "list_oem_vehicles",
+      "title": "List Smartcar oem vehicles",
+      "description": "Retrieve a paginated list of oem vehicles from Smartcar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oem vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oem_vehicle",
+      "title": "Get Smartcar oem vehicle",
+      "description": "Fetch full details for one Smartcar oem vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar oem vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oem_vehicle",
+      "title": "Delete Smartcar oem vehicle",
+      "description": "Permanently delete a oem vehicle from Smartcar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar oem vehicle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_car_webhooks",
+      "title": "List Smartcar car webhooks",
+      "description": "Retrieve a paginated list of car webhooks from Smartcar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum car webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_car_webhook",
+      "title": "Get Smartcar car webhook",
+      "description": "Fetch full details for one Smartcar car webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Smartcar car webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_car_webhook",
+      "title": "Create Smartcar car webhook",
+      "description": "Create a new car webhook record in Smartcar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Telematics webhook subscription name"
+          },
+          "callback_uri": {
+            "type": "string",
+            "description": "HTTPS webhook endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "name",
+          "callback_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_car_webhook",
+      "title": "Delete Smartcar car webhook",
+      "description": "Permanently delete a car webhook from Smartcar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Smartcar car webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charge_limits",
+      "title": "List Smartcar charge limits",
+      "description": "Retrieve a paginated list of charge limits from Smartcar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/charge/limit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charge limits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charge_limit",
+      "title": "Get Smartcar charge limit",
+      "description": "Fetch full details for one Smartcar charge limit by limit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/charge/limit/{limit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "limit_id": {
+            "type": "string",
+            "description": "Smartcar charge limit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id",
+          "limit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charge_limit",
+      "title": "Update Smartcar charge limit",
+      "description": "Update fields on an existing Smartcar charge limit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.0/vehicles/{vehicle_id}/charge/limit/{limit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "limit_id": {
+            "type": "string",
+            "description": "Smartcar charge limit identifier"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Target EV charge limit 0.50 to 1.0"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id",
+          "limit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vehicle_perms",
+      "title": "List Smartcar vehicle perms",
+      "description": "Retrieve a paginated list of vehicle perms from Smartcar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/permissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vehicle perms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vehicle_perm",
+      "title": "Get Smartcar vehicle perm",
+      "description": "Fetch full details for one Smartcar vehicle perm by perm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/permissions/{perm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "perm_id": {
+            "type": "string",
+            "description": "Smartcar vehicle perm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id",
+          "perm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_car_odometer",
+      "title": "Read Smartcar vehicle odometer",
+      "description": "Fetch current OEM-reported odometer mileage in kilometers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/odometer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_car_ev_battery",
+      "title": "Read Smartcar EV battery SoC",
+      "description": "Retrieve state-of-charge percentage and remaining electric range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/battery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_car_location",
+      "title": "Read Smartcar GPS location",
+      "description": "Retrieve latest OEM latitude and longitude coordinates of a vehicle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/location"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_car_locks",
+      "title": "Lock or unlock Smartcar doors",
+      "description": "Send a remote OEM LOCK or UNLOCK command to a connected vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/vehicles/{vehicle_id}/security"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "LOCK or UNLOCK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tire_pressures",
+      "title": "Read Smartcar tire pressures",
+      "description": "Check front and rear TPMS tire pressures in kilopascals.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/vehicles/{vehicle_id}/tires/pressure"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Smartcar vehicle UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartcar.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

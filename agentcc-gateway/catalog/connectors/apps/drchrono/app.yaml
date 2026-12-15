@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "drchrono"
+version: "1.0.0"
+name: "DrChrono"
+description: "Run outpatient clinical charting, scheduling, e-prescribing, and medical billing via DrChrono."
+vendor:
+  name: "EverHealth DrChrono"
+  domains:
+    - "drchrono.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "medical-billing"
+tags:
+  - "drchrono"
+  - "clinical-notes"
+  - "eprescribe"
+  - "rcm"
+docsUrl: "https://app.drchrono.com/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.drchrono.com/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

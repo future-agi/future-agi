@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  FLOW_ID_PATTERN,
   annotationIds,
   duplicateFlowIds,
   flowIdsAndAreas,
@@ -39,6 +40,30 @@ test("ignores an id mentioned in prose or a comment", () => {
   assert.deepEqual(
     flowIdsAndAreas(["// same setup as OBS-E2E-007, see its spec"]).ids,
     [],
+  );
+});
+
+test("reads suffixed, DSX-WALK, and dotted journey leg ids in literals and annotations", () => {
+  const ids = [
+    "AUTH-E2E-022b",
+    "DSX-WALK-COLLAB-02",
+    "DSX-WALK-IN-01",
+    "JRN-E2E-000.L11",
+    "JRN-E2E-003.L1-legacy",
+    "JRN-E2E-004.L1.baseline",
+    "JRN-E2E-017.L-A",
+  ];
+  const spec = ids
+    .map((id) => `test('${id}: x', { annotation: flowAnnotation({ id: '${id}', area: "journeys" }) });`)
+    .join("\n");
+  assert.deepEqual(flowIdsAndAreas([spec]).ids, [...ids].sort());
+  assert.deepEqual(annotationIds(spec), ids);
+  assert.deepEqual(
+    duplicateFlowIds([
+      ["flows/a.spec.ts", spec],
+      ["flows/b.spec.ts", annotated("DSX-WALK-COLLAB-02")],
+    ]),
+    [["DSX-WALK-COLLAB-02", ["flows/a.spec.ts", "flows/b.spec.ts"]]],
   );
 });
 
@@ -175,7 +200,10 @@ test("no two specs in this tree claim one flow id", () => {
   // in a comment or in template text is not counted. The reader must claim
   // each one, so a masking slip that drops a claim fails here instead of
   // passing as no clash.
-  const direct = /^(?![ \t]*\*)[^\n/`]*\bflowAnnotation\(\{\s*id:\s*['"]([A-Z]+-E2E-\d{3})['"]/gm;
+  const direct = new RegExp(
+    `^(?![ \\t]*\\*)[^\\n/\`]*\\bflowAnnotation\\(\\{\\s*id:\\s*['"](${FLOW_ID_PATTERN.source})['"]`,
+    "gm",
+  );
   let counted = 0;
   for (const [file, text] of readFlowSpecFiles(e2e)) {
     const claimed = annotationIds(text);

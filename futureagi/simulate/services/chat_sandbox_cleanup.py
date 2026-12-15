@@ -63,6 +63,9 @@ def stop_detached_sandbox(
 
 
 def clear_completed_sandbox_stop(conversation_id: str, provider_ref: str) -> None:
+    from simulate.services.sandbox_admission import release_slot_by_provider_ref
+
+    release_slot_by_provider_ref(provider_ref, reason="deleted")
     # Clear names signed before a key rotation too: the sweep accepts them.
     for signing_key in (None, *settings.SECRET_KEY_FALLBACKS):
         _remove_stop(_stop_key(conversation_id, provider_ref, signing_key=signing_key))

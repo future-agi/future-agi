@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tuya-iot"
+version: "1.0.0"
+name: "Tuya IoT"
+description: "Control connected smart home, lighting, energy meter, and Matter hardware ecosystems on Tuya Cloud."
+vendor:
+  name: "Tuya Smart"
+  domains:
+    - "tuya.com"
+    - "tuyaus.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "smart-home"
+  - "consumer-hardware"
+tags:
+  - "tuya"
+  - "zigbee"
+  - "matter"
+  - "smart-plugs"
+docsUrl: "https://developer.tuya.com/en/docs/cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tuya.com/en/docs/cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

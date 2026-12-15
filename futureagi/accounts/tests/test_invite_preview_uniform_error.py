@@ -29,8 +29,10 @@ def test_invitation_preview_gives_same_error_for_unknown_account_and_bad_link(me
     client = APIClient()
     call = client.get if method == "get" else client.post
     kwargs = {"format": "json"} if method == "post" else {}
+    # The POST body must pass AcceptInvitationRequestSerializer (which rejects
+    # unknown fields), so the view itself answers and the account lookup runs.
     payload = (
-        {"password": "NewPassword123!", "confirm_password": "NewPassword123!"}
+        {"new_password": "NewPassword123!", "repeat_password": "NewPassword123!"}
         if method == "post"
         else None
     )
@@ -47,3 +49,4 @@ def test_invitation_preview_gives_same_error_for_unknown_account_and_bad_link(me
     assert resp_bad_token.status_code == status.HTTP_400_BAD_REQUEST
     assert resp_malformed.status_code == status.HTTP_400_BAD_REQUEST
     assert resp_unknown.json() == resp_bad_token.json() == resp_malformed.json()
+    assert "Invitation link is invalid or has expired." in str(resp_unknown.json())
