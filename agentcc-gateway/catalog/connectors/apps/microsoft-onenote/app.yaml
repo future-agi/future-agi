@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-onenote"
+version: "1.0.0"
+name: "Microsoft OneNote"
+description: "Read notebooks, sections, and pages, and create rich HTML notes via the Microsoft Graph OneNote."
+vendor:
+  name: "Microsoft OneNote"
+  domains:
+    - "graph.microsoft.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "productivity"
+  - "notes"
+tags:
+  - "notes"
+  - "productivity"
+docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

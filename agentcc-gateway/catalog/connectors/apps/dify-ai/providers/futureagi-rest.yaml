@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dify-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dify-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dify API key"
+      help: "API credential from your Dify developer settings."
+      helpUrl: "https://docs.dify.ai"
+  verify:
+    tool: "list_dify_datasets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.dify.ai"
+    format: "openapi-3"
+    sha256: "c36723a7cfa404108c06e034f77b44cc9650df0877d4ff345319bd2a275e135d"
+    licence: "Vendor API specification at dify.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.dify.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.stitchdata.com/docs",
+    "sha256": "9a56bccefcec3053a6f9b49f7f9f6567e3df0e35e16ae2c6215005dbad8e1502"
+  },
+  "tools": [
+    {
+      "name": "list_stitch_sources",
+      "title": "List Stitch stitch sources",
+      "description": "Retrieve a paginated list of stitch sources from Stitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stitch sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stitch_source",
+      "title": "Get Stitch stitch source",
+      "description": "Fetch full details for one Stitch stitch source by stitch_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/sources/{stitch_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_source_id": {
+            "type": "string",
+            "description": "Stitch stitch source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stitch_source",
+      "title": "Create Stitch stitch source",
+      "description": "Create a new stitch source record in Stitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Source display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Source platform slug"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Source credentials and config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "display_name",
+          "type",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stitch_source",
+      "title": "Update Stitch stitch source",
+      "description": "Update fields on an existing Stitch stitch source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/sources/{stitch_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_source_id": {
+            "type": "string",
+            "description": "Stitch stitch source identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Source display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Source platform slug"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Source credentials and config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stitch_source",
+      "title": "Delete Stitch stitch source",
+      "description": "Permanently delete a stitch source from Stitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/sources/{stitch_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_source_id": {
+            "type": "string",
+            "description": "Stitch stitch source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stitch_streams",
+      "title": "List Stitch stitch streams",
+      "description": "Retrieve a paginated list of stitch streams from Stitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stitch streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stitch_stream",
+      "title": "Get Stitch stitch stream",
+      "description": "Fetch full details for one Stitch stitch stream by stitch_stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/streams/{stitch_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_stream_id": {
+            "type": "string",
+            "description": "Stitch stitch stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stitch_stream",
+      "title": "Create Stitch stitch stream",
+      "description": "Create a new stitch stream record in Stitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_name": {
+            "type": "string",
+            "description": "Table or stream name"
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "Include in replication"
+          },
+          "replication_method": {
+            "type": "string",
+            "description": "INCREMENTAL or FULL_TABLE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stream_name",
+          "selected"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stitch_stream",
+      "title": "Update Stitch stitch stream",
+      "description": "Update fields on an existing Stitch stitch stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/streams/{stitch_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_stream_id": {
+            "type": "string",
+            "description": "Stitch stitch stream identifier"
+          },
+          "stream_name": {
+            "type": "string",
+            "description": "Table or stream name"
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "Include in replication"
+          },
+          "replication_method": {
+            "type": "string",
+            "description": "INCREMENTAL or FULL_TABLE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stitch_destinations",
+      "title": "List Stitch stitch destinations",
+      "description": "Retrieve a paginated list of stitch destinations from Stitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stitch destinations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stitch_destination",
+      "title": "Get Stitch stitch destination",
+      "description": "Fetch full details for one Stitch stitch destination by stitch_destination_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/destinations/{stitch_destination_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_destination_id": {
+            "type": "string",
+            "description": "Stitch stitch destination identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stitch_destination",
+      "title": "Create Stitch stitch destination",
+      "description": "Create a new stitch destination record in Stitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Warehouse type"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Destination connection settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "type",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stitch_destination",
+      "title": "Update Stitch stitch destination",
+      "description": "Update fields on an existing Stitch stitch destination.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/destinations/{stitch_destination_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stitch_destination_id": {
+            "type": "string",
+            "description": "Stitch stitch destination identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "Warehouse type"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Destination connection settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "stitch_destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_replication_jobs",
+      "title": "List Stitch replication jobs",
+      "description": "Retrieve a paginated list of replication jobs from Stitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "description": "Source ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum replication jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_replication_job",
+      "title": "Get Stitch replication job",
+      "description": "Fetch full details for one Stitch replication job by replication_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/jobs/{replication_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "description": "Source ID"
+          },
+          "replication_job_id": {
+            "type": "string",
+            "description": "Stitch replication job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "replication_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_replication_jobs",
+      "title": "Search Stitch replication jobs",
+      "description": "Search and filter Stitch replication jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "description": "Source ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for replication jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_stitch_extraction",
+      "title": "Start Stitch extraction job",
+      "description": "Trigger an on-demand replication extraction for a Stitch source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/sources/{source_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "description": "Source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_stitch_connection",
+      "title": "Test Stitch source connection",
+      "description": "Verify source credentials and reachability in Stitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/sources/{source_id}/test"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "description": "Source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stitchdata.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

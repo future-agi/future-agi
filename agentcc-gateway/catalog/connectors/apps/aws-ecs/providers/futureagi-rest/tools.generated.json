@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonECS/latest/APIReference/",
+    "sha256": "4e9dd08f55014f294cc93d3b6873dee7807612513f1a4d7004709b696e07d767"
+  },
+  "tools": [
+    {
+      "name": "list_ecs_clusters",
+      "title": "List Amazon ECS ecs clusters",
+      "description": "Retrieve a paginated list of ecs clusters from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_cluster",
+      "title": "Get Amazon ECS ecs cluster",
+      "description": "Fetch full details for one Amazon ECS ecs cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Amazon ECS ecs cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_cluster",
+      "title": "Create Amazon ECS ecs cluster",
+      "description": "Create a new ecs cluster record in Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clusterName": {
+            "type": "string",
+            "description": "ECS cluster name"
+          },
+          "capacityProviders": {
+            "type": "array",
+            "description": "FARGATE or EC2 providers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "clusterName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_cluster",
+      "title": "Delete Amazon ECS ecs cluster",
+      "description": "Permanently delete a ecs cluster from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Amazon ECS ecs cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_services",
+      "title": "List Amazon ECS ecs services",
+      "description": "Retrieve a paginated list of ecs services from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_service",
+      "title": "Get Amazon ECS ecs service",
+      "description": "Fetch full details for one Amazon ECS ecs service by service_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Amazon ECS ecs service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_service",
+      "title": "Create Amazon ECS ecs service",
+      "description": "Create a new ecs service record in Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ARN or name"
+          },
+          "serviceName": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "taskDefinition": {
+            "type": "string",
+            "description": "Task definition ARN"
+          },
+          "desiredCount": {
+            "type": "integer",
+            "description": "Desired task replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "cluster",
+          "serviceName",
+          "taskDefinition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecs_service",
+      "title": "Update Amazon ECS ecs service",
+      "description": "Update fields on an existing Amazon ECS ecs service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/services/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Amazon ECS ecs service identifier"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "Cluster ARN or name"
+          },
+          "serviceName": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "taskDefinition": {
+            "type": "string",
+            "description": "Task definition ARN"
+          },
+          "desiredCount": {
+            "type": "integer",
+            "description": "Desired task replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_service",
+      "title": "Delete Amazon ECS ecs service",
+      "description": "Permanently delete a ecs service from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/services/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Amazon ECS ecs service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_task_defs",
+      "title": "List Amazon ECS ecs task defs",
+      "description": "Retrieve a paginated list of ecs task defs from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/task-definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs task defs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_task_def",
+      "title": "Get Amazon ECS ecs task def",
+      "description": "Fetch full details for one Amazon ECS ecs task def by task_def_arn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/task-definitions/{task_def_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_def_arn": {
+            "type": "string",
+            "description": "Amazon ECS ecs task def identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "task_def_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_task_def",
+      "title": "Create Amazon ECS ecs task def",
+      "description": "Create a new ecs task def record in Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/task-definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string",
+            "description": "Task family name"
+          },
+          "containerDefinitions": {
+            "type": "array",
+            "description": "Container specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cpu": {
+            "type": "string",
+            "description": "Task vCPU units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "family",
+          "containerDefinitions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_task_def",
+      "title": "Delete Amazon ECS ecs task def",
+      "description": "Permanently delete a ecs task def from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/task-definitions/{task_def_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_def_arn": {
+            "type": "string",
+            "description": "Amazon ECS ecs task def identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "task_def_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_tasks",
+      "title": "List Amazon ECS ecs tasks",
+      "description": "Retrieve a paginated list of ecs tasks from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_task",
+      "title": "Get Amazon ECS ecs task",
+      "description": "Fetch full details for one Amazon ECS ecs task by task_arn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{task_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_arn": {
+            "type": "string",
+            "description": "Amazon ECS ecs task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "task_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_task",
+      "title": "Delete Amazon ECS ecs task",
+      "description": "Permanently delete a ecs task from Amazon ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{task_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_arn": {
+            "type": "string",
+            "description": "Amazon ECS ecs task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "task_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_ecs_task",
+      "title": "Run Amazon ECS task",
+      "description": "Launch standalone container task instances on an ECS cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "ECS cluster name"
+          },
+          "taskDefinition": {
+            "type": "string",
+            "description": "Task definition family:revision"
+          },
+          "launchType": {
+            "type": "string",
+            "description": "FARGATE or EC2"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Number of tasks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "cluster",
+          "taskDefinition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "force_ecs_deployment",
+      "title": "Force new ECS deployment",
+      "description": "Trigger a rolling redeployment of an Amazon ECS service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_name}/redeploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "ECS service name"
+          },
+          "cluster": {
+            "type": "string",
+            "description": "ECS cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.us-east-1.amazonaws.com",
+        "required": [
+          "service_name",
+          "cluster"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

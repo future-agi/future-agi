@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "maxim-ai"
+version: "1.0.0"
+name: "Maxim AI"
+description: "End-to-end AI agent simulation, prompt evaluation, and production trace monitoring."
+vendor:
+  name: "Maxim AI"
+  domains:
+    - "getmaxim.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-evals"
+  - "agent-simulation"
+  - "ai-observability"
+tags:
+  - "maxim"
+  - "simulations"
+  - "evals"
+  - "agents"
+docsUrl: "https://www.getmaxim.ai/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.getmaxim.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

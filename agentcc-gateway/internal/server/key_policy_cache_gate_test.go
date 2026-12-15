@@ -76,7 +76,7 @@ func newCacheGateFixtureWith(t *testing.T, settings *tenant.GuardrailConfig, wra
 		if expression.IsExpressionConfig(cfg) {
 			return expression.New(name, cfg)
 		}
-		return webhook.New(name, cfg)
+		return webhook.NewConfigFileRule(name, cfg)
 	}
 	if wrap != nil {
 		factory = wrap(factory)
@@ -217,7 +217,7 @@ func TestCacheGateInFlightFailOpenNeverStores(t *testing.T) {
 	}))
 	defer hook.Close()
 	settings := cacheGateSettings(map[string]interface{}{"url": hook.URL})
-	settings.FailOpen = true
+	settings.FailOpen = boolPtr(true)
 	f := newCacheGateFixture(t, settings)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- f.send("selected", "same", "") }()
@@ -228,7 +228,7 @@ func TestCacheGateInFlightFailOpenNeverStores(t *testing.T) {
 		t.Fatal("webhook did not start")
 	}
 	strict := *settings
-	strict.FailOpen = false
+	strict.FailOpen = boolPtr(false)
 	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
 	close(release)
 	first := <-done
@@ -273,14 +273,14 @@ func TestCacheGateEffectiveFailOpenChange(t *testing.T) {
 	}))
 	defer hook.Close()
 	settings := cacheGateSettings(map[string]interface{}{"url": hook.URL})
-	settings.FailOpen = true
+	settings.FailOpen = boolPtr(true)
 	f := newCacheGateFixture(t, settings)
 	first := f.send("selected", "same", "")
 	if first.Code != http.StatusOK {
 		t.Fatalf("fail-open status=%d body=%s", first.Code, first.Body.String())
 	}
 	strict := *settings
-	strict.FailOpen = false
+	strict.FailOpen = boolPtr(false)
 	f.setOrg(&tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, Guardrails: &strict})
 	second := f.send("selected", "same", "")
 	t.Logf("fail_open=%d fail_closed=%d cache=%q upstream=%d webhook=%d cache_get=%d cache_set=%d", first.Code, second.Code, second.Header().Get("X-Agentcc-Cache"), f.upstream.served(), webhookCalls.Load(), f.backend.gets.Load(), f.backend.sets.Load())

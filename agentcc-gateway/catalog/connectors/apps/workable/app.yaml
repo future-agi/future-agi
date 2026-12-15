@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: workable
+version: 1.0.0
+name: Workable
+description: "Jobs, candidates, offers and requisitions in a Workable account."
+vendor:
+  name: Workable
+  domains: [workable.com]
+eeCategory: productivity
+group: other
+categories: [productivity, hr]
+tags: [hiring, recruiting]
+docsUrl: https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant
+    fetchedAt: 2026-11-19
