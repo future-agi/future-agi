@@ -34,6 +34,7 @@ from accounts.authentication import workspace_read_only
 from tfc.ee_gates import RetentionPolicyUnavailable, trace_retention_cutoff
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.insights import (
     InsightConfig,
@@ -42,7 +43,6 @@ from tracer.models.insights import (
     InsightUnit,
     InsightUnitType,
 )
-from tracer.models.project import Project
 from tracer.serializers.filters import SessionFilterListField
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
@@ -52,6 +52,7 @@ from tracer.services.insight_runs import active_report_run, reserve_report_run
 from tracer.services.user_filter_capabilities import (
     validate_users_filter_capabilities,
 )
+from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views._license import InsightsLicenseRequired
 
 logger = structlog.get_logger(__name__)
@@ -501,9 +502,31 @@ def _workspace(request):
 
 
 def _project(request, project_id):
-    return Project.objects.filter(
-        id=project_id, organization=_org(request), deleted=False
-    ).first()
+    return (
+        request_project_queryset(
+            request, organization=getattr(request, "organization", None)
+        )
+        .filter(id=project_id)
+        .first()
+    )
+
+
+def _configs(request):
+    return limit_to_readable_workspace(
+        InsightConfig.objects.filter(deleted=False),
+        request,
+        organization=getattr(request, "organization", None),
+        organization_lookup="organization",
+    )
+
+
+def _runs(request):
+    return limit_to_readable_workspace(
+        InsightRun.objects.filter(deleted=False),
+        request,
+        organization=getattr(request, "organization", None),
+        organization_lookup="organization",
+    )
 
 
 def _spend(kind: str, org_id, limit: int) -> bool:
@@ -1081,9 +1104,7 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
     _gm = GeneralMethods()
 
     def _config(self, request, config_id):
-        return InsightConfig.objects.filter(
-            id=config_id, organization=_org(request), deleted=False
-        ).first()
+        return _configs(request).filter(id=config_id).first()
 
     @validated_request(
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
@@ -1535,13 +1556,7 @@ class InsightRunDetailView(InsightsLicenseRequired, APIView):
     @validated_request(responses={200: InsightRunResponseSerializer, **ERROR_RESPONSES})
     def get(self, request, run_id):
         """A run's progress while it works, and its full report once complete."""
-        run = (
-            InsightRun.objects.filter(
-                id=run_id, organization=_org(request), deleted=False
-            )
-            .select_related("config")
-            .first()
-        )
+        run = _runs(request).filter(id=run_id).select_related("config").first()
         if run is None:
             return self._gm.not_found("Report run not found")
         siblings = InsightRun.objects.filter(config_id=run.config_id, deleted=False)
@@ -1610,9 +1625,7 @@ class InsightRunStopView(InsightsLicenseRequired, APIView):
         if modules is None:
             return _unavailable(self._gm)
         _, pipeline, _ = modules
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False
-        ).first()
+        run = _runs(request).filter(id=run_id).first()
         if run is None:
             return self._gm.not_found("Report run not found")
         user = request.user
@@ -1654,9 +1667,7 @@ class InsightRunUnitsView(InsightsLicenseRequired, APIView):
     )
     def get(self, request, run_id):
         """Analysed units of a run, optionally one category's, oldest first."""
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False
-        ).first()
+        run = _runs(request).filter(id=run_id).first()
         if run is None:
             return self._gm.not_found("Report run not found")
         params = request.validated_query_data
@@ -1724,9 +1735,7 @@ class InsightRunMediaView(InsightsLicenseRequired, APIView):
         except ImportError:
             return _unavailable(self._gm)
 
-        run = InsightRun.objects.filter(
-            id=run_id, organization=_org(request), deleted=False, project__deleted=False
-        ).first()
+        run = _runs(request).filter(id=run_id, project__deleted=False).first()
         if run is None:
             return self._gm.not_found("Report run not found")
         params = request.validated_query_data
@@ -1802,10 +1811,8 @@ class InsightRunAskView(InsightsLicenseRequired, APIView):
         except ImportError:
             return _unavailable(self._gm)
 
-        org = _org(request)
-        run = InsightRun.objects.filter(
-            id=run_id, organization=org, deleted=False
-        ).first()
+        org = getattr(request, "organization", None)
+        run = _runs(request).filter(id=run_id).first()
         if run is None:
             return self._gm.not_found("Report run not found")
         if run.status != "completed" or not (run.result or {}).get("categories"):
