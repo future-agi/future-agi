@@ -1629,3 +1629,50 @@ class LoaderChildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
+    def test_add_field_not_null_without_db_default_flagged_on_low_volume_table(self):
+        from django.db import migrations, models
+        from django.db.migrations.state import ModelState, ProjectState
+
+        state = ProjectState()
+        state.add_model(
+            ModelState(
+                app_label="accounts",
+                name="SmallSetting",
+                fields=[("id", models.BigAutoField(primary_key=True))],
+                options={"db_table": "accounts_small_setting"},
+            )
+        )
+        registry = {"postgres": {}, "clickhouse": {}}
+
+        op_missing = migrations.AddField(
+            model_name="smallsetting",
+            name="label",
+            field=models.CharField(max_length=32),
+        )
+        risks_missing = gate.operation_risks(
+            op_missing, "accounts", state, registry, set()
+        )
+        self.assertTrue(
+            any(
+                r["table"] == "postgres:accounts_small_setting"
+                and r["risk_class"] == "not_null"
+                for r in risks_missing
+            ),
+            f"Expected not_null risk on low-volume table, got {risks_missing}",
+        )
+
+        op_with_db_default = migrations.AddField(
+            model_name="smallsetting",
+            name="label",
+            field=models.CharField(max_length=32, db_default=""),
+        )
+        risks_ok = gate.operation_risks(
+            op_with_db_default, "accounts", state, registry, set()
+        )
+        self.assertFalse(
+            any(r["risk_class"] == "not_null" for r in risks_ok),
+            f"Unexpected not_null risk when db_default is set: {risks_ok}",
+        )
