@@ -260,18 +260,30 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         Verifies workspace access (and optional target-resource authorization)
         before writing any stop flag or acknowledging success.
         """
-        result = await self._access_gate().resolve(require_write=False)
-        if not result.ok or result.workspace is None or result.org_id is None:
-            await self._send_ws_error(
-                result.message or f"Cannot {action_name}: workspace access denied.",
-                correlation=correlation,
-            )
-            return
+        gate = self._access_gate()
+        if hasattr(gate, "resolve"):
+            result = await gate.resolve(require_write=False)
+            if not result.ok or result.workspace is None or result.org_id is None:
+                await self._send_ws_error(
+                    result.message or f"Cannot {action_name}: workspace access denied.",
+                    correlation=correlation,
+                )
+                return
+            workspace, org_id = result.workspace, result.org_id
+        else:
+            org_id = await gate.resolve_org_for_stop()
+            if org_id is None:
+                await self._send_ws_error(
+                    f"Cannot {action_name}: workspace access denied.",
+                    correlation=correlation,
+                )
+                return
+            workspace = None
         if authorize_target is not None:
-            allowed = await authorize_target(result.workspace, result.org_id)
+            allowed = await authorize_target(workspace, org_id)
             if not allowed:
                 return
-        ws_manager = self._make_ws_manager(result.org_id, with_send=False)
+        ws_manager = self._make_ws_manager(org_id, with_send=False)
         await apply_stop(ws_manager)
         await self.send_json(
             {

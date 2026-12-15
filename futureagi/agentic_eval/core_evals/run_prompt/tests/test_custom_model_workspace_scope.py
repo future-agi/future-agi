@@ -64,6 +64,10 @@ def test_resolve_scoped_custom_model_blocks_sibling_workspace(monkeypatch):
         resolve_scoped_custom_model("org-1", "private-chat-b", workspace_id="ws-a")
         is None
     )
+    monkeypatch.setattr(
+        "tfc.middleware.workspace_context.get_current_workspace",
+        lambda: SimpleNamespace(id="ws-a"),
+    )
     assert (
         resolve_scoped_custom_model("org-1", "private-chat-b", workspace_id=None)
         is None

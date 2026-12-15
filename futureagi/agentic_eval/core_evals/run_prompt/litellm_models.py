@@ -2,7 +2,7 @@ import os
 from typing import Any
 
 import structlog
-from django.db.models import Q
+from django.db.models import F, Q
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -116,32 +116,43 @@ def resolve_scoped_custom_model(
     """Resolve a CustomAIModel strictly within ``workspace_id`` (+ legacy NULL rows).
 
     Prefers an explicit workspace-scoped row over a legacy ``workspace=None``
-    row and never returns a model saved in a sibling workspace.
+    row and never returns a model saved in a sibling workspace. When no
+    workspace context is supplied or active in thread-local middleware, falls
+    back to organization-level resolution (preferring ``workspace=None`` first).
     """
     if not organization_id or not model_name:
         return None
-    scope = (
-        Q(workspace_id=workspace_id) | Q(workspace__isnull=True)
-        if workspace_id is not None
-        else Q(workspace__isnull=True)
-    )
+    effective_ws = workspace_id
+    if effective_ws is None:
+        from tfc.middleware.workspace_context import get_current_workspace
+
+        current_ws = get_current_workspace()
+        effective_ws = getattr(current_ws, "id", current_ws)
+    if effective_ws is not None:
+        matches = list(
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace_id=effective_ws) | Q(workspace__isnull=True),
+                organization_id=organization_id,
+                user_model_id=model_name,
+                deleted=False,
+            )[:2]
+        )
+        if not matches:
+            return None
+        for row in matches:
+            if row.workspace_id is not None and str(row.workspace_id) == str(
+                effective_ws
+            ):
+                return row
+        return matches[0]
     matches = list(
         CustomAIModel.no_workspace_objects.filter(
-            scope,
             organization_id=organization_id,
             user_model_id=model_name,
             deleted=False,
-        )[:2]
+        ).order_by(F("workspace_id").asc(nulls_first=True))[:2]
     )
-    if not matches:
-        return None
-    if workspace_id is not None:
-        for row in matches:
-            if row.workspace_id is not None and str(row.workspace_id) == str(
-                workspace_id
-            ):
-                return row
-    return matches[0]
+    return matches[0] if matches else None
 
 
 class LiteLLMModelManager:
@@ -369,16 +380,18 @@ class LiteLLMModelManager:
 
     def _add_custom_models(self, organization_id, workspace_id=None):
         effective_ws = workspace_id if workspace_id is not None else self.workspace_id
-        scope = (
-            Q(workspace_id=effective_ws) | Q(workspace__isnull=True)
-            if effective_ws is not None
-            else Q(workspace__isnull=True)
-        )
-        custom_models = CustomAIModel.no_workspace_objects.filter(
-            scope,
+        if effective_ws is None:
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            current_ws = get_current_workspace()
+            effective_ws = getattr(current_ws, "id", current_ws)
+        qs = CustomAIModel.no_workspace_objects.filter(
             organization=organization_id,
             deleted=False,
-        ).values("user_model_id", "provider")
+        )
+        if effective_ws is not None:
+            qs = qs.filter(Q(workspace_id=effective_ws) | Q(workspace__isnull=True))
+        custom_models = qs.values("user_model_id", "provider")
 
         # Convert self.models list into dict keyed by model_name
         models_dict = {m["model_name"]: m for m in self.models}
