@@ -628,6 +628,27 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	return key, rawKey
 }
 
+// maxHeldEphemeralKeyLife is the longest life a key sync holds an unlisted
+// ephemeral key for: the platform's longest sandbox key life, plus room for
+// the minting host's clock running ahead of the gateway's.
+const maxHeldEphemeralKeyLife = 24*time.Hour + 5*time.Minute
+
+// heldUntilExpiry reports whether a key sync at fetchedAt keeps this key,
+// created here and not listed, past the new-key grace: an ephemeral key
+// (metadata ephemeral=true) the admin API created with an expiry at most
+// maxHeldEphemeralKeyLife after its mint, until that expiry. The control
+// plane never lists such a key (a sandbox run's has no row there). Revoke
+// clears mintedAt, so a revoked key is never held. The caller holds ks.mu.
+func (k *APIKey) heldUntilExpiry(fetchedAt time.Time) bool {
+	if k.mintedAt.IsZero() || k.createdExpiresAt == nil || k.Metadata["ephemeral"] != "true" || k.Status == "revoked" {
+		return false
+	}
+	if k.createdExpiresAt.Sub(k.mintedAt) > maxHeldEphemeralKeyLife {
+		return false
+	}
+	return fetchedAt.Before(*k.createdExpiresAt)
+}
+
 // markAddedLocked gives a key being added with Create or LoadFromHashes the
 // next add sequence and the current monotonic time. The caller holds ks.mu.
 func (ks *KeyStore) markAddedLocked(key *APIKey) {
@@ -1302,6 +1323,9 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 					"grace", ks.syncGrace.String())
 				continue
 			}
+			if key.heldUntilExpiry(fetchedAt) {
+				continue
+			}
 			slog.Warn("key sync: removing a key created here that the control plane never listed",
 				"id", key.ID, "name", key.Name, "age", age.Round(time.Second).String(),
 				"grace", ks.syncGrace.String())
@@ -1402,7 +1426,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		return 0, 0, false
 	}
 	ks.appliedPullSeq = p.seq
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, ks.now())
 	return removed, kept, true
 }
 
@@ -1427,13 +1451,14 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 	if ks.controlPlane && ks.latched733 {
 		ks.dropUnownedSyncedLocked()
 	}
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, fetchedAt)
 	return removed, kept, true
 }
 
-func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
+func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, fetchedAt time.Time) (removed, kept int) {
+	keep := func(key *APIKey) bool { return ks.keptThroughPullLocked(key, p) || key.heldUntilExpiry(fetchedAt) }
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
+		if key.Source == "sync" && !keep(key) {
 			delete(ks.byHash, hash)
 		}
 	}
@@ -1441,7 +1466,7 @@ func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) 
 		if key.Source != "sync" {
 			continue
 		}
-		if ks.keptThroughPullLocked(key, p) {
+		if keep(key) {
 			kept++
 			continue
 		}

@@ -213,6 +213,7 @@ def issue_ephemeral_sandbox_key(
             owner="simulate-sandbox",
             models=scoped_models or None,
             metadata=metadata,
+            expires_at=expires_at,
         )
     except Exception as exc:
         logger.warning(

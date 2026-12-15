@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import _platform_simulator_material
@@ -66,6 +68,17 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
     assert create_kwargs["metadata"]["max_spend_usd"] == "12.50"
     assert create_kwargs["metadata"]["ttl_seconds"] == "1800"
     assert create_kwargs["metadata"]["expires_at"]
+    # The gateway refuses the key from its expiry on and holds it through key
+    # sync only when the create carries the expiry itself, within 24 h.
+    expires_at = create_kwargs["expires_at"]
+    assert isinstance(expires_at, datetime)
+    assert expires_at.utcoffset() is not None
+    assert expires_at.isoformat() == create_kwargs["metadata"]["expires_at"]
+    assert (
+        timedelta(seconds=1790)
+        <= expires_at - timezone.now()
+        <= timedelta(seconds=1800)
+    )
 
     # Simulate revocation from another worker (only cache has the key_id)
     _ACTIVE_KEY_IDS.clear()
@@ -77,6 +90,28 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
 
     assert revoked is True
     fake_client.revoke_key.assert_called_once_with("key-ephemeral-1")
+
+
+def test_ephemeral_key_expiry_stays_within_gateway_hold_bound(monkeypatch):
+    # The gateway holds an unlisted ephemeral key until its expiry only when
+    # that expiry is at most 24 h (plus clock slack) after the mint.
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-1", "key": "sk-1"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        issued = issue_ephemeral_sandbox_key(
+            run_id="run-long", models=["openai/gpt-4o-mini"], ttl_seconds=10**7
+        )
+
+    assert issued is not None
+    expires_at = fake_client.create_key.call_args.kwargs["expires_at"]
+    assert expires_at == issued.expires_at
+    assert expires_at - timezone.now() <= timedelta(hours=24)
 
 
 def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch):
