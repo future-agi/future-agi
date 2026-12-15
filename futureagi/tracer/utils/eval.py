@@ -1429,6 +1429,44 @@ def _composite_failure_reason(error: BaseException) -> str:
     return _failure_reason(error, "composite_evaluation_failed")
 
 
+def _load_span_eval_config(
+    custom_eval_config_id,
+    scoped_project_id,
+    *,
+    eval_task_id=None,
+) -> CustomEvalConfig:
+    if scoped_project_id is None or scoped_project_id == "":
+        raise CustomEvalConfig.DoesNotExist()
+    try:
+        return CustomEvalConfig.objects.using("default").get(
+            id=custom_eval_config_id,
+            project_id=scoped_project_id,
+            deleted=False,
+        )
+    except CustomEvalConfig.DoesNotExist:
+        parsed_task_id = _parse_eval_config_uuid(eval_task_id)
+        if parsed_task_id is None:
+            raise
+    task_org_id = (
+        EvalTask.objects.using("default")
+        .filter(
+            id=parsed_task_id,
+            project_id=scoped_project_id,
+            evals__id=custom_eval_config_id,
+            deleted=False,
+        )
+        .values_list("project__organization_id", flat=True)
+        .first()
+    )
+    if task_org_id is None:
+        raise CustomEvalConfig.DoesNotExist()
+    return CustomEvalConfig.objects.using("default").get(
+        id=custom_eval_config_id,
+        project__organization_id=task_org_id,
+        deleted=False,
+    )
+
+
 def _execute_composite_on_span(
     observation_span_id,
     custom_eval_config_id,
@@ -1474,14 +1512,11 @@ def _execute_composite_on_span(
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
         scoped_project_id = getattr(observation_span, "project_id", None) or project_id
-        if scoped_project_id is not None and scoped_project_id != "":
-            custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                id=custom_eval_config_id,
-                project_id=scoped_project_id,
-                deleted=False,
-            )
-        else:
-            raise CustomEvalConfig.DoesNotExist()
+        custom_eval_config = _load_span_eval_config(
+            custom_eval_config_id,
+            scoped_project_id,
+            eval_task_id=eval_task_id,
+        )
     except EvalTelemetryReadError:
         raise
     except (ObservationSpan.DoesNotExist, CustomEvalConfig.DoesNotExist) as e:
@@ -1875,14 +1910,11 @@ def _execute_evaluation(
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
         scoped_project_id = getattr(observation_span, "project_id", None) or project_id
-        if scoped_project_id is not None and scoped_project_id != "":
-            custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                id=custom_eval_config_id,
-                project_id=scoped_project_id,
-                deleted=False,
-            )
-        else:
-            raise CustomEvalConfig.DoesNotExist()
+        custom_eval_config = _load_span_eval_config(
+            custom_eval_config_id,
+            scoped_project_id,
+            eval_task_id=eval_task_id,
+        )
     except EvalTelemetryReadError:
         raise
     except ObservationSpan.DoesNotExist:
