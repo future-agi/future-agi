@@ -1273,6 +1273,9 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
     for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
     if value.strip()
 )
+# Internal Omega EE endpoint and shared service token for deployment ownership checks (OME-1924).
+OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
+OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(

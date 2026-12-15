@@ -1044,6 +1044,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_org_sections_not_enforced = None
+            gateway_guardrail_pipeline = None
+            gateway_operator_guardrails = []
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1058,36 +1061,59 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if isinstance(health, dict):
                     probe_sources.append(health)
                 for src in probe_sources:
+                    if gateway_guardrail_pipeline is None and isinstance(
+                        src.get("guardrail_pipeline"), dict
+                    ):
+                        gateway_guardrail_pipeline = src["guardrail_pipeline"]
+                    if not gateway_operator_guardrails:
+                        gp_info = src.get("guardrail_pipeline")
+                        if isinstance(gp_info, dict) and isinstance(
+                            gp_info.get("operator_checks"), list
+                        ):
+                            gateway_operator_guardrails = [
+                                c
+                                for c in gp_info["operator_checks"]
+                                if isinstance(c, dict)
+                            ]
                     enforced = src.get("org_sections_enforced")
                     if gateway_org_sections_enforced is None and isinstance(
                         enforced, list
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
-                    if isinstance(not_enforced, dict) and "cache" in not_enforced:
-                        gateway_cache_enabled = False
-                        break
-                    if isinstance(enforced, list):
-                        gateway_cache_enabled = "cache" in enforced
-                        break
-                    if isinstance(src.get("cache_enabled"), bool):
-                        gateway_cache_enabled = src["cache_enabled"]
-                        break
-                    if isinstance(src.get("cache"), dict) and isinstance(
-                        src["cache"].get("enabled"), bool
+                    if gateway_org_sections_not_enforced is None and isinstance(
+                        not_enforced, dict
                     ):
-                        gateway_cache_enabled = src["cache"]["enabled"]
-                        break
+                        gateway_org_sections_not_enforced = dict(not_enforced)
+                    if gateway_cache_enabled is None:
+                        if isinstance(not_enforced, dict) and "cache" in not_enforced:
+                            gateway_cache_enabled = False
+                        elif isinstance(enforced, list):
+                            gateway_cache_enabled = "cache" in enforced
+                        elif isinstance(src.get("cache_enabled"), bool):
+                            gateway_cache_enabled = src["cache_enabled"]
+                        elif isinstance(src.get("cache"), dict) and isinstance(
+                            src["cache"].get("enabled"), bool
+                        ):
+                            gateway_cache_enabled = src["cache"]["enabled"]
             except GatewayClientError:
                 pass
 
             result = {**org_data}
             result["providers"] = providers_map
+            if gateway_org_sections_enforced is not None:
+                result["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_org_sections_not_enforced is not None:
+                result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
+            if gateway_guardrail_pipeline is not None:
+                result["guardrail_pipeline"] = gateway_guardrail_pipeline
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_operator_guardrails:
+                gateway_info["operator_guardrails"] = gateway_operator_guardrails
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -1127,9 +1153,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         """Patch one or more JSON fields on the org's active config and push."""
         try:
             org = self._current_org(request)
-            config_patch = request.validated_data
-            if not config_patch or not isinstance(config_patch, dict):
+            raw_patch = request.validated_data
+            if not raw_patch or not isinstance(raw_patch, dict):
                 return self._gm.bad_request("Config patch must be a JSON object")
+            config_patch = dict(raw_patch)
+            raw_change_desc = config_patch.pop("change_description", "")
+            change_description = (
+                raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
+            )
+            if not config_patch:
+                return self._gm.bad_request(
+                    "Config patch must include at least one section"
+                )
 
             allowed_fields = {
                 "guardrails",
@@ -1252,7 +1287,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org,
                 updater,
                 user=request.user,
-                desc="Config update",
+                desc=change_description or "Config update",
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:

@@ -117,9 +117,12 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
-    from simulate.services import agent_reading_sandbox
+def test_reading_sandbox_uses_platform_token_without_ephemeral_gateway_key(
+    monkeypatch, settings
+):
+    from simulate.services import agent_reading_sandbox, reading_model_credentials
 
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-reading")
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-reading")
@@ -127,11 +130,6 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
 
     fake_client = MagicMock()
-    fake_client.create_key.return_value = {
-        "id": "key-reading-ephemeral-1",
-        "key": "sk-reading-ephemeral-value",
-    }
-
     fake_sandbox = MagicMock()
     fake_sandbox.id = "sbx-reading-1"
     fake_sandbox.process.exec.return_value = MagicMock(exit_code=0, result="ok")
@@ -159,33 +157,43 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
             b"tarbytes",
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
+            organization_id="org-reading-1",
         ) as (_sbx, ready_env, _timeout):
-            assert ready_env["AGENTCC_API_KEY"] == "sk-reading-ephemeral-value"
+            token = ready_env["AGENTCC_API_KEY"]
+            assert token.startswith("fagi_ep_rd_")
+            assert ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
+            assert token != "sk-shared-harness-key-reading"
             assert (
-                ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-reading-ephemeral-value"
+                ready_env["AGENTCC_BASE_URL"]
+                == "https://platform.example.test/simulate/api/agent-reading-model"
             )
-            assert ready_env["AGENTCC_API_KEY"] != "sk-shared-harness-key-reading"
-            fake_client.revoke_key.assert_not_called()
+            fake_client.create_key.assert_not_called()
+            assert (
+                reading_model_credentials.authorize(token).organization_id
+                == "org-reading-1"
+            )
 
-    fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
+    with pytest.raises(HostedHarnessError) as exc_info:
+        reading_model_credentials.authorize(token)
+    assert exc_info.value.status_code == 401
 
 
 @pytest.mark.django_db
-def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
-    from simulate.services import harness_source_writer
+def test_harness_source_writer_uses_platform_token_without_ephemeral_gateway_key(
+    monkeypatch, settings
+):
+    from accounts.models.organization import Organization
+    from simulate.services import harness_source_writer, reading_model_credentials
 
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-writer")
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-writer")
     monkeypatch.setenv("SIMULATOR_LLM_MODEL", "openai/gpt-4o-mini")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
 
+    org = Organization.objects.create(name="ephemeral-writer-org")
     fake_client = MagicMock()
-    fake_client.create_key.return_value = {
-        "id": "key-writer-ephemeral-1",
-        "key": "sk-writer-ephemeral-value",
-    }
-
     fake_sandbox = MagicMock()
     fake_sandbox.id = "sbx-writer-1"
     fake_sandbox.process.exec.return_value = MagicMock(exit_code=0, result="")
@@ -200,7 +208,7 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     owner = MagicMock(
         pk="job-writer-99",
         payload={"runtime": {}},
-        organization_id=None,
+        organization_id=str(org.id),
     )
 
     with (
@@ -238,9 +246,17 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
 
     assert result == {"added.json": b"{}"}
     exec_env = fake_sandbox.process.exec.call_args.kwargs["env"]
-    assert exec_env["AGENTCC_API_KEY"] == "sk-writer-ephemeral-value"
-    assert exec_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-writer-ephemeral-value"
-    fake_client.revoke_key.assert_called_once_with("key-writer-ephemeral-1")
+    token = exec_env["AGENTCC_API_KEY"]
+    assert token.startswith("fagi_ep_rd_")
+    assert exec_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
+    assert (
+        exec_env["AGENTCC_BASE_URL"]
+        == "https://platform.example.test/simulate/api/agent-reading-model"
+    )
+    fake_client.create_key.assert_not_called()
+    with pytest.raises(HostedHarnessError) as exc_info:
+        reading_model_credentials.authorize(token)
+    assert exc_info.value.status_code == 401
 
 
 def test_scrub_reading_value_redacts_raw_encoded_variants_and_dict_keys():

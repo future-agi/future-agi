@@ -590,6 +590,25 @@ which Standalone's app image leaves out; see
     text = "Starts the singleton Temporal billing consumer workflow when the default worker boots so Redis usage events are processed automatically. Set to `false` to disable automatic startup; on OSS or deployments without EE usage billing it is a no-op."
 
   [[part.section]]
+  heading = "Omega EE (optional)"
+  body = """
+Internal connectivity between Future AGI and an accompanying Omega EE deployment
+for verifying workspace deployment ownership before linking Observe monitors.
+"""
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_URL"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Internal HTTP(S) base URL of Omega EE used to verify deployment ownership (`/workspace/deployments/<id>`). Helm: `config.omegaEeInternalUrl`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_TOKEN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
+
+  [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
 Agent simulations can build and run the agent under test in a remote sandbox
@@ -724,7 +743,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PUBLIC_BASE_URL"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. Agent-fix runs (Epochs) also require it: their engine sandbox calls back to it, and while it is empty the engine's launch stops with `public_base_url_missing`. For local development, set it to an HTTPS tunnel that forwards to the backend."
+    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. Agent-fix runs (Epochs) also require it: their engine sandbox calls back to it, and while it is empty the engine's launch stops with `public_base_url_missing`. Agent readings, source scans and the reviewed scenario writer require it too: their sandboxes reach models only through the platform's model endpoint on a short-lived, spend-capped token of their own run, never with a platform gateway key, so while it is empty they stop with `public_base_url_missing`. For local development, set it to an HTTPS tunnel that forwards to the backend."
 
     [[part.section.row]]
     keys = ["ALK_HARNESS"]

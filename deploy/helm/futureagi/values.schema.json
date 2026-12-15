@@ -245,6 +245,10 @@
           "type": "integer",
           "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
         },
+        "omegaEeInternalUrl": {
+          "type": "string",
+          "description": "[OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `OMEGA_REMOTE_BASE_URL` or `config.extraEnv` sets one)."
+        },
         "email": {
           "type": "object",
           "additionalProperties": false,
@@ -349,6 +353,10 @@
         "gatewayPoolMasterKey": {
           "type": "string",
           "description": "[GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated."
+        },
+        "omegaEeInternalToken": {
+          "type": "string",
+          "description": "[OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured."
         },
         "extra": {
           "type": "object",

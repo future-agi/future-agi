@@ -112,6 +112,8 @@ config:
   cdcMode: outbox
   # -- [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap.
   hostedSandboxMaxConcurrent: 80
+  # -- [OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `OMEGA_REMOTE_BASE_URL` or `config.extraEnv` sets one).
+  omegaEeInternalUrl: ""
   email:
     # -- [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself.
     mailgunSenderDomain: ""
@@ -161,6 +163,8 @@ secrets:
   agentccWebhookSecret: ""
   # -- [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated.
   gatewayPoolMasterKey: ""
+  # -- [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured.
+  omegaEeInternalToken: ""
   # -- Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets.
   extra: {}
 

@@ -150,6 +150,13 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
 
 class GatewayStatusSerializer(serializers.Serializer):
     status = serializers.CharField()
+    cache_enabled = serializers.BooleanField(required=False)
+    org_sections_enforced = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    operator_guardrails = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class GatewayConfigResultSerializer(serializers.Serializer):
@@ -178,6 +185,13 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     )
     created_at = serializers.DateTimeField(required=False)
     updated_at = serializers.DateTimeField(required=False)
+    org_sections_enforced = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    org_sections_not_enforced = serializers.DictField(
+        child=serializers.CharField(), required=False
+    )
+    guardrail_pipeline = serializers.JSONField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     gateway = GatewayStatusSerializer()
 
@@ -390,6 +404,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     )
     model_map = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
+    )
+    change_description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
     )
 
 

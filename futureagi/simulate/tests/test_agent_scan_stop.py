@@ -290,7 +290,13 @@ class TestSandboxStart:
             raise ScanStopped("scan-1")
 
         with pytest.raises(ScanStopped):
-            with _sandbox(b"source", {"job_id": "job-1"}, {}, on_created=stopped):
+            with _sandbox(
+                b"source",
+                {"job_id": "job-1"},
+                {},
+                on_created=stopped,
+                organization_id="org-1",
+            ):
                 raise AssertionError("the reading must not start")
 
         assert fake.sandbox.uploads == {}
@@ -307,7 +313,13 @@ class TestSandboxStart:
         def created(sandbox):
             handed.append((sandbox, dict(sandbox.uploads)))
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}, on_created=created):
+        with _sandbox(
+            b"source",
+            {"job_id": "job-1"},
+            {},
+            on_created=created,
+            organization_id="org-1",
+        ):
             pass
 
         assert handed == [(fake.sandbox, {})]

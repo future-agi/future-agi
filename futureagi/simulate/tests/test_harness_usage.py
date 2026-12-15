@@ -1307,11 +1307,14 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_author_additions_captures_spend_journal_on_success_and_failure(
-    monkeypatch, writer_exit
+    monkeypatch, settings, writer_exit
 ):
     from unittest.mock import Mock
 
+    from accounts.models.organization import Organization
     from simulate.services import harness_source_writer as writer
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     from simulate.services.harness_versioning import archives
 
     ledger = {
@@ -1356,8 +1359,11 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    org = Organization.objects.create(name="writer-usage-spend-test")
     owner = SimpleNamespace(
-        pk="writer-test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-test",
+        organization_id=str(org.id),
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     spend_out: dict[str, object] = {}
 
@@ -1383,10 +1389,15 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
 
 
 @pytest.mark.django_db
-def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
+def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(
+    monkeypatch, settings
+):
     from unittest.mock import Mock
 
+    from accounts.models.organization import Organization
     from simulate.services import harness_source_writer as writer
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
 
     missing_spend: dict[str, object] = {}
     with pytest.raises(HostedHarnessError) as missing_exc:
@@ -1414,8 +1425,11 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    org = Organization.objects.create(name="writer-usage-err-test")
     owner = SimpleNamespace(
-        pk="writer-pre-exec", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-pre-exec",
+        organization_id=str(org.id),
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     pre_exec_spend: dict[str, object] = {}
 
