@@ -15,6 +15,24 @@ import structlog
 from tfc.ee_stub import _ee_stub
 from tfc.utils.ssrf_guard import safe_fetch
 
+_MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
+
+
+def _contains_truncation_marker(value: Any) -> bool:
+    """Return True if any nested string carries the MCP preview truncation marker."""
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _MCP_TRUNCATION_MARKER in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
+
 try:
     from ee.agenthub.prompt_generate_agent.prompt_generate import (
         PromptGenerator,
@@ -1796,6 +1814,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             )
                         update_fields = ["updated_at"]
                         if prompt_updates:
+                            if _contains_truncation_marker(prompt_updates):
+                                return self._gm.bad_request(
+                                    "prompt_config contains truncated preview text; "
+                                    "provide the complete prompt configuration."
+                                )
                             execution.prompt_config_snapshot = prompt_updates[0]
                             update_fields.append("prompt_config_snapshot")
                         if variable_names:
