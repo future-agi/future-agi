@@ -150,7 +150,10 @@ describe("Sandbox panels respect embedded gateway route refusals and capabilitie
       channelToken: vi.fn().mockRejectedValue(refusal),
       exec: vi.fn(),
     };
-    wrap(<InteractiveTerminal sandbox={SAMPLE_SANDBOX} />, apiRefused);
+    wrap(
+      <InteractiveTerminal sandbox={SAMPLE_SANDBOX} caps={{ pty: true }} />,
+      apiRefused,
+    );
     fireEvent.click(screen.getByTestId("terminal-pty-connect"));
     await waitFor(() =>
       expect(screen.queryByTestId("terminal-pty-connect")).toBeNull(),
