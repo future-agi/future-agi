@@ -101,7 +101,7 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
 ) -> dict[str, Any]:
-    chat = connector == "retell_chat"
+    chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
         config[_TARGET_KEYS[connector]] = target
@@ -109,10 +109,12 @@ def connected_payload(
         config.update(agent_name=target, livekit_url=livekit_url)
     elif connector == "phone":
         config["phone_number"] = target
+    elif connector in ("http", "chat_endpoint"):
+        config["url"] = target
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
-    if connector in _CONFIGURED_KINDS:
+    if connector in _CONFIGURED_KINDS or connector in ("http", "chat_endpoint"):
         config["target_system_prompt"] = prompt
     payload: dict[str, Any] = {
         "connector": connector,
@@ -1246,6 +1248,7 @@ def move_version(
                         def_update_fields.append("observability_provider")
                 elif target_id != current_target:
                     obs_row.poll_state = {}
+                    obs_row.mark_poll_start()
                     obs_row.last_fetched_at = None
                     obs_row.save(
                         update_fields=["poll_state", "last_fetched_at", "updated_at"]
@@ -1555,6 +1558,23 @@ def set_environment_policy(
         return locked
 
 
+def unchecked_version_message(definition: AgentDefinition | None, label: str) -> str:
+    """Why the agent's version ``label``, which has no checked settings, can't be
+    built, and what makes one that can for this agent. The build preflight and the
+    creation's ``version_not_buildable`` refusal both say this. With no agent, only
+    why."""
+    unchecked = (
+        f"{label} can't be built from here: it has no checked settings to build from"
+    )
+    if definition is None:
+        return unchecked
+    if _configured_connector(definition) in _CONFIGURED_KINDS:
+        return f"{unchecked}. Add a version of the agent to make a version that can be built"
+    if _syncs_from_provider(definition):
+        return f"{unchecked}. Sync the agent to make a version that can be built"
+    return f"{unchecked}, and this agent's source can't be synced"
+
+
 def build_preflight(
     definition: AgentDefinition, version: AgentVersion | None
 ) -> dict[str, Any]:
@@ -1591,17 +1611,7 @@ def build_preflight(
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
     if runtime is None:
-        unchecked = (
-            f"{label} can't be built from here: it was made before agent versions"
-            " were checked"
-        )
-        if _configured_connector(definition) in _CONFIGURED_KINDS:
-            message = f"{unchecked}. Add a version of the agent to make a version that can be built"
-        elif _syncs_from_provider(definition):
-            message = f"{unchecked}. Sync the agent to make a version that can be built"
-        else:
-            message = f"{unchecked}, and this agent's source can't be synced"
-        check("version", False, message)
+        check("version", False, unchecked_version_message(definition, label))
     elif refusal == VERSION_UNOWNED:
         check(
             "version",
@@ -1610,8 +1620,21 @@ def build_preflight(
             " Agents page. Connect the agent to make a version that can be built",
         )
     else:
+        from simulate.services.harness_design_review import reading_environment
+
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        if ready:
+        reader = (
+            reading_environment(version.id, organization_id=version.organization_id)
+            if ready
+            else None
+        )
+        if reader is not None:
+            version_status = "in_progress"
+            version_message = (
+                f'{label} is still being read for the environment "{reader["name"]}".'
+                " Wait for the read to finish before building."
+            )
+        elif ready:
             version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:

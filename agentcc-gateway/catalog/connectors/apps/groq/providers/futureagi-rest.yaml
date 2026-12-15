@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "groq"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/groq/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Groq API credential"
+      help: "Credential from your Groq developer dashboard."
+      helpUrl: "https://console.groq.com/docs/api-reference"
+  verify:
+    tool: "list_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://console.groq.com/docs/api-reference"
+    format: "openapi-3"
+    sha256: "6513eca89bd3d110c8ba28625fc2b147f0066bec2e6fa15f7c63bc77e74a8a4b"
+    licence: "Vendor API specification at groq.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://console.groq.com/docs/api-reference"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

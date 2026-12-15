@@ -1,0 +1,519 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.knowbe4.com/rest/reporting",
+    "sha256": "59f88196da014ac6cbebbd132347adc69f86037cf099f69f0b7b88e79498aabf"
+  },
+  "tools": [
+    {
+      "name": "list_kb4_users",
+      "title": "List KnowBe4 kb4 users",
+      "description": "Retrieve a paginated list of kb4 users from KnowBe4.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kb4 users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kb4_user",
+      "title": "Get KnowBe4 kb4 user",
+      "description": "Fetch full details for one KnowBe4 kb4 user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "KnowBe4 kb4 user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kb4_users",
+      "title": "Search KnowBe4 kb4 users",
+      "description": "Search and filter KnowBe4 kb4 users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for kb4 users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_phishing_campaigns",
+      "title": "List KnowBe4 phishing campaigns",
+      "description": "Retrieve a paginated list of phishing campaigns from KnowBe4.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phishing/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum phishing campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_phishing_campaign",
+      "title": "Get KnowBe4 phishing campaign",
+      "description": "Fetch full details for one KnowBe4 phishing campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phishing/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "KnowBe4 phishing campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_phishing_campaigns",
+      "title": "Search KnowBe4 phishing campaigns",
+      "description": "Search and filter KnowBe4 phishing campaigns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phishing/campaigns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for phishing campaigns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_training_campaigns",
+      "title": "List KnowBe4 training campaigns",
+      "description": "Retrieve a paginated list of training campaigns from KnowBe4.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum training campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_training_campaign",
+      "title": "Get KnowBe4 training campaign",
+      "description": "Fetch full details for one KnowBe4 training campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "KnowBe4 training campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_training_campaigns",
+      "title": "Search KnowBe4 training campaigns",
+      "description": "Search and filter KnowBe4 training campaigns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/campaigns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for training campaigns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_training_enrollments",
+      "title": "List KnowBe4 training enrollments",
+      "description": "Retrieve a paginated list of training enrollments from KnowBe4.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum training enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_training_enrollment",
+      "title": "Get KnowBe4 training enrollment",
+      "description": "Fetch full details for one KnowBe4 training enrollment by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "KnowBe4 training enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_training_enrollments",
+      "title": "Search KnowBe4 training enrollments",
+      "description": "Search and filter KnowBe4 training enrollments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/training/enrollments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for training enrollments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_org_risk_score",
+      "title": "Fetch KnowBe4 org risk score",
+      "description": "Retrieve historical organization phish-prone percentage and risk score trend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/risk_score_history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full": {
+            "type": "boolean",
+            "description": "Return complete monthly history"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_phish_security_tests",
+      "title": "List phishing test click metrics",
+      "description": "Inspect delivered, opened, clicked, and phish-alert reported counts per PST.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phishing/security_tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Optional campaign ID filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_user_risk_history",
+      "title": "Fetch employee risk score history",
+      "description": "Retrieve an employee's individual KnowBe4 security awareness risk trajectory.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}/risk_score_history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "KnowBe4 user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kb4_groups",
+      "title": "List KnowBe4 training groups",
+      "description": "Retrieve synced department groups and group-level phish-prone percentages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://us.api.knowbe4.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

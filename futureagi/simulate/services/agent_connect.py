@@ -24,9 +24,12 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.serializers.harness_job import SETTLED_PROVIDER_CONNECTORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    _connector_agent_type,
     advisory_xact_lock,
+    connector_provider,
     create_agent_version,
     uploaded_fingerprint,
 )
@@ -279,7 +282,41 @@ def _require_reading() -> None:
 
 
 SCAN_CONTENT_KEY = "content_key"
+SCAN_CACHE_VERSION = "v2"
 SCAN_REUSE_DAYS = 7
+
+
+def _scan_runtime_key() -> str | None:
+    """Pinned sandbox runtime identity for scan cache isolation, or ``None`` if unpinned."""
+    from simulate.services.hosted_sandbox.base import SandboxProviderConfigurationError
+    from simulate.services.hosted_sandbox.factory import (
+        sandbox_provider_name,
+        sandbox_runtime_policy,
+    )
+
+    if str(getattr(settings, "ALK_HOSTED_SOURCE_OVERLAY", "") or "").strip():
+        logger.info("agent_scan_content_key_unavailable", reason="source_overlay")
+        return None
+    try:
+        provider = sandbox_provider_name().strip()
+        policy = sandbox_runtime_policy()
+    except SandboxProviderConfigurationError:
+        logger.info("agent_scan_content_key_unavailable", reason="runtime_provider")
+        return None
+    name = str(policy.name or "").strip()
+    build = str(policy.digest or "").strip()
+    if (
+        policy.permits_unpinned_parallelism
+        or not name
+        or (provider == "e2b" and not build)
+    ):
+        logger.info(
+            "agent_scan_content_key_unavailable",
+            reason="runtime_unpinned",
+            provider=provider,
+        )
+        return None
+    return f"{provider}|{name}|{build}"
 
 
 def _scan_content_key(
@@ -287,6 +324,9 @@ def _scan_content_key(
 ) -> str | None:
     """The same code gets the same key, whichever page or upload sent it: a GitHub
     commit and folder, or the file contents of an upload."""
+    runtime = _scan_runtime_key()
+    if runtime is None:
+        return None
     folder = _subfolder(source)
     if source.get("kind") == "github":
         commit = str(source.get("commit_sha") or "")
@@ -303,7 +343,7 @@ def _scan_content_key(
         if not commit:
             return None
         repository = str(source.get("repository") or "").lower()
-        return f"github:{repository}:{commit}:{folder}"
+        return f"{SCAN_CACHE_VERSION}:{runtime}:github:{repository}:{commit}:{folder}"
     if source.get("kind") != "archive":
         return None
     import hashlib
@@ -326,7 +366,7 @@ def _scan_content_key(
         logger.info("agent_scan_content_key_unavailable")
         return None
     body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
-    return f"archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+    return f"{SCAN_CACHE_VERSION}:{runtime}:archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
 
 
 def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:
@@ -346,6 +386,71 @@ def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan
     )
 
 
+def _warm_scan_archive(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> bytes | None:
+    """Return an already-stored archive for ``source`` without triggering a cold git clone."""
+    kind = source.get("kind")
+    if kind == "archive":
+        artifact_id = source.get("archive_artifact_id")
+        if not artifact_id:
+            return None
+        from simulate.services.hosted_harness_gateway import load_source_archive
+
+        return load_source_archive(organization_id, artifact_id)
+    if kind == "github":
+        pinned_commit = str(source.get("commit_sha") or "").strip().lower()
+        repository = str(source.get("repository") or "").strip()
+        if not pinned_commit or not repository:
+            return None
+        from simulate.services.code_archives import stored_commit_archive
+
+        return stored_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=repository,
+            commit_sha=pinned_commit,
+        )
+    return None
+
+
+def _inspect_scan_source(organization, workspace, source: Mapping[str, Any]) -> None:
+    """When static source inspection is enabled and a warm/stored archive is
+    available, refuse blocked sources (such as unsupported languages or
+    committed secrets) before creating a scan or launching a scan sandbox.
+    Cold uncached GitHub scans are inspected asynchronously in ``scan_source``
+    right after acquisition so ``start_scan`` never blocks HTTP on a git clone."""
+    if not getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        return
+    if source.get("kind") not in {"github", "archive"}:
+        return
+    archive = _warm_scan_archive(
+        organization.id, getattr(workspace, "id", None), source
+    )
+    if archive is None:
+        return
+    from simulate.services.harness_source_inspection import (
+        blocker_error_message,
+        inspect_source,
+    )
+
+    inspection = inspect_source(archive, subfolder=source.get("subfolder"))
+    blocker = inspection.first_blocker
+    if blocker is not None:
+        raise HostedHarnessError(
+            blocker.reason_code or "source_folder_unusable",
+            blocker_error_message(blocker),
+            status_code=422,
+            details={
+                "attribution": blocker.attribution,
+                "reason_code": blocker.reason_code,
+                "evidence": [
+                    {"path": path, "line": line} for path, line in blocker.evidence
+                ],
+            },
+        )
+
+
 def start_scan(
     *, organization, workspace, user, source: Mapping[str, Any]
 ) -> AgentScan:
@@ -356,6 +461,7 @@ def start_scan(
 
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, getattr(workspace, "id", None), cleaned)
+    _inspect_scan_source(organization, workspace, cleaned)
     content_key = _scan_content_key(
         organization.id, getattr(workspace, "id", None), cleaned
     )
@@ -708,6 +814,7 @@ def connect_checked_source(
     required_names: Iterable[str] | None = None,
     found_checked: bool = False,
     required_choices: Iterable[Iterable[str]] | None = None,
+    connector: str = "auto",
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -718,6 +825,10 @@ def connect_checked_source(
     while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
+    normalized = str(connector or "auto").strip().lower()
+    stored_connector = (
+        normalized if normalized in SETTLED_PROVIDER_CONNECTORS else "auto"
+    )
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
@@ -746,7 +857,12 @@ def connect_checked_source(
                     organization=organization,
                     workspace=workspace,
                     agent_name=str(name).strip()[:255],
-                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    agent_type=_connector_agent_type(stored_connector),
+                    provider=(
+                        None
+                        if stored_connector == "auto"
+                        else connector_provider(stored_connector)
+                    ),
                     inbound=True,
                     description="",
                     found_checked_at=timezone.now() if found_checked else None,
@@ -757,7 +873,7 @@ def connect_checked_source(
                     env=None,
                     source=source,
                     agent_payload={
-                        "connector": "auto",
+                        "connector": stored_connector,
                         "config": {},
                         "definition_owner": CONNECTED_OWNER,
                         **({"entry": source["entry"]} if source.get("entry") else {}),

@@ -63,12 +63,20 @@ const keyText = (failure, label, keysShown) => {
   return failureText(failure);
 };
 
+export const stillCheckingText = (label, checkStep) =>
+  `${label} is still being ${checkStep === "reading" ? "read" : "checked"}. This updates on its own.`;
+
+export const readByEnvironmentText = (label, environmentName) =>
+  `${label} is still being read for the environment "${environmentName}". This updates on its own.`;
+
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
-    const verb = version?.checkStep === "reading" ? "read" : "checked";
+    const label = version?.label ?? "This version";
     return {
-      text: `${version?.label ?? "This version"} is still being ${verb}. This updates on its own.`,
+      text: version?.readingEnvironment
+        ? readByEnvironmentText(label, version.readingEnvironment.name)
+        : stillCheckingText(label, version?.checkStep),
       action: null,
     };
   }
@@ -88,7 +96,7 @@ function versionFix(check, ctx) {
   if (state === null) {
     return newVersion
       ? {
-          text: `${label} was saved before versions were checked, so it can't be built. Make a new version.`,
+          text: `${label} has no checked settings to build from, so it can't be built. Make a new version.`,
           action: FIX.NEW_VERSION,
         }
       : { text: `${sentence(check.message)} ${CONTACT}`, action: null };

@@ -9,6 +9,10 @@ import { paths } from "src/routes/paths";
 import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
+import {
+  unsavedScenarioCount,
+  useDrafts,
+} from "src/api/simulate-environments/versions";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
 import WorldPanel from "./world/WorldPanel";
@@ -129,6 +133,11 @@ export default function WorkspacePanels({
     isLoading: fixesLoading,
     error: fixesError,
   } = useEnvironmentFixRuns(env?.id);
+  // Scenarios waiting unsaved, beside the saved count on the tab and the Overview.
+  const { data: drafts } = useDrafts(env?.id, {
+    enabled: Boolean(env?.versioning?.enabled),
+  });
+  const unsavedScenarios = unsavedScenarioCount(drafts, counts?.scenarios);
   const showImprovements =
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
@@ -193,6 +202,12 @@ export default function WorkspacePanels({
     (activeGroup.kids.length > 1 || activeGroup.kids[0].id !== activeGroup.id);
 
   const openRun = (run) => {
+    if (run.adaptationJobId) {
+      navigate(
+        paths.dashboard.simulate.environments.adaptation(run.adaptationJobId),
+      );
+      return;
+    }
     const runTestId = env?.platform?.runTestId;
     if (!runTestId || !run?.executionId) return;
     navigate(
@@ -387,7 +402,9 @@ export default function WorkspacePanels({
             onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
-            counts={overviewCounts}
+            counts={
+              overviewCounts && { ...overviewCounts, unsavedScenarios }
+            }
             backedWorld={overviewWorld}
             onFork={onFork}
             buildMode={buildMode}
@@ -422,6 +439,7 @@ export default function WorkspacePanels({
           label={label}
           small={small}
           count={badge && !allWaiting ? badgeCount(badge) : null}
+          unsaved={badge === "scenarios" ? unsavedScenarios : 0}
           gaps={gaps}
         />
       </Box>
@@ -459,6 +477,10 @@ export default function WorkspacePanels({
             <Tab
               key={g.id}
               value={g.id}
+              disabled={
+                Boolean(env.adaptationJobId) &&
+                !g.kids.some((t) => t.id === "runs")
+              }
               label={tabLabel(g.label, g.kids, g.badge)}
             />
           ))}
@@ -466,6 +488,7 @@ export default function WorkspacePanels({
         <IconButton
           size="small"
           aria-label="Settings"
+          disabled={Boolean(env.adaptationJobId)}
           aria-pressed={settingsOpen}
           onClick={() => setSettingsOpen(true)}
           sx={{
@@ -563,6 +586,7 @@ WorkspacePanels.propTypes = {
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
     benchmarkRelease: PropTypes.object,
+    adaptationJobId: PropTypes.string,
   }).isRequired,
   envState: PropTypes.shape({
     agent: PropTypes.shape({ name: PropTypes.string }),

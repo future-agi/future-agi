@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ironclad"
+version: "1.0.0"
+name: "Ironclad CLM"
+description: "Enterprise CLM automating contract intake, redlining, approvals, and executed repositories."
+vendor:
+  name: "Ironclad"
+  domains:
+    - "ironcladapp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "legal-ops"
+tags:
+  - "ironclad"
+  - "workflows"
+  - "redlining"
+  - "clickwrap"
+docsUrl: "https://developer.ironcladapp.com/reference/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ironcladapp.com/reference/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

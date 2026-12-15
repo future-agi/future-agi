@@ -1,7 +1,5 @@
 import { apiPath, assert } from "../lib/api-client.mjs";
 
-let publicApiRequestCounter = 0;
-
 export const publicApiJourneys = [
   {
     id: "MCP-OAUTH-001",
@@ -5985,7 +5983,6 @@ export const publicApiJourneys = [
 
 async function request(apiBase, method, pathName, body, options = {}) {
   const headers = {
-    "X-Forwarded-For": nextPublicApiClientIp(),
     ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     ...(options.headers || {}),
   };
@@ -6002,14 +5999,6 @@ async function request(apiBase, method, pathName, body, options = {}) {
     contentType: response.headers.get("content-type") || "",
     location: response.headers.get("location") || "",
   };
-}
-
-function nextPublicApiClientIp() {
-  publicApiRequestCounter += 1;
-  const secondOctet = 64 + (publicApiRequestCounter % 64);
-  const thirdOctet = Math.floor(publicApiRequestCounter / 64) % 256;
-  const fourthOctet = (publicApiRequestCounter % 253) + 1;
-  return `198.${secondOctet}.${thirdOctet}.${fourthOctet}`;
 }
 
 function parseBody(text) {

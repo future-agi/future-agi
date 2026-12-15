@@ -68,6 +68,11 @@ class AgentVersionLibrarySkillSerializer(serializers.Serializer):
     attached_at = serializers.DateTimeField(read_only=True)
 
 
+class AgentVersionReadingEnvironmentSerializer(serializers.Serializer):
+    id = serializers.CharField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class VersionCheckFields(serializers.Serializer):
     """Where a version's check stands, from the side rows and environment counts
     in the serializer's context (``version_list_context``)."""
@@ -78,6 +83,7 @@ class VersionCheckFields(serializers.Serializer):
     check_failure = serializers.SerializerMethodField()
     check_started_at = serializers.SerializerMethodField()
     environments_count = serializers.SerializerMethodField()
+    reading_environment = serializers.SerializerMethodField()
 
     def _runtime(self, obj):
         return (self.context.get("runtimes") or {}).get(obj.id)
@@ -127,6 +133,13 @@ class VersionCheckFields(serializers.Serializer):
     def get_environments_count(self, obj) -> int:
         return int((self.context.get("environments_count") or {}).get(obj.id, 0))
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionReadingEnvironmentSerializer(allow_null=True)
+    )
+    def get_reading_environment(self, obj) -> dict | None:
+        """The environment still reading this version; nothing is built from it until the read finishes."""
+        return (self.context.get("reading_environments") or {}).get(str(obj.id))
+
 
 class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerializer):
     """
@@ -174,6 +187,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "check_failure",
             "check_started_at",
             "environments_count",
+            "reading_environment",
             "created_at",
             "updated_at",
         ]
@@ -319,6 +333,7 @@ class AgentVersionListResponseSerializer(
             "check_failure",
             "check_started_at",
             "environments_count",
+            "reading_environment",
             "source",
             "library_skills",
             "created_at",

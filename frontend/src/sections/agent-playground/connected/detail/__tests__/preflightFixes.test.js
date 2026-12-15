@@ -61,6 +61,27 @@ describe("checkFix", () => {
     });
   });
 
+  it("waits on a version another environment is still reading", () => {
+    const fix = checkFix(
+      { name: "version", status: "in_progress", message: "x" },
+      ctx({
+        check: "passed",
+        readingEnvironment: { id: "env-1", name: "Checkout read" },
+      }),
+    );
+    expect(fix).toEqual({
+      text: 'v2 is still being read for the environment "Checkout read". This updates on its own.',
+      action: null,
+    });
+  });
+
+  it("says an unchecked version has no checked settings", () => {
+    expect(checkFix(blocked, ctx({ check: null }))).toEqual({
+      text: "v2 has no checked settings to build from, so it can't be built. Make a new version.",
+      action: FIX.NEW_VERSION,
+    });
+  });
+
   it("only points below when the keys form is shown", () => {
     const failure = {
       code: "credentials_missing",

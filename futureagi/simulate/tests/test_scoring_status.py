@@ -2834,6 +2834,82 @@ def test_detail_carries_scoring_fields(auth_client, run_test, eval_template):
 
 
 @pytest.mark.django_db
+def test_detail_matches_list_failure_and_outcome_reason_fields(auth_client, run_test):
+    """Call detail carries the same failure_code, failure_domain, and outcome_reason
+    as the call list row so links to refused or failed calls match the run table."""
+    now = timezone.now()
+    run = _run(run_test, TestExecution.ExecutionStatus.COMPLETED, completed_at=now)
+    refused = _call(
+        run,
+        status=CallExecution.CallStatus.FAILED,
+        metadata={
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "reason": "Stopped before it started: credit limit reached.",
+                "failure": {
+                    "domain": "platform_sync",
+                    "code": "usage_exhausted",
+                },
+            }
+        },
+        completed_at=now,
+    )
+    broken_check = _call(
+        run,
+        status=CallExecution.CallStatus.FAILED,
+        metadata={
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "failure": {
+                    "domain": "simulator",
+                    "code": "check_broken",
+                },
+            }
+        },
+        completed_at=now,
+    )
+    clean = _call(
+        run,
+        status=CallExecution.CallStatus.COMPLETED,
+        metadata={"eval_completed": True},
+        completed_at=now,
+    )
+
+    list_resp = auth_client.get(_calls_url(run))
+    assert list_resp.status_code == 200, list_resp.content
+    rows = {row["id"]: row for row in list_resp.json()["results"]}
+
+    for call in (refused, broken_check, clean):
+        detail_resp = auth_client.get(f"/simulate/v3/call-executions/{call.id}/")
+        assert detail_resp.status_code == 200, detail_resp.content
+        detail = detail_resp.json()
+        row = rows[str(call.id)]
+        for field in ("failure_code", "failure_domain", "outcome_reason"):
+            assert detail[field] == row[field], (call.id, field)
+
+    refused_detail = auth_client.get(
+        f"/simulate/v3/call-executions/{refused.id}/"
+    ).json()
+    assert refused_detail["failure_code"] == "usage_exhausted"
+    assert refused_detail["failure_domain"] == "platform_sync"
+    assert (
+        refused_detail["outcome_reason"]
+        == "Stopped before it started: credit limit reached."
+    )
+
+    broken_detail = auth_client.get(
+        f"/simulate/v3/call-executions/{broken_check.id}/"
+    ).json()
+    assert broken_detail["failure_code"] == "check_broken"
+    assert broken_detail["failure_domain"] == "grading"
+
+    clean_detail = auth_client.get(f"/simulate/v3/call-executions/{clean.id}/").json()
+    assert clean_detail["failure_code"] is None
+    assert clean_detail["failure_domain"] is None
+    assert clean_detail["outcome_reason"] is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "case",
     [
@@ -5013,3 +5089,112 @@ def test_sweeper_puts_back_a_harness_result_a_lost_regrade_held(
         for line in logs
         if line["event"] == "simulate_scoring_harness_result_restored"
     ] == [1]
+
+
+@pytest.mark.django_db
+def test_mark_eval_started_preserves_concurrent_csat_and_fails_open(
+    run_test, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from simulate.services import scoring_status
+    from simulate.services.test_executor import TestExecutor
+
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(run, metadata={})
+    stale = CallExecution.objects.get(id=call.id)
+
+    # A sibling worker stamps CSAT on the call after stale was loaded.
+    call.call_metadata = {"csat_status": "completed", EVAL_QUEUED_KEY: {"k": "t"}}
+    call.save(update_fields=["call_metadata"])
+
+    mark_eval_started = getattr(scoring_status, "mark_eval_started", None)
+    assert mark_eval_started is not None
+    mark_eval_started(stale)
+
+    stored = CallExecution.objects.get(id=call.id).call_metadata
+    assert stored["eval_started"] is True
+    assert stored["csat_status"] == "completed"
+    assert stored[EVAL_QUEUED_KEY] == {"k": "t"}
+    assert stale.call_metadata["csat_status"] == "completed"
+
+    # Already marked started -> short-circuits with zero DB lock call.
+    with patch(
+        "simulate.services.scoring_status.locked_call_metadata_update"
+    ) as locked:
+        mark_eval_started(stale)
+    locked.assert_not_called()
+
+    # Transient lock error logs a distinct warning and never aborts grading.
+    fresh = _call(run, metadata={})
+    steps = []
+    with (
+        patch("simulate.services.test_executor.close_old_connections"),
+        patch(
+            "simulate.services.scoring_status.locked_call_metadata_update",
+            side_effect=RuntimeError("database gone"),
+        ),
+        patch.object(
+            TestExecutor,
+            "_run_tool_evaluation",
+            side_effect=lambda *_: steps.append("tool"),
+        ),
+        patch.object(TestExecutor, "_check_and_update_eval_completion"),
+        capture_logs() as logs,
+    ):
+        run_test.enable_tool_evaluation = True
+        run_test.save(update_fields=["enable_tool_evaluation"])
+        TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+            fresh, eval_config_ids=[]
+        )
+
+    assert steps == ["tool"]
+    assert any(line["event"] == "simulate_eval_started_stamp_failed" for line in logs)
+
+
+@pytest.mark.django_db
+def test_locked_store_eval_row_guards_unsaved_and_none_stubs_and_rebinds_on_protected_row(
+    run_test, eval_template
+):
+    import uuid as _uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from simulate.services import scoring_status
+
+    locked_store_eval_row = getattr(scoring_status, "locked_store_eval_row", None)
+    assert locked_store_eval_row is not None
+
+    # 1. Unsaved CallExecution (_state.adding=True) never queries DB.
+    unsaved = CallExecution(id=_uuid.uuid4(), eval_outputs=None)
+    assert unsaved._state.adding is True
+    assert locked_store_eval_row(unsaved, "cfg-1", {"output": "Pass"}) is True
+    assert unsaved.eval_outputs == {"cfg-1": {"output": "Pass"}}
+
+    # 2. Non-DB stub with eval_outputs=None initializes dict and calls save once.
+    stub = SimpleNamespace(eval_outputs=None, save=MagicMock())
+    assert locked_store_eval_row(stub, "cfg-2", {"output": "Pass"}) is True
+    assert stub.eval_outputs == {"cfg-2": {"output": "Pass"}}
+    stub.save.assert_called_once_with(update_fields=["eval_outputs"])
+
+    # 3. Saved CallExecution with protected harness row: returns False, preserves
+    # DB harness verdict, and unconditionally rebinds stale in-memory eval_outputs.
+    harness_row = {
+        "name": "suite",
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+    }
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(run, eval_outputs={})
+    stale = CallExecution.objects.get(id=call.id)
+    call.eval_outputs = {"cfg-3": harness_row, "sibling": {"output": "Pass"}}
+    call.save(update_fields=["eval_outputs"])
+
+    written = locked_store_eval_row(
+        stale, "cfg-3", {"status": "Failed", "error": "error", "reason": "boom"}
+    )
+    assert written is False
+    assert stale.eval_outputs == {"cfg-3": harness_row, "sibling": {"output": "Pass"}}
+    call.refresh_from_db()
+    assert call.eval_outputs["cfg-3"] == harness_row

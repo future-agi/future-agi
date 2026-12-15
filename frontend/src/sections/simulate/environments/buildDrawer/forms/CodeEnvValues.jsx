@@ -14,7 +14,7 @@ import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
-import { ENV_ACTION_LABELS, envValuesNote } from "../../panels/preflightCopy";
+import { ENV_ACTION_LABELS, LIVEKIT_NAME, envValuesNote, livekitValuesNote } from "../../panels/preflightCopy";
 import {
   choiceKey,
   choiceNeededText,
@@ -309,6 +309,17 @@ export default function CodeEnvValues({
         })}
       </Alert>
 
+      {baseNames.some((name) => LIVEKIT_NAME.test(name)) && (
+        <Alert
+          severity="info"
+          role="note"
+          data-testid="env-livekit-note"
+          sx={{ ...T12, mb: 1 }}
+        >
+          {livekitValuesNote}
+        </Alert>
+      )}
+
       {rows.length > 0 && (
         <Box
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
@@ -389,6 +400,7 @@ export default function CodeEnvValues({
                       placeholder={secret ? "Paste the key" : "Value"}
                       autoComplete={secret ? "new-password" : "off"}
                       inputProps={{
+                        id: `env-value-${name}`,
                         spellCheck: false,
                         "aria-label": name,
                         "aria-required": required,

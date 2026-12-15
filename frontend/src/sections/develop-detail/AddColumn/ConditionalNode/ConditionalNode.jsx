@@ -25,6 +25,7 @@ import { ExtractEntitiesChild } from "../ExtractEntities/ExtractEntities";
 import { ExtractJsonKeyChild } from "../ExtractJsonKey/ExtractJsonKey";
 import { RetrievalChild } from "../Retrieval/Retrieval";
 import { ExecuteCodeChild } from "../ExecuteCode/ExecuteCode";
+import { EXECUTE_CODE_COLUMN_OFFERED } from "../common";
 import { ClassificationChild } from "../Classification/Classification";
 import { AddColumnApiCallChild } from "../AddColumnApiCall/AddColumnApiCall";
 import ConditionalInput from "./ConditionalInput";
@@ -37,15 +38,19 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import PropTypes from "prop-types";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
-const COLUMN_TYPE_OPTIONS = [
+export const buildColumnTypeOptions = (executeCodeOffered) => [
   { label: "Run Prompt", value: "run_prompt" },
   { label: "Retrieval", value: "retrieval" },
   { label: "Extract Entities", value: "extract_entities" },
   { label: "Extract JSON Key", value: "extract_json" },
-  { label: "Execute Custom Code", value: "extract_code" },
+  ...(executeCodeOffered
+    ? [{ label: "Execute Custom Code", value: "extract_code" }]
+    : []),
   { label: "Classification", value: "classification" },
   { label: "API Calls", value: "api_call" },
 ];
+
+const COLUMN_TYPE_OPTIONS = buildColumnTypeOptions(EXECUTE_CODE_COLUMN_OFFERED);
 
 const FORM_COMPONENTS = {
   run_prompt: RunPromptForm,

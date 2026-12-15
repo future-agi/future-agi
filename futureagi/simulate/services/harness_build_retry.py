@@ -30,6 +30,7 @@ from simulate.services.harness_design_review import (
     reopen_reading,
     stored_review,
 )
+from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -43,16 +44,36 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 
+def is_build_parked(job: HostedHarnessJob) -> bool:
+    """Whether ``job`` is paused waiting on a typed build question."""
+    return job.state == HostedHarnessJob.State.PARKED and bool(
+        ((job.payload or {}).get("metadata") or {}).get("build_parked")
+    )
+
+
+def resumable_parked_build(job: HostedHarnessJob) -> bool:
+    """Whether a parked build can be resumed once its open build question is answered."""
+    return (
+        job.environment_id is None
+        and is_build_parked(job)
+        and not job.deleted
+        and job.cancel_requested_at is None
+    )
+
+
 def retryable(job: HostedHarnessJob) -> bool:
     """A failed environment build, not one of its runs, unless reading its agent
     failed in a way trying again won't fix; or a build the user stopped after its
-    design was approved, or that had no design to approve."""
+    design was approved, or that had no design to approve. A build parked for a
+    typed question is resumable, not retryable."""
     return (
         job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
         and not _sources_unaccepted(job)
         and not _design_unapproved(job)
+        and not is_build_parked(job)
+        and not ended_at_hold(job)
     )
 
 
@@ -140,6 +161,29 @@ def _checked_agent(job: HostedHarnessJob) -> bool:
         return False
     job.payload = {**job.payload, "agent": agent}
     return True
+
+
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse while the stopped build's gateway workflow is still returning. Its job
+    turns terminal before the workflow returns, and starting the same id again then
+    attaches to the exiting run, which launches nothing and leaves the build Queued."""
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:  # noqa: BLE001 - Temporal client errors vary by transport
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "The build could not start again; try again in a moment",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "This build is still stopping; try again in a moment",
+            status_code=409,
+        )
 
 
 def resume_point(job: HostedHarnessJob) -> ResumePoint:
@@ -240,6 +284,13 @@ def _require_retryable_job(
             "review them with the design",
             status_code=409,
         )
+    if ended_at_hold(job):
+        raise HostedHarnessError(
+            "build_retry_version_not_checked",
+            "This build's agent version never passed its check; build again"
+            " from a version that passed",
+            status_code=409,
+        )
     if _design_unapproved(job):
         raise HostedHarnessError(
             "build_retry_design_not_approved",
@@ -252,36 +303,6 @@ def _require_retryable_job(
         raise HostedHarnessError(
             "build_input_rounds_exceeded",
             f"The build paused for missing inputs more than {MAX_BUILD_INPUT_ROUNDS} times.",
-            status_code=409,
-        )
-
-
-def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
-    """Refuse to retry/resume while the prior gateway workflow is still exiting.
-
-    Starting the same workflow ID with USE_EXISTING while an earlier stop/park
-    workflow is still returning would attach to the exiting workflow instead of
-    launching the new build attempt.
-    """
-    if _reading_failed(job):
-        return
-    if not job.current_attempt_number and build_checkpoint_of(job) is None:
-        return
-    from simulate.temporal.client import hosted_harness_gateway_workflow_running
-
-    try:
-        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
-    except Exception as exc:  # noqa: BLE001 - Temporal client errors vary by transport
-        raise HostedHarnessError(
-            "scheduler_unavailable",
-            "The build could not start again; try again in a moment",
-            status_code=503,
-            retryable=True,
-        ) from exc
-    if workflow_running:
-        raise HostedHarnessError(
-            "build_still_stopping",
-            "The previous build attempt is still stopping. Try again in a moment.",
             status_code=409,
         )
 
@@ -349,6 +370,11 @@ def _queue_and_start(
     applied: AppliedBuildInputs | None = None
     orphan_key: str | None = None
 
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
@@ -383,12 +409,24 @@ def _queue_and_start(
             reopen_reading(locked)
             _read_sources_again(request, locked)
         else:
+            from simulate.services.harness_build_questions import (
+                clear_unanswered_build_questions,
+            )
+
+            # Asked before the job turns Queued, so a refusal leaves it stopped.
+            _refuse_while_workflow_exits(locked)
             # The stored job is sent again as it is: check its agent the way a
             # new build is checked, completing it only from its pinned version.
             _checked_agent(locked)
             updated_payload, orphan_key = _prepare_resume_metadata(
                 locked, point=point, start_over=start_over
             )
+            updated_meta = dict((updated_payload or {}).get("metadata") or {})
+            if clear_unanswered_build_questions(updated_meta):
+                updated_payload = {
+                    **(updated_payload or {}),
+                    "metadata": updated_meta,
+                }
             locked.payload = updated_payload
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
@@ -505,12 +543,24 @@ def retry_failed_build(
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
     # A version read as a browser agent would fail its sandbox the same way again.
     browser_gate(
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
     fail_stale_reading(job)
-    _refuse_while_workflow_exits(job)
+    from simulate.services.harness_versioning.first_build import rebase_moved_build
+
+    rebased = rebase_moved_build(job, request=request, start_over=start_over)
+    if rebased is not None:
+        if rebased.redesigned:
+            job.refresh_from_db()
+            return job, "start"
+        start_over = rebased.start_over
     locked, point, _ = _queue_and_start(
         job,
         user=user,
@@ -566,3 +616,158 @@ def resume_build_with_inputs(
     if applied is None:  # pragma: no cover - probed is always non-None here
         raise RuntimeError("persist_build_inputs did not return AppliedBuildInputs")
     return locked, point, applied
+
+
+def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
+    """Whether the attempt that parked this build has not yet verified sandbox cleanup."""
+    from simulate.models import HostedHarnessAttempt
+
+    parked = ((job.payload or {}).get("metadata") or {}).get("build_parked") or {}
+    attempt_number = parked.get("attempt_number", job.current_attempt_number)
+    return HostedHarnessAttempt._base_manager.filter(
+        job_id=job.id,
+        attempt_number=attempt_number,
+        cleanup_verified_at__isnull=True,
+    ).exists()
+
+
+def resume_parked_build(
+    job: HostedHarnessJob, *, base_url: str | None = None
+) -> HostedHarnessJob:
+    """Resume a build paused on a typed build question (PLAT-3 §6.4).
+
+    Modelled on ``harness_releases.continue_customization``: locks the row, requires
+    ``PARKED`` with ``metadata.build_parked``, refuses while the parked attempt's
+    sandbox cleanup is still in flight, and enqueues the gateway workflow with
+    ``resume_point="checks"`` so ``/work/authoring.tar.gz`` and ``build_inputs`` are
+    uploaded on relaunch.
+    """
+    from simulate.models import HostedHarnessConversation
+    from simulate.services.harness_usage import require_harness_authoring
+    from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+    require_harness_authoring(str(job.organization_id))
+    resolved_base_url = base_url or _public_base_url(None)
+    previous_blocking: dict[str, Any] | None = None
+    previous_conv_state: str | None = None
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        if locked.environment_id is not None:
+            raise HostedHarnessError(
+                "build_resume_not_a_build",
+                "Only an environment's build can be resumed.",
+                status_code=409,
+            )
+        metadata = dict((locked.payload or {}).get("metadata") or {})
+        if (
+            locked.state != HostedHarnessJob.State.PARKED
+            or not metadata.get("build_parked")
+            or locked.deleted
+            or locked.cancel_requested_at is not None
+        ):
+            raise HostedHarnessError(
+                "build_not_parked",
+                "This build is not paused waiting for an answer.",
+                status_code=409,
+            )
+        if _parked_attempt_stopping(locked):
+            raise HostedHarnessError(
+                "build_still_stopping",
+                "This build is still pausing. Try again in a moment.",
+                status_code=409,
+                retryable=True,
+            )
+
+        previous_payload = dict(locked.payload or {})
+        previous_stage = locked.current_stage
+        point: ResumePoint = resume_point(locked)
+        metadata.pop("build_parked", None)
+        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata["resume_point"] = point
+        locked.payload = {**previous_payload, "metadata": metadata}
+        locked.state = HostedHarnessJob.State.QUEUED
+        locked.current_stage = "queued"
+        locked.failure = None
+        locked.terminal_at = None
+        locked.cancel_requested_at = None
+        locked.cancel_reason = None
+        locked.save(
+            update_fields=[
+                "payload",
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "cancel_requested_at",
+                "cancel_reason",
+                "updated_at",
+            ]
+        )
+        conv = (
+            HostedHarnessConversation._base_manager.select_for_update()
+            .filter(job=locked)
+            .first()
+        )
+        if conv is not None:
+            previous_blocking = (
+                dict(conv.blocking_input)
+                if isinstance(conv.blocking_input, dict)
+                else None
+            )
+            previous_conv_state = conv.state
+            conv.blocking_input = None
+            conv.state = HostedHarnessConversation.State.RESPONDING
+            conv.save(update_fields=["blocking_input", "state", "updated_at"])
+
+    retry = (locked.payload or {}).get("retry") or {}
+    try:
+        start_hosted_harness_gateway_workflow(
+            str(locked.id),
+            resolved_base_url,
+            int(retry.get("max_infrastructure_attempts", 3)),
+            float(retry.get("initial_backoff_seconds", 5)),
+            float(retry.get("max_backoff_seconds", 60)),
+        )
+    except Exception as exc:
+        with transaction.atomic():
+            reverted = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=locked.id
+            )
+            if reverted.state == HostedHarnessJob.State.QUEUED:
+                reverted.payload = previous_payload
+                reverted.state = HostedHarnessJob.State.PARKED
+                reverted.current_stage = previous_stage
+                reverted.save(
+                    update_fields=["payload", "state", "current_stage", "updated_at"]
+                )
+                if previous_blocking is not None or previous_conv_state is not None:
+                    HostedHarnessConversation.no_workspace_objects.filter(
+                        job=reverted
+                    ).update(
+                        blocking_input=previous_blocking,
+                        state=previous_conv_state
+                        or HostedHarnessConversation.State.WAITING_FOR_USER,
+                        updated_at=timezone.now(),
+                    )
+        logger.warning(
+            "hosted_parked_build_resume_not_started",
+            environment_id=str(locked.id),
+            exc_info=True,
+        )
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "The build could not resume; try again in a moment",
+            status_code=503,
+        ) from exc
+
+    for attr in ("payload", "state", "current_stage", "failure", "terminal_at"):
+        setattr(job, attr, getattr(locked, attr))
+    logger.info(
+        "hosted_parked_build_resumed",
+        environment_id=str(locked.id),
+        resume_from=point,
+    )
+    return locked

@@ -1513,3 +1513,37 @@ describe("scenarioSubGoals", () => {
     expect(goal.trials).toBeUndefined();
   });
 });
+
+
+describe("personaAttribution mapping", () => {
+  it("maps backend persona_attribution onto task.personaAttribution for CallHeadline", async () => {
+    const { mapCallRow, taskFromCallDetail } = await import("../runCalls");
+    expect(
+      mapCallRow({
+        id: "c-map",
+        scenario: "Refund",
+        persona: "Zoltan",
+        persona_attribution: "mapped",
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("mapped");
+    expect(
+      mapCallRow({
+        id: "c-unk",
+        scenario: "Refund",
+        persona: "Unknown persona",
+        call_metadata: { persona_attribution: "unknown" },
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("unknown");
+    expect(
+      taskFromCallDetail({
+        id: "c-det",
+        scenario: "Refund",
+        persona: "Zoltan",
+        persona_attribution: "mapped",
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("mapped");
+  });
+});

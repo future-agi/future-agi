@@ -60,7 +60,13 @@ import {
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
-import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
+import {
+  ACTIVE_EXECUTION_STATUSES,
+  formatQueuePosition,
+  formatWaitDuration,
+  runColorValue,
+  waitingCapacityLabel,
+} from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -261,6 +267,7 @@ export default function RunDetail({
     identity,
     stats,
     liveWebMetrics: runLiveWebMetrics,
+    hasStepTrajectories,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
@@ -277,6 +284,8 @@ export default function RunDetail({
   );
   const showLiveWebMetrics =
     measuredPassRate != null || botChallengeRate != null;
+  // RLDS and SFT read step trajectories; a run without any offers only CSV.
+  const showTrajectoryExports = hasStepTrajectories === true;
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
@@ -497,8 +506,8 @@ export default function RunDetail({
       // What the table shows: its search and filters.
       await exportRunResults(executionId, tableQuery, { format });
       enqueueSnackbar("Run export downloaded", { variant: "success" });
-    } catch {
-      enqueueSnackbar("Run export could not be generated", {
+    } catch (error) {
+      enqueueSnackbar(await exportErrorMessage(error), {
         variant: "error",
       });
     } finally {
@@ -612,7 +621,11 @@ export default function RunDetail({
               />
             )}
             {status && (
-              <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+              <StatusChip
+                status={status}
+                label={waitingCapacityLabel(status, identity?.capacityQueue)}
+                tip={stopTipOf(identity?.stop)}
+              />
             )}
             <ReliabilityHeadline
               executionId={executionId}
@@ -662,7 +675,7 @@ export default function RunDetail({
             {showRunCost && (
               <Tooltip
                 arrow
-                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+                title="Credits used at standard rates, before included plan allowances. Click to view breakdown."
               >
                 <ButtonBase
                   data-testid="run-header-cost"
@@ -834,32 +847,36 @@ export default function RunDetail({
                 secondary="Filtered calls and evaluation scores as CSV"
               />
             </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("rlds_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:database-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export RLDS (JSONL)"
-                secondary="Step-level visual trajectories as RLDS JSONL"
-              />
-            </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("sft_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:chat-square-code-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export SFT (JSONL)"
-                secondary="Measured episodes formatted for supervised fine-tuning"
-              />
-            </MenuItem>
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("rlds_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:database-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export RLDS (JSONL)"
+                  secondary="Step-level visual trajectories as RLDS JSONL"
+                />
+              </MenuItem>
+            )}
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("sft_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:chat-square-code-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export SFT (JSONL)"
+                  secondary="Measured episodes formatted for supervised fine-tuning"
+                />
+              </MenuItem>
+            )}
           </Menu>
           {resumeState?.resumable &&
             (fixRun ||
@@ -1022,6 +1039,63 @@ export default function RunDetail({
         />
       )}
 
+      {status === "waiting_for_capacity" &&
+        !stopNotice?.live &&
+        (() => {
+          const cq = identity?.capacityQueue;
+          const posText = formatQueuePosition(cq?.position);
+          if (cq?.wait_exceeded === true) {
+            const durationText = formatWaitDuration(cq?.max_wait_seconds);
+            const prefix = durationText
+              ? `Waiting longer than expected (over ${durationText})`
+              : "Waiting longer than expected";
+            const message = posText
+              ? `${prefix} — ${posText}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`
+              : `${prefix}. Your run is still in line and will start automatically when capacity frees up, or you can stop it to cancel.`;
+            return (
+              <Alert
+                severity="warning"
+                data-testid="run-capacity-queue-notice"
+                icon={<Iconify icon="solar:clock-circle-linear" width={18} />}
+                sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
+              >
+                <Box
+                  component="span"
+                  data-testid="run-capacity-wait-exceeded-notice"
+                >
+                  {message}
+                </Box>
+              </Alert>
+            );
+          }
+          const message =
+            cq?.reason === "org_capacity"
+              ? posText
+                ? `Waiting for capacity — ${posText} for your organization. Your run will start automatically when a slot frees up.`
+                : "Waiting for capacity for your organization. Your run will start automatically when a slot frees up."
+              : posText
+                ? `Waiting for capacity — ${posText}. Your run will start automatically when a sandbox frees up.`
+                : "Waiting for capacity. Your run will start automatically when a sandbox frees up.";
+          return (
+            <Typography
+              data-testid="run-capacity-queue-notice"
+              sx={{
+                mx: 2,
+                mt: 1.5,
+                px: 1.5,
+                py: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                typography: "s2",
+                color: "text.secondary",
+                flexShrink: 0,
+              }}
+            >
+              {message}
+            </Typography>
+          );
+        })()}
       {stopNotice?.live && (
         <Typography
           data-testid="run-stop-notice"
@@ -1481,6 +1555,46 @@ RunDetail.propTypes = {
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
 };
+
+async function exportErrorMessage(error) {
+  const fallback = "Run export could not be generated";
+  const data = error?.response?.data;
+  try {
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      const raw =
+        typeof data.text === "function"
+          ? await data.text()
+          : await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsText(data);
+            });
+      const parsed = JSON.parse(raw);
+      const msg = parsed?.detail || parsed?.message || parsed?.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    } else if (data && typeof data === "object") {
+      const msg = data.detail || data.message || data.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    }
+  } catch {
+    return fallback;
+  }
+  if (error && typeof error === "object") {
+    const explicit = error.detail || error.error;
+    if (typeof explicit === "string" && explicit.trim()) {
+      return explicit.trim();
+    }
+    if (
+      !(error instanceof Error) &&
+      typeof error.message === "string" &&
+      error.message.trim()
+    ) {
+      return error.message.trim();
+    }
+  }
+  return fallback;
+}
 
 function stopNoticeOf(identity, live) {
   const stop = identity?.stop;
