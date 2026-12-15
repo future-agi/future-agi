@@ -12,11 +12,12 @@ import (
 
 func TestLocalKeyedBatchRefusesRetryAfterExpiry(t *testing.T) {
 	var calls atomic.Int32
-	handler := func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	handler := func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
 		calls.Add(1)
-		return &models.ChatCompletionResponse{ID: "resp-1"}, nil
+		return &models.ChatCompletionResponse{ID: "resp-1"}, nil, nil
 	}
-	p := NewProcessor(handler, 20*time.Millisecond)
+	p := NewProcessor(handler)
+	p.retention = 20 * time.Millisecond
 	defer p.Stop()
 
 	reqs := []*models.ChatCompletionRequest{{Model: "gpt-4o"}}

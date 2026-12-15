@@ -2,29 +2,41 @@ package accountpool
 
 import (
 	"context"
-	"encoding/json"
+	"io"
 	"net/http"
-	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 
 func TestUpdateAccountNullOrBlankScopePreservesStoredScope(t *testing.T) {
 	vault, err := NewVault("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	mgr := NewManager(NewMemoryStore(), vault, NewQuotaTracker(), nil)
+	store, err := NewFileStore(filepath.Join(t.TempDir(), "pools.json"))
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	mgr, err := NewManager(vault, store, nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
 	admin := Caller{WorkspaceID: "ws-scope", UserID: "admin-1", IsAdmin: true}
 
 	created, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "Shared Pool Key",
-		AuthType: AuthTypeAPIKey,
-		Scope:    ScopeWorkspacePool,
-		Models:   []string{"gpt-4o"},
-		Credentials: CredentialMaterial{
-			APIKey: "sk-test-scope-preserve-1234",
-		},
+		Provider:         "openai",
+		Label:            "Shared Pool Key",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		Models:           []string{"gpt-4o"},
+		OAuthAccessToken: "tok-scope-preserve-1234",
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
@@ -47,7 +59,7 @@ func TestUpdateAccountNullOrBlankScopePreservesStoredScope(t *testing.T) {
 	}
 
 	// PATCH with scope: "" leaves stored scope unchanged.
-	empty := ""
+	empty := Scope("")
 	updated, err = mgr.UpdateAccount(admin, created.ID, UpdateAccountRequest{
 		Scope: &empty,
 	})
@@ -64,29 +76,32 @@ func TestRefreshSingleAccountClearsReauthRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": []map[string]any{
-				{"id": "gpt-4o"},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	mgr := NewManager(NewMemoryStore(), vault, NewQuotaTracker(), nil)
-	mgr.allowLoopbackModelsProbe = true
+	store, err := NewFileStore(filepath.Join(t.TempDir(), "pools.json"))
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	mgr, err := NewManager(vault, store, nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	mgr.refreshClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"gpt-4o"}]}`)),
+				Request:    req,
+			}, nil
+		}),
+	}
 	admin := Caller{WorkspaceID: "ws-reauth", UserID: "admin-1", IsAdmin: true}
 
 	created, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider: "openai",
-		Label:    "OAuth Account",
-		AuthType: AuthTypeOAuthCodex,
-		Scope:    ScopeWorkspacePool,
-		BaseURL:  srv.URL,
-		Credentials: CredentialMaterial{
-			AccessToken: "tok-valid-access-1234",
-		},
+		Provider:         "openrouter",
+		Label:            "OAuth Account",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "tok-valid-access-1234",
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)

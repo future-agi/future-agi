@@ -762,7 +762,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
-		if req.Scope != nil && strings.TrimSpace(*req.Scope) != "" {
+		if req.Scope != nil && strings.TrimSpace(string(*req.Scope)) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
