@@ -789,7 +789,7 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             f"Completed processing batch of {len(row_ids)} rows for column {column_id}"
         )
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - task boundary; sanitized log
         logger.error(
             "process_eval_batch_async_task_failed",
             column_id=str(column_id),

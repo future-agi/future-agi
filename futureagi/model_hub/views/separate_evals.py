@@ -5799,7 +5799,7 @@ def _persist_composite_evaluation(
             )
 
         return str(parent_row.id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort persistence boundary; sanitized log
         logger.error(
             "composite_evaluation_persist_failed",
             error_type=type(exc).__name__,
@@ -5949,7 +5949,7 @@ class CompositeEvalExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
             logger.error(
                 "composite_eval_execute_failed",
                 error_type=type(exc).__name__,
@@ -6135,7 +6135,7 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
             logger.error(
                 "composite_eval_adhoc_execute_failed",
                 error_type=type(exc).__name__,
