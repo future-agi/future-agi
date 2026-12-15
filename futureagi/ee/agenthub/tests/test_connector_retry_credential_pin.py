@@ -15,6 +15,8 @@ def _make_connector(*, server_url: str, transport: str, api_key: str, tool_name:
         server_url=server_url,
         transport=transport,
         auth_type="api_key",
+        auth_header_name="Authorization",
+        auth_header_value=f"Bearer {api_key}",
         auth_config={"api_key": api_key},
         oauth_access_token="",
         oauth_refresh_token="",
