@@ -58,8 +58,14 @@ CREDIT_EVENTS = [BillingEventType.JEV_EVALUATOR.value, insights_billing.EVENT]
 
 # On Cloud a capability is the plan entitlement ``has_<id>``
 # (ee/usage/services/entitlements.py _CloudPlanResolver), read for every
-# feature that isn't OSS baseline (tfc/capabilities/service.py check).
-CLOUD_GATED = sorted(f.id for f in FEATURE_REGISTRY.values() if not f.oss_baseline)
+# feature that isn't OSS baseline (tfc/capabilities/service.py check). The
+# Omega products and readiness parts are decided by the rollout and the
+# release list before that read, so they are not plan entitlements here.
+CLOUD_GATED = sorted(
+    f.id
+    for f in FEATURE_REGISTRY.values()
+    if not f.oss_baseline and f.rollout_product is None and f.readiness_part is None
+)
 
 
 # The keys this change adds to billing.yaml.

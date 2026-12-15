@@ -1,5 +1,6 @@
 eval_id: 160
 name: ssim
+display_name: "Ssim"
 description: Computes Structural Similarity Index (SSIM) between two images. Measures perceptual similarity based on luminance,
   contrast, and structure. Score ranges from 0 (completely different) to 1 (identical).
 criteria: Measures perceptual image similarity using luminance, contrast, and structural components.
