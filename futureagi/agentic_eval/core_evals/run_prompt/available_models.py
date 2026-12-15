@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
@@ -2723,7 +2723,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["High-stakes reasoning", "Software architecture", "Research"],
         "cutoff": "11-2026",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 15, "output_per_1M_tokens": 75},
+        "pricing": {"input_per_1M_tokens": 15.0, "output_per_1M_tokens": 75.0},
         "notes": "Anthropic Claude Mythos 5.2; 1M context window.",
     },
     {
@@ -4457,7 +4457,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10.0},
         "notes": "Google Gemini 4 Carbon flagship model; 1M context window.",
     },
     {
@@ -4493,7 +4493,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "production agents", "document processing"],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 3},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 3.0},
         "notes": "Google Gemini 4 Hydrogen model; 1M context window.",
     },
     {
