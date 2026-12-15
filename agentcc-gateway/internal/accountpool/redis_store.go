@@ -486,13 +486,13 @@ func (s *RedisStore) ensureWorkspaceIndexesErr() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), redisIndexBackfillTimeout)
 	defer cancel()
-	done, err := s.rdb.Exists(ctx, s.indexesBackfillMarkerKey()).Result()
-	if err != nil {
-		return fmt.Errorf("checking account index backfill marker: %w", err)
-	}
-	if done > 0 {
+	_, err := s.rdb.Get(ctx, s.indexesBackfillMarkerKey()).Result()
+	if err == nil {
 		s.indexesBackfilled.Store(true)
 		return nil
+	}
+	if !errors.Is(err, redis.Nil) {
+		return fmt.Errorf("checking account index backfill marker: %w", err)
 	}
 	idx, err := s.rdb.HGetAll(ctx, s.accountsIndexHashKey()).Result()
 	if err != nil {
