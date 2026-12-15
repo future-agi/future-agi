@@ -101,7 +101,9 @@ def test_warm_request_uses_one_read_and_no_writes(session, user):
     assert row.last_used_at == touched
 
 
-def test_warm_scope_rechecks_2fa(session, user, organization, django_assert_num_queries):
+def test_warm_scope_rechecks_2fa(
+    session, user, organization, django_assert_num_queries
+):
     _, authenticate = session
     authenticate()
     Organization.objects.filter(pk=organization.pk).update(require_2fa=True)
