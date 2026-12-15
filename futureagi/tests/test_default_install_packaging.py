@@ -233,7 +233,14 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
     assert gateway["user"] == "appuser"
-    assert _programs()["sandbox"]["user"] == "sandbox"
+    # The server starts as root through a scrubbed environment and drops to
+    # the sandbox uid itself, so supervisor sets no user for it.
+    sandbox_program = _programs()["sandbox"]
+    assert "user" not in sandbox_program
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups --"
+        in sandbox_program["command"]
+    )
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
@@ -381,8 +388,12 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
     sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
+    assert "user" not in sandbox
     assert sandbox["command"].startswith("/usr/bin/env -i ")
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups --"
+        in sandbox["command"]
+    )
     # No user site-packages an eval could plant code in for the server.
     assert "PYTHONNOUSERSITE=1" in sandbox["command"]
     # The only setting of the container's that the server's scrubbed
