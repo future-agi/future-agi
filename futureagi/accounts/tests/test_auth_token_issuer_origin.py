@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from accounts.authentication import decrypt_encrypted_message
+from accounts.authentication import decrypt_message
 from accounts.models.auth_token import (
     OAUTH_GITHUB_ORIGIN,
     OAUTH_GOOGLE_ORIGIN,
@@ -74,8 +74,8 @@ def test_issue_tokens_and_sos_tokens_record_family_and_origin(user):
         regular = issue_tokens(user, accept_invites=False)
         sos = start_sos_session(user, source="test")
 
-    reg_access_id = decrypt_encrypted_message(regular["access"])["id"]
-    reg_refresh_id = decrypt_encrypted_message(regular["refresh"])["id"]
+    reg_access_id = decrypt_message(regular["access"])["id"]
+    reg_refresh_id = decrypt_message(regular["refresh"])["id"]
     reg_access = AuthToken.objects.get(id=reg_access_id)
     reg_refresh = AuthToken.objects.get(id=reg_refresh_id)
     assert reg_access.auth_type == AuthTokenType.ACCESS.value
@@ -83,8 +83,8 @@ def test_issue_tokens_and_sos_tokens_record_family_and_origin(user):
     assert reg_access.refresh_family is not None
     assert reg_access.refresh_family == reg_refresh.refresh_family
 
-    sos_access_id = decrypt_encrypted_message(sos["access"])["id"]
-    sos_refresh_id = decrypt_encrypted_message(sos["refresh"])["id"]
+    sos_access_id = decrypt_message(sos["access"])["id"]
+    sos_refresh_id = decrypt_message(sos["refresh"])["id"]
     sos_access = AuthToken.objects.get(id=sos_access_id)
     sos_refresh = AuthToken.objects.get(id=sos_refresh_id)
     assert sos_access.auth_origin == SOS_ORIGIN
