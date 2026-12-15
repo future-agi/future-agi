@@ -139,6 +139,17 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
 
         self.assertIn("APP_URL=${APP_URL:-${FRONTEND_URL}}", setup_text)
 
+    def test_distributed_serving_does_not_receive_code_executor_api_token(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        match = re.search(
+            r"^  serving:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        serving_block = match.group("body")
+        self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
+
 
 if __name__ == "__main__":
     unittest.main()
