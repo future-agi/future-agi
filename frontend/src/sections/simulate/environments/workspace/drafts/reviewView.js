@@ -226,3 +226,17 @@ export const suggestedName = (changes = []) =>
     0,
     NAME_LIMIT,
   );
+
+// "Add scenario refund_late" under a "Scenarios" heading: the heading and the sign already say what and how.
+const VERB_AND_KIND =
+  /^(?:Add(?:ed)?|Remove(?:d)?|Change(?:d)?)\s+(?:scenario|rule|sub[ -]goal|tool|actor)\s+/i;
+
+/** The change's own words, without the verb and kind its group and sign already give. */
+export const titleOf = (change) => {
+  const rest = (change.summary || "").replace(VERB_AND_KIND, "");
+  return rest || change.summary;
+};
+
+/** "+" for an added change, "−" for a removed one, "~" for a changed one. */
+export const signOf = (change) =>
+  ({ added: "+", removed: "−" })[change.action] ?? "~";

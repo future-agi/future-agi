@@ -57,6 +57,17 @@ def seat_admits_workspace_admin(seat):
     )
 
 
+def admitted_seat_level(seat) -> int:
+    """Workspace level a seat admits its holder at under the strict Workspace
+    Admin rule. A seat carrying an organization role text ("Owner", "Admin")
+    cannot admit its holder as Workspace Admin and is capped at
+    WORKSPACE_MEMBER."""
+    level = int(effective_seat_level(seat))
+    if level >= Level.WORKSPACE_ADMIN and not seat_admits_workspace_admin(seat):
+        return Level.WORKSPACE_MEMBER
+    return level
+
+
 class Workspace(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
@@ -68,8 +79,14 @@ class Workspace(BaseModel):
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
     allow_production_scenarios = models.BooleanField(default=True, db_default=True)
+    # Deleting the account that created a workspace keeps the workspace and
+    # everyone's memberships in it; only this link is cleared.
     created_by = models.ForeignKey(
-        "accounts.User", on_delete=models.CASCADE, related_name="created_workspaces"
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_workspaces",
     )
 
     class Meta:
@@ -134,9 +151,10 @@ class WorkspaceMembership(BaseModel):
     )
     granted_at = models.DateTimeField(auto_now_add=True, null=True)
 
+    # Removing the inviter keeps the membership, like ``granted_by``.
     invited_by = models.ForeignKey(
         "accounts.User",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="invited_workspace_members",

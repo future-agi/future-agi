@@ -38,6 +38,9 @@ from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.evaluation_denials import record_evaluation_denial
+from simulate.services.execution_metadata import (
+    append_tool_columns_to_execution_metadata,
+)
 from simulate.services.harness_evals import effective_simulation_mapping
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -139,6 +142,25 @@ async def run_simulate_evaluations(
                 "scenario",
             ).aget(id=input.call_execution_id)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing evaluations for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunSimulateEvaluationsOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Update status to ANALYZING to indicate evaluation is in progress
             call_execution.status = CallExecution.CallStatus.ANALYZING
             await call_execution.asave(update_fields=["status"])
@@ -192,15 +214,17 @@ async def run_simulate_evaluations(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_evaluations_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunSimulateEvaluationsOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -917,15 +941,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        detached_template = metadata.get("persona_attribution") in (
-            "mapped",
-            "unknown",
-        )
-        row_id = (
-            None
-            if detached_template
-            else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
-        )
+        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -1483,8 +1499,12 @@ def _run_evaluations_standalone(
             )
         except Exception:
             pass
-        logger.error(f"Error in _run_evaluations_standalone: {str(e)}")
-        traceback.print_exc()
+        logger.error(
+            "simulate_evaluations_standalone_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
 
 # ============================================================================
@@ -1547,6 +1567,25 @@ async def run_tool_call_evaluation(
                 )
                 return RunToolCallEvaluationOutput(success=True)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing tool evaluation for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunToolCallEvaluationOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Run tool evaluation in sync context
             heartbeater.details = (
                 "running_tool_evaluation",
@@ -1579,15 +1618,17 @@ async def run_tool_call_evaluation(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_tool_call_evaluation_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunToolCallEvaluationOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1606,9 +1647,11 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
 
     from simulate.models.test_execution import CallTranscript
 
-    artifact = client_raw_data.get("artifact", {})
-    messages = artifact.get("messages", [])
-    if not messages:
+    artifact = client_raw_data.get("artifact")
+    if not isinstance(artifact, dict):
+        return
+    messages = artifact.get("messages") or []
+    if not isinstance(messages, list) or not messages:
         return
 
     transcript_records = []
@@ -1817,23 +1860,25 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
             return
 
         # PHASE 1: Build column_order
-        if not test_execution.execution_metadata:
-            test_execution.execution_metadata = {}
-
-        test_column_order = list(
-            test_execution.execution_metadata.get("column_order", [])
+        stored_meta = (
+            test_execution.execution_metadata
+            if isinstance(test_execution.execution_metadata, dict)
+            else {}
         )
+        stored_order = stored_meta.get("column_order")
+        test_column_order = list(stored_order) if isinstance(stored_order, list) else []
         # Build lookup for existing tool_evaluation columns by name.
         # Handle both new snake_case and legacy camelCase stored records.
         existing_tool_cols = {
             (col.get("column_name") or col.get("columnName")): col
             for col in test_column_order
-            if col.get("type") == "tool_evaluation"
+            if isinstance(col, dict)
+            and col.get("type") == "tool_evaluation"
             and (col.get("column_name") or col.get("columnName"))
         }
         call_column_order = []
         tool_eval_ids_map = {}
-        columns_updated = False
+        new_tool_columns: list[dict[str, object]] = []
         tool_name_counts = {}
 
         for idx, tool_call in enumerate(tool_calls_data):
@@ -1865,7 +1910,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                         "type": "tool_evaluation",
                     }
                     test_column_order.append(column_def)
-                    columns_updated = True
+                    new_tool_columns.append(column_def)
                 else:
                     column_def = existing_col
 
@@ -1889,13 +1934,15 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    f"Error initializing tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_call_init_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
-        if columns_updated:
-            test_execution.execution_metadata["column_order"] = test_column_order
-            test_execution.save(update_fields=["execution_metadata"])
+        if new_tool_columns:
+            append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
 
         if not call_execution.evaluation_data:
             call_execution.evaluation_data = {}
@@ -1935,7 +1982,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(
                     organization=organization,

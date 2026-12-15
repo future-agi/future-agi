@@ -186,8 +186,8 @@ def _authenticate_and_set_context(
         return None
 
     # Only a workspace-bound key is fixed to its stored workspace. The system
-    # key names its workspace like a person, and the acting user's access is
-    # checked for the one selected below.
+    # key uses its stored workspace when no header is sent and that workspace
+    # is usable, and otherwise chooses a workspace like an unbound key.
     bound_id = (
         org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
     )
@@ -201,8 +201,6 @@ def _authenticate_and_set_context(
             memberships__is_active=True,
             memberships__deleted=False,
         )
-    elif not target_id:
-        workspaces = workspaces.filter(is_default=True)
 
     if target_id:
         try:
@@ -210,9 +208,20 @@ def _authenticate_and_set_context(
         except (ValueError, ValidationError):
             workspace = None
     else:
-        # Prefer the default when it is accessible; otherwise use the
-        # member's first active workspace, without creating a membership.
-        workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+        workspace = (
+            workspaces.filter(pk=org_api_key.workspace_id).first()
+            if org_api_key.type == "system" and org_api_key.workspace_id is not None
+            else None
+        )
+        if workspace is None:
+            fallback = (
+                workspaces.filter(is_default=True)
+                if membership.level_or_legacy >= Level.ADMIN
+                else workspaces
+            )
+            # Prefer the default when it is accessible; otherwise use the
+            # member's first active workspace, without creating a membership.
+            workspace = fallback.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
         raise WorkspaceDenied
@@ -231,26 +240,44 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from accounts.models.workspace import Workspace
-    from mcp_server.oauth_provider import access_token_is_revoked
-    from mcp_server.oauth_utils import decrypt_oauth_token
+    from mcp_server.oauth_provider import (
+        access_token_is_active_in_cache,
+        access_token_is_revoked,
+        grant_is_revoked,
+    )
+    from mcp_server.oauth_revocation import (
+        connection_is_usable,
+        resolve_accessible_workspace,
+    )
+    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
+        return None
+    # Cache-backed SDK tokens also require their active allowlist entry, so
+    # losing a revocation marker or flushing cache never resurrects a token.
+    if payload.get("cache_backed") and not access_token_is_active_in_cache(token):
+        logger.warning(
+            "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
+        )
         return None
 
     try:
         user = (
             User.objects.all().select_related("organization").get(id=payload["user_id"])
         )
-    except User.DoesNotExist:
+    except (User.DoesNotExist, ValueError, ValidationError):
         return None
     if not user.is_active:
         logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
+        return None
+    if not session_hash_matches(user, payload.get("session_hash")):
+        logger.warning("mcp_oauth_session_hash_mismatch", user_id=str(user.id))
         return None
 
     # Resolve the tenant from the token claim, not from mutable user state: a
@@ -260,7 +287,10 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     if not org_id:
         logger.warning("mcp_oauth_missing_org_claim", user_id=str(user.id))
         return None
-    organization = Organization.objects.filter(id=org_id).first()
+    try:
+        organization = Organization.objects.filter(id=org_id).first()
+    except (ValueError, ValidationError):
+        organization = None
     if organization is None or user.get_membership_level(organization) is None:
         logger.warning(
             "mcp_oauth_org_claim_mismatch",
@@ -269,34 +299,42 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
-    workspace = None
     claimed_workspace_id = payload.get("workspace_id")
-    if claimed_workspace_id:
-        workspace = (
-            Workspace.objects.all()
-            .filter(
-                id=claimed_workspace_id,
-                organization=organization,
-                is_active=True,
-            )
-            .first()
+    workspace, workspace_ok = resolve_accessible_workspace(
+        user, organization, claimed_workspace_id
+    )
+    if not workspace_ok or workspace is None:
+        # The workspace named by the token is gone, inactive, belongs to another
+        # organization, or the user no longer has access to it. Fail closed.
+        logger.warning(
+            "mcp_oauth_workspace_claim_invalid",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(claimed_workspace_id) if claimed_workspace_id else None,
         )
-        if workspace is None:
-            # The workspace named by the token is gone, inactive, or belongs to
-            # another organization. Fail closed instead of falling back.
-            logger.warning(
-                "mcp_oauth_workspace_claim_invalid",
-                user_id=str(user.id),
-                org_id=str(organization.id),
-                workspace_id=str(claimed_workspace_id),
-            )
-            return None
-    else:
-        workspace = (
-            Workspace.objects.all()
-            .filter(organization=organization, is_default=True, is_active=True)
-            .first()
+        return None
+
+    connection_id = payload.get("connection_id")
+    connection_generation = payload.get("connection_generation")
+    api_key_id = payload.get("api_key_id")
+    if not connection_is_usable(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        require_row=bool(connection_id),
+        expected_generation=connection_generation,
+        require_generation=bool(connection_id),
+        expected_api_key_id=api_key_id,
+        expected_db_token=token if payload.get("db_backed") else None,
+    ):
+        logger.warning(
+            "mcp_oauth_connection_inactive",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(workspace.id),
         )
+        return None
 
     return _bind_context(
         MCPRequestContext(
@@ -362,6 +400,8 @@ def _enabled_tools_for_context(context: MCPRequestContext):
     connection = get_or_create_connection(
         context.user, context.organization, context.workspace
     )
+    if not connection.is_active:
+        return connection, set()
     enabled = get_enabled_tools(connection)
     if context.api_key is None:
         enabled = {
@@ -444,6 +484,23 @@ async def call_generated_tool(name: str, arguments: dict):
         tier = await sync_to_async(get_rate_limit_tier)(context.organization)
         await sync_to_async(check_rate_limit)(str(context.organization.id), tier)
     except RateLimitExceededError as exc:
+        try:
+            throttled_session = await sync_to_async(get_or_create_session)(
+                connection, transport="streamable_http"
+            )
+            await sync_to_async(record_usage)(
+                session=throttled_session,
+                tool_name=name,
+                tool_group=tool.group,
+                params=arguments,
+                status="rate_limited",
+                error_msg=str(exc),
+                latency_ms=0,
+            )
+        except Exception:
+            logger.warning(
+                "mcp_rate_limit_usage_record_failed", tool=name, exc_info=True
+            )
         return _error_result(str(exc), code="RATE_LIMITED")
 
     session = await sync_to_async(get_or_create_session)(

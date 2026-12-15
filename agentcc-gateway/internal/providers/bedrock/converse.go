@@ -205,7 +205,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	if len(req.Tools) > 0 {
 		tc := &converseToolConfig{}
 		for _, t := range req.Tools {
-			if t.Type != "function" {
+			if !t.IsFunction() {
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{
@@ -381,13 +381,12 @@ func dataURLToConverseImage(dataURL string) *converseImagePart {
 	return &converseImagePart{Format: format, Source: converseImageSource{Bytes: raw}}
 }
 
-func newConverseStreamState(model string, secrets ...string) *converseStreamState {
+func newConverseStreamState(model string) *converseStreamState {
 	return &converseStreamState{
 		messageID:              fmt.Sprintf("bedrock-%d", time.Now().UnixNano()),
 		model:                  model,
 		created:                time.Now().Unix(),
 		blockIndexToToolCallIx: make(map[int]int),
-		secrets:                secrets,
 	}
 }
 
@@ -462,7 +461,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -472,7 +471,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+		return nil, parseBedrockError(resp.StatusCode, respBody)
 	}
 
 	var cr2 converseResponse
@@ -524,18 +523,18 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+			errs <- parseBedrockError(resp.StatusCode, respBody)
 			return
 		}
 
-		state := newConverseStreamState(modelID, p.errorSecrets()...)
+		state := newConverseStreamState(modelID)
 		for {
 			select {
 			case <-ctx.Done():
@@ -546,7 +545,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %v", err))
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
 				}
 				return
 			}
@@ -586,14 +585,11 @@ type converseStreamState struct {
 	created                int64
 	toolCallIndex          int
 	blockIndexToToolCallIx map[int]int
-	// secrets are the provider's own credentials, removed exactly from an
-	// exception's text before it reaches the caller.
-	secrets []string
 }
 
 func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	if msg.Headers[":message-type"] == "exception" {
-		return nil, false, fmt.Errorf("bedrock converse exception: %s", privacy.RedactCredentials(models.RemoveNamedSecrets(string(msg.Payload), s.secrets...), common.ProviderRedacted))
+		return nil, false, fmt.Errorf("bedrock converse exception: %s", privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted))
 	}
 	if msg.Headers[":message-type"] != "event" {
 		return nil, false, nil

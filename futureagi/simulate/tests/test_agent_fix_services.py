@@ -3589,39 +3589,58 @@ class TestCheckRunStatus:
         assert check_failure(None) is None
 
     @pytest.mark.parametrize(
-        ("cause", "owner"),
+        ("cause", "detail", "owner"),
         [
             (
+                "chat_target_timeout",
                 "chat_target_failed: HTTPCallFailure: The read operation timed out",
                 FailureOwner.OURS,
             ),
-            ("chat_target_failed: ReadTimeout: ", FailureOwner.OURS),
-            ("chat_target_failed: ReadTimeout: timed out", FailureOwner.OURS),
-            ("chat_target_failed: ConnectTimeout: timed out", FailureOwner.USER),
             (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: ",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: timed out",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_refused",
+                "chat_target_failed: ConnectTimeout: timed out",
+                FailureOwner.USER,
+            ),
+            (
+                "dependency_not_ready_in_time",
                 "depends_on/depends_on_timeout (agent): agent: started_check did not "
                 "pass within 180.0s; last output",
                 FailureOwner.OURS,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Completed tool evidence "
                 "collection failed: invalid or duplicate tool event identity",
                 FailureOwner.USER,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Error code: 400 - Function call "
                 "is missing a thought_signature in functionCall parts.",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 111] Connection refused",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 110] Connection timed out",
                 FailureOwner.USER,
             ),
             (
+                "unknown",
                 "BundleAuthorError: target_runtime_configuration_missing: "
                 "environment:LIVEKIT_URL",
                 FailureOwner.USER,
@@ -3640,16 +3659,19 @@ class TestCheckRunStatus:
             "setup-missing",
         ],
     )
-    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, owner):
+    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, detail, owner):
         failure = {
             "domain": "environment",
             "code": "authoring_runtime_validation_failed",
+            "cause": cause,
             "message": "Generated environment failed real-runtime validation after "
-            f"bounded repair: {cause}",
+            f"bounded repair: {detail}",
         }
 
         assert check_failure(failure).owner == owner
-        # The same words on another of the environment's failures stay the user's.
+        # The message alone (with an agent or unknown cause) never moves ownership to us.
+        assert check_failure({**failure, "cause": "unknown"}).owner == FailureOwner.USER
+        # The same cause on another of the environment's failures stays the user's.
         assert (
             check_failure({**failure, "code": "provider_credentials_invalid"}).owner
             == FailureOwner.USER
@@ -4270,10 +4292,20 @@ class TestClose:
             AgentFixRun.no_workspace_objects.get(id=fix_run.id).state == State.STOPPED
         )
 
-    def test_a_cancel_that_fails_does_not_stop_the_close(self, source_run, temporal):
+    def test_a_cancel_that_fails_does_not_stop_the_close(
+        self, source_run, temporal, monkeypatch
+    ):
         fix_run = _fix_run(source_run)
         open_run = _check(fix_run)
         temporal.cancel_run.side_effect = RuntimeError("temporal is down")
+
+        def _gateway_cancel_fails(*_args, **_kwargs):
+            raise RuntimeError("gateway is down")
+
+        monkeypatch.setattr(
+            "simulate.services.agent_fix_runs.HostedHarnessGateway.cancel",
+            _gateway_cancel_fails,
+        )
 
         closed = close_fix_run(
             fix_run.id,
@@ -4323,6 +4355,89 @@ class TestStop:
             assert request_stop(fix_run).state == State.READY
 
         temporal.cancel.assert_not_called()
+
+    @pytest.mark.parametrize("state", [State.QUEUED, State.RUNNING])
+    def test_deleting_the_environment_stops_its_active_fix(
+        self, source_run, temporal, django_capture_on_commit_callbacks, state
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=state)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.STOPPING
+        temporal.cancel.assert_called_once_with(str(fix_run.id))
+
+    def test_deleting_the_environment_leaves_an_ended_fix_as_it_is(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.READY)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.READY
+        temporal.cancel.assert_not_called()
+
+    def test_a_refused_delete_leaves_an_active_fix_running(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+
+        with (
+            patch(
+                "simulate.services.harness_versioning.locked_versions.require_no_locked_version",
+                side_effect=HostedHarnessError(
+                    "environment_has_locked_version", "locked", status_code=409
+                ),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            delete_environment(source_run.environment)
+
+        assert refused.value.code == "environment_has_locked_version"
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.RUNNING
+        temporal.cancel.assert_not_called()
+
+    def test_closing_the_stopped_fix_preserves_delete_reason_on_its_check_run(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import (
+            DELETE_CANCEL_REASON,
+            delete_environment,
+            finish_deferred_delete,
+        )
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+        check_run = _check(fix_run)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+            close_fix_run(fix_run.id, State.STOPPED)
+
+        check_run.refresh_from_db()
+        assert check_run.cancel_reason == DELETE_CANCEL_REASON
+        assert finish_deferred_delete(check_run) == ["deleted", "deleted_at"]
+        assert check_run.deleted is True
 
 
 class TestMakeDefault:

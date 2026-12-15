@@ -422,7 +422,21 @@ def pack_sandbox_checkpoint(
     if getattr(packed, "exit_code", None) not in (0, _TAR_FILE_CHANGED_EXIT):
         return None
     try:
-        body = sandbox.fs.download_file(destination, download_timeout)
+        stream_fn = getattr(sandbox.fs, "download_file_stream", None)
+        if callable(stream_fn):
+            buf = bytearray()
+            for chunk in stream_fn(destination, download_timeout):
+                buf.extend(chunk)
+                if len(buf) > WORKSPACE_MAX_BYTES:
+                    logger.warning(
+                        "build_checkpoint_size_rejected",
+                        attempt_id=str(attempt.id),
+                        size=len(buf),
+                    )
+                    return None
+            body = bytes(buf)
+        else:
+            body = sandbox.fs.download_file(destination, download_timeout)
     except Exception:  # noqa: BLE001 - best-effort snapshot must not block teardown
         logger.warning(
             "build_checkpoint_download_failed",
@@ -564,10 +578,23 @@ def read_input_needed(sandbox: Any) -> dict[str, Any] | None:
         SandboxFileNotFoundError,
         SandboxNotFoundError,
     )
+    from simulate.services.hosted_sandbox.guest_files import (
+        SandboxFileTooLargeError,
+        read_file_head,
+    )
 
+    use_bounded = callable(getattr(sandbox.fs, "download_file_stream", None))
     for path in (INPUT_NEEDED_PATH, INPUT_NEEDED_ALT_PATH):
         try:
-            raw_bytes = sandbox.fs.download_file(path, 30)
+            if use_bounded:
+                raw_bytes = read_file_head(
+                    sandbox, path, MAX_INPUT_NEEDED_BYTES, timeout=30
+                )
+            else:
+                raw_bytes = sandbox.fs.download_file(path, 30)
+        except SandboxFileTooLargeError:
+            logger.warning("build_input_needed_too_large", path=path)
+            continue
         except (SandboxFileNotFoundError, SandboxNotFoundError, FileNotFoundError):
             logger.info("build_input_needed_absent", path=path)
             continue

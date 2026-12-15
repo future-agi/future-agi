@@ -1,5 +1,6 @@
 eval_id: 119
 name: customer_agent_language_handling
+display_name: "Customer Agent Language Handling"
 description: Verifies the bot correctly detects the language/dialect and responds appropriately, including mid-call language
   switching if supported.
 criteria: "You are evaluating whether the agent correctly detects and responds in the customer's language.\n\n## Criteria\n\

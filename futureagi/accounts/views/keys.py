@@ -2,6 +2,7 @@ import traceback
 from math import ceil
 
 import structlog
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -116,6 +117,7 @@ class GetKeysView(APIView):
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
         RefusesSupportSession,
+        RequiresIndependentAuth,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -132,15 +134,23 @@ class GetKeysView(APIView):
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
-                org_api_key = OrgApiKey.no_workspace_objects.create(
-                    organization=user_organization, type="system"
-                )
-            else:
-                org_api_key = apiKeys.first()
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
+                organization=user_organization, type="system", deleted=False
+            ).first()
+            if org_api_key is None:
+                try:
+                    with transaction.atomic():
+                        org_api_key = OrgApiKey.no_workspace_objects.create(
+                            organization=user_organization, type="system"
+                        )
+                except IntegrityError:
+                    org_api_key = OrgApiKey.no_workspace_objects.filter(
+                        organization=user_organization, type="system", deleted=False
+                    ).first()
+                    if org_api_key is None:
+                        raise
+            if not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})
@@ -196,11 +206,21 @@ class SecretKeyAPIViewSet(ViewSet):
         try:
             search = request.query_params.get("search", None)
             # Support both 'current_page_index' (frontend) and 'page_number' (legacy)
-            page_number = int(
-                request.query_params.get("current_page_index")
-                or request.query_params.get("page_number", 0)
-            )
-            page_size = int(request.query_params.get("page_size", 20))
+            raw_page_number = request.query_params.get("current_page_index")
+            if raw_page_number is None or raw_page_number == "":
+                raw_page_number = request.query_params.get("page_number", 0)
+            raw_page_size = request.query_params.get("page_size", 20)
+            try:
+                page_number = int(raw_page_number)
+                page_size = int(raw_page_size)
+            except (TypeError, ValueError):
+                return self._gm.bad_request(
+                    "page_number and page_size must be valid integers."
+                )
+            if page_number < 0 or page_size < 1:
+                return self._gm.bad_request(
+                    "page_number must be >= 0 and page_size must be >= 1."
+                )
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")
@@ -544,20 +564,16 @@ class SecretKeyAPIViewSet(ViewSet):
     @action(detail=False, methods=["DELETE"])
     def delete_secret_key(self, request, *args, **kwargs):
         try:
-            # Check role in the current org (membership first, FK fallback)
+            # Check role in the current org through resolve_org_role so removed
+            # members cannot fall back to legacy User.organization_role.
             _current_org = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.utils import resolve_org_role
 
-            _mem = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=request.user, organization=_current_org, is_active=True
-                ).first()
-                if _current_org
-                else None
+            _role = (
+                resolve_org_role(request.user, _current_org) if _current_org else None
             )
-            _role = _mem.role if _mem else request.user.organization_role
             if _role not in RolePermissions.OWNER_ROLES:
                 return self._gm.bad_request(get_error_message("UNAUTHORIZED_ACCESS"))
 

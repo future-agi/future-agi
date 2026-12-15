@@ -14,6 +14,9 @@ import pytest
 
 from tracer.selectors.session_candidate_slice import read_candidate_slice_page
 from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.v2.query_builders import (
+    session_list as session_list_module,
+)
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
@@ -38,6 +41,14 @@ FIXTURE = json.loads(
         Path(__file__).parent / "fixtures/base_list_parity/sessions_old_builder.json"
     ).read_text()
 )
+
+
+@pytest.fixture
+def resource_mark_source(monkeypatch):
+    """These tests exercise the future current-facts path against native SQL, so
+    they lift the guard that keeps that path from serving until a resource-mark
+    source exists."""
+    monkeypatch.setattr(session_list_module, "CURRENT_FACTS_RESOURCE_MARK_SOURCE", True)
 
 
 @pytest.fixture
@@ -101,7 +112,9 @@ def builders(writer, start, end, *, page_number=0, page_size=25):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("page_number", [0, 1, 100])
-def test_real_old_new_offset_count_and_hydration_hash_parity(list_facts, page_number):
+def test_real_old_new_offset_count_and_hydration_hash_parity(
+    resource_mark_source, list_facts, page_number
+):
     writer, head, start, end = list_facts
     old, new = builders(writer, start, end, page_number=page_number, page_size=1)
     with fixture_current_facts(
@@ -149,7 +162,9 @@ def test_real_old_new_offset_count_and_hydration_hash_parity(list_facts, page_nu
 
 
 @pytest.mark.django_db(transaction=True)
-def test_exact_cursor_pages_and_no_raw_density_probe_for_current_facts(list_facts):
+def test_exact_cursor_pages_and_no_raw_density_probe_for_current_facts(
+    resource_mark_source, list_facts
+):
     writer, _, start, end = list_facts
     old, new = builders(writer, start, end, page_size=1)
 
@@ -203,7 +218,7 @@ def test_exact_cursor_pages_and_no_raw_density_probe_for_current_facts(list_fact
     "start_delta,end_delta", [(0, 0), (1, 0), (-172800, 0), (0, 1), (86400, 1)]
 )
 def test_arbitrary_boundaries_minimum_root_is_request_relative(
-    list_facts, start_delta, end_delta
+    resource_mark_source, list_facts, start_delta, end_delta
 ):
     writer, _, start, end = list_facts
     old, new = builders(
@@ -384,7 +399,7 @@ def application_response(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("page_number", [0, 100])
 def test_complete_application_helpers_and_pg_overlay_parity(
-    application_facts, monkeypatch, page_number
+    resource_mark_source, application_facts, monkeypatch, page_number
 ):
     writer, _, start, end, session, other, analytics = application_facts
     before = application_response(
@@ -459,7 +474,7 @@ def test_complete_application_helpers_and_pg_overlay_parity(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("shape", ["ascending", "session-filter", "inside-window"])
 def test_complete_application_filter_sort_and_window_contract(
-    application_facts, monkeypatch, shape
+    resource_mark_source, application_facts, monkeypatch, shape
 ):
     writer, _, start, end, session, other, analytics = application_facts
     options = {}

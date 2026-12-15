@@ -56,14 +56,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		return pipeline.ResultContinue()
 	}
 
-	// Developer sign-up request caps are lifetime (non-resetting) so exhausted
-	// sign-up credits do not renew on the 1st. Also read the current monthly key
-	// in the same pipeline and take max(lifetime, monthly) so existing org counts
-	// stay enforced immediately on upgrade even before the lifetime key is seeded.
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
-	lifetimeUsageKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
-	monthlyUsageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
+	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
@@ -72,18 +67,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	pipe := p.rdb.Pipeline()
 	quotaCmd := pipe.Get(ctx, quotaKey)
-	lifetimeUsageCmd := pipe.Get(ctx, lifetimeUsageKey)
-	monthlyUsageCmd := pipe.Get(ctx, monthlyUsageKey)
+	usageCmd := pipe.Get(ctx, usageKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
 	if err != nil && err != redis.Nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
-			Status:  http.StatusServiceUnavailable,
-			Type:    models.ErrTypeServer,
-			Code:    "budget_state_unavailable",
-			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "budget_state_unavailable",
+			Message:    "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			RetryAfter: "1",
 		})
 	}
 
@@ -116,13 +111,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	var current int64
-	for _, cmd := range []*redis.StringCmd{lifetimeUsageCmd, monthlyUsageCmd} {
-		if usageVal, err := cmd.Result(); err == nil {
-			if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-				if v := int64(f); v > current {
-					current = v
-				}
-			}
+	if usageVal, err := usageCmd.Result(); err == nil {
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			current = int64(f)
 		}
 	}
 

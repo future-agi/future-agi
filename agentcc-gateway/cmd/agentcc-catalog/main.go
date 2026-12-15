@@ -58,7 +58,7 @@ const usage = `usage:
   agentcc-catalog build [--catalog DIR] [--django-copy PATH] [--date YYYY-MM-DD] [--source-commit SHA] [--allow-test-apps] [--check-dns] [--probe-http]
   agentcc-catalog check [--catalog DIR] [--django-copy PATH] [--sources-only] [--overlay DIR] [--allow-test-apps] [--check-dns] [--probe-http]
   agentcc-catalog sync  [--catalog DIR] [--django-copy PATH]
-  agentcc-catalog audit [--catalog DIR] [--bundle PATH] [--json] [--strict] [--allow-test-apps] [--check-dns] [--probe-http]
+  agentcc-catalog audit [--catalog DIR] [--bundle PATH] [--json] [--strict [--max-duplicates N] [--max-rest-spec-issues N]] [--allow-test-apps] [--check-dns] [--probe-http]
   agentcc-catalog emit  --target TARGET --out DIR [--catalog DIR] [--bundle PATH]
 targets: ` + "gateway, ee-apps, ee-settings, oss-registry, server-json, docs" + "\n"
 
@@ -117,11 +117,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		probeHTTP := fset.Bool("probe-http", false, "probe static vendor_mcp HTTP endpoints for 404/410 responses (implies --check-dns)")
 		dnsTimeout := fset.Duration("dns-timeout", 5*time.Second, "per-host timeout for --check-dns and --probe-http")
 		dnsConc := fset.Int("dns-concurrency", 16, "max concurrent DNS/HTTP liveness probes")
-		if fset.Parse(args) != nil || fset.NArg() > 0 {
+		maxDuplicates := fset.Int("max-duplicates", 0, "with --strict, how many duplicate-app findings the catalog may hold (a ceiling for known findings; CI lowers it as they are fixed)")
+		maxRestSpecIssues := fset.Int("max-rest-spec-issues", 0, "with --strict, how many REST spec hygiene findings the catalog may hold (a ceiling for known findings; CI lowers it as they are fixed)")
+		if fset.Parse(args) != nil || fset.NArg() > 0 || *maxDuplicates < 0 || *maxRestSpecIssues < 0 {
+			return misused(stderr, fset)
+		}
+		if !*strict && (*maxDuplicates > 0 || *maxRestSpecIssues > 0) {
+			fmt.Fprintln(stderr, "agentcc-catalog audit: --max-duplicates and --max-rest-spec-issues apply only with --strict")
 			return misused(stderr, fset)
 		}
 		live := livenessConfig{checkDNS: *checkDNS, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
-		err = runAudit(stdout, *catalogDir, *bundleFile, *allowTest, *asJSON, *strict, live)
+		ceilings := auditCeilings{duplicates: *maxDuplicates, restSpecIssues: *maxRestSpecIssues}
+		err = runAudit(stdout, *catalogDir, *bundleFile, *allowTest, *asJSON, *strict, ceilings, live)
 	case "emit":
 		target := fset.String("target", "", "the target to write: "+strings.Join(emit.Targets, ", "))
 		out := fset.String("out", "", "the directory to write into")
@@ -338,18 +345,7 @@ func resolveDjangoCopy(catalogDir, flagValue string) (string, error) {
 	if info, err := os.Stat(app); err != nil || !info.IsDir() {
 		return "", errors.New("--django-copy auto: no futureagi/agentcc beside agentcc-gateway; pass --django-copy PATH, or --django-copy= for no copy")
 	}
-	plain := filepath.Join(app, "connector_catalog", "catalog.json")
-	if _, err := os.Stat(plain); err == nil {
-		return plain, nil
-	}
-	gz := filepath.Join(app, "connector_catalog", "catalog.json.gz")
-	if _, err := os.Stat(gz); err == nil {
-		return gz, nil
-	}
-	if _, err := os.Stat(filepath.Join(catalogDir, filepath.FromSlash(bundleGzPath))); err == nil {
-		return gz, nil
-	}
-	return plain, nil
+	return filepath.Join(app, "connector_catalog", "catalog.json"), nil
 }
 
 func boolInt(b bool) int {

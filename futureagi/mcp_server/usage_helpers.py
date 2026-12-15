@@ -15,15 +15,47 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
-def get_or_create_connection(user, organization, workspace):
-    """Get or create an MCPConnection for the given user + workspace."""
-    connection, _ = MCPConnection.no_workspace_objects.get_or_create(
-        user=user,
-        workspace=workspace,
-        deleted=False,
-        defaults={"organization": organization, "connection_mode": "stdio"},
+def get_or_create_connection(user, organization, workspace, *, connection_mode="stdio"):
+    """Get or create an MCPConnection for the given user, organization, and workspace."""
+    from django.db import IntegrityError, transaction
+
+    lookup = {
+        "user": user,
+        "organization": organization,
+        "deleted": False,
+    }
+    if workspace is None:
+        lookup["workspace__isnull"] = True
+    else:
+        lookup["workspace"] = workspace
+
+    connection = (
+        MCPConnection.no_workspace_objects.filter(**lookup)
+        .order_by("created_at", "pk")
+        .first()
     )
-    MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
+    if connection is None:
+        try:
+            with transaction.atomic():
+                connection = MCPConnection.no_workspace_objects.create(
+                    user=user,
+                    organization=organization,
+                    workspace=workspace,
+                    connection_mode=connection_mode,
+                )
+        except IntegrityError:
+            connection = (
+                MCPConnection.no_workspace_objects.filter(**lookup)
+                .order_by("created_at", "pk")
+                .first()
+            )
+            if connection is None:
+                raise
+    try:
+        with transaction.atomic():
+            MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
+    except IntegrityError:
+        MCPToolGroupConfig.no_workspace_objects.get(connection=connection)
     return connection
 
 
@@ -410,7 +442,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         latency_ms=latency_ms,
     )
     org_id = getattr(session, "organization_id", None)
-    if org_id:
+    if org_id and status != "rate_limited":
         try:
             from uuid import NAMESPACE_URL, uuid5
 

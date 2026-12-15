@@ -46,28 +46,32 @@ target "backend" {
   output = ["type=docker"]
 }
 
-# Build the executor base locally from Dockerfile.base so E2E works both when
-# CODE_EXECUTOR_BASE points to a published tag and when a PR bumps it to an
-# unpublished tag (as backend-ci's code-executor-base-pin requires).
-target "code-executor-base" {
-  context    = "futureagi/code-executor"
-  dockerfile = "Dockerfile.base"
-  cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor-base"]
-}
-
 # Both topologies exercise the mandatory executor's policy propagation.
+# Its base comes from this checkout's Dockerfile.base (the target below), not
+# the futureagi/code-executor-base tag the Dockerfile pins: a change to the
+# base must pin a tag that is not published yet (backend-ci.yml, "code-executor
+# base pin is new"), and a release publishes it only after the merge.
 target "code-executor" {
   context    = "futureagi/code-executor"
   dockerfile = "Dockerfile"
-  contexts = {
-    "code-executor-base" = "target:code-executor-base"
-  }
   args = {
     CODE_EXECUTOR_BASE = "code-executor-base"
+  }
+  contexts = {
+    "code-executor-base" = "target:code-executor-base"
   }
   tags       = ["futureagi/code-executor:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor"]
   output     = ["type=docker"]
+}
+
+# Built only as the code-executor target's base context; never tagged or
+# loaded. e2e-cache.yml warms its layers (nsjail is compiled from source).
+target "code-executor-base" {
+  context    = "futureagi/code-executor"
+  dockerfile = "Dockerfile.base"
+  cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor-base"]
+  output     = ["type=cacheonly"]
 }
 
 target "fi-collector" {

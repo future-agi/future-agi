@@ -82,6 +82,22 @@ type PostOrdered interface {
 	PostPriority() int
 }
 
+// PostPriority is an alias for PostOrdered used by plugins that customize
+// their sequential post-processing order.
+type PostPriority interface {
+	PostPriority() int
+}
+
+// PostCommit is an optional interface for a plugin whose response-side work
+// publishes the response for reuse by later requests, as the cache does. The
+// engine runs these plugins after every sequential post-plugin, whatever its
+// PostPriority, and only for a response all of them accepted on a request
+// that recorded no error. A handler's ResponseCommit runs before them, and the
+// PostParallel observers after them.
+type PostCommit interface {
+	IsPostCommit() bool
+}
+
 func postPriority(p Plugin) int {
 	if po, ok := p.(PostOrdered); ok {
 		return po.PostPriority()

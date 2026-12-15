@@ -88,62 +88,65 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 
 	// 2. Provider locking — bypasses all routing if set.
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
+	if h.providerLockResolver != nil {
+		if rawTarget := h.providerLockResolver.ExtractLock(rc, r.Header); rawTarget != "" {
 			// Recorded before it is judged: a refused lock's request-log row
 			// names the provider it asked for (routeRefused).
-			rc.SetMetadata("provider_lock_target", lockTarget)
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				return nil, RouteResult{}, models.ErrForbidden(err.Error())
-			}
-			p, ok := h.registry.GetProvider(lockTarget)
-			if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
-				return nil, RouteResult{}, models.ErrNotFound("provider_not_found",
-					fmt.Sprintf("Locked provider %q not found", lockTarget))
-			}
-			// For an org-only id p is nil: providerForKey builds the org's own
-			// instance or refuses, and never returns the nil global (an id the
-			// registry does not hold is never managed).
-			p, err := h.providerForKey(ctx, rc, orgID, orgCfg, lockTarget, p, rc.Model)
-			if err != nil {
-				if errors.Is(err, errProviderNotPermitted) {
-					if h.catalog == nil && ok && !h.registry.IsManaged(lockTarget) && h.configuredProvidersBarred(ctx, rc) {
-						return nil, RouteResult{}, &models.APIError{
-							Status:  http.StatusForbidden,
-							Type:    models.ErrTypePermission,
-							Code:    "provider_lock_not_allowed",
-							Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
-						}
-					}
-					// Locking selects a provider, not a different model-error
-					// contract. Keep genuine provider denials, but classify
-					// unknown models, disabled credits and key restrictions.
-					classified := h.modelNotServed(rc, orgCfg, rc.Model)
-					if classified.Code != "permission_denied" {
-						err = classified
-					} else {
-						err = models.ErrForbidden(fmt.Sprintf("provider %q is not available for this API key", lockTarget))
+			rc.SetMetadata("provider_lock_target", rawTarget)
+		}
+	}
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		return nil, RouteResult{}, lockErr
+	}
+	if lockTarget != "" {
+		rc.SetMetadata("provider_lock_target", lockTarget)
+		p, ok := h.registry.GetProvider(lockTarget)
+		if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
+			return nil, RouteResult{}, models.ErrNotFound("provider_not_found",
+				fmt.Sprintf("Locked provider %q not found", lockTarget))
+		}
+		// For an org-only id p is nil: providerForKey builds the org's own
+		// instance or refuses, and never returns the nil global (an id the
+		// registry does not hold is never managed).
+		p, err := h.providerForKey(ctx, rc, orgID, orgCfg, lockTarget, p, rc.Model)
+		if err != nil {
+			if errors.Is(err, errProviderNotPermitted) {
+				if h.catalog == nil && ok && !h.registry.IsManaged(lockTarget) && h.configuredProvidersBarred(ctx, rc) {
+					return nil, RouteResult{}, &models.APIError{
+						Status:  http.StatusForbidden,
+						Type:    models.ErrTypePermission,
+						Code:    "provider_lock_not_allowed",
+						Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
 					}
 				}
-				return nil, RouteResult{}, err
+				// Locking selects a provider, not a different model-error
+				// contract. Keep genuine provider denials, but classify
+				// unknown models, disabled credits and key restrictions.
+				classified := h.modelNotServed(rc, orgCfg, rc.Model)
+				if classified.Code != "permission_denied" {
+					err = classified
+				} else {
+					err = models.ErrForbidden(fmt.Sprintf("provider %q is not available for this API key", lockTarget))
+				}
 			}
-			// A key served from the gateway's own providers (an internal or
-			// licence-authorized key, on a gateway with keys) is served only
-			// a model the locked provider knows, as it is without the lock
-			// (resolveRegistryModel).
-			if h.keyStore != nil && !h.orgProvidersOnly(ctx, rc) && !h.registry.KnowsModel(lockTarget, rc.Model, h.catalogueKnows) {
-				return nil, RouteResult{}, models.ErrNotFound("model_not_found",
-					fmt.Sprintf("model %q is not served by provider %q", rc.Model, lockTarget))
-			}
-			route.KeyBound = h.orgProvidersOnly(ctx, rc)
-			route.ProviderLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.ProviderLocked = true
-			rc.LockedProvider = lockTarget
+			return nil, RouteResult{}, err
 		}
+		// A key served from the gateway's own providers (an internal or
+		// licence-authorized key, on a gateway with keys) is served only
+		// a model the locked provider knows, as it is without the lock
+		// (resolveRegistryModel).
+		if h.keyStore != nil && !h.orgProvidersOnly(ctx, rc) && !h.registry.KnowsModel(lockTarget, rc.Model, h.catalogueKnows) {
+			return nil, RouteResult{}, models.ErrNotFound("model_not_found",
+				fmt.Sprintf("model %q is not served by provider %q", rc.Model, lockTarget))
+		}
+		route.KeyBound = h.orgProvidersOnly(ctx, rc)
+		route.ProviderLocked = true
+		lockedProvider = p
+		rc.Provider = lockTarget
+		rc.SetMetadata("provider_locked", "true")
+		rc.ProviderLocked = true
+		rc.LockedProvider = lockTarget
 	}
 
 	// 3. Auto routing: `model: "auto"` asks the gateway to choose. Never for
@@ -193,28 +196,7 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		// Chat's routed model is already on rc.Request.
 		provider, _, err = h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, rc.Request.Model)
 		if err != nil {
-			var apiErr *models.APIError
-			// Fall back on 5xx org-provider build failures (e.g. unresolvable host)
-			// while keeping 403 SSRF refusals strictly blocked.
-			if errors.As(err, &apiErr) && apiErr.Status >= http.StatusInternalServerError {
-				origModel := rc.Request.Model
-				for _, fbModel := range h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, origModel, origModel)) {
-					excluded := make(map[string]bool)
-					if fbP, fbProviderID, resolvedModel, ok := h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fbModel, excluded); ok {
-						rc.Flags.FallbackUsed = true
-						rc.SetMetadata("original_model", origModel)
-						rc.SetMetadata("fallback_model", fbModel)
-						rc.Provider = fbProviderID
-						rc.Request.Model = resolvedModel
-						provider = fbP
-						err = nil
-						break
-					}
-				}
-			}
-			if err != nil {
-				return nil, RouteResult{}, err
-			}
+			return nil, RouteResult{}, err
 		}
 	}
 	// Nor may resolution substitute another model for a Console run's
@@ -229,8 +211,8 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		return nil, RouteResult{}, apiErr
 	}
 
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
+	// Internal service keys skip org provider overrides and resolve from global
+	// config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) && !route.KeyBound {
 		resolved := provider
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider, rc.Flags.AdmissionDryRun != nil)
@@ -238,19 +220,17 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 			rc.Metadata["billing_mode"] = billingBYOK
 		}
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
+	// Enforce provider ACL after routing (auth plugin stores allowed providers).
+	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
+		allowed := false
+		for _, p := range splitCSV(allowedCSV) {
+			if p == rc.Provider {
+				allowed = true
+				break
 			}
-			if !allowed {
-				return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
-			}
+		}
+		if !allowed {
+			return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
 	}
 	// The route is chosen: fix the identity the request's fallback plan is

@@ -237,10 +237,13 @@ def test_rl_front_door_urls_resolve_checkpoint_and_trajectory_and_exclude_unmete
         resolve("/simulate/api/rl/v1/cloudprocure/fork")
 
 
+@pytest.mark.django_db
 def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and_non_built() -> (
     None
 ):
     """Real behavioral test of rl_sessions._boot() for Desktop CUA on both non-built and built locks."""
+    from django.utils import timezone
+
     from simulate.models import RlSession
     from simulate.services import rl_sessions
 
@@ -257,6 +260,8 @@ def test_rl_sessions_boot_sends_desktop_label_and_cua_serve_fields_for_built_and
         captured_serve_bodies.clear()
         fake_session = MagicMock()
         fake_session.id = "sess-cua-1"
+        fake_session.organization_id = None
+        fake_session.created_at = timezone.now()
         fake_session.state = RlSession.State.STARTING
         fake_session.provider_ref = ""
         fake_session.bearer.return_value = "tok-123"

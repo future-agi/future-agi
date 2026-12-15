@@ -139,17 +139,20 @@ class TestAgentccWebhookTest:
 
         webhook = _make_webhook(user, name="test-fail")
         session = MagicMock()
-        session.post.side_effect = RequestException("connection refused")
+        session.post.side_effect = RequestException(
+            "connection refused to https://user:secret@hooks.example.com/cb?token=tok123"
+        )
         mock_session_builder.return_value = session
 
         response = auth_client.post(f"/agentcc/webhooks/{webhook.id}/test/")
 
         assert response.status_code == 200, response.json()
         assert response.json()["result"]["success"] is False
-        assert "connection refused" in response.json()["result"]["error"]
+        assert response.json()["result"]["error"] == "webhook_request_error"
 
         event = AgentccWebhookEvent.objects.get(webhook=webhook, event_type="test")
         assert event.status == AgentccWebhookEvent.FAILED
+        assert event.last_error == "webhook_request_error"
 
 
 @pytest.mark.integration

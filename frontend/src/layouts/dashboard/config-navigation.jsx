@@ -304,10 +304,10 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "RL Environments",
+        subheader: "Environments",
         items: [
           {
-            title: "Environment",
+            title: "Environments",
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
             // An Epoch's page sits under its environment's path; Epochs owns it.
@@ -395,7 +395,7 @@ export function useNavData() {
     insightsHubLocked,
     errorFeedDenied,
     falconAIDenied,
-      omegaEnabled,
+    omegaEnabled,
     omegaProducts.listed,
     omegaProducts.hostedWithheld,
   ]);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -97,6 +98,11 @@ type Job struct {
 	// gateway's). Set with Provider; "" when no provider was called.
 	CredentialSource string `json:"credential_source,omitempty"`
 
+	// CallerMetadataKeys records the Metadata keys supplied by the caller
+	// (x-agentcc-metadata header or request body metadata) so queued execution
+	// restores RequestContext.CustomMetadataKeys before running the pipeline.
+	CallerMetadataKeys []string `json:"caller_metadata_keys,omitempty"`
+
 	// Principal is who owns the job, from the verified key at submission,
 	// never a client header: "org:<id>" for a key with an org, "key:<id>" for
 	// a key without one. Empty only where key auth is explicitly off.
@@ -176,9 +182,8 @@ func (j *Job) ToResponse() *JobResponse {
 }
 
 // redactedResponseError is apiErr as a client may see it, redacted as
-// models.WriteError redacts an error body: credentials and values registered
-// with models.AddConfigSecrets are removed from its message, type and code and
-// from its metadata's string values. A provider's
+// models.WriteError redacts an error body: credentials are removed from its
+// message, type and code and from its metadata's string values. A provider's
 // parsed error copies the upstream's type, code and metadata as it gave them,
 // and the job's error is encoded as it is, not through models.WriteError.
 // Every other field is unchanged, and an error with no credential in it is
@@ -189,8 +194,8 @@ func redactedResponseError(apiErr *models.APIError) *models.APIError {
 	}
 	redacted := *apiErr
 	redacted.Message = models.RedactForCaller(apiErr.Message)
-	redacted.Type = models.RedactForCaller(apiErr.Type)
-	redacted.Code = models.RedactForCaller(apiErr.Code)
+	redacted.Type = models.RedactCredentials(apiErr.Type)
+	redacted.Code = models.RedactCredentials(apiErr.Code)
 	redacted.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 	redacted.Param = models.RedactParam(apiErr.Param)
 	return &redacted
@@ -328,6 +333,7 @@ func (s *Store) GetForPrincipalErr(id, principal string) (*Job, error) {
 func (j *Job) snapshot() *Job {
 	cp := *j
 	cp.Exec = nil
+	cp.CallerMetadataKeys = slices.Clone(j.CallerMetadataKeys)
 	cp.CancelFn = nil // don't leak cancel function
 	if j.Metadata != nil {
 		cp.Metadata = make(map[string]string, len(j.Metadata))

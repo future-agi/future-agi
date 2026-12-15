@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from django.test import override_settings
 
+from simulate.constants.hosted_harness import protected_evidence_bytes
 from simulate.models import HostedHarnessConversationLease, HostedHarnessJob
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.harness_alk_features import ALK_FEATURE_SETTINGS
@@ -231,6 +232,9 @@ def test_dispatch_payload_all_off_matches_pre_change_snapshot_without_alk_featur
             "allow_bundle_download": True,
             "level": "full",
             "max_artifact_bytes": job.max_artifact_bytes,
+            "protected_evidence_bytes": protected_evidence_bytes(
+                job.max_artifact_bytes
+            ),
             "retention_days": 30,
         },
         "execution": "hosted",

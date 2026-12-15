@@ -23,14 +23,17 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
 import PageHeader from "src/components/page-header";
+import SharedErrorState from "src/sections/common/ux/ErrorState";
+import SharedListLoadError from "src/sections/common/ux/ListLoadError";
 import Loader from "src/components/loading-screen/loader";
 import { KeyCap } from "src/sections/common/ux/KeyCap";
 import useShortcuts, {
@@ -40,9 +43,7 @@ import useColumnLayout from "src/sections/common/ux/oneview/useColumnLayout";
 import { ColumnsPanel } from "src/sections/common/ux/oneview/ColumnsMenu";
 import ListFilterButton from "src/sections/common/ListFilter/ListFilterButton";
 import FilterChips from "src/sections/common/ListFilter/FilterChips";
-import { GroupByMenu } from "src/sections/develop/organize/DatasetListControls";
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
-import { dsSize } from "src/theme/ds-tokens";
 import { copyToClipboard } from "src/utils/utils";
 import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { fmtCount } from "src/sections/common/format/fmt";
@@ -299,7 +300,7 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
           setAnchor(e.currentTarget);
         }}
       >
-        <Iconify icon="mdi:dots-vertical" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -360,12 +361,13 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
             close();
             onDelete(board);
           }}
-          sx={{ color: "error.main" }}
         >
-          <ListItemIcon sx={{ color: "inherit" }}>
+          <ListItemIcon sx={{ color: "error.main" }}>
             <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
-          <ListItemText>Delete</ListItemText>
+          <ListItemText primaryTypographyProps={{ color: "error.main" }}>
+            Delete
+          </ListItemText>
         </MenuItem>
       </Menu>
     </>
@@ -514,6 +516,66 @@ DeleteBoardDialog.propTypes = {
  * `View`: the Datasets toolbar's View button (same icon, label and look),
  * opening the shared Columns panel to show or hide this list's columns.
  */
+
+function GroupByMenu({ options, value, onChange }) {
+  const [anchor, setAnchor] = useState(null);
+  const getKey = (opt) => (opt.id !== undefined ? opt.id : opt.value);
+  const current = options.find((opt) => getKey(opt) === value) || options[0];
+  const isGrouped = Boolean(value && value !== "none");
+  return (
+    <>
+      <Button
+        size="small"
+        variant="text"
+        color="inherit"
+        aria-label="Group leaderboards"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        onClick={(e) => setAnchor(e.currentTarget)}
+        startIcon={
+          <Iconify icon="solar:layers-minimalistic-linear" width={16} />
+        }
+        sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+      >
+        {isGrouped ? `Group: ${current?.label ?? value}` : "Group"}
+      </Button>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      >
+        {options.map((opt) => {
+          const optKey = getKey(opt);
+          return (
+            <MenuItem
+              key={String(optKey)}
+              selected={optKey === value}
+              onClick={() => {
+                onChange(optKey);
+                setAnchor(null);
+              }}
+            >
+              <ListItemText>{opt.label}</ListItemText>
+            </MenuItem>
+          );
+        })}
+      </Menu>
+    </>
+  );
+}
+GroupByMenu.propTypes = {
+  options: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string,
+      value: PropTypes.string,
+      label: PropTypes.string.isRequired,
+    }),
+  ).isRequired,
+  value: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
 function ListViewButton({ layout }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -526,7 +588,7 @@ function ListViewButton({ layout }) {
         aria-haspopup="dialog"
         aria-expanded={Boolean(anchor)}
         onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
+        startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
         View
@@ -562,41 +624,6 @@ const LIST_SUBTITLE =
 const statusOf = (error) =>
   error?.response?.status ?? error?.statusCode ?? error?.status ?? null;
 const RETRY_COPY = "Try again in a moment.";
-
-function ListLoadError({ title, detail, status, onRetry }) {
-  return (
-    <Alert
-      severity="error"
-      data-testid="leaderboards-load-error"
-      action={
-        <Button
-          variant="outlined"
-          color="inherit"
-          size="small"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
-      }
-    >
-      <Typography variant="subtitle2" component="div">
-        {title}
-      </Typography>
-      {detail}
-      {status != null && (
-        <Typography variant="caption" color="text.secondary" component="div">
-          {`Error ${status}`}
-        </Typography>
-      )}
-    </Alert>
-  );
-}
-ListLoadError.propTypes = {
-  title: PropTypes.string.isRequired,
-  detail: PropTypes.string,
-  status: PropTypes.number,
-  onRetry: PropTypes.func.isRequired,
-};
 
 export default function LeaderboardsList() {
   const { data, isLoading, isError, error, refetch } = useLeaderboardsList();
@@ -736,14 +763,17 @@ export default function LeaderboardsList() {
         </Alert>
       )}
       {isLoading && slow ? (
-        <ListLoadError
-          title="Loading leaderboards is taking too long"
-          detail="The list has not answered yet. Check your connection, then try again."
-          onRetry={() => {
-            setSlow(false);
-            refetch();
-          }}
-        />
+        <Box data-testid="leaderboards-load-error">
+          <SharedErrorState
+            title="Loading leaderboards is taking too long"
+            detail="The list has not answered yet. Check your connection, then try again."
+            retryLabel="Try again"
+            onRetry={() => {
+              setSlow(false);
+              refetch();
+            }}
+          />
+        </Box>
       ) : isLoading ? (
         <Loader
           role="progressbar"
@@ -754,12 +784,13 @@ export default function LeaderboardsList() {
           sx={{ animation: "none" }}
         />
       ) : isError && !refreshFailed ? (
-        <ListLoadError
-          title="Could not load leaderboards"
-          detail={RETRY_COPY}
-          status={statusOf(error) ?? undefined}
-          onRetry={() => refetch()}
-        />
+        <Box data-testid="leaderboards-load-error">
+          <SharedListLoadError
+            thing="leaderboards"
+            error={error}
+            onRetry={() => refetch()}
+          />
+        </Box>
       ) : !isLoading && !boards.length ? (
         <LeaderboardsEmpty
           onNew={() => openEditor(null)}
@@ -769,21 +800,13 @@ export default function LeaderboardsList() {
         <>
           {/* The Datasets list's toolbar: one row of small controls at one
               height, the search with its `/` key and a clear button. */}
-          <Box
+          <ListToolbar
             data-testid="leaderboards-list-toolbar"
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 1,
-              minHeight: 40,
-              flexShrink: 0,
-            }}
+            sx={{ flexWrap: "wrap", minHeight: 40, pt: 0, pb: 0 }}
           >
-            <TextField
+            <FormSearchField
               inputRef={searchRef}
-              size="small"
-              value={query}
+              searchQuery={query}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setShowCount(PAGE);
@@ -800,22 +823,8 @@ export default function LeaderboardsList() {
               sx={{
                 width: phone ? "100%" : 300,
                 maxWidth: 1,
-                "& .MuiOutlinedInput-root": {
-                  height: dsSize.control.sm,
-                  minHeight: dsSize.control.sm,
-                  typography: "s2",
-                },
-                "& .MuiOutlinedInput-input": { py: 0 },
               }}
               InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <Iconify
-                      icon="eva:search-fill"
-                      sx={{ color: "text.secondary" }}
-                    />
-                  </InputAdornment>
-                ),
                 endAdornment: (
                   <InputAdornment position="end">
                     {query ? (
@@ -828,7 +837,7 @@ export default function LeaderboardsList() {
                           searchRef.current?.focus();
                         }}
                       >
-                        <Iconify icon="mingcute:close-line" width={16} />
+                        <Iconify icon="solar:close-circle-linear" width={16} />
                       </IconButton>
                     ) : (
                       !phone && <KeyCap>/</KeyCap>
@@ -854,7 +863,7 @@ export default function LeaderboardsList() {
               onChange={setGroupBy}
             />
             <ListViewButton layout={layout} />
-          </Box>
+          </ListToolbar>
           {filtered && (
             <FilterChips
               filters={filters}
@@ -1066,7 +1075,6 @@ export default function LeaderboardsList() {
                   typography: "s3",
                   color: "text.secondary",
                   gap: 0.5,
-                  textTransform: "none",
                 }}
               >
                 Press <KeyCap>?</KeyCap> for shortcuts

@@ -649,7 +649,9 @@ def _compare(
     cached = cache.get(key)
     if cached is not None:
         return None, cached
-    with harness_github.read_credential(organization_id, workspace_id) as credential:
+    with harness_github.read_credential(
+        organization_id, workspace_id, allow_public=True
+    ) as credential:
         response = harness_github.github_get(
             f"/repos/{repository}/compare/{base_sha}...{new_sha}",
             accept="application/vnd.github+json",
@@ -658,6 +660,8 @@ def _compare(
         )
     if response.status == "rate_limited":
         return "rate_limited", None
+    if response.status == "not_connected":
+        return "not_connected", None
     if response.status != "ok" or not isinstance(response.body, Mapping):
         return "github_error", None
     files = [

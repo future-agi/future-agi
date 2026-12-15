@@ -520,6 +520,13 @@ _PRICING_MODELS = [
         "providers": "openrouter",
         "pricing": {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
     },
+    # Mistral Large 2 on OpenRouter, the gateway price DB's rate. Without this
+    # row the name fell to Mistral Large 3 (-2512) at 0.5/1.5.
+    {
+        "model_name": "openrouter/mistralai/mistral-large",
+        "providers": "openrouter",
+        "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
+    },
 ]
 
 

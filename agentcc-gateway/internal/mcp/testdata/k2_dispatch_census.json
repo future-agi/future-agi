@@ -299,7 +299,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/guardrails/external/external.go|*ExternalGuardrail.doCall|Do": {
+  "internal/guardrails/external/external.go|*ExternalGuardrail.doCallOnce|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -671,6 +671,14 @@
     "count": 1,
     "reason": "Existing OpenAI provider credential attachment on the Responses GET that retrieves a background answer from the same provider instance (provider-owned key, as CreateResponse), not an MCP connector credential; its send goes through Provider.do; exact function/count only."
   },
+  "internal/providers/registry.go|getModels|AuthorizationSet": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe for a config.yaml provider: sets only that provider's operator-configured key, and only when one is set, as a bearer token on GET /v1/models at the provider's own configured base URL; not an MCP connector credential; exact function/count only."
+  },
+  "internal/providers/registry.go|getModels|Do": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe send: one GET /v1/models to a config.yaml provider's own configured base URL under the probe's client timeout, carrying at most that provider's operator-configured key; not an MCP connector send; exact function/count only."
+  },
   "internal/providers/speech/speech.go|<package>|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -678,6 +686,14 @@
   "internal/providers/systemone/systemone.go|*Provider.SystemOne|Do": {
     "count": 1,
     "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.ChatCompletion|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Pegasus analyze HTTP dispatch; provider API key in the x-api-key header"
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.embedText|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Marengo embed HTTP dispatch; provider API key in the x-api-key header"
   },
   "internal/providers/video/byteplus/adapter.go|*Adapter.Fetch|Do": {
     "count": 1,
@@ -718,10 +734,6 @@
   "internal/redisstate/agentsignals.go|*AgentSignalStore.do|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/batch_store.go|*BatchStore.CreateIfAbsent|Do": {
-    "count": 1,
-    "reason": "Redis client/callback owner, not an MCP HTTP sender: CreateIfAbsent runs an atomic Redis script on the gateway's own Redis to claim a caller-scoped batch idempotency key and write the credential-free batch record, lease and listing entries; it sends no caller credential to any host. Exact function/count only."
   },
   "internal/redisstate/batch_store.go|*BatchStore.Create|Do": {
     "count": 1,
@@ -955,10 +967,6 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID and hash are not secret): CheckCredentialRevocation runs SISMEMBER of the historical key ID, then of the credential hash, on the gateway's own Redis. Exact function/count only."
   },
-  "internal/redisstate/revocation_unheld.go|*KeyRevocationBroadcaster.TombstoneUnheldKeyID|Do": {
-    "count": 2,
-    "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of the minted random form (\"key_\" + 24 hex) is written, never a key, hash or configuration slot. Exact function/count only."
-  },
   "internal/redisstate/spendguard.go|*SpendGuardStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -1059,10 +1067,6 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): searchAdmission runs the per-org fixed-window quota script (EVAL) on the gateway's own Redis at key agentcc:mcp-search:<sha256(org)>; it sends no key and no key ID. Exact function/count only."
   },
-  "internal/server/redis_eviction_warning.go|warnIfRedisEvicts|Do": {
-    "count": 1,
-    "reason": "Redis INFO memory check via circuit breaker Do"
-  },
   "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; the stored charge holds metadata, model, provider and user id, no credential; read for credential custody at the line tip."
@@ -1074,10 +1078,6 @@
   "internal/server/server.go|NewWithStartupContext|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/server/video_setup.go|*Server.configureVideo|Do": {
-    "count": 1,
-    "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
   "internal/sessionlease/client.go|NewSingle|NewClient": {
     "count": 1,

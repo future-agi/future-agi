@@ -32,6 +32,13 @@ def temporal_test_server_options():
 
 
 @pytest.fixture(autouse=True)
+def _no_github_code_digest(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.agent_versions._code_digest", lambda *args, **kwargs: None
+    )
+
+
+@pytest.fixture(autouse=True)
 def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
     """Allow FIX_MY_AGENT through tfc.ee_gating for simulate unit tests.
 
@@ -187,6 +194,16 @@ def source_review_tasks_inline(request, monkeypatch):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
 
 
+@pytest.fixture(autouse=True)
+def _clear_sandbox_provider_cooldown():
+    """Prevent provider rate-limit cooldown written in one test from leaking into the next."""
+    from simulate.services import sandbox_admission
+
+    sandbox_admission.clear_provider_cooldown()
+    yield
+    sandbox_admission.clear_provider_cooldown()
+
+
 @pytest.fixture
 def signed_in_client(user, workspace):
     """API client carrying the user's own sign-in, as the web app sends it.
@@ -197,14 +214,3 @@ def signed_in_client(user, workspace):
     from tfc.tests.sign_in import password_sign_in
 
     return password_sign_in(user, workspace)
-
-
-@pytest.fixture(autouse=True)
-def _default_ephemeral_sandbox_key_optional_in_tests(monkeypatch):
-    """Allow non-ephemeral-key simulate tests to run without gateway admin creds.
-
-    Production defaults AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY to True (fail-closed);
-    tests exercising the default fail-closed policy clear or set the env var explicitly.
-    """
-    if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" not in os.environ:
-        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "0")

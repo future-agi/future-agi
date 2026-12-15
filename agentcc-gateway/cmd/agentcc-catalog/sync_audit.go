@@ -61,17 +61,12 @@ func runSync(stdout io.Writer, catalogDir, djangoCopy string) error {
 	if copyPath == "" {
 		return fmt.Errorf("--django-copy is empty: pass a target path or --django-copy auto")
 	}
-	bp := activeBundlePath(os.DirFS(catalogDir))
-	srcPath := filepath.Join(catalogDir, filepath.FromSlash(bp))
+	srcPath := filepath.Join(catalogDir, filepath.FromSlash(bundlePath))
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w (run: go run ./cmd/agentcc-catalog build)", srcPath, err)
 	}
-	decodedBytes, err := bundle.MaybeGunzip(data)
-	if err != nil {
-		return fmt.Errorf("%s gunzip failed: %w", srcPath, err)
-	}
-	b, err := bundle.Decode(decodedBytes)
+	b, err := bundle.Decode(data)
 	if err != nil {
 		return fmt.Errorf("%s is not a valid bundle: %w", srcPath, err)
 	}
@@ -90,19 +85,11 @@ func runSync(stdout io.Writer, catalogDir, djangoCopy string) error {
 // bytes differ from the gateway bundle, making drift (extra/missing providers,
 // version mismatch, changed defaultProviders) immediately actionable.
 func describeDjangoDrift(disk, want []byte) string {
-	wantRaw, err := bundle.MaybeGunzip(want)
-	if err != nil {
-		return ""
-	}
-	wantB, errWant := bundle.Decode(wantRaw)
+	wantB, errWant := bundle.Decode(want)
 	if errWant != nil {
 		return ""
 	}
-	diskRaw, err := bundle.MaybeGunzip(disk)
-	if err != nil {
-		return fmt.Sprintf("invalid Django gzip bundle: %v", err)
-	}
-	diskB, errDisk := bundle.Decode(diskRaw)
+	diskB, errDisk := bundle.Decode(disk)
 	if errDisk != nil {
 		return fmt.Sprintf("invalid Django bundle envelope: %v", errDisk)
 	}
@@ -149,7 +136,27 @@ type auditOutput struct {
 	Liveness *liveness.Report       `json:"liveness,omitempty"`
 }
 
-func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON, strict bool, live livenessConfig) error {
+// auditCeilings are the counts of known findings a strict audit tolerates, so
+// CI can gate a catalog that already holds findings: a strict audit fails
+// when a count rises above its ceiling. The zero value tolerates none.
+type auditCeilings struct {
+	duplicates     int
+	restSpecIssues int
+}
+
+// overCeiling reports a strict-audit failure when n findings exceed the
+// ceiling.
+func overCeiling(n, ceiling int, what string) string {
+	if n <= ceiling {
+		return ""
+	}
+	if ceiling == 0 {
+		return fmt.Sprintf("%d %s", n, what)
+	}
+	return fmt.Sprintf("%d %s (ceiling %d)", n, what, ceiling)
+}
+
+func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON, strict bool, ceilings auditCeilings, live livenessConfig) error {
 	var cat *manifest.Catalog
 	if bundleFile != "" {
 		data, err := os.ReadFile(bundleFile)
@@ -225,11 +232,24 @@ func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON
 
 	if strict {
 		var failures []string
-		if len(quality.Duplicates) > 0 {
-			failures = append(failures, fmt.Sprintf("%d duplicate apps", len(quality.Duplicates)))
+		if f := overCeiling(len(quality.Duplicates), ceilings.duplicates, "duplicate apps"); f != "" {
+			failures = append(failures, f)
 		}
-		if len(quality.RestSpecIssues) > 0 {
-			failures = append(failures, fmt.Sprintf("%d REST spec hygiene issues", len(quality.RestSpecIssues)))
+		if f := overCeiling(len(quality.RestSpecIssues), ceilings.restSpecIssues, "REST spec hygiene issues"); f != "" {
+			failures = append(failures, f)
+		}
+		if !asJSON {
+			for _, c := range []struct {
+				flag     string
+				n, limit int
+			}{
+				{"--max-duplicates", len(quality.Duplicates), ceilings.duplicates},
+				{"--max-rest-spec-issues", len(quality.RestSpecIssues), ceilings.restSpecIssues},
+			} {
+				if c.n < c.limit {
+					fmt.Fprintf(stdout, "%s is %d but only %d findings remain: lower it to %d\n", c.flag, c.limit, c.n, c.n)
+				}
+			}
 		}
 		if liveReport != nil && len(liveReport.Findings) > 0 {
 			failures = append(failures, fmt.Sprintf("%d unreachable upstream hosts/endpoints", len(liveReport.Findings)))
