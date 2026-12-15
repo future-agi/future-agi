@@ -233,7 +233,8 @@ def _count(noun: str, nouns: str, verb: str, values: object) -> str | None:
     return f"{size} {noun if size == 1 else nouns} {verb}"
 
 
-def _key(one: Any) -> Any:
+def actor_entry_key(one: Any) -> Any:
+    """The id of an actor diff entry (or the raw key when not a dict)."""
     return one.get("id") if isinstance(one, dict) else one
 
 
@@ -242,13 +243,13 @@ def _cast(entries: Any) -> list[Any]:
     return [
         one
         for one in entries or []
-        if _key(one) not in (ACTOR_LIMITS_KEY, ACTOR_OTHER_KEY)
+        if actor_entry_key(one) not in (ACTOR_LIMITS_KEY, ACTOR_OTHER_KEY)
     ]
 
 
 def _setting_changed(actors: Mapping[str, Any], key: str) -> bool:
     return any(
-        _key(one) == key
+        actor_entry_key(one) == key
         for entries in (
             actors.get("added"),
             actors.get("removed"),

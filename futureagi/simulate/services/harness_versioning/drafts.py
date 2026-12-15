@@ -1902,7 +1902,7 @@ def _changes(draft: Any, piece: str) -> dict[str, int]:
                 [
                     one
                     for one in actors.get(bucket) or []
-                    if diffs._key(one) != hashing.ACTOR_OTHER_KEY
+                    if diffs.actor_entry_key(one) != hashing.ACTOR_OTHER_KEY
                 ]
                 for bucket in ("added", "removed", "changed")
             )
