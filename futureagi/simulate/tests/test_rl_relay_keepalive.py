@@ -24,7 +24,7 @@ class _SlowUpstream:
 
 
 def test_chunks_emits_sse_keepalive_without_polluting_on_done():
-    upstream = _SlowUpstream([b"data: {\"finished\": true}\n\n"], delay_seconds=0.14)
+    upstream = _SlowUpstream([b'data: {"finished": true}\n\n'], delay_seconds=0.14)
     recorded: list[bytes] = []
 
     async def _collect():
@@ -43,8 +43,8 @@ def test_chunks_emits_sse_keepalive_without_polluting_on_done():
     keepalives = [c for c in chunks if c == b": keepalive\n\n"]
     payloads = [c for c in chunks if c != b": keepalive\n\n"]
     assert len(keepalives) >= 2
-    assert payloads == [b"data: {\"finished\": true}\n\n"]
-    assert recorded == [b"data: {\"finished\": true}\n\n"]
+    assert payloads == [b'data: {"finished": true}\n\n']
+    assert recorded == [b'data: {"finished": true}\n\n']
 
 
 def test_chunks_does_not_emit_keepalive_for_non_event_stream():
