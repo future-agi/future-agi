@@ -5,18 +5,16 @@ import django.utils.timezone
 from django.db import migrations, models
 
 
-class Migration(migrations.Migration):
-    """The Topics buildout (CONTRACT §2.1.2-§2.1.4): new settings, topic and
-    review-item columns, the Topic facts tables (facts, assignments,
-    centroids, map layouts and points), and choice-only changes to topic
-    edits, alert monitors and change markers. Written by hand; the choice
-    changes emit no SQL."""
-
-    dependencies = [
-        ("tracer", "0156_topics_models"),
-    ]
-
-    operations = [
+# The Topics buildout: new settings, topic and review-item columns, the Topic
+# facts tables (facts, assignments, centroids, map layouts and points), and
+# choice-only changes to topic edits, alert monitors and change markers.
+# Written by hand; the choice changes emit no SQL.
+#
+# 0156_topics_models runs these right after it creates the tables they change,
+# so no later migration alters a table this branch created
+# (deploy/update/UPDATE_SAFETY.md). This migration keeps its place in the
+# graph and does nothing.
+BUILDOUT_OPERATIONS = [
         migrations.AddField(
             model_name="topicconfig", name="basic_only",
             field=models.BooleanField(default=False),
@@ -606,4 +604,12 @@ class Migration(migrations.Migration):
                 max_length=16,
             ),
         ),
+]
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("tracer", "0156_topics_models"),
     ]
+
+    operations: list = []

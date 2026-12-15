@@ -1,4 +1,5 @@
 import uuid
+from importlib import import_module
 
 import django.db.models.deletion
 import django.utils.timezone
@@ -382,4 +383,7 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
+        # The Topics buildout, run here where its tables are created
+        # (0157_topics_buildout keeps its place in the graph and does nothing).
+        *import_module("tracer.migrations.0157_topics_buildout").BUILDOUT_OPERATIONS,
     ]
