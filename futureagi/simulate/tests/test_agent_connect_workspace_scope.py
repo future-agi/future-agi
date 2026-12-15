@@ -143,6 +143,8 @@ def _direct_get(
     headers=None,
     no_workspace_access=False,
 ):
+    if workspace is None:
+        clear_workspace_context()
     request = APIRequestFactory().get(path, query or {}, **(headers or {}))
     request.organization = organization
     request.workspace = workspace
@@ -164,6 +166,8 @@ def _direct_post(
     no_workspace_access=False,
     **kwargs,
 ):
+    if workspace is None:
+        clear_workspace_context()
     request = APIRequestFactory().post(path, payload, format="json", **(headers or {}))
     request.organization = organization
     request.workspace = workspace
