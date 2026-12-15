@@ -396,7 +396,7 @@ def test_apply_only_allows_packaged_derived_ddl_and_receipt(harness):
         ):
             with pytest.raises(cli.InstallError, match="packaged DDL"):
                 client.command(sql)
-        with pytest.raises(cli.InstallError, match="verified derived migration"):
+        with pytest.raises(cli.InstallError, match="verified packaged migration"):
             client.insert("spans", [[1]], ["id"])
         migration = cli.upgrade.migration_file("cdc_002_usage_eval_fields.sql")
         statements = cli.apply_schema.split_statements(migration.path.read_text())
@@ -446,7 +446,7 @@ def test_native_write_boundary_rejects_cdc_and_source_ddl(harness, monkeypatch):
         ):
             with pytest.raises(cli.InstallError, match="packaged DDL"):
                 client.command(sql)
-        with pytest.raises(cli.InstallError, match="verified derived migration"):
+        with pytest.raises(cli.InstallError, match="verified packaged migration"):
             client.insert("schema_versions", [], ["filename"])
         client.command(cli.native.native_definitions("default")["traces"])
         return ("traces",)

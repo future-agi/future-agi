@@ -2,6 +2,7 @@
 
 import os
 import re
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -890,6 +891,7 @@ def test_adversarial_corpus_never_returns_foreign_rows(scoped_clickhouse):
                 + compiler_cases.IN_TABLE_BYPASSES
                 + compiler_cases.TABLE_NAME_FUNCTIONS
                 + compiler_cases.CLAUSE_SWEEP
+                + compiler_cases.MODIFIER_BYPASSES
                 + compiler_cases.REVIEWED_GRAMMAR
                 + compiler_cases.GRAMMAR_ESCAPES
                 + compiler_cases.WINDOW_QUERIES
@@ -1053,6 +1055,81 @@ def test_server_table_filters_block_unscoped_sql_under_the_locked_profile(
         if created:
             client.execute(f"DROP USER {principal}")
         client.execute(f"DROP VIEW {view} SYNC")
+
+
+def test_query_level_additional_table_filters_override_cannot_widen_result(
+    scoped_clickhouse, monkeypatch
+):
+    """Query-level SETTINGS cannot clear the runner's server-side filter.
+
+    Because ``additional_table_filters`` is CHANGEABLE_IN_READONLY on the
+    service profile, raw SQL carrying a query-level override would bypass the
+    server filter (verified by the control read). The compiler must refuse
+    every SETTINGS clause across SELECT, set operations and subqueries before
+    it reaches ClickHouse, and even if appended after compilation the AST
+    rewrite still limits results to the caller's tenant.
+    """
+    from django.test import override_settings
+
+    from tracer.sql_workbench.catalog import additional_table_filters
+    from tracer.sql_workbench.compiler import UnsafeQuery
+    from tracer.sql_workbench.runner import run
+
+    client, scope, _ = scoped_clickhouse
+    database = scope.database
+    principal, password, statements = _service_principal(client, scope)
+    created = False
+    try:
+        for statement in statements:
+            client.execute(statement)
+            created = True
+        monkeypatch.setenv("SQL_WORKBENCH_CH_USER", principal)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_PASSWORD", password)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_SECURE", "false")
+        filters = additional_table_filters(scope)
+        with override_settings(CLICKHOUSE_V2=_service_settings(client, database)):
+            scoped_raw = run(
+                f"SELECT name FROM {database}.spans ORDER BY name",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert scoped_raw["rows"] == [["tenant-0"]]
+            # Control: an unscoped raw query with a query-level override clears
+            # additional_table_filters on the locked profile and reads foreign rows.
+            overridden_raw = run(
+                f"SELECT name FROM {database}.spans ORDER BY name "
+                "SETTINGS additional_table_filters = '{}'",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert ["tenant-1"] in overridden_raw["rows"]
+            for query in (
+                "SELECT id FROM spans SETTINGS additional_table_filters = '{}'",
+                "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+                "SELECT * FROM ((SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) INTERSECT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+                "SELECT * FROM ((SELECT id FROM spans) EXCEPT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+            ):
+                with pytest.raises(UnsafeQuery):
+                    compile_query(query, scope)
+            baseline = compile_query(
+                "(SELECT name FROM spans) UNION ALL (SELECT name FROM spans)", scope
+            )
+            normal = run(baseline, uuid4(), lambda: False, table_filters=filters)
+            assert normal["rows"] == [["tenant-0"], ["tenant-0"]]
+            forced_override = run(
+                f"{baseline} SETTINGS additional_table_filters = '{{}}'",
+                uuid4(),
+                lambda: False,
+                table_filters=filters,
+            )
+            assert forced_override["rows"] == [["tenant-0"], ["tenant-0"]]
+    finally:
+        if created:
+            client.execute(f"DROP USER {principal}")
 
 
 def test_server_table_filters_cover_distributed_and_shard_reads(
@@ -1910,3 +1987,116 @@ def test_capability_matrix_is_regenerated_live(scoped_clickhouse, monkeypatch):
             client.execute(f"DROP USER {principal}")
         if estimate_created:
             client.execute(f"DROP USER {estimator}")
+
+
+# The workbench principals hold SELECT on six source tables only. Reading a
+# system table needs a grant because the server keeps
+# access_control_improvements.select_from_system_db_requires_grant = true
+# (pinned in deploy/clickhouse/config.d/zz-access-control.xml, the 25.3
+# default). Each probe and the error codes it may end with; 497 is
+# ACCESS_DENIED. Anything else, a syntax or network error included, fails.
+SYSTEM_TABLE_PROBES = [
+    ("SELECT count() FROM system.query_log", {497}),
+    ("SELECT count() FROM system.processes", {497}),
+    # merge() skips tables the user cannot SHOW (UNKNOWN_TABLE, 60) or checks SELECT
+    # (497); the admin control proves the rows exist, so either code is a denial.
+    ("SELECT count() FROM merge('system', '^query_log')", {497, 60}),
+]
+
+
+@contextmanager
+def _locked_service_reader(client, scope, *, estimate):
+    """A direct native login as a principal built by ``_service_principal``."""
+    from clickhouse_driver import Client
+
+    principal, password, statements = _service_principal(
+        client, scope, estimate=estimate
+    )
+    created = False
+    reader = None
+    try:
+        for statement in statements:
+            client.execute(statement)
+            created = True
+        reader = Client(
+            host=client.connection.host,
+            port=client.connection.port,
+            database=scope.database,
+            user=principal,
+            password=password,
+        )
+        yield reader
+    finally:
+        if reader is not None:
+            reader.disconnect()
+        if created:
+            client.execute(f"DROP USER {principal}")
+
+
+def _assert_privilege_denied(reader, sql, codes):
+    from clickhouse_driver.errors import ServerException
+
+    with pytest.raises(ServerException) as denied:
+        reader.execute(sql)
+    assert denied.value.code in codes, (sql, denied.value.code)
+
+
+def _flushed_query_log(client):
+    """Flush the system logs; prove query_log has rows to read."""
+    client.execute("SYSTEM FLUSH LOGS")
+    assert client.execute("SELECT count() FROM system.query_log")[0][0] > 0
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_service_principal_cannot_read_system_query_log(scoped_clickhouse, estimate):
+    """Neither workbench principal (query or estimate) reads system tables,
+    directly or through merge(). Each probe first runs as the test account,
+    so a denial is not a missing table or an empty result."""
+    client, scope, _ = scoped_clickhouse
+    _flushed_query_log(client)
+    for sql, _ in SYSTEM_TABLE_PROBES:
+        assert client.execute(sql)[0][0] > 0, f"control has no rows: {sql}"
+    with _locked_service_reader(client, scope, estimate=estimate) as reader:
+        # The login works: the denials below are about privileges only.
+        assert reader.execute("SELECT 1") == [(1,)]
+        for sql, codes in SYSTEM_TABLE_PROBES:
+            _assert_privilege_denied(reader, sql, codes)
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_service_principal_cannot_read_system_query_log_across_a_cluster(
+    scoped_clickhouse, estimate
+):
+    """clusterAllReplicas() over a cluster whose replicas are all this server."""
+    client, scope, _ = scoped_clickhouse
+    # Only all-local clusters: the stock config also declares clusters with
+    # unreachable replicas, whose control read would fail on the network.
+    clusters = client.execute(
+        "SELECT cluster FROM system.clusters GROUP BY cluster "
+        "HAVING min(is_local) = 1 ORDER BY cluster LIMIT 1"
+    )
+    if not clusters:
+        pytest.skip("no cluster whose replicas are all this server")
+    _flushed_query_log(client)
+    cluster = clusters[0][0]
+    sql = f"SELECT count() FROM clusterAllReplicas('{cluster}', system.query_log)"
+    assert client.execute(sql)[0][0] > 0, f"control has no rows: {sql}"
+    with _locked_service_reader(client, scope, estimate=estimate) as reader:
+        assert reader.execute("SELECT 1") == [(1,)]
+        # 497 either way: the table function's own privilege (REMOTE or
+        # CREATE TEMPORARY TABLE) may be checked before SELECT on
+        # system.query_log. Unverified on 25.3; the first hosted run confirms it.
+        _assert_privilege_denied(reader, sql, {497})
+
+
+def test_app_user_still_reads_system_tables(scoped_clickhouse):
+    """The pin changes nothing for the application's own account: it still
+    reads the system tables the backend uses (parts and mutations for
+    maintenance, query_log and processes for compaction and cancellation)."""
+    from tracer.services.derived_metrics.compaction_ranges import query_log_available
+
+    client, _, _ = scoped_clickhouse
+    _flushed_query_log(client)
+    for table in ("parts", "query_log", "processes", "mutations"):
+        assert client.execute(f"SELECT count() FROM system.{table}")[0][0] >= 0
+    assert query_log_available(client) is True

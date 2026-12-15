@@ -1,5 +1,6 @@
 eval_id: 130
 name: image_instruction_adherence
+display_name: "Image Instruction Adherence"
 description: Measures how well generated images adhere to the given text instruction. Evaluates whether the image(s) accurately
   reflect the specified requirements, style, content, and constraints outlined in the instruction.
 criteria: "You are evaluating how accurately generated images follow the requirements in the text instruction.\n\n## Criteria\n\

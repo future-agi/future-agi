@@ -9,6 +9,12 @@ export const pickLevels = (rowType) =>
     sessions: ["session", "user", "attribute"],
   })[rowType] || [];
 
+// A count with its noun in the right number ("1 conversation", "35 spans").
+// Every plural name in this file differs from its singular only by a final "s".
+export const singularNoun = (plural) => plural.replace(/s$/, "");
+export const countNoun = (count, plural) =>
+  `${count.toLocaleString()} ${count === 1 ? singularNoun(plural) : plural}`;
+
 export const pickNames = (unit) =>
   ({
     span: "spans",
@@ -67,6 +73,7 @@ export function isSimpleSamplingPolicy(policy) {
   if (
     !onlyKeys(policy, [
       "version",
+      "attribute_semantics",
       "sampling_unit",
       "unit_attribute",
       "missing_id",
@@ -81,6 +88,7 @@ export function isSimpleSamplingPolicy(policy) {
     return false;
   if (
     policy.version !== 1 ||
+    ![undefined, "overflow-v1"].includes(policy.attribute_semantics) ||
     !pickLevels("spans").includes(policy.sampling_unit) ||
     ![undefined, "exclude"].includes(policy.missing_id) ||
     ![undefined, "independent"].includes(policy.coordination) ||
@@ -365,5 +373,5 @@ export function compactSamplingPreview(preview, policy, rowType) {
   );
   if (!Number.isSafeInteger(selected) || !Number.isSafeInteger(rows))
     return null;
-  return `${selected.toLocaleString()} ${pickNames(policy.sampling_unit)} · ${rows.toLocaleString()} ${rowNames(rowType)} evaluated`;
+  return `${countNoun(selected, pickNames(policy.sampling_unit))} · ${countNoun(rows, rowNames(rowType))} evaluated`;
 }

@@ -15,25 +15,12 @@ import { alpha } from "@mui/material/styles";
 import { useTrialRoutes } from "src/api/simulate-environments/runDetail";
 import { TRIAL_ROUTES_COPY as C } from "../callTraces.constants";
 import { runOutcome } from "../trace/traceTable.constants";
+import ComparePicker from "./ComparePicker";
+import { linkSx } from "./sequenceLayout";
 import { Toggle } from "./SequenceParts";
 import { useShallowTrialRoutesView } from "./store";
 
-const linkSx = {
-  typography: "s3",
-  fontWeight: 500,
-  color: "text.secondary",
-  p: 0,
-  border: 0,
-  bgcolor: "transparent",
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-  textDecoration: "underline",
-  textUnderlineOffset: "2px",
-  textDecorationColor: (t) => t.palette.divider,
-  "&:hover": { textDecorationColor: "currentColor" },
-};
-
-const BAD = new Set(["failed", "no_answer"]);
+const BAD = new Set(["failed", "refused", "no_answer"]);
 
 const labelOf = (column) =>
   column.kind === "tool_call"
@@ -91,6 +78,7 @@ export default function TrialRoutes({
   scenarioKey,
   currentId,
   onOpen,
+  onCompare,
 }) {
   const { open, setOpen, showTools, setShowTools } = useShallowTrialRoutesView(
     (view) => view,
@@ -119,6 +107,17 @@ export default function TrialRoutes({
         .join(" · ")
     : "";
   const compared = trials.filter((one) => one.cells).length;
+  // Who to compare the open trial with: a trial the server's split put in another group than the open one.
+  const current = trials.find((one) => one.call_execution_id === currentId);
+  const otherGroup = split?.groups.find(
+    (group) => !group.trials.includes(current?.number),
+  );
+  const other = trials.find(
+    (one) => one.cells && otherGroup?.trials.includes(one.number),
+  );
+  const canCompare = !!(onCompare && split && current?.cells && other);
+  const compareWith = (one) =>
+    onCompare(one.call_execution_id, current.number, one.number);
   const sameRoute =
     compared < 2
       ? C.tooFewCompared
@@ -165,6 +164,24 @@ export default function TrialRoutes({
             sameRoute
           )}
         </Typography>
+        {canCompare ? (
+          <Typography
+            component="button"
+            type="button"
+            onClick={() => compareWith(other)}
+            sx={linkSx}
+          >
+            {C.compare(current.number, other.number)}
+          </Typography>
+        ) : null}
+        {canCompare ? (
+          <ComparePicker
+            trials={trials.filter((one) => one !== current)}
+            split={split}
+            splitKind={splitColumn.kind}
+            onPick={compareWith}
+          />
+        ) : null}
         <Typography
           component="button"
           type="button"
@@ -321,4 +338,6 @@ TrialRoutes.propTypes = {
   currentId: PropTypes.string,
   // (callExecutionId, stepKey | null) → that trial, on that step of its record.
   onOpen: PropTypes.func.isRequired,
+  // (callExecutionId, openTrialNumber, otherTrialNumber) → the two trials side by side.
+  onCompare: PropTypes.func,
 };

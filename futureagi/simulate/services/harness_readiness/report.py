@@ -49,6 +49,7 @@ from simulate.services.harness_readiness.release import current_harness_version
 from simulate.services.harness_readiness.rules import (
     answer,
     failed_actions,
+    pair_failed_fix,
     rows,
     worst,
 )
@@ -65,6 +66,8 @@ from simulate.services.harness_versioning.read import (
     version_refs,
 )
 from simulate.services.hosted_harness import (
+    PICK_DISCARDED,
+    PICK_OUT_OF_LINEAGE,
     HostedHarnessError,
     agent_version_pickable,
     load_ids,
@@ -87,7 +90,7 @@ class ReadinessReport(TypedDict):
     # One row per declared worker: which of its tools the world holds it to. Never Supported.
     workers: list[WorkerBoundaryView]
     counts: dict[Status, int]
-    # Blocked rows plus blocked workers: what the run plan's header counts as blockers.
+    # Blocked rows plus blocked workers; not a failed check that names no row.
     blockers: int
     catalog_version: str
     rules_version: str
@@ -108,10 +111,22 @@ def resolve_pairing(
 
     Raises:
         HostedHarnessError: 404 ``versioning_disabled`` when the environment has no
-            versions to pair; 422 ``version_not_pickable`` for a version that is not
+            versions to pair; 404 ``readiness_not_applicable`` for one started from a
+            prebuilt one, whose runs play sealed releases; 422 ``version_not_pickable`` for a version that is not
             one of this environment's.
     """
+    from simulate.services.harness_releases import composition_of
+
     require_versioning()
+    if composition_of(environment) is not None:
+        # Its runs play sealed releases, proved when they were sealed, and are never
+        # assembled from versions: there is no pairing to check.
+        raise HostedHarnessError(
+            "readiness_not_applicable",
+            "This environment runs a ready release, whose scenarios were proved when it"
+            " was sealed.",
+            status_code=404,
+        )
     if (
         environment.environment_version_id is None
         or environment.suite_version_id is None
@@ -148,15 +163,26 @@ def require_environments_agent(environment: HostedHarnessJob, agent_id: Any) -> 
         preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED,
     ).exists()
     if discarded or not agent_in_lineage(environment, agent_id):
-        raise not_pickable("agent")
+        # Discarded only for a version of this environment's own; read on refusal.
+        own = discarded and agent_in_lineage(environment, agent_id)
+        raise not_pickable(
+            "agent",
+            job_id=environment.id,
+            reason=PICK_DISCARDED if own else PICK_OUT_OF_LINEAGE,
+        )
 
 
 def _validation(
-    pairing: Pairing, bundle: HarnessAssembledBundle | None
+    pairing: Pairing,
+    bundle: HarnessAssembledBundle | None,
+    *,
+    audience: str = "customer",
 ) -> validation.ValidationView:
     """Where the pairing's validation stands; a ready or failed bundle reads so even
     where validation cannot run now. Only a validation's failed check fails a pairing,
-    as the run gate reads it: a bundle an ordinary run failed reads ``retry``."""
+    as the run gate reads it: a bundle an ordinary run failed reads ``retry``. A live
+    check reads ``validating`` first, as the gate refuses it, even on a certified
+    bundle whose agent's tools are being read."""
     job = (
         HostedHarnessJob.no_workspace_objects.filter(
             validation_jobs(), assembled_bundle_id=bundle.id
@@ -168,14 +194,14 @@ def _validation(
     )
     error = (bundle.error or {}) if bundle is not None else {}
     failed = bundle is not None and bundle.state == HarnessAssembledBundle.State.FAILED
-    if certified(bundle):
+    if bundle is not None and validation.live_validation(bundle.id) is not None:
+        state = "validating"
+    elif certified(bundle):
         state = "ready"
     elif validation.failed_check(bundle):
         state = "failed"
     elif failed:
         state = "retry"
-    elif bundle is not None and validation.live_validation(bundle.id) is not None:
-        state = "validating"
     elif (error.get("last_attempt") or {}).get("code") == validation.CHECK_UNAVAILABLE:
         state = "check_unavailable"
     elif pairing.agent_version is None or not validation.can_validate(
@@ -186,18 +212,39 @@ def _validation(
         state = "retry"
     else:
         state = "not_run"
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    customer_view = attribution_enabled() and audience != "staff"
     shown: dict[str, Any] | None = None
     if state == "failed":
         shown = {"code": error.get("code"), "reason": validation.failed_reason(error)}
         if error.get("excerpt"):
-            # What the sandbox's failure record reported, labelled as such: shown, never trusted.
-            shown["excerpt"] = error["excerpt"]
+            if customer_view:
+                # L11: customers get the C4 sentence; the sandbox failure-record prefix
+                # and raw ALK text are staff-only.
+                shown["excerpt"] = error.get(
+                    "public_message"
+                ) or public_sentence_for_failure(error)
+            else:
+                # What the sandbox's failure record reported, labelled as such: shown, never trusted.
+                shown["excerpt"] = error["excerpt"]
         if "failed_actions" in error:
             shown["failed_actions"] = error["failed_actions"]
+        if not failed_actions(bundle):
+            shown["fix"] = pair_failed_fix(pairing, recheckable=_recheckable(pairing))
     elif state == "check_unavailable":
         shown = {
             "code": validation.CHECK_UNAVAILABLE,
-            "reason": validation.UNAVAILABLE_REASON,
+            "reason": (
+                validation.platform_failure_message(
+                    (error.get("last_attempt") or {}).get("cause")
+                )
+                if customer_view
+                else validation.UNAVAILABLE_REASON
+            ),
         }
     elif state == "retry":
         shown = {
@@ -213,6 +260,17 @@ def _validation(
         ),
         "error": shown,
     }
+
+
+def _recheckable(pairing: Pairing) -> bool:
+    """Whether ``recheck`` can start a check of the pairing. The organization's usage
+    limit, which ``recheck`` refuses on first, is not asked."""
+    environment, agent = pairing.environment, pairing.agent_version
+    return (
+        agent is not None
+        and validation.can_validate(environment, agent.id)
+        and agent_version_pickable(environment, agent.id)
+    )
 
 
 def recheck(pairing: Pairing) -> validation.ValidationView:
@@ -271,6 +329,7 @@ def readiness_report(
     *,
     bundle: HarnessAssembledBundle | None = None,
     evidence: Evidence | None = None,
+    audience: str = "customer",
 ) -> ReadinessReport:
     """The pairing's readiness, computed now from its evidence. Writes nothing.
 
@@ -279,11 +338,15 @@ def readiness_report(
     pairing's evidence when the caller has read it already, so it is read once.
     """
     bundle = bundle or pair_bundle(pairing)
-    key = _report_key(pairing, bundle)
+    key = _report_key(pairing, bundle, audience=audience)
     cached: ReadinessReport | None = cache.get(key)
     if cached is not None:
         return cached
-    report = _computed_report(pairing, bundle, evidence)
+    report = (
+        _computed_report(pairing, bundle, evidence)
+        if audience == "customer"
+        else _computed_report(pairing, bundle, evidence, audience=audience)
+    )
     # An unreadable archive is tried again on the next read, not remembered.
     if not report["pairing"]["evidence_unreadable"]:
         cache.set(key, report, timeout=REPORT_TTL_SECONDS)
@@ -293,15 +356,87 @@ def readiness_report(
 def evidence_revision(
     pairing: Pairing, bundle: HarnessAssembledBundle | None = None
 ) -> str:
-    """A token that changes whenever anything the pairing's report is read from
-    does. Database reads only, so it can be checked under a lock."""
-    return _report_key(pairing, bundle or pair_bundle(pairing))
+    """A token that changes whenever an input that decides which cases a run holds
+    back does: the versions and their side row, the bundle and its latest check, the
+    agent's setup, the proofs, archived scenarios and the harness version. Unlike the
+    report's cache key it leaves out the agent's newest job, so another Run of the
+    pairing being created or saving its state does not change it. Database reads
+    only, so it can be checked under a lock."""
+    parts = _decisive_parts(pairing, bundle or pair_bundle(pairing))
+    return (
+        "harness-readiness-revision:" + hashlib.sha256(repr(parts).encode()).hexdigest()
+    )
 
 
-def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
-    """What a report is read from: the versions and their side row, the bundle and
-    its latest check, the agent's stored document, and the agent's newest job of this
-    environment (its runs and Stops). Any change reads the report again."""
+def _report_key(
+    pairing: Pairing,
+    bundle: HarnessAssembledBundle | None,
+    *,
+    audience: str = "customer",
+) -> str:
+    """What a report is read from: the inputs that decide hold-back and the agent's
+    newest job of this environment (its runs and Stops). Any change reads the report
+    again."""
+    from simulate.services.harness_failure_attribution import attribution_enabled
+
+    agent_id = getattr(pairing.agent_version, "id", None)
+    newest = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            environment_id=pairing.environment.id, agent_version_id=agent_id
+        )
+        .order_by("-updated_at")
+        .values_list("id", "updated_at")
+        .first()
+    )
+    row = (bundle.id, bundle.state, bundle.updated_at) if bundle is not None else None
+    parts = (
+        *_decisive_parts(pairing, bundle),
+        row,
+        newest,
+        audience,
+        attribution_enabled(),
+    )
+    return (
+        "harness-readiness-report:" + hashlib.sha256(repr(parts).encode()).hexdigest()
+    )
+
+
+# What a run's launch notes on a certified bundle's certificate about the archive
+# it already holds (whether it has the cast, the agent source it was built from);
+# readiness never reads them.
+_LAUNCH_NOTES = frozenset({"predates_cast", "sealed_cast", "source_digest"})
+
+
+def _bundle_term(bundle: HarnessAssembledBundle | None) -> tuple[Any, ...]:
+    """What of the pairing's bundle decides hold-back: its state, and when certified
+    its archive and certificate, its error and warnings. Not when its row was written:
+    a run's launch notes what the archive holds without changing it, and a row a run
+    creates pending reads as no row, uncertified. Readiness reads an uncertified row's
+    certificate nowhere."""
+    if bundle is None:
+        return (str(HarnessAssembledBundle.State.PENDING), None, None, None)
+    archive = None
+    if certified(bundle):
+        certificate = {
+            key: value
+            for key, value in (bundle.certificate or {}).items()
+            if key not in _LAUNCH_NOTES
+        }
+        archive = (bundle.object_key, canonical_digest(certificate))
+    return (
+        str(bundle.state),
+        archive,
+        canonical_digest(bundle.error) if bundle.error else None,
+        canonical_digest(bundle.warnings) if bundle.warnings else None,
+    )
+
+
+def _decisive_parts(
+    pairing: Pairing, bundle: HarnessAssembledBundle | None
+) -> tuple[Any, ...]:
+    """The versions and their side row, what of the bundle decides hold-back and its
+    latest check, the agent's stored document, the proofs, archived scenarios and the
+    harness version."""
     agent_id = getattr(pairing.agent_version, "id", None)
     check = (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -312,14 +447,6 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
         .first()
         if bundle is not None
         else None
-    )
-    newest = (
-        HostedHarnessJob.no_workspace_objects.filter(
-            environment_id=pairing.environment.id, agent_version_id=agent_id
-        )
-        .order_by("-updated_at")
-        .values_list("id", "updated_at")
-        .first()
     )
     setup = (
         AgentVersionSetup.no_workspace_objects.filter(agent_version_id=agent_id)
@@ -342,7 +469,7 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
     archived = HostedHarnessScenario.no_workspace_objects.filter(
         job_id=pairing.environment.id
     ).aggregate(newest=Max("archived_at"))["newest"]
-    parts = (
+    return (
         RULES_VERSION,
         pairing.environment.id,
         agent_id,
@@ -354,17 +481,13 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
         getattr(pairing.runtime, "id", None),
         getattr(pairing.runtime, "updated_at", None),
         getattr(pairing.runtime, "preflight_status", None),
-        (bundle.id, bundle.state, bundle.updated_at) if bundle is not None else None,
+        _bundle_term(bundle),
         check,
-        newest,
         setup,
         proved,
         archived,
         # A newer harness makes every certificate made before it Stale.
         current_harness_version(pairing.environment.organization_id),
-    )
-    return (
-        "harness-readiness-report:" + hashlib.sha256(repr(parts).encode()).hexdigest()
     )
 
 
@@ -372,13 +495,22 @@ def _computed_report(
     pairing: Pairing,
     bundle: HarnessAssembledBundle | None,
     evidence: Evidence | None = None,
+    *,
+    audience: str = "customer",
 ) -> ReadinessReport:
     if evidence is None:
         evidence = read_evidence(pairing, bundle)
     tools = agent_tools(pairing)
     runs = recent_runs(pairing)
-    found = rows(pairing, evidence, bundle, agent_tools=tools, runs=runs)
-    view = _validation(pairing, bundle)
+    found = rows(
+        pairing,
+        evidence,
+        bundle,
+        agent_tools=tools,
+        runs=runs,
+        audience=audience,
+    )
+    view = _validation(pairing, bundle, audience=audience)
     refs = version_refs(
         pairing.agent_version, pairing.environment_version, pairing.suite_version
     )

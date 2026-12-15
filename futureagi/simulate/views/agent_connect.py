@@ -7,10 +7,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.models import AgentDefinition, AgentScan
+from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
     AgentSourceRequestSerializer,
+    ConnectedAgentQuerySerializer,
+)
+from simulate.serializers.requests.production_project import (
+    PRODUCTION_PROJECT_FIELD_NAMES,
 )
 from simulate.serializers.response.agent_connect import (
     AgentConnectAvailabilityResponseSerializer,
@@ -18,11 +24,26 @@ from simulate.serializers.response.agent_connect import (
     AgentFoundCheckResponseSerializer,
     AgentScanResponseSerializer,
     AgentScanStartedResponseSerializer,
+    ConnectedAgentResponseSerializer,
+)
+from simulate.serializers.response.agent_definition import (
+    ProductionProjectConflictResponseSerializer,
 )
 from simulate.services import agent_connect
-from simulate.services.agent_reading_sandbox import expire_stale_scan
+from simulate.services.agent_reading_sandbox import expire_stale_scan, stop_scan
 from simulate.services.agent_version_steps import reading_enabled
+from simulate.services.harness_provider import (
+    request_organization,
+    request_workspace,
+)
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectConflict,
+    ProductionProjectError,
+    conflict_body,
+    extract_project_selection,
+)
+from simulate.views.scoping import request_read_scope
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -44,17 +65,55 @@ class _ConnectView(APIView):
                 extra={"retryable": exc.retryable},
             )
             return Response(body, status=exc.status_code, headers=exc.headers())
+        if isinstance(exc, ProductionProjectConflict):
+            return Response(conflict_body(exc), status=status.HTTP_409_CONFLICT)
+        if isinstance(exc, ProductionProjectError):
+            return Response(
+                build_error_envelope(str(exc), status_code=status.HTTP_400_BAD_REQUEST),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return super().handle_exception(exc)
 
     @staticmethod
     def _scope(request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
+        """The caller's organization and the workspace resolved for the request."""
+        organization = request_organization(request)
+        if organization is None:
+            raise HostedHarnessError(
+                "organization_not_found", "Organization not found", status_code=404
+            )
+        return organization, request_workspace(request)
+
+
+def _with_connected(scan: AgentScan, agents: list) -> list:
+    """Each agent found, with the agent already connected from it, if any."""
+    matches = agent_connect.existing_connected_agents(
+        scan.organization_id,
+        scan.workspace_id,
+        scan.source or {},
+        agents,
+    )
+    enriched = []
+    for found, connected in zip(agents, matches, strict=True):
+        env_names, required_env_names = user_agent_env_names(
+            found.get("env_names") or (), found.get("required_env_names") or ()
         )
-        workspace = getattr(request, "workspace", None) or getattr(
-            request.user, "workspace", None
+        enriched.append(
+            {
+                **found,
+                "env_names": env_names,
+                "required_env_names": required_env_names,
+                "required_env_choices": user_env_choices(
+                    found.get("required_env_choices") or (), required_env_names
+                ),
+                "instrumentation": found.get("instrumentation") or "none",
+                "entry_options": clean_entry_options(found.get("entry_options")),
+                "connected_agent_id": (
+                    connected[0].id if connected is not None else None
+                ),
+            }
         )
-        return organization, workspace
+    return enriched
 
 
 def _scan_body(scan: AgentScan) -> dict:
@@ -68,7 +127,7 @@ def _scan_body(scan: AgentScan) -> dict:
         "repository": source.get("repository"),
         "ref": source.get("ref"),
         "commit_sha": report.get("commit_sha") or source.get("commit_sha"),
-        "agents": report.get("agents") or [],
+        "agents": _with_connected(scan, report.get("agents") or []),
         "truncated": bool(report.get("truncated")),
         "error": report.get("error"),
         "failure": (
@@ -120,16 +179,48 @@ class AgentScanDetailView(_ConnectView):
         },
     )
     def get(self, request, scan_id, *args, **kwargs):
-        organization, workspace = self._scope(request)
-        scan = AgentScan.no_workspace_objects.filter(
-            id=scan_id, organization=organization, workspace=workspace
-        ).first()
+        scope = request_read_scope(request)
+        scan = None
+        if scope is not None:
+            organization, in_workspace = scope
+            scan = AgentScan.no_workspace_objects.filter(
+                in_workspace, id=scan_id, organization=organization
+            ).first()
         if scan is None:
             raise HostedHarnessError(
                 "scan_not_found", "Scan not found", status_code=404
             )
         scan = expire_stale_scan(scan)
         return Response(AgentScanResponseSerializer(_scan_body(scan)).data)
+
+
+class AgentScanStopView(_ConnectView):
+    """POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs."""
+
+    @viewer_denied("stop a scan")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={
+            200: AgentScanStartedResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request, scan_id, *args, **kwargs):
+        organization, workspace = self._scope(request)
+        scan = AgentScan.no_workspace_objects.filter(
+            id=scan_id,
+            organization=organization,
+            workspace=workspace,
+            created_by=request.user,
+        ).first()
+        if scan is None:
+            raise HostedHarnessError(
+                "scan_not_found", "Scan not found", status_code=404
+            )
+        stop_scan(scan)
+        scan.refresh_from_db(fields=["status"])
+        return Response(AgentScanStartedResponseSerializer(scan).data)
 
 
 class AgentConnectView(_ConnectView):
@@ -142,15 +233,31 @@ class AgentConnectView(_ConnectView):
             200: AgentConnectResponseSerializer,
             201: AgentConnectResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             422: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+        from simulate.services.harness_credentials import request_scope
+
         organization, workspace = self._scope(request)
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        required_names = data.pop("required_env_names", None)
+        required_choices = data.pop("required_env_choices", None)
+        staged = data.pop("files", None)
+        secret_files = None
+        if staged:
+            scope_org, scope_workspace = request_scope(request)
+            secret_files = staged_credential_files(
+                scope_org, staged, workspace=scope_workspace
+            )
+        project_selection = extract_project_selection(data, request.data)
+        for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
+            data.pop(field_name, None)
         connected = agent_connect.connect_agent(
             organization=organization,
             workspace=workspace,
@@ -158,6 +265,10 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            secret_files=secret_files,
+            project_selection=project_selection,
+            required_names=required_names,
+            required_choices=required_choices,
         )
         body = {
             "agent_id": connected.definition.id,
@@ -170,14 +281,80 @@ class AgentConnectView(_ConnectView):
         )
 
 
+class ConnectedAgentView(_ConnectView):
+    """GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+    would run on, so the build form stops asking for its keys."""
+
+    @validated_request(
+        query_serializer=ConnectedAgentQuerySerializer,
+        responses={
+            200: ConnectedAgentResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def get(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import (
+            agent_version_secret_ref,
+            reused_agent_runtime,
+            version_credential_names,
+        )
+
+        organization, workspace = self._scope(request)
+        query = request.validated_query_data
+        config = {
+            "assistant_id": query.get("assistant_id") or "",
+            "agent_name": query.get("agent_name") or "",
+            "livekit_url": query.get("livekit_url") or "",
+            "phone_number": query.get("phone_number") or "",
+        }
+        runtime = reused_agent_runtime(
+            organization.id,
+            getattr(workspace, "id", None),
+            {
+                "source": {"kind": "provider"},
+                "agent": {"connector": query["connector"], "config": config},
+                "metadata": {},
+            },
+        )
+        definition = (
+            AgentDefinition.no_workspace_objects.filter(
+                id=runtime.agent_definition_id
+            ).first()
+            if runtime is not None
+            else None
+        )
+        body = {
+            "agent_id": getattr(definition, "id", None),
+            "agent_name": getattr(definition, "agent_name", None),
+            "secret_refs": (
+                {
+                    name: agent_version_secret_ref(name)
+                    for name in version_credential_names(runtime)
+                }
+                if definition is not None and runtime is not None
+                else {}
+            ),
+        }
+        return Response(ConnectedAgentResponseSerializer(body).data)
+
+
 class AgentConnectAvailabilityView(_ConnectView):
     @validated_request(
         responses={200: AgentConnectAvailabilityResponseSerializer},
     )
     def get(self, request, *args, **kwargs):
+        from simulate.services.hosted_harness_ingress import (
+            hosted_runner_preflight_blockers,
+        )
+
+        blockers = hosted_runner_preflight_blockers()
         return Response(
             AgentConnectAvailabilityResponseSerializer(
-                {"reading_enabled": reading_enabled()}
+                {
+                    "reading_enabled": reading_enabled(),
+                    "hosted_runner_ready": len(blockers) == 0,
+                    "hosted_runner_blockers": blockers,
+                }
             ).data
         )
 

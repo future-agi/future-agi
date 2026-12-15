@@ -1,5 +1,6 @@
 eval_id: 167
 name: code_bleu
+display_name: "Code BLEU"
 description: Computes CodeBLEU - a code-aware BLEU variant that combines standard n-gram BLEU with keyword matching for code-specific
   tokens (def, class, return, if, for, etc). Better than standard BLEU for evaluating code generation.
 criteria: Measures code generation quality using n-gram overlap weighted with code keyword matching.
@@ -44,8 +45,8 @@ config:
             hn = Counter(_ng(ht, n))
             tot = sum(hn.values())
             cl = sum(min(hn[ng], rn.get(ng, 0)) for ng in hn)
-            # Keep add-1 smoothing for matches, but only epsilon mass for no overlap.
-            p = (cl + 1) / (tot + 1) if cl else 0.1 / tot
+            # Use add-one except for unmatched orders in hypotheses shorter than four tokens.
+            p = (cl + 1) / (tot + 1) if cl or len(ht) >= 4 else 0.1 / tot
             lp.append(math.log(p))
         bp = 1.0 if len(ht) >= len(rt) else math.exp(1 - len(rt)/max(len(ht), 1))
         bleu = bp * math.exp(sum(lp) / max_n)
@@ -55,6 +56,10 @@ config:
                "var","SELECT","FROM","WHERE","JOIN","INSERT","UPDATE","DELETE","CREATE"}
         rk = set(t for t in rt if t in kws)
         hk = set(t for t in ht if t in kws)
-        kw_score = len(rk & hk) / len(rk) if rk else 1.0
+        if not rk:
+            # No reference keywords to match: score on BLEU alone, no free keyword credit.
+            score = max(0.0, min(1.0, bleu))
+            return {"score": float(score), "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, no reference keywords)"}
+        kw_score = len(rk & hk) / len(rk)
         score = max(0.0, min(1.0, 0.7 * bleu + 0.3 * kw_score))
         return {"score": float(score), "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, kw={kw_score:.4f})"}

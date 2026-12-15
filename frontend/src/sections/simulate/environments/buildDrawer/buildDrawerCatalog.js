@@ -26,7 +26,7 @@ export const CODE_SECTIONS = [
   {
     id: "sdk",
     title: "Through our SDK",
-    line: "Add a few lines where the agent runs. No repository access needed.",
+    line: "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
   },
   {
     id: "upload",
@@ -44,12 +44,42 @@ const FRAMEWORKS = [
     "langchain python",
   ],
   [
+    "langchain",
+    "LangChain",
+    { icon: "simple-icons:langchain" },
+    "langchain python",
+  ],
+  [
     "openai-agents",
     "OpenAI Agents SDK",
     { icon: "simple-icons:openai" },
     "openai python handoffs",
   ],
   ["crewai", "CrewAI", { icon: "simple-icons:crewai" }, "crew ai python"],
+  [
+    "playwright",
+    "Playwright",
+    { icon: "simple-icons:playwright" },
+    "browser page dom typescript python",
+  ],
+  [
+    "browser-use",
+    "Browser Use",
+    { icon: "solar:global-linear" },
+    "browser agent web automation python",
+  ],
+  [
+    "claude-computer-use",
+    "Claude Computer Use",
+    { icon: "simple-icons:claude" },
+    "anthropic cua screen desktop pixels mouse keyboard",
+  ],
+  [
+    "openai-cua",
+    "OpenAI Computer Use",
+    { icon: "simple-icons:openai" },
+    "openai cua computer_use_preview screen browser desktop",
+  ],
   [
     "claude-agent-sdk",
     "Claude Agent SDK",
@@ -92,6 +122,12 @@ const FRAMEWORKS = [
     "Pydantic AI",
     { icon: "simple-icons:pydantic" },
     "pydantic python",
+  ],
+  [
+    "deepagents",
+    "Deep Agents",
+    { icon: "solar:layers-minimalistic-linear" },
+    "deep agents deepagents langchain python",
   ],
   ["agno", "Agno", { icon: "fagi:agno" }, "python team"],
   [
@@ -165,7 +201,7 @@ const ALL_CATALOG_ITEMS = [
     next: "Install the GitHub app, then pick the repository",
     logo: "github",
     keywords: "git repo repository code",
-    setup: { panel: "repo" },
+    setup: { panel: "repo", flush: true },
   },
   {
     id: "gitlab",
@@ -203,18 +239,18 @@ const ALL_CATALOG_ITEMS = [
     id: "upload",
     tab: "code",
     section: "upload",
-    name: "Drop a folder or a .zip here",
+    name: "Upload a folder",
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
-    keywords: "upload zip folder files local code",
-    setup: { panel: "upload", title: "Upload a folder" },
+    keywords: "upload folder files local code",
+    setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
   hosted(
     "vapi",
     "Vapi",
-    ["voice", "chat"],
+    ["voice"],
     { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice and chat",
+    "Add your Vapi API key, then pick the assistant · Voice",
     "voice phone assistant",
     { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
   ),
@@ -311,11 +347,42 @@ const ALL_CATALOG_ITEMS = [
     id: "phone",
     tab: "other",
     name: "Phone number",
-    next: "Enter its number. We call it, or it calls our test number",
+    next: "Enter your agent's number so we can call it",
     icon: "solar:phone-calling-rounded-linear",
     keywords: "call telephone pstn voice",
     channels: ["voice"],
     setup: { panel: "phone", flush: true },
+  },
+  {
+    id: "chat_endpoint",
+    tab: "other",
+    name: "Chat endpoint",
+    next: "Connect an HTTP or OpenAI-compatible chat URL · Chat",
+    icon: "solar:chat-round-dots-linear",
+    keywords: "http https openai chat url endpoint api self-hosted",
+    channels: ["chat"],
+    setup: { panel: "chat_endpoint", title: "Chat endpoint", flush: true },
+  },
+  {
+    id: "cua_endpoint",
+    tab: "other",
+    name: "Remote CUA endpoint",
+    next: "Connect an HTTPS computer-use agent over alk.cua-turn.v1",
+    icon: "solar:monitor-linear",
+    keywords: "cua browser desktop remote endpoint https computer use",
+    channels: ["chat"],
+    setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
+  },
+  {
+    id: "url_to_gym",
+    tab: "other",
+    name: "Website URL (URL-to-Gym)",
+    next: "Capture a live website into a sealed, RL-ready offline environment",
+    icon: "solar:global-linear",
+    keywords: "website url gym capture replay hybrid clone browser cua",
+    // Builds an environment from a website URL rather than connecting an external agent.
+    channels: [],
+    setup: { panel: "urlToGym", title: "Website URL (URL-to-Gym)" },
   },
   closed(
     "sierra",
@@ -351,6 +418,9 @@ const ALL_CATALOG_ITEMS = [
   ),
 ];
 
+// The SDK rows on their own, for pages that list them without the drawer.
+export const FRAMEWORK_ITEMS = FRAMEWORKS;
+
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",
@@ -358,6 +428,9 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "chat_endpoint",
+  "cua_endpoint",
+  "url_to_gym",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>
@@ -380,5 +453,10 @@ export function searchCatalog(items, query) {
 export function connectItemsFor(modality, items = CATALOG_ITEMS) {
   if (!modality) return items;
   const channel = modality === "voice" ? "voice" : "chat";
-  return items.filter((it) => !it.channels || it.channels.includes(channel));
+  // A way whose preset has no connector for the channel (Vapi chat) can't bring one.
+  return items.filter(
+    (it) =>
+      (!it.channels || it.channels.includes(channel)) &&
+      it.setup?.preset?.[channel] !== null,
+  );
 }

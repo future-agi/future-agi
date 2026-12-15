@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.icertis.com/",
+    "sha256": "6edf65c8211fe31e858ae7cd1bca3f2f97dceb386d776d1afa8fcb79bc4c79c6"
+  },
+  "tools": [
+    {
+      "name": "list_ici_agreements",
+      "title": "List Icertis Contract Intel ici agreements",
+      "description": "Retrieve a paginated list of ici agreements from Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/InReview/Executed/Expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ici agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ici_agreement",
+      "title": "Get Icertis Contract Intel ici agreement",
+      "description": "Fetch full details for one Icertis Contract Intel ici agreement by ici_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements/{ici_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/InReview/Executed/Expired"
+          },
+          "ici_agreement_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ici_agreements",
+      "title": "Search Icertis Contract Intel ici agreements",
+      "description": "Search and filter Icertis Contract Intel ici agreements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/InReview/Executed/Expired"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ici agreements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ici_agreement",
+      "title": "Create Icertis Contract Intel ici agreement",
+      "description": "Create a new ici agreement record in Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/InReview/Executed/Expired"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "MSA/SOW/Procurement"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "counterparty_code": {
+            "type": "string",
+            "description": "Counterparty ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "contract_type",
+          "name",
+          "counterparty_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ici_agreement",
+      "title": "Update Icertis Contract Intel ici agreement",
+      "description": "Update fields on an existing Icertis Contract Intel ici agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/agreements/{ici_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/InReview/Executed/Expired"
+          },
+          "ici_agreement_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici agreement identifier"
+          },
+          "contract_type": {
+            "type": "string",
+            "description": "MSA/SOW/Procurement"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "counterparty_code": {
+            "type": "string",
+            "description": "Counterparty ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ici_clauses",
+      "title": "List Icertis Contract Intel ici clauses",
+      "description": "Retrieve a paginated list of ici clauses from Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ici clauses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ici_clause",
+      "title": "Get Icertis Contract Intel ici clause",
+      "description": "Fetch full details for one Icertis Contract Intel ici clause by ici_clause_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/clauses/{ici_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ici_clause_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici clause identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ici_clause",
+      "title": "Create Icertis Contract Intel ici clause",
+      "description": "Create a new ici clause record in Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Standard clause title"
+          },
+          "category": {
+            "type": "string",
+            "description": "Indemnity/Liability/Termination"
+          },
+          "clause_text": {
+            "type": "string",
+            "description": "Approved legal text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "title",
+          "category",
+          "clause_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ici_clause",
+      "title": "Delete Icertis Contract Intel ici clause",
+      "description": "Permanently delete a ici clause from Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/clauses/{ici_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ici_clause_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici clause identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ici_obligations",
+      "title": "List Icertis Contract Intel ici obligations",
+      "description": "Retrieve a paginated list of ici obligations from Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Fulfilled/Breached"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ici obligations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ici_obligation",
+      "title": "Get Icertis Contract Intel ici obligation",
+      "description": "Fetch full details for one Icertis Contract Intel ici obligation by ici_obligation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/obligations/{ici_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Fulfilled/Breached"
+          },
+          "ici_obligation_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici obligation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ici_obligation",
+      "title": "Create Icertis Contract Intel ici obligation",
+      "description": "Create a new ici obligation record in Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Fulfilled/Breached"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Parent agreement UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Post-execution obligation"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Compliance due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "agreement_id",
+          "title",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ici_obligation",
+      "title": "Update Icertis Contract Intel ici obligation",
+      "description": "Update fields on an existing Icertis Contract Intel ici obligation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/obligations/{ici_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Fulfilled/Breached"
+          },
+          "ici_obligation_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici obligation identifier"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Parent agreement UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Post-execution obligation"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Compliance due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ici_deviations",
+      "title": "List Icertis Contract Intel ici deviations",
+      "description": "Retrieve a paginated list of ici deviations from Icertis Contract Intel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deviations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ici deviations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ici_deviation",
+      "title": "Get Icertis Contract Intel ici deviation",
+      "description": "Fetch full details for one Icertis Contract Intel ici deviation by ici_deviation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deviations/{ici_deviation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "ici_deviation_id": {
+            "type": "string",
+            "description": "Icertis Contract Intel ici deviation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "ici_deviation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ici_deviations",
+      "title": "Search Icertis Contract Intel ici deviations",
+      "description": "Search and filter Icertis Contract Intel ici deviations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deviations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ici deviations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_ici_approval",
+      "title": "Submit Icertis Agreement for Review",
+      "description": "Route a drafted ICI agreement through enterprise risk approval rules.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/agreements/{agreement_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "ICI agreement UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_ici_ai_clauses",
+      "title": "Run Icertis AI Clause Discovery",
+      "description": "Extract risk attributes and third-party clause deviations from a PDF.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/agreements/{agreement_id}/discover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "ICI agreement UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icertis.com",
+        "required": [
+          "agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

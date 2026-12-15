@@ -14,10 +14,12 @@ import {
 } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
+import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSnackbar } from "notistack";
 import {
   useFeatureLocked,
@@ -54,6 +56,9 @@ import { buildCompositeChildConfigs } from "../Helpers/compositeRuntimeConfig";
 import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import CodeEvalEditor, { PYTHON_CODE_TEMPLATE } from "./CodeEvalEditor";
 import CompositeDetailPanel from "./CompositeDetailPanel";
+import CustomTagInput from "./CustomTagInput";
+import { getEvalTags } from "./evalTags";
+import { withPendingTag } from "./tagUtils";
 import UnsavedChangesDialog from "src/sections/projects/MonitorsView/UnsavedChangesDialog";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import {
@@ -207,12 +212,92 @@ const withoutJevFields = (payload) => {
   );
 };
 
+const serializeDirtySnapshot = ({
+  mode,
+  name,
+  description,
+  instructions,
+  code,
+  tags,
+  messages,
+  compositeName,
+  compositeDescription,
+  selectedChildren,
+  aggregationEnabled,
+  aggregationFunction,
+  childWeights,
+  compositeChildAxis,
+}) =>
+  JSON.stringify({
+    mode,
+    name: (name || "").trim(),
+    description: (description || "").trim(),
+    instructions: (instructions || "").trim(),
+    code: code ?? "",
+    tags: Array.isArray(tags) ? tags : [],
+    messages: Array.isArray(messages) ? messages : [],
+    compositeName: (compositeName || "").trim(),
+    compositeDescription: (compositeDescription || "").trim(),
+    selectedChildren: Array.isArray(selectedChildren)
+      ? selectedChildren.map((c) => c?.id ?? c)
+      : [],
+    aggregationEnabled: Boolean(aggregationEnabled),
+    aggregationFunction: aggregationFunction || "weighted_avg",
+    childWeights: childWeights || {},
+    compositeChildAxis: compositeChildAxis || "pass_fail",
+  });
+
+const INITIAL_EVAL_MESSAGES = [{ role: "system", content: "" }];
+
+const INITIAL_DIRTY_SNAPSHOT = serializeDirtySnapshot({
+  mode: "single",
+  name: "",
+  description: "",
+  instructions: "",
+  code: PYTHON_CODE_TEMPLATE,
+  tags: [],
+  messages: INITIAL_EVAL_MESSAGES,
+  compositeName: "",
+  compositeDescription: "",
+  selectedChildren: [],
+  aggregationEnabled: true,
+  aggregationFunction: "weighted_avg",
+  childWeights: {},
+  compositeChildAxis: "pass_fail",
+});
+
+// The form creates and autosaves a draft as soon as it mounts, so a role that
+// can't edit evals never reaches it.
 const EvalCreatePage = () => {
-  const { draftId: urlDraftId } = useParams();
+  const { role, loading } = useAuthContext();
   const navigate = useNavigate();
-  const { role } = useAuthContext();
+  if (loading) return null;
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  if (canEditEvals !== true) {
+    return (
+      <EmptyState
+        icon="solar:lock-keyhole-linear"
+        title="You can't create evaluations"
+        description="You don't have permission to create or edit evaluations."
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => navigate("/dashboard/evaluations")}
+          >
+            Back to evaluations
+          </Button>
+        }
+      />
+    );
+  }
+  return <EvalCreateForm />;
+};
+
+function EvalCreateForm() {
+  const { draftId: urlDraftId } = useParams();
+  const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
   // Turing models or agent evals as available before the fetch resolves.
@@ -265,8 +350,9 @@ const EvalCreatePage = () => {
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   const [tags, setTags] = useState([]);
+  const [customTagInput, setCustomTagInput] = useState("");
   const [fewShotExamples, setFewShotExamples] = useState([]);
-  const [messages, setMessages] = useState([{ role: "system", content: "" }]);
+  const [messages, setMessages] = useState(INITIAL_EVAL_MESSAGES);
   const [templateFormat, setTemplateFormat] = useState("mustache");
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
@@ -282,7 +368,9 @@ const EvalCreatePage = () => {
   // {{var}} tokens stay red even after the user binds them in the test
   // panel.
   const [playgroundMapping, setPlaygroundMapping] = useState({});
-  const handlePlaygroundReadyChange = useCallback((_ready, mapping) => {
+  const [playgroundReady, setPlaygroundReady] = useState(true);
+  const handlePlaygroundReadyChange = useCallback((ready, mapping) => {
+    setPlaygroundReady(ready !== false);
     if (mapping && typeof mapping === "object") {
       setPlaygroundMapping(mapping);
     }
@@ -303,6 +391,44 @@ const EvalCreatePage = () => {
     useState("weighted_avg");
   const [childWeights, setChildWeights] = useState({}); // { childId: weight }
   const [compositeChildAxis, setCompositeChildAxis] = useState("pass_fail");
+  const [dirtyBaseline, setDirtyBaseline] = useState(INITIAL_DIRTY_SNAPSHOT);
+
+  const currentDirtySnapshot = useMemo(
+    () =>
+      serializeDirtySnapshot({
+        mode,
+        name,
+        description,
+        instructions,
+        code,
+        tags,
+        messages,
+        compositeName,
+        compositeDescription,
+        selectedChildren,
+        aggregationEnabled,
+        aggregationFunction,
+        childWeights,
+        compositeChildAxis,
+      }),
+    [
+      mode,
+      name,
+      description,
+      instructions,
+      code,
+      tags,
+      messages,
+      compositeName,
+      compositeDescription,
+      selectedChildren,
+      aggregationEnabled,
+      aggregationFunction,
+      childWeights,
+      compositeChildAxis,
+    ],
+  );
+  useEvalDrawerDirty(currentDirtySnapshot !== dirtyBaseline);
 
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
@@ -320,8 +446,9 @@ const EvalCreatePage = () => {
   const testEpochRef = useRef(0);
   const activeTestEpochRef = useRef(0);
 
-  // Hook for updating the draft template
-  const updateDraft = useUpdateEval(draftId);
+  // Hooks for updating vs publishing the draft template
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -367,9 +494,15 @@ const EvalCreatePage = () => {
           const d = data?.result;
           if (d) {
             const config = d.config || {};
+            const hydratedInstructions = d.instructions || "";
+            const hydratedCode = config.code || d.code || PYTHON_CODE_TEMPLATE;
+            const hydratedDescription = d.description || "";
+            const hydratedTags = getEvalTags(d);
+            const hydratedMessages = config.messages || INITIAL_EVAL_MESSAGES;
+
             setEvalType(d.eval_type || "agent");
-            setInstructions(d.instructions || "");
-            setCode(config.code || d.code || PYTHON_CODE_TEMPLATE);
+            setInstructions(hydratedInstructions);
+            setCode(hydratedCode);
             setCodeLanguage(config.language || "python");
             setModel(config.model || d.model || "turing_large");
             setOutputType(d.output_type_normalized || "pass_fail");
@@ -383,7 +516,7 @@ const EvalCreatePage = () => {
               ),
             );
             setMultiChoice(d.multi_choice ?? config.multi_choice ?? false);
-            setDescription(d.description || "");
+            setDescription(hydratedDescription);
             setCheckInternet(config.check_internet ?? false);
             setAgentMode(config.agent_mode || "agent");
             setSummaryType(resolveSummaryType(config.summary));
@@ -400,15 +533,33 @@ const EvalCreatePage = () => {
                 config.error_localizer_enabled ||
                 false,
             );
-            setTags(d.eval_tags || []);
+            setTags(hydratedTags);
             setTemplateFormat(
               d.template_format || config.template_format || "mustache",
             );
-            if (config.messages) setMessages(config.messages);
+            if (config.messages) setMessages(hydratedMessages);
             setJevMapping(config.jev_mapping || {});
             if (config.few_shot_examples) {
               setFewShotExamples(config.few_shot_examples || []);
             }
+            setDirtyBaseline(
+              serializeDirtySnapshot({
+                mode: "single",
+                name: "",
+                description: hydratedDescription,
+                instructions: hydratedInstructions,
+                code: hydratedCode,
+                tags: hydratedTags,
+                messages: hydratedMessages,
+                compositeName: "",
+                compositeDescription: "",
+                selectedChildren: [],
+                aggregationEnabled: true,
+                aggregationFunction: "weighted_avg",
+                childWeights: {},
+                compositeChildAxis: "pass_fail",
+              }),
+            );
           }
         } catch {
           // Draft not found — create a new one
@@ -626,14 +777,18 @@ const EvalCreatePage = () => {
       return;
     }
     try {
+      const tagsToSave = withPendingTag(tags, customTagInput);
+
       // Publish the draft: set name, mark visible
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildUpdatePayload(),
         description: description || null,
-        tags,
+        tags: tagsToSave,
         publish: true,
       });
+      setTags(tagsToSave);
+      setCustomTagInput("");
       publishedRef.current = true;
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
       navigate(`/dashboard/evaluations/${draftId}`);
@@ -648,8 +803,9 @@ const EvalCreatePage = () => {
     name,
     description,
     tags,
+    customTagInput,
     buildUpdatePayload,
-    updateDraft,
+    publishDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -719,6 +875,12 @@ const EvalCreatePage = () => {
     // needed since the composite hasn't been (and won't be) saved as a
     // single-eval draft. Single evals still need their draft up to date
     // so the playground sees the latest instructions/code/config.
+    if (!playgroundReady) {
+      enqueueSnackbar("Fix invalid test input before running a test.", {
+        variant: "error",
+      });
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model && !isComposite) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
       setOpenModelMenuSignal((n) => n + 1);
@@ -757,6 +919,7 @@ const EvalCreatePage = () => {
     mode,
     isComposite,
     draftId,
+    playgroundReady,
     fagiLocked,
     evalType,
     model,
@@ -767,7 +930,10 @@ const EvalCreatePage = () => {
   ]);
 
   const isLoading =
-    createEval.isLoading || createComposite.isLoading || updateDraft.isLoading;
+    createEval.isLoading ||
+    createComposite.isLoading ||
+    updateDraft.isLoading ||
+    publishDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
@@ -830,8 +996,7 @@ const EvalCreatePage = () => {
   // Single evals require a successful test run before save. Composites
   // don't have a test flow in the create page — their children already exist
   // and can be tested individually.
-  const canSave =
-    canEditEvals && (mode === "single" ? canSaveSingle : canSaveComposite);
+  const canSave = mode === "single" ? canSaveSingle : canSaveComposite;
 
   if (capabilitiesLoading) {
     return null;
@@ -1288,7 +1453,39 @@ const EvalCreatePage = () => {
                           />
                         );
                       })}
+                      {tags
+                        .filter(
+                          (tag) =>
+                            !EVAL_TAGS.some(
+                              (predefinedTag) => predefinedTag.value === tag,
+                            ),
+                        )
+                        .map((tag) => (
+                          <Chip
+                            key={tag}
+                            icon={
+                              <Iconify icon="solar:tag-linear" width={14} />
+                            }
+                            label={tag}
+                            size="small"
+                            color="primary"
+                            onDelete={() =>
+                              setTags((prev) =>
+                                prev.filter((item) => item !== tag),
+                              )
+                            }
+                          />
+                        ))}
                     </Box>
+                    <CustomTagInput
+                      value={customTagInput}
+                      onChange={setCustomTagInput}
+                      onAdd={(newTag) =>
+                        setTags((prev) =>
+                          prev.includes(newTag) ? prev : [...prev, newTag],
+                        )
+                      }
+                    />
                   </Box>
                 </>
               ) : (
@@ -1376,11 +1573,13 @@ const EvalCreatePage = () => {
                     mode === "composite" ? false : errorLocalizerActive
                   }
                   templateFormat={templateFormat}
+                  useWorkingCopy={mode !== "composite"}
                 />
               </Box>
 
               {/* Action buttons — pinned to bottom */}
               <Box
+                data-testid="eval-create-footer-actions"
                 sx={{
                   display: "flex",
                   justifyContent: "flex-end",
@@ -1392,6 +1591,7 @@ const EvalCreatePage = () => {
                   borderColor: "divider",
                   flexShrink: 0,
                   pb: 0.5,
+                  pr: { xs: 0, sm: 9 },
                 }}
               >
                 {/* Test status indicator */}
@@ -1465,17 +1665,17 @@ const EvalCreatePage = () => {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
-                    !canEditEvals ||
+                    !playgroundReady ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
-                  if (!canEditEvals) {
-                    testDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (mode !== "composite" && jevBlockedReason) {
+                  if (mode !== "composite" && jevBlockedReason) {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
+                  } else if (!playgroundReady) {
+                    testDisabledReason =
+                      "Fix invalid JSON or select required test input before running a test.";
                   } else if (mode === "composite" && !hasCompositeChildren) {
                     testDisabledReason =
                       "Add at least one child evaluation to run a test.";
@@ -1537,10 +1737,7 @@ const EvalCreatePage = () => {
                 {(() => {
                   const saveDisabled = isLoading || !canSave;
                   let saveDisabledReason = "";
-                  if (!canEditEvals) {
-                    saveDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (isLoading) {
+                  if (isLoading) {
                     saveDisabledReason = "Save is already in progress.";
                   } else if (mode === "composite") {
                     if (!compositeName.trim()) {
@@ -1630,6 +1827,6 @@ const EvalCreatePage = () => {
       />
     </Box>
   );
-};
+}
 
 export default EvalCreatePage;

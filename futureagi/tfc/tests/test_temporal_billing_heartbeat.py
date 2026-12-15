@@ -19,6 +19,9 @@ from tfc.temporal.billing import activities
 from tfc.temporal.billing.types import MonthlyClosingInput, MonthlyInvoiceInput
 
 ORG_ID = "00000000-0000-4000-8000-000000000001"
+HEARTBEAT_SECONDS = 1.0
+# Untimed warm-up only; long enough to absorb any first-use cost in the process.
+WARM_UP_HEARTBEAT_SECONDS = 30.0
 
 
 def _install_billing(monkeypatch, generate, reset=lambda **kwargs: None):
@@ -44,15 +47,41 @@ def _activity_call(closing):
 @workflow.defn
 class BillingHeartbeatWorkflow:
     @workflow.run
-    async def run(self, closing: bool):
+    async def run(self, closing: bool, heartbeat_seconds: float):
         fn, argument = _activity_call(closing)
         return await workflow.execute_activity(
             fn,
             argument,
             start_to_close_timeout=timedelta(seconds=15),
-            heartbeat_timeout=timedelta(seconds=1),
+            heartbeat_timeout=timedelta(seconds=heartbeat_seconds),
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
+
+
+async def _warm_up_activity_path(monkeypatch, env, queue, closing):
+    """Run the same activity once, untimed, before the timed workflow.
+
+    The first activity execution in a process (and on this worker and loop)
+    pays one-off costs on the event loop thread that also runs the heartbeat
+    task. Inside the one-second heartbeat window they could time out whichever
+    variant runs first. Here a long heartbeat timeout absorbs them.
+    """
+
+    def generate(**kwargs):
+        kwargs["on_progress"](ORG_ID)
+        return SimpleNamespace(created=0, skipped=0, errors=0)
+
+    _install_billing(monkeypatch, generate)
+    handle = await env.client.start_workflow(
+        BillingHeartbeatWorkflow.run,
+        args=[closing, WARM_UP_HEARTBEAT_SECONDS],
+        id=f"billing-heartbeat-warm-up-{uuid4()}",
+        task_queue=queue,
+    )
+    result = await asyncio.wait_for(handle.result(), 20)
+    assert result["status"] == "COMPLETED", "warm-up activity did not complete"
+    # The timed run polls describe on the same loop; pay its first use here too.
+    await handle.describe()
 
 
 @pytest.mark.integration
@@ -100,7 +129,6 @@ async def test_worker_delivers_thread_progress(monkeypatch, closing, slow):
         assert release.wait(10), "test did not release the invoice service"
         return SimpleNamespace(created=1, skipped=2, errors=0)
 
-    _install_billing(monkeypatch, generate, reset)
     # The server path is provided by CI; otherwise use the SDK's test server.
     options = {}
     if path := os.environ.get("TEMPORAL_TEST_SERVER"):
@@ -117,9 +145,12 @@ async def test_worker_delivers_thread_progress(monkeypatch, closing, slow):
             default_heartbeat_throttle_interval=timedelta(milliseconds=50),
         ):
             with env.auto_time_skipping_disabled():
+                # Make the timed run independent of earlier tests in the process.
+                await _warm_up_activity_path(monkeypatch, env, queue, closing)
+                _install_billing(monkeypatch, generate, reset)
                 handle = await env.client.start_workflow(
                     BillingHeartbeatWorkflow.run,
-                    closing,
+                    args=[closing, HEARTBEAT_SECONDS],
                     id=f"billing-heartbeat-{uuid4()}",
                     task_queue=queue,
                 )

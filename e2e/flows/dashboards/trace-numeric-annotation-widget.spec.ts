@@ -13,7 +13,7 @@ const LABELS = '/model-hub/annotations-labels/', QUEUES = '/model-hub/annotation
 const BULK = '/model-hub/scores/bulk/', LIST = '/tracer/trace/list_traces_of_session/';
 const DASHBOARDS = '/tracer/dashboard/', METRICS = `${DASHBOARDS}metrics/`;
 const VALUES = `${DASHBOARDS}filter_values/`, QUERY = `${DASHBOARDS}query/`;
-const UI_READY = 60_000, DAY = 86_400_000;
+const UI_READY = 60_000, DAY = 86_400_000, API_CONCURRENCY = 4;
 // Assertion-only anchors: not used by producers, readiness, config or matchers.
 const EXPECTED_CATALOG_OUTPUT_TYPE = 'numeric'; // Check1 -> 'star'.
 const EXPECTED_PRIMARY_SCORE_VALUE = 25; // Check2 -> 26.
@@ -52,6 +52,19 @@ type Queue = { id: string; name: string };
 type Widget = { id: string; name: string; query_config: Config; chart_config: { chart_type: string; [key: string]: unknown } };
 type Oracle = { value: number | null; traces: number | null; scoreDay: number; grouped: boolean };
 const sorted = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+async function runPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0;
+  let failed = false;
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try { await worker(items[index]); } catch (err) { failed = true; throw err; }
+    }
+  }));
+  const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (rejected) throw rejected.reason;
+}
 
 test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
   tag: ['@flow'],
@@ -225,20 +238,26 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     const scopeOf = (owner: ScopeActor): Scope => ({ organizationId: owner.organizationId, workspaceId: owner.workspaceId });
     const capture = captureAnnotationHttp([page, foreignPage], E2E.apiUrl, attach);
     const { receipts, pending } = capture;
-    // A matching failure outranks a later success; unrelated inputs/scopes do not.
+    // A matching failure outranks a later success; unrelated inputs/scopes do not. Only with
+    // supersededAborts (catalog reads, whose search the client re-issues and cancels), a client abort
+    // (request_failed, no HTTP status) followed in request order by a matching 200 is superseded. An
+    // abort with no later 200 is never passed over: the poll waits for a successor and fails without one.
     const readNative = async <T>(path: string, input: Wire | ((wire: Wire) => boolean) | undefined, since: number,
-      method = 'POST', owner = actor, complete?: (body: T) => boolean): Promise<Receipt<T>> => {
+      method = 'POST', owner = actor, complete?: (body: T) => boolean, supersededAborts = false): Promise<Receipt<T>> => {
       let chosen: Receipt<unknown> | undefined;
+      const ok = (r: Receipt<unknown>) => r.settled && !r.error && r.status === 200;
+      const aborted = (r: Receipt<unknown>) => supersededAborts && r.settled && r.error === 'request_failed' && r.status === 0;
       await expect.poll(() => {
         const matching = receipts.filter(r => r.path === path && r.method === method && r.startedAt >= since &&
           isDeepStrictEqual(r.scope, scopeOf(owner)) && (input === undefined || (typeof input === 'function' ? input(r.input) : isDeepStrictEqual(r.input, input))));
-        chosen = matching.find(r => r.settled && (r.error || r.status !== 200));
-        if (!chosen) {
-          const good = matching.filter(r => r.settled && (!complete || complete(r.body as T))).at(-1);
+        chosen = matching.find(r => r.settled && (r.error || r.status !== 200) && !aborted(r));
+        const openAbort = matching.some((r, index) => aborted(r) && !matching.slice(index + 1).some(ok));
+        if (!chosen && !openAbort) {
+          const good = matching.filter(r => ok(r) && (!complete || complete(r.body as T))).at(-1);
           if (good && matching.every(r => r.startedAt > good.startedAt || r.settled)) chosen = good;
         }
         return Boolean(chosen);
-      }, { timeout: UI_READY }).toBe(true);
+      }, { timeout: UI_READY, message: `${method} ${path}: a settled matching receipt (a client abort needs a later matching 200)` }).toBe(true);
       const receipt = chosen! as Receipt<T>; await attach(`native-${path.split('/').filter(Boolean).at(-1)}`, receipt);
       expect(receipt.error).toBeUndefined(); expect(receipt.status).toBe(200); expect(receipt.scope).toEqual(scopeOf(owner)); expect(receipt.authorized).toBe(true);
       return receipt;
@@ -277,11 +296,13 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     const searchCatalog = async (property: Property, mode: 'metric' | 'filter' | 'breakdown', category: 'All' | 'Traces' | 'Annotations') => {
       const since = Date.now(); await selectCategory(category);
       const search = page.getByPlaceholder(mode === 'metric' ? 'Search metrics...' : mode === 'filter' ? 'Search filter attributes...' : 'Search breakdown attributes...');
+      // The category click and the clear/refill can each start a matching read; the client cancels the
+      // superseded one, so only an abort followed by a matching 200 is passed over (TH-12002).
       await search.fill(''); await search.fill(property.display_name);
       const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
-        isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since);
+        isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since, 'POST', actor, undefined, true);
       expect(receipt.body!.result).toMatchObject({ ...metadata, has_more: false, next_cursor: null });
       const rows = receipt.body!.result.metrics.filter(row => row.property_id === property.property_id);
       expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject(property);
@@ -392,20 +413,22 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     };
     const verifySaved = async () => {
       const widget = savedWidget!;
-      const rows = await probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]);
+      const [rows, dashboards, detail] = await Promise.all([
+        probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]),
+        probe.pg('SELECT id,name,workspace_id,created_by_id,deleted FROM tracer_dashboard WHERE id=$1', [dashboardId]),
+        actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`),
+      ]);
       expect(rows).toEqual([{ id: widget.id, name: widgetName, dashboard_id: dashboardId, created_by_id: actor.userId, query_config: canonical, chart_config: originalChart, deleted: false }]);
-      const dashboards = await probe.pg('SELECT id,name,workspace_id,created_by_id,deleted FROM tracer_dashboard WHERE id=$1', [dashboardId]);
       expect(dashboards).toEqual([{ id: dashboardId, name: dashboardName, workspace_id: actor.workspaceId, created_by_id: actor.userId, deleted: false }]);
-      const detail = await actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`);
       expect(detail.result).toMatchObject({ id: dashboardId, name: dashboardName, workspace: actor.workspaceId });
       expect(detail.result.widgets.map(({ id, name, query_config, chart_config }) => ({ id, name, query_config, chart_config })))
         .toEqual([{ id: widget.id, name: widgetName, query_config: canonical, chart_config: originalChart }]);
-      for (const owner of [actor, foreignActor, emptyActor]) {
+      await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
         const path = `${DASHBOARDS}${dashboardId}/widgets/${widget.id}/`, response = await scopeActors.send<Widget>(owner, 'GET', path);
         scopeReceipts.push({ path, scope: scopeOf(owner), ...response }); expect(response.status).toBe(owner === actor ? 200 : 404);
         if (owner === actor) { expect(response.body).toMatchObject({ id: widget.id, name: widgetName });
           expect(response.body.query_config).toEqual(canonical); expect(response.body.chart_config).toEqual(originalChart); }
-      }
+      }));
       await attach('saved-PG-GET', { rows, dashboards, detail, widget });
     };
     const conserveSource = async (name: string) => {
@@ -416,9 +439,10 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     };
     try {
       await test.step('1 submit three native numeric trace Scores', async () => {
-        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner; three
-        // under one UI_READY were cut at 60.0 s (run 34917707974). One UI_READY step per seed.
-        for (const seed of [seeds[0], seeds[2], seeds[3]]) await test.step(`seed ${seed.key}`, async () => {
+        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner.
+        // Run actor's two projects (seeds[0], seeds[2]) on `page` concurrently with
+        // foreignActor's independent org/context (seeds[3]) on `foreignPage` (2 pages max).
+        const submitSeed = async (seed: typeof seeds[number], slotIndex: number) => test.step(`seed ${seed.key}`, async () => {
           const owner = actors[seed.project], surface = seed.project === 2 ? foreignPage : page, queue = queues[seed.project];
           const labelId = labelIds[seed.project === 2 ? 1 : 0], projectId = projectIds[seed.project];
           const expected = seeds.filter(row => row.project === seed.project), since = Date.now();
@@ -516,8 +540,19 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           expect(score).toMatchObject({ source_type: 'trace', source_id: seed.traceId, label_id: labelId, label_name: labelName,
             label_type: 'numeric', label_settings: { min: 0, max: 100, step_size: 1, display_type: 'slider' }, label_allow_notes: false,
             value: { value: seed.value }, value_history: [], score_source: 'human', notes: '', annotator: owner.userId, queue_id: queue.id });
-          submissions.push({ seed, receipt }); await attach('native-submissions', submissions);
+          submissions[slotIndex] = { seed, receipt };
         }, { timeout: UI_READY });
+        submissions.length = 3;
+        const settled = await Promise.allSettled([
+          (async () => {
+            await submitSeed(seeds[0], 0);
+            await submitSeed(seeds[2], 1);
+          })(),
+          submitSeed(seeds[3], 2),
+        ]);
+        await attach('native-submissions', submissions.filter(Boolean));
+        const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (rejected) throw rejected.reason;
       });
 
       await test.step('combined PG definitions and latest PG-to-CH Score barrier', async () => {
@@ -583,7 +618,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           await page.locator(`p[title="${property.display_name}"]`).locator('../..').locator('.MuiChip-clickable').click();
           await page.getByText(index ? 'Distinct Count' : 'Average', { exact: true }).last().click();
         }
-        for (const owner of [actor, foreignActor, emptyActor]) {
+        await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
           const input = { cursor_mode: true, category: 'annotation_metric', search: labelName, role: 'metric', page_size: 25 };
           const response = await scopeActors.send<CatalogBody>(owner, 'POST', METRICS, input);
           scopeReceipts.push({ path: METRICS, input, scope: scopeOf(owner), ...response });
@@ -591,23 +626,23 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           const expected = owner === emptyActor ? [] : [annotationProperty(labelIds[owner === foreignActor ? 1 : 0])];
           expect(response.body.result.metrics.map(row => row.property_id)).toEqual(expected.map(row => row.property_id));
           for (const [index, property] of expected.entries()) expect(response.body.result.metrics[index]).toMatchObject(property);
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('4 select primary Project and prove positive and empty scopes', async () => {
         await queryAfter('primary-unfiltered', configFor(), { ...positive, traces: 2, grouped: false }, selectProject);
-        for (const control of [
+        await Promise.all([
           { owner: actor, project: projectIds[1], label: labelIds[0], value: 90, traces: 1, day: scoreDay(seeds[2].traceId), name: 'sibling' },
           { owner: foreignActor, project: projectIds[2], label: labelIds[1], value: 95, traces: 1, day: scoreDay(seeds[3].traceId), name: 'foreign' },
           { owner: emptyActor, project: null, label: labelIds[0], value: null, traces: null, day: positive.scoreDay, name: 'empty' },
-        ]) {
+        ].map(async control => {
           const input = configFor(undefined, false, control.project, control.label), startedAt = Date.now();
           const response = await scopeActors.send<QueryBody>(control.owner, 'POST', QUERY, input);
           const receipt: Receipt<QueryBody> = { ...response, path: QUERY, method: 'POST', input, scope: scopeOf(control.owner), authorized: true,
             startedAt, endedAt: Date.now(), settled: true };
           scopeReceipts.push(receipt); await attach(`scope-${control.name}-query`, receipt);
           assertResult(receipt, input, { value: control.value, traces: control.traces, scoreDay: control.day, grouped: false });
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('5 choose inline Equals and breakdown, prove disjoint75 and restore25', async () => {
@@ -619,18 +654,18 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
         await queryAfter('disjoint75', configFor(75, true), { ...positive, value: null, traces: null }, () => card(labelName).getByRole('spinbutton').fill('75'));
         await queryAfter('restored25', canonical, positive, () => card(labelName).getByRole('spinbutton').fill('25')); await assertControls();
         // Current numeric VALUES is a finite configured vocabulary, not observed Score values or a native popup.
-        for (const control of [
+        await runPool([
           { owner: actor, project: '', label: labelIds[0] }, { owner: actor, project: projectIds[0], label: labelIds[0] },
           { owner: actor, project: projectIds[1], label: labelIds[0] }, { owner: foreignActor, project: projectIds[2], label: labelIds[1] },
           { owner: emptyActor, project: '', label: labelIds[0] }, { owner: actor, project: '', label: labelIds[1] },
           { owner: foreignActor, project: '', label: labelIds[0] },
-        ]) {
+        ], API_CONCURRENCY, async control => {
           const input = { property_id: `annotation:${control.label}`, metric_name: control.label, metric_type: 'annotation_metric',
             source: 'both', project_ids: control.project, page_size: 10 };
           const response = await scopeActors.send<ValueBody>(control.owner, 'POST', VALUES, input);
           scopeReceipts.push({ path: VALUES, input, scope: scopeOf(control.owner), ...response }); expect(response.status).toBe(200);
           expect(response.body.result).toEqual({ values: [], query_complete: true, query_status: 'complete', has_more: false, next_cursor: null, browse_status: 'exhausted' });
-        }
+        });
       }, { timeout: UI_READY });
 
       await test.step('6 save canonical binding and verify persisted Table and ownership', async () => {
@@ -649,9 +684,16 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       await test.step('8 reopen exact controls and values and conserve all versions', async () => {
         await queryAfter('reopen', canonical, positive, () => page.locator(`[data-widget-id="${savedWidget!.id}"]`).getByText(widgetName, { exact: true }).click(), false, true);
         await assertControls(); await verifySaved(); await conserveSource('final-source-conservation');
-        const finalScores = await readPG(), finalCHScores = await readCH(), finalLabels = await probe.pg(labelSql, [labelName, labelIds]);
-        const finalQueues = await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]), finalLinks = await probe.pg(linkSql, [queues.map(row => row.id)]);
-        const finalItems = await probe.pg(itemSql, [queues.map(row => row.id)]);
+        const [finalScores, finalCHScores, finalLabels] = await Promise.all([
+          readPG(),
+          readCH(),
+          probe.pg(labelSql, [labelName, labelIds]),
+        ]);
+        const [finalQueues, finalLinks, finalItems] = await Promise.all([
+          probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
+          probe.pg(linkSql, [queues.map(row => row.id)]),
+          probe.pg(itemSql, [queues.map(row => row.id)]),
+        ]);
         await attach('final-definition-score-version-conservation', { initialScores, finalScores, initialCHScores, finalCHScores,
           initialLabels, finalLabels, initialQueues, finalQueues, initialLinks, finalLinks, initialItems, finalItems });
         expect(finalScores).toEqual(initialScores); expect(finalCHScores).toEqual(initialCHScores); expect(finalCHScores.map(semanticScore)).toEqual(initialScores);
@@ -662,5 +704,5 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       await attach('native-request-states', receipts.map(({ body, ...head }) => head));
       await Promise.all(pending); await attach('native-reads-writes-scope', { receipts, scopeReceipts });
     }
-  } finally { await context.close(); await foreignContext.close(); }
+  } finally { await Promise.allSettled([context.close(), foreignContext.close()]); }
 });

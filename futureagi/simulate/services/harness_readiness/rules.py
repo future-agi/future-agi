@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from simulate.models import HarnessAgentVersionRuntime, HarnessAssembledBundle
-from simulate.services.harness_readiness import release
+from simulate.services.harness_readiness import fix_groups, release
 from simulate.services.harness_readiness.catalogue import (
     CATALOGUE,
     GATE_OPEN,
@@ -26,15 +26,19 @@ from simulate.services.harness_readiness.evidence import (
     Evidence,
     cancel_connection,
     connection,
+    contract_of,
     hidden_material,
     observed,
     provider_label,
     readings,
 )
 from simulate.services.harness_readiness.findings import (
+    _watched_tools,
     agent_findings,
+    has_tool_certification,
     preflight_findings,
     structural_findings,
+    watched_in_run,
 )
 from simulate.services.harness_versioning import assembly
 from simulate.services.harness_versioning.read import _label as version_label
@@ -87,6 +91,7 @@ def _row(
         "evidence": list(reading.evidence) if reading is not None else [],
         "checked_at": checked_at if reading is not None else None,
         "fix": None,
+        "fix_group": None,
         "consequence": "",
     }
 
@@ -98,6 +103,7 @@ def rows(
     *,
     agent_tools: list[Mapping[str, Any]] | None = None,
     runs: list[Any],
+    audience: str = "customer",
 ) -> list[RowView]:
     """One row per capability, first matching rule wins.
 
@@ -108,8 +114,9 @@ def rows(
     evidence measured with another agent is Stale; (4) a gate not Supported or
     Partial leaves the row Untested; (5-9) the row's own reading.
     """
-    measured = _measured(pairing, evidence)
-    excerpt = _failed_check_excerpt(bundle)
+    contract = contract_of(pairing)
+    measured = _measured(pairing, evidence, contract=contract)
+    excerpt = _failed_check_excerpt(bundle, audience=audience)
     if excerpt and "start" in measured:
         start = measured["start"]
         measured["start"] = Reading(
@@ -123,11 +130,8 @@ def rows(
     preflight = preflight_findings(pairing.runtime)
     named = failed_actions(bundle)
     stale = _stale(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
-    gap = _agent_gap(pairing, agent_tools)
+    structural = _structural(pairing, contract=contract, evidence=evidence)
+    gap = _agent_gap(pairing, agent_tools, contract=contract)
     rows: list[RowView] = []
     statuses: dict[str, Status] = {}
     fresh: dict[str, Status] = {}
@@ -237,7 +241,9 @@ def rows(
                     checked_at=evidence.checked_at,
                 )
             elif stale is not None:
-                code, reason = _stale_reason(stale, pairing, evidence)
+                code, reason = _stale_reason(
+                    cast(StaleBecause, stale), pairing, evidence
+                )
                 row = _row(
                     capability,
                     "stale",
@@ -279,6 +285,7 @@ def rows(
         )
         row["consequence"] = consequence(row, where, provider_label(pairing.runtime))
         rows.append(row)
+    fix_groups.annotate(rows)
     return rows
 
 
@@ -314,7 +321,10 @@ def _keep_structural(row: RowView, structural: Any) -> None:
 
 
 def _agent_gap(
-    pairing: Pairing, agent_tools: list[Mapping[str, Any]] | None
+    pairing: Pairing,
+    agent_tools: list[Mapping[str, Any]] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
 ) -> dict[str, Reading]:
     """The agent-side tool rows of a pairing whose agent is not the one its
     environment version was built with (that one's tools are the contract's)."""
@@ -324,9 +334,9 @@ def _agent_gap(
         pairing.environment,
     ):
         return {}
-    contract = (pairing.environment_version.documents or {}).get("contract")
+    resolved = contract_of(pairing) if contract is None else contract
     return agent_findings(
-        agent_tools, contract if isinstance(contract, Mapping) else None
+        agent_tools, resolved if isinstance(resolved, Mapping) else None
     )
 
 
@@ -361,12 +371,26 @@ def _gated(
     return (*_status(reading), None)
 
 
-def _failed_check_excerpt(bundle: HarnessAssembledBundle | None) -> str | None:
+def _failed_check_excerpt(
+    bundle: HarnessAssembledBundle | None,
+    *,
+    audience: str = "customer",
+) -> str | None:
     """What the sandbox's failure record reported for the check this pairing failed, labelled as reported."""
     if bundle is None or bundle.state != HarnessAssembledBundle.State.FAILED:
         return None
-    excerpt = (bundle.error or {}).get("excerpt")
-    return str(excerpt) if excerpt else None
+    error = bundle.error or {}
+    excerpt = error.get("excerpt")
+    if not excerpt:
+        return None
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return str(error.get("public_message") or public_sentence_for_failure(error))
+    return str(excerpt)
 
 
 def failed_actions(bundle: HarnessAssembledBundle | None) -> list[Mapping[str, Any]]:
@@ -520,8 +544,8 @@ _FIXES: dict[str, tuple[str, str]] = {
 # The agent version's tools against the environment version's.
 _AGENT_GAP_FIXES: dict[str, tuple[str, str]] = {
     "tool_not_in_world": (
-        "Add {target} to this environment in the builder, or test this agent version"
-        " in an environment that has it",
+        "Rebuild this environment from this agent version so the test world has"
+        " {target}, or test this agent version in an environment that has it",
         "{target} is simulated in the test world and its check passes",
     ),
     "tool_not_in_agent": (
@@ -540,6 +564,21 @@ _AGENT_GAP_FIXES: dict[str, tuple[str, str]] = {
 }
 # Gaps only a new agent version closes: the fix opens the agent's versions, not the tool's routing.
 _AGENT_VERSION_FIXES = frozenset({"production_only"})
+
+# World failures a sealed environment's chat cannot change: the row's step instead.
+_REBUILD_ACTIONS: dict[str, str] = {
+    "action_failed": (
+        "Rebuild this environment so the test world's probe passes for {target}"
+    ),
+    "tool_unreachable": (
+        "Rebuild this environment with a reachable implementation of {target} in the"
+        " test world"
+    ),
+    "reset_failed": (
+        "Rebuild this environment so the world returns to its seeded state between"
+        " cases"
+    ),
+}
 
 # Each fixable row's kind of repair: the screen its fix opens.
 _CATEGORIES: dict[str, FixCategory] = {
@@ -738,6 +777,43 @@ def consequence(
     return text.format(target=target)
 
 
+def _pair_recheck(pairing: Pairing) -> FixRecheck:
+    return {
+        "scope": "pair",
+        "method": "POST",
+        "path": f"{_BASE_PATH}/{pairing.environment.id}/capabilities/recheck/",
+    }
+
+
+def pair_failed_fix(pairing: Pairing, *, recheckable: bool) -> Fix:
+    """What to do about a failed check that names no row: it holds every case, and no
+    row can say so. It asks for a re-check only where one can start, and for a rebuild
+    only from an agent version that starts."""
+    if recheckable:
+        steps = (
+            "Re-check these versions. If it fails again, rebuild this environment from"
+            " this agent version, or pick the versions that last passed."
+        )
+    elif preflight_findings(pairing.runtime) is not None:
+        steps = (
+            "Get the agent's start-up check to pass first, or pick the versions that"
+            " last passed."
+        )
+    else:
+        steps = (
+            "Rebuild this environment from this agent version, or pick the versions"
+            " that last passed."
+        )
+    return {
+        "type": "pair_failed",
+        "category": None,
+        "target": None,
+        "action": f"The check did not name what to change. {steps}",
+        "would": "These versions pass their check together and runs go ahead",
+        "recheck": _pair_recheck(pairing) if recheckable else None,
+    }
+
+
 def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
     """What to change for a measured row that is Blocked, Stale or Untested, and the
     re-check that reads it again.
@@ -752,15 +828,7 @@ def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
         # Proved by stopping a run, never by checking the pairing again.
         return None
     environment_id = pairing.environment.id
-    pair: FixRecheck | None = (
-        None
-        if certified
-        else {
-            "scope": "pair",
-            "method": "POST",
-            "path": f"{_BASE_PATH}/{environment_id}/capabilities/recheck/",
-        }
-    )
+    pair = None if certified else _pair_recheck(pairing)
     code = row["reason_code"]
     if (
         code in ("preflight_failed", "preflight_pending")
@@ -793,11 +861,7 @@ def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
             "target": None,
             "action": "Re-check to read this agent's tools",
             "would": "This agent's tools are compared with the environment's",
-            "recheck": {
-                "scope": "pair",
-                "method": "POST",
-                "path": f"{_BASE_PATH}/{environment_id}/capabilities/recheck/",
-            },
+            "recheck": _pair_recheck(pairing),
         }
     if code in _AGENT_GAP_FIXES:
         kind = "agent_tool" if code == "tool_not_in_world" else "tool"
@@ -838,6 +902,7 @@ def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
         }
     target = row["targets"][0]["name"] if row["targets"] else None
     action, would = _FIXES[row["id"]]
+    action = _REBUILD_ACTIONS.get(code or "", action)
     subject = target or ("the tools" if code == "not_run" else "the failing tools")
     return {
         "type": row["id"],
@@ -910,14 +975,41 @@ def answer(
     }
 
 
-def _measured(pairing: Pairing, evidence: Evidence) -> dict[str, Reading]:
+def _structural(
+    pairing: Pairing,
+    *,
+    contract: Mapping[str, Any] | None = None,
+    evidence: Evidence | None = None,
+) -> Any:
+    """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
+    run excused; None when nothing does."""
+    documents = pairing.environment_version.documents or {}
+    resolved = contract_of(pairing) if contract is None else contract
+    watched = watched_in_run(documents)
+    if (
+        not has_tool_certification(documents)
+        and evidence is not None
+        and not evidence.unreadable
+        and evidence.made_for is None
+        and evidence.source != "none"
+    ):
+        watched = _watched_tools(evidence.tools)
+    return structural_findings(
+        resolved if isinstance(resolved, Mapping) else None,
+        watched,
+    )
+
+
+def _measured(
+    pairing: Pairing,
+    evidence: Evidence,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, Reading]:
     """Each measured row's reading; the contract's finding outranks the certificate's
     on tool routing."""
     found = readings(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing, contract=contract, evidence=evidence)
     if structural is not None:
         found["tool_routing"] = Reading(
             "failed",

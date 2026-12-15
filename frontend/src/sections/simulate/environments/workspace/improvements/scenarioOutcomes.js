@@ -10,13 +10,22 @@
 // Broke first: it is what must be read before anything ships.
 const ORDER = [
   "broke",
-  "dropped",
-  "noise",
+  "flaky",
   "fixed",
   "still-failing",
   "same",
   "not-measured",
 ];
+
+// The 5-word scenario outcome set (+ Not measured when unmeasured).
+export const OUTCOME_LABEL = {
+  fixed: "Fixed",
+  "still-failing": "Still failing",
+  same: "Unchanged",
+  flaky: "Flaky",
+  broke: "Broke",
+  "not-measured": "Not measured",
+};
 
 const measured = (t) =>
   t.harnessOutcomeStatus === "passed" || t.harnessOutcomeStatus === "failed";
@@ -36,7 +45,6 @@ function byScenario(tasks) {
   const byKey = new Map();
   tasks.forEach((t) => {
     const prev = byKey.get(t.sourceScenarioKey) || {
-      name: t.sourceScenario,
       calls: [],
       measured: 0,
       passing: 0,
@@ -54,13 +62,43 @@ function byScenario(tasks) {
 const passedAll = (side) =>
   side?.measured ? side.passing === side.measured : null;
 
-function outcomeOf(key, before, after, verdict) {
-  if (verdict.counted.has(key)) return "broke";
-  if (before === null || after === null) return "not-measured";
-  if (!before && after) return "fixed";
-  if (before && !after) return verdict.noise.has(key) ? "noise" : "dropped";
-  if (!before && !after) return "still-failing";
-  return "same";
+function classifyOutcome(key, before, after, verdict, afterSide) {
+  if (verdict.counted.has(key)) return { outcome: "broke", flakyReason: null };
+  if (before === null || after === null)
+    return { outcome: "not-measured", flakyReason: null };
+  if (!before && after) return { outcome: "fixed", flakyReason: null };
+  if (before && !after) {
+    return {
+      outcome: "flaky",
+      flakyReason: verdict.noise.has(key) ? "noise" : "dropped",
+    };
+  }
+  if (
+    afterSide &&
+    afterSide.measured > 1 &&
+    afterSide.passing > 0 &&
+    afterSide.passing < afterSide.measured
+  ) {
+    return { outcome: "flaky", flakyReason: "mixed" };
+  }
+  if (!before && !after) return { outcome: "still-failing", flakyReason: null };
+  return { outcome: "same", flakyReason: null };
+}
+
+export function flakyTooltip(row) {
+  if (row?.outcome !== "flaky") return null;
+  const { passed, of } = row.afterTrials ?? {};
+  const count =
+    typeof passed === "number" && typeof of === "number"
+      ? `Passed ${passed}/${of} trials`
+      : row.trials || "Mixed trial results";
+  if (row.flakyReason === "noise") {
+    return `${count} — moved within normal noise, not counted as broken.`;
+  }
+  if (row.flakyReason === "dropped") {
+    return `${count} — passed less often than before, not counted as broken.`;
+  }
+  return `${count} — mixed results across repeat trials.`;
 }
 
 const trialCount = (n) => `${n} ${n === 1 ? "trial" : "trials"}`;
@@ -74,9 +112,18 @@ export function trialsText({ passed, of, ran }) {
   return `${passed} of ${of} measured, ${unmeasured} not measured`;
 }
 
+// A scenario the epoch's read has no stored name for. Its key is never shown.
+const UNNAMED_SCENARIO = "Unnamed scenario";
+
 // One row per scenario the candidate called, measured or not. `verdict` is the
-// candidate's: its must-pass lists say which drops count.
-export function scenarioOutcomes(beforeTasks, afterTasks, verdict = null) {
+// candidate's: its must-pass lists say which drops count. `names` is the read's
+// `scenario_names`, the stored name by key that the server's words use too.
+export function scenarioOutcomes(
+  beforeTasks,
+  afterTasks,
+  verdict = null,
+  names = {},
+) {
   const before = byScenario(beforeTasks);
   const lists = {
     counted: mustPassScenarioKeys(verdict?.must_pass_regressions),
@@ -87,7 +134,7 @@ export function scenarioOutcomes(beforeTasks, afterTasks, verdict = null) {
     const b = before.get(key);
     const was = passedAll(b);
     const is = passedAll(a);
-    const outcome = outcomeOf(key, was, is, lists);
+    const { outcome, flakyReason } = classifyOutcome(key, was, is, lists, a);
     const afterTrials = {
       passed: a.passing,
       of: a.measured,
@@ -95,10 +142,11 @@ export function scenarioOutcomes(beforeTasks, afterTasks, verdict = null) {
     };
     rows.push({
       key,
-      name: a.name,
+      name: names?.[key] || UNNAMED_SCENARIO,
       before: was === null ? null : was ? "passed" : "failed",
       after: is === null ? null : is ? "passed" : "failed",
       outcome,
+      flakyReason,
       // The calls on each side, for the before-and-after compare.
       beforeCalls: b?.calls || [],
       afterCalls: a.calls,

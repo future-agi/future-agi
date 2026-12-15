@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "alpaca-markets"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/alpaca-markets/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "APCA-API-KEY-ID"
+      secret: true
+      label: "Alpaca Trading API key"
+      help: "API credential from your Alpaca Trading developer settings."
+      helpUrl: "https://docs.alpaca.markets/reference/"
+  verify:
+    tool: "list_alpaca_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.alpaca.markets/reference/"
+    format: "openapi-3"
+    sha256: "49252faacd94a2523bacff916476ceae6907dd7ef3072c842ca91e622185161e"
+    licence: "Vendor API specification at alpaca.markets"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.alpaca.markets/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

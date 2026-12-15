@@ -41,6 +41,7 @@ PRODUCTION_ENV = {
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }
@@ -173,6 +174,25 @@ class StartupComposeContractTests(unittest.TestCase):
                     else:
                         self.assertNotIn("peerdb-ui", services.keys())
 
+    def test_backend_target_requires_migrated_peerdb_catalog(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                cdc = self.phase_job(services, "cdc")
+                success = "service_completed_successfully"
+                self.assert_gate(services, "backend", cdc, success)
+                self.assert_gate(services, cdc, "peerdb-init", success)
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-flow-api", "service_healthy"
+                )
+                self.assertIn(
+                    "http://127.0.0.1:8113/v1/peers/list",
+                    services["peerdb-flow-api"]["healthcheck"]["test"],
+                )
+
     def test_root_and_e2e_postgres_job_owns_startup_mutations(self):
         for variant in ("root", "e2e"):
             for overrides in (
@@ -216,6 +236,11 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_python_job(job, ["python", "-m", module])
                     self.assertEqual(job["image"], services["backend"]["image"])
                     self.assertEqual("--apply" in argv(job), variant in ("root", "e2e"))
+                native_args = ["--phase", "native"]
+                if variant in ("root", "e2e"):
+                    native_args.append("--apply")
+                native_job = services[self.phase_job(services, "native")]
+                self.assertEqual(argv(native_job)[3:], native_args)
                 cdc_command = argv(services[self.phase_job(services, "cdc")])
                 self.assertIn("--wait-for-mirrors", cdc_command)
                 self.assertIn("--timeout", cdc_command)
@@ -315,7 +340,7 @@ class StartupComposeContractTests(unittest.TestCase):
                                 f"{job}: {key}",
                             )
 
-    def test_peerdb_initializer_has_no_sql_endpoint_or_server_dependency(self):
+    def test_peerdb_initializer_requires_server_without_sql_endpoint(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(
@@ -325,7 +350,9 @@ class StartupComposeContractTests(unittest.TestCase):
                 job = services["peerdb-init"]
                 for key in ("PEERDB_HOST", "PEERDB_PORT"):
                     self.assertTrue(key not in job["environment"], f"obsolete {key}")
-                self.assertNotIn("peerdb-server", job["depends_on"])
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
                 self.assert_gate(
                     services, "peerdb-init", "peerdb-flow-api", "service_healthy"
                 )
@@ -348,7 +375,7 @@ class StartupComposeContractTests(unittest.TestCase):
                         "off",
                         "-O",
                         "/dev/null",
-                        "http://127.0.0.1:8113/v1/version",
+                        "http://127.0.0.1:8113/v1/peers/list",
                     ],
                 )
                 self.assertFalse(health.get("disable", False))
@@ -724,7 +751,9 @@ function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
             check=False,
         )
 

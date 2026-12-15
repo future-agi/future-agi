@@ -134,9 +134,78 @@ def compare_documents(
         "services_added": new_services,
         "rules_added": new_rules,
         "prompt_changed": _instructions(previous) != _instructions(current),
-        "model_changed": (previous.get("model") or None)
-        != (current.get("model") or None),
+        "model_changed": _model_changed(previous, current),
     }
+
+
+def _contract_tool(spec: Mapping[str, Any]) -> dict[str, Any]:
+    from simulate.services.harness_tool_reach import tool_arguments
+
+    arguments = tool_arguments(spec)
+    return {
+        "name": str(spec.get("name") or ""),
+        "kind": spec.get("kind"),
+        "parameters": {
+            "properties": {
+                argument["name"]: {
+                    key: argument.get(key)
+                    for key in ("type", "unit", "values")
+                    if argument.get(key) is not None
+                }
+                for argument in arguments
+            },
+            "required": sorted(
+                argument["name"] for argument in arguments if argument.get("required")
+            ),
+        },
+    }
+
+
+def _contract_document(contract: Mapping[str, Any]) -> dict[str, Any]:
+    rules = contract.get("hard_constraints")
+    return {
+        "tools": [
+            _contract_tool(spec)
+            for spec in contract.get("tools") or []
+            if isinstance(spec, Mapping) and spec.get("name")
+        ],
+        "extension": {
+            "contract": {
+                "hard_constraints": [
+                    str(rule) for rule in (rules if isinstance(rules, list) else [])
+                ],
+                "tool_entrypoints": contract.get("tool_entrypoints") or [],
+                "dependencies": contract.get("dependencies") or [],
+            }
+        },
+    }
+
+
+def compare_contracts(
+    previous: Mapping[str, Any], current: Mapping[str, Any]
+) -> dict[str, Any]:
+    return compare_documents(_contract_document(previous), _contract_document(current))
+
+
+def _model_changed(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """The model the documents state differs, or the code reads it from another
+    setting, even with the same default written beside it.
+
+    The setting is compared only when both readings record one: a reading
+    from before the setting was recorded stored the same model with none, so
+    gaining it alone is not a change.
+    """
+    if (previous.get("model") or None) != (current.get("model") or None):
+        return True
+    before, after = _model_setting(previous), _model_setting(current)
+    return before is not None and after is not None and before != after
+
+
+def _model_setting(document: Mapping[str, Any]) -> Any:
+    extension = document.get("extension")
+    source = extension.get("model_source") if isinstance(extension, Mapping) else None
+    setting = source.get("setting") if isinstance(source, Mapping) else None
+    return setting or None
 
 
 def _instructions(document: Mapping[str, Any]) -> list[str]:

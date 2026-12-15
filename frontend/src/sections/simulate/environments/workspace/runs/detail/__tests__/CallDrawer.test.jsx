@@ -44,9 +44,13 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
     leftPanelTab,
     onLeftPanelTabChange,
     wide,
+    isLoading,
+    headerLeading,
   }) => (
     <div
       data-testid="voice-drawer"
+      data-status={data?.status}
+      data-loading={String(!!isLoading)}
       data-wide={String(!!wide)}
       data-left-tabs={(leftPanelTabs ?? []).map((tab) => tab.label).join(",")}
       data-hide-path-tabs={String(!!hidePathTabs)}
@@ -61,9 +65,13 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
         ),
       )}
     >
+      {headerLeading}
       voice:{data?.id}:{data?.transcript?.map((turn) => turn.content).join("|")}
       <button type="button" onClick={() => onLeftPanelTabChange("workers")}>
         choose participants
+      </button>
+      <button type="button" onClick={() => onLeftPanelTabChange("traces")}>
+        choose traces
       </button>
       {leftPanelTabs?.find((tab) => tab.value === leftPanelTab)?.content}
       <button type="button" onClick={onPrev} disabled={!hasPrev}>
@@ -95,12 +103,24 @@ vi.mock("../CallWorkersPanel", async () => {
 });
 
 vi.mock("../CallTracesPanel", () => ({
-  default: ({ projectId, traces, isError }) => (
+  default: ({
+    projectId,
+    traces,
+    isError,
+    callExecutionId,
+    isCallLive,
+    runCompletedAt,
+    onPoll,
+  }) => (
     <div
       data-testid="call-traces"
       data-project-id={projectId ?? ""}
       data-count={traces.length}
       data-error={String(isError)}
+      data-call-id={callExecutionId ?? ""}
+      data-call-live={String(Boolean(isCallLive))}
+      data-run-completed-at={runCompletedAt ?? ""}
+      data-has-poll={String(Boolean(onPoll))}
     />
   ),
 }));
@@ -252,7 +272,8 @@ describe("CallDrawer — chat branch", () => {
     // The reason shows once in the failed-eval banner already.
     expect(screen.getAllByText("wrong amount")).toHaveLength(1);
     await user.click(screen.getByRole("tab", { name: /Evals \(2\)/ }));
-    expect(screen.getAllByText("Failed")).toHaveLength(3);
+    // The header's outcome, the status chip and the two failed evals.
+    expect(screen.getAllByText("Failed")).toHaveLength(4);
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
     expect(screen.queryByText("Fix with AI")).not.toBeInTheDocument();
     expect(screen.queryByText("Add Evals")).not.toBeInTheDocument();
@@ -712,6 +733,29 @@ describe("CallDrawer — voice branch", () => {
     expect(screen.getByTestId("voice-drawer")).toBeInTheDocument();
   });
 
+  it("shows a call the usage limit refused as Not started, not Error or failed", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: { id: "voice-refused", status: "failed", transcript: [] },
+      isPending: false,
+    });
+    render(
+      <CallDrawer
+        task={{
+          id: "voice-refused",
+          simulationCallType: "voice",
+          status: "error",
+          failureCode: "usage_exhausted",
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    const drawer = screen.getByTestId("voice-drawer");
+    expect(drawer).toHaveAttribute("data-status", "Not started");
+    expect(drawer).toHaveTextContent("Not started · Not charged");
+    expect(drawer).not.toHaveTextContent("Error");
+  });
+
   it("hands the voice drawer each unscored eval's status", () => {
     useCallExecutionV3Detail.mockReturnValue({
       data: {
@@ -911,7 +955,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces",
+      "Traces,Agent logs",
     );
   });
 
@@ -947,7 +991,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,World state",
+      "Traces,Agent logs,World state",
     );
   });
 
@@ -969,7 +1013,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces",
+      "Traces,Agent logs",
     );
   });
 
@@ -996,7 +1040,7 @@ describe("CallDrawer — the call's traces", () => {
     expect(useCallTraces).toHaveBeenLastCalledWith("exec-1", "voice-1");
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1022,7 +1066,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1043,7 +1087,7 @@ describe("CallDrawer — the call's traces", () => {
     expect(useCallTraces).toHaveBeenLastCalledWith(null, "voice-1");
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1076,6 +1120,82 @@ describe("CallDrawer — the call's traces", () => {
     const panel = screen.getByTestId("call-traces");
     expect(panel).toHaveAttribute("data-project-id", "hidden-project");
     expect(panel).toHaveAttribute("data-count", "1");
+  });
+
+  it("forwards runLive, runCompletedAt, callExecutionId, and onPoll through chat and voice drawers to CallTracesPanel", async () => {
+    const user = userEvent.setup();
+    const pollRefetch = vi.fn();
+    useCallDetail.mockReturnValue({
+      callDetail: CHAT_DETAIL,
+      isLoading: false,
+    });
+    useCallExecutionV3Detail.mockReturnValue({
+      data: { id: "voice-1", transcript: [], actors_enabled: true },
+      isPending: false,
+    });
+    useCallTraces.mockReturnValue({
+      projectId: "hidden-project",
+      traces: ROWS,
+      isError: false,
+      refetch: vi.fn(),
+      pollRefetch,
+    });
+
+    const chat = render(
+      <CallDrawer
+        task={chatTask}
+        executionId="exec-1"
+        agentType="text"
+        runLive
+        runCompletedAt="2026-11-09T10:04:00Z"
+        onClose={() => {}}
+      />,
+    );
+    await user.click(screen.getByRole("tab", { name: "Traces" }));
+    const chatPanel = screen.getByTestId("call-traces");
+    expect(chatPanel).toHaveAttribute("data-call-id", "chat-1");
+    expect(chatPanel).toHaveAttribute("data-call-live", "true");
+    expect(chatPanel).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:04:00Z",
+    );
+    expect(chatPanel).toHaveAttribute("data-has-poll", "true");
+    chat.unmount();
+
+    const voice = render(
+      <CallDrawer
+        task={{ id: "voice-1", simulationCallType: "voice" }}
+        executionId="exec-1"
+        agentType="voice"
+        runLive={false}
+        runCompletedAt="2026-11-09T10:04:00Z"
+        onClose={() => {}}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "choose traces" }));
+    const voicePanel = screen.getByTestId("call-traces");
+    expect(voicePanel).toHaveAttribute("data-call-id", "voice-1");
+    expect(voicePanel).toHaveAttribute("data-call-live", "false");
+    expect(voicePanel).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:04:00Z",
+    );
+    expect(voicePanel).toHaveAttribute("data-has-poll", "true");
+
+    voice.rerender(
+      <CallDrawer
+        task={{ id: "voice-1", simulationCallType: "voice" }}
+        executionId="exec-1"
+        agentType="voice"
+        runLive
+        runCompletedAt="2026-11-09T10:04:00Z"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("call-traces")).toHaveAttribute(
+      "data-call-live",
+      "true",
+    );
   });
 
   it("gives a chat a Traces tab even when the run has nothing to read", () => {
@@ -1111,7 +1231,7 @@ describe("CallDrawer — the call's traces", () => {
     );
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,World state",
+      "Traces,Agent logs,World state",
     );
     unmount();
     render(<CallDrawer task={chatTask} agentType="text" onClose={() => {}} />);
@@ -1188,26 +1308,29 @@ describe("CallDrawer — the call's traces", () => {
       );
       expect(screen.getByTestId("workers-panel")).toHaveTextContent("a");
 
-      // The next call's detail isn't cached: the product drawer unmounts for a moment.
+      // The next call's detail isn't cached: the drawer stays up and draws its loading state.
       useHasWorkers.mockReturnValue(undefined);
       useCallExecutionV3Detail.mockReturnValue({
         data: undefined,
         isPending: true,
       });
       rerender(drawer("b"));
-      expect(screen.queryByTestId("voice-drawer")).toBeNull();
+      expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
+        "data-loading",
+        "true",
+      );
 
       useCallExecutionV3Detail.mockReturnValue({
         data: { id: "b", transcript: [], actors_enabled: true },
         isPending: false,
       });
       rerender(drawer("b"));
-      expect(leftTabs()).toBe("Traces,Participants,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,Participants,World state");
       expect(screen.getByTestId("workers-panel")).toHaveTextContent("b");
 
       useHasWorkers.mockReturnValue(false);
       rerender(drawer("b"));
-      expect(leftTabs()).toBe("Traces,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,World state");
     });
 
     it("in voice, shows no tab for an unread record unless it was chosen", () => {
@@ -1223,7 +1346,7 @@ describe("CallDrawer — the call's traces", () => {
           onClose={() => {}}
         />,
       );
-      expect(leftTabs()).toBe("Traces,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,World state");
     });
 
     it("in voice, keeps ↑/↓ for the panel instead of stepping to another call", async () => {

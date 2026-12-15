@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "accuweather"
+version: "1.0.0"
+name: "AccuWeather"
+description: "Retrieve MinuteCast rainfall, weather risk indices, and severe advisories from AccuWeather."
+vendor:
+  name: "AccuWeather"
+  domains:
+    - "accuweather.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "weather"
+  - "forecasting"
+  - "geospatial"
+tags:
+  - "accuweather"
+  - "minute-cast"
+  - "indices"
+  - "tropical"
+docsUrl: "https://developer.accuweather.com/apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.accuweather.com/apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

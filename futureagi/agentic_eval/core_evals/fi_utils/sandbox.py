@@ -20,6 +20,7 @@ If it crashes, times out, or produces invalid output, the parent returns an erro
 """
 
 import errno
+import http.client
 import json
 import os
 import signal
@@ -42,6 +43,8 @@ logger = structlog.get_logger(__name__)
 
 # Code executor service URL (nsjail-based sandbox container)
 CODE_EXECUTOR_URL = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:8060")
+# The executor runs nothing without this bearer token (code-executor/server.py).
+CODE_EXECUTOR_TOKEN_ENV = "CODE_EXECUTOR_API_TOKEN"
 
 # Connection errors that mean the executor was never reached.
 _UNREACHABLE_ERRNOS = frozenset(
@@ -64,8 +67,27 @@ EXECUTOR_NO_NODE_MESSAGE = (
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
+# The executor refused the call: 401 executor_token_invalid, or 503
+# executor_token_unconfigured (code-executor/server.py).
+EXECUTOR_TOKEN_INVALID_MESSAGE = (
+    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is missing "
+    "here or differs from the code executor's. Set the same value for the "
+    "backend, the workers and code-executor, then restart them."
+)
+EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
+    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is not set on "
+    "the code executor, so it runs nothing. Set the same value for the "
+    "backend, the workers and code-executor (./bin/install writes one), then "
+    "restart them."
+)
 SETUP_ERROR_MESSAGES = frozenset(
-    {EXECUTOR_UNAVAILABLE_MESSAGE, EXECUTOR_NO_NODE_MESSAGE, LOCAL_NO_NODE_MESSAGE}
+    {
+        EXECUTOR_UNAVAILABLE_MESSAGE,
+        EXECUTOR_NO_NODE_MESSAGE,
+        LOCAL_NO_NODE_MESSAGE,
+        EXECUTOR_TOKEN_INVALID_MESSAGE,
+        EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
+    }
 )
 
 # ---------------------------------------------------------------------------
@@ -571,9 +593,52 @@ def _executor_unreachable(reason: object) -> bool:
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
 
 
+_EXECUTOR_TIMEOUT_REASON = "timed out"
+# What the executor call returns when it does not answer in time, so callers
+# can tell a retryable timeout from an eval that failed.
+EXECUTOR_TIMEOUT_MESSAGE = f"Code executor error: {_EXECUTOR_TIMEOUT_REASON}"
+
+
 def _executor_error(language: str, message: str, error: str) -> dict:
     logger.warning("code_executor_service_error", language=language, error=error)
     return {"status": "error", "data": f"Code executor error: {message}"}
+
+
+def _executor_token() -> str:
+    return (os.environ.get(CODE_EXECUTOR_TOKEN_ENV) or "").strip()
+
+
+def _executor_refusal(error: urllib.error.HTTPError) -> str | None:
+    """The executor's own error code for a refused call, if it sent one."""
+    try:
+        body = json.loads(error.read(4096).decode("utf-8"))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        # Unreadable, not UTF-8, or not JSON: not the executor's own refusal.
+        return None
+    return body.get("error") if isinstance(body, dict) else None
+
+
+def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
+    """A setup error for an executor that refused the call over its token.
+
+    401 is always the token; a 503 only when the executor says so, since a
+    proxy in front of it may answer 503 for other reasons.
+    """
+    if error.code == 401:
+        message = EXECUTOR_TOKEN_INVALID_MESSAGE
+    elif (
+        error.code == 503 and _executor_refusal(error) == "executor_token_unconfigured"
+    ):
+        message = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+    else:
+        return None
+    logger.warning(
+        "code_executor_token_refused",
+        language=language,
+        status=error.code,
+        token_sent=bool(_executor_token()),
+    )
+    return {"status": "error", "data": message, "setup_error": True}
 
 
 def _call_executor_service(
@@ -584,7 +649,8 @@ def _call_executor_service(
     Returns None only when the executor cannot be reached (DNS failure,
     connection refused, no route) or none is configured (empty
     CODE_EXECUTOR_URL). Any answer from it, including an HTTP error, a timeout
-    or an unusable body, is returned as a result.
+    or an unusable body, is returned as a result. Sends CODE_EXECUTOR_API_TOKEN
+    as a bearer token; a refusal over it comes back as a setup error.
     """
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
@@ -610,15 +676,22 @@ def _call_executor_service(
             default=str,
         ).encode("utf-8")
 
+        headers = {"Content-Type": "application/json"}
+        token = _executor_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(
             f"{CODE_EXECUTOR_URL}/execute",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
             body = resp.read(MAX_EXECUTOR_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as e:
+        refused = _token_refusal(language, e)
+        if refused is not None:
+            return refused
         return _executor_error(language, f"HTTP {e.code}", str(e))
     except urllib.error.URLError as e:
         if _executor_unreachable(e.reason):
@@ -629,10 +702,10 @@ def _call_executor_service(
             )
             return None
         if isinstance(e.reason, TimeoutError):
-            return _executor_error(language, "timed out", str(e.reason))
+            return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e.reason))
         return _executor_error(language, "request failed", str(e.reason))
     except TimeoutError as e:
-        return _executor_error(language, "timed out", str(e))
+        return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e))
     except Exception as e:
         return _executor_error(language, "request failed", str(e))
 

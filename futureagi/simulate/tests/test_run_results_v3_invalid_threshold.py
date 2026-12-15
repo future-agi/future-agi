@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -127,7 +128,27 @@ def test_invalid_threshold_warning_has_bounded_value(threshold, caplog):
     assert "evaluation config eval-1" in record.getMessage()
 
 
-def test_warnings_are_per_loaded_config_not_per_call(caplog):
+def test_warnings_are_per_loaded_config_not_per_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    scoring_logger = logging.getLogger(warn_invalid_eval_threshold.__module__)
+    warning_template = (
+        "Invalid pass_threshold %s for evaluation config %s; "
+        "threshold-dependent scores remain unmeasured"
+    )
+
+    def threshold_warning_counts() -> Counter[str]:
+        counts: Counter[str] = Counter()
+        for record in caplog.records:
+            if (
+                record.name == scoring_logger.name
+                and record.levelno == logging.WARNING
+                and record.msg == warning_template
+            ):
+                assert isinstance(record.args, tuple)
+                counts[str(record.args[1])] += 1
+        return counts
+
     config = _config({"pass_threshold": 70})
     other = _config({"pass_threshold": 70})
     other.id = "eval-2"
@@ -140,7 +161,7 @@ def test_warnings_are_per_loaded_config_not_per_call(caplog):
         eval_outputs={key: {"status": "completed", "output": 0.8} for key in configs},
     )
     with (
-        caplog.at_level(logging.WARNING),
+        caplog.at_level(logging.WARNING, logger=scoring_logger.name),
         patch(
             "simulate.services.run_results_v3_scoring.SimulateEvalConfig.objects.filter"
         ) as filtered,
@@ -151,19 +172,18 @@ def test_warnings_are_per_loaded_config_not_per_call(caplog):
         filtered.return_value.select_related.return_value = list(configs.values())
         jobs.return_value.values_list.return_value = []
         run_calls_queryset(SimpleNamespace(run_test_id=None), [uuid4()])
-        assert len(caplog.records) == 2
-        assert "evaluation config eval-1" in caplog.records[0].getMessage()
-        assert "evaluation config eval-2" in caplog.records[1].getMessage()
+        scoring_logger.warning("Independent scoring warning")
+        assert threshold_warning_counts() == {"eval-1": 1, "eval-2": 1}
         for _ in range(100):
             assert call_outcome(call, configs) == "passed"
             eval_rows(call, configs)
-        assert len(caplog.records) == 2
+        assert threshold_warning_counts() == {"eval-1": 1, "eval-2": 1}
         run_calls_queryset(SimpleNamespace(run_test_id=None), [uuid4()])
-        assert len(caplog.records) == 4
+        assert threshold_warning_counts() == {"eval-1": 2, "eval-2": 2}
         valid.config = {"pass_threshold": 0.9}
         assert call_outcome(call, configs) == "failed"
         assert eval_rows(call, configs)[2]["passed"] is False
-        assert len(caplog.records) == 4
+        assert threshold_warning_counts() == {"eval-1": 2, "eval-2": 2}
 
 
 def test_malformed_binding_does_not_discard_valid_evaluations():

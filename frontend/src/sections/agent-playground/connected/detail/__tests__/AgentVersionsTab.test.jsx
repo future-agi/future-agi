@@ -405,7 +405,7 @@ describe("AgentVersionsTab", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "v1 is now in production. Pinned environments keep the version each is pinned to.",
+        "v1 is now in production. Environments that didn't move keep their version and are offered it.",
         { variant: "success" },
       ),
     );
@@ -434,29 +434,37 @@ describe("AgentVersionsTab", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("won't offer Set as production on an agent an environment manages", async () => {
-    const versions = axios.get.getMockImplementation();
-    axios.get.mockImplementation((url, config) =>
-      url.endsWith(`/agent-definitions/${HOSTED_AGENT_DETAIL.id}/`)
-        ? Promise.resolve({
-            data: {
-              ...HOSTED_AGENT_DETAIL,
-              managed_by: { id: "env-1", name: "Refund flow" },
-            },
-          })
-        : versions(url, config),
-    );
-    renderTab();
-    const [, oldest] = await screen.findAllByTestId("version-entry");
-    await waitFor(() =>
+  it.each([
+    ["names", { id: "env-1", name: "Refund flow" }],
+    // The page may not show which environment manages it, only that one does.
+    ["does not name", null],
+  ])(
+    "won't offer Set as production on an agent an environment manages, when the page %s it",
+    async (_, managedBy) => {
+      const versions = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, config) =>
+        url.endsWith(`/agent-definitions/${HOSTED_AGENT_DETAIL.id}/`)
+          ? Promise.resolve({
+              data: {
+                ...HOSTED_AGENT_DETAIL,
+                managed_by: managedBy,
+                managed_by_environment: true,
+              },
+            })
+          : versions(url, config),
+      );
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      await waitFor(() =>
+        expect(
+          within(oldest).getByRole("button", { name: "View definition" }),
+        ).toBeInTheDocument(),
+      );
       expect(
-        within(oldest).getByRole("button", { name: "View definition" }),
-      ).toBeInTheDocument(),
-    );
-    expect(
-      within(oldest).queryByRole("button", { name: "Set as production" }),
-    ).toBeNull();
-  });
+        within(oldest).queryByRole("button", { name: "Set as production" }),
+      ).toBeNull();
+    },
+  );
 
   it("won't offer Set as production to a viewer", async () => {
     auth.role = "workspace_viewer";
@@ -548,6 +556,31 @@ describe("AgentVersionsTab", () => {
         }),
       );
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("offers Retry read for a failed reading that hit agent_reading_call_limit", async () => {
+      const callLimitFailed = {
+        ...V1,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      };
+      servePages([[callLimitFailed]]);
+      axios.post.mockResolvedValue({ data: {} });
+      renderTab();
+      const [entry] = await screen.findAllByTestId("version-entry");
+      expect(entry).toHaveTextContent("(61/60 model calls)");
+      fireEvent.click(
+        within(entry).getByRole("button", { name: "Retry read" }),
+      );
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
+      );
     });
   });
 });

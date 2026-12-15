@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "surescripts"
+version: "1.0.0"
+name: "Surescripts"
+description: "Access pharmacy benefits, real-time prescription pricing, and medication history on Surescripts."
+vendor:
+  name: "Surescripts"
+  domains:
+    - "surescripts.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "pharmacy"
+  - "interoperability"
+tags:
+  - "surescripts"
+  - "rtpb"
+  - "med-history"
+  - "pdmp"
+docsUrl: "https://surescripts.com/network-connections"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://surescripts.com/network-connections"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

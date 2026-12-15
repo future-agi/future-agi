@@ -182,9 +182,14 @@ class ReleaseImageAssemblyTests(unittest.TestCase):
         self.assertEqual(build["runs-on"],
                          "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}")
         self.assertEqual(build["strategy"]["matrix"]["arch"], "${{ fromJSON(inputs.arches) }}")
-        exports = [step for step in self.steps
+        uploads = [step for step in self.steps
                    if step.get("uses", "").startswith("actions/upload-artifact@")]
+        # Besides the digests, each leg uploads only its image scan report.
+        exports = [step for step in uploads
+                   if step["with"]["name"].startswith("digests_")]
         self.assertEqual(len(exports), 1)
+        self.assertEqual([step["with"]["name"] for step in uploads if step not in exports],
+                         ["image-scan-${{ inputs.cache-scope }}${{ inputs.tag-suffix }}-${{ matrix.arch }}"])
         self.assertEqual(exports[0]["with"]["name"],
                          "digests_${{ inputs.cache-scope }}${{ inputs.tag-suffix }}_${{ matrix.arch }}")
         self.assertEqual(exports[0]["with"]["if-no-files-found"], "error")
@@ -217,7 +222,7 @@ class ReleaseImageAssemblyTests(unittest.TestCase):
         dockerfile = (directory / "Dockerfile").read_text()
         copies = [line.split()[1] for line in dockerfile.splitlines()
                   if line.startswith("COPY ") and not line.startswith("COPY --from=")]
-        self.assertEqual(copies, ["nginx.conf", "starting.html", "supervisord.conf", "bin/"])
+        self.assertEqual(copies, ["nginx.conf", "nginx-objects.conf", "starting.html", "supervisord.conf", "bin/"])
         self.assertTrue(all((directory / source).exists() for source in copies))
         self.assertIn('ENTRYPOINT ["/opt/futureagi/bin/start"]', dockerfile)
         self.assertIn("HEALTHCHECK --interval=15s --timeout=10s --start-period=3600s --retries=5", dockerfile)

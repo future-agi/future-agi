@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "signnow"
+version: "1.0.0"
+name: "airSlate SignNow"
+description: "Cloud e-signature API for PDF field tagging, multi-step signing invites, and document groups."
+vendor:
+  name: "airSlate"
+  domains:
+    - "signnow.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "contracts"
+  - "documents"
+tags:
+  - "signnow"
+  - "airslate"
+  - "invites"
+  - "pdf-fields"
+docsUrl: "https://docs.signnow.com/docs/signnow/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.signnow.com/docs/signnow/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

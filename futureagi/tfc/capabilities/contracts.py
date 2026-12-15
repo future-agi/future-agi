@@ -35,7 +35,12 @@ class LicenseDetailsSerializer(serializers.Serializer):
     )
 
 
+class HostedRunLimitsSerializer(serializers.Serializer):
+    max_executions_per_run = serializers.IntegerField()
+
+
 class CapabilitiesResponseSerializer(serializers.Serializer):
+    run_limits = HostedRunLimitsSerializer(required=False)
     deployment_flavor = serializers.ChoiceField(
         choices=[flavor.value for flavor in DeploymentFlavor],
     )
@@ -48,5 +53,7 @@ class CapabilitiesResponseSerializer(serializers.Serializer):
     features = serializers.DictField(child=CapabilityFeatureSerializer())
     # Rollout availability, not a paid-plan entitlement.
     metrics_enabled = serializers.BooleanField(default=False)
+    # A person's own coding agent can submit an Epoch attempt (rollout, not plan).
+    coding_agent_attempts_enabled = serializers.BooleanField(default=False)
     license = LicenseDetailsSerializer(required=False, allow_null=True)
     instance_id = serializers.UUIDField(required=False, allow_null=True)

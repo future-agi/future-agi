@@ -474,35 +474,95 @@ def test_reducer_deadline_bounds_native_handshake_wait():
     import threading
     import time
 
+    # The peer accepts, reads the client hello and never replies. The client's
+    # own connect/send-receive timeouts and the peer's stall are both 10 s,
+    # a hundred times the 0.1 s reducer budget. Only the budget, narrowing the
+    # transport timeouts, can end the handshake wait well under the 5 s bound,
+    # so the bound tolerates a loaded runner, while a cut by a client timeout
+    # or by the peer cannot meet it. A fast failure unrelated to the budget
+    # (peer close, refused connection, a non-deadline reducer reason) is
+    # excluded by the error type and reason checks.
+    stall_seconds = 10
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
-    listener.settimeout(2)
+    # Short accept polls let the peer notice the release promptly even when
+    # the client never connected; closing the listener from another thread
+    # does not reliably wake a blocked accept().
+    listener.settimeout(0.05)
     port = listener.getsockname()[1]
+    release = threading.Event()
+    received = []
 
     def stalled_peer():
         try:
-            conn, _ = listener.accept()
-            with conn:
-                conn.settimeout(1)
-                conn.recv(4096)
-                time.sleep(0.6)
+            while not release.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    conn.settimeout(stall_seconds)
+                    try:
+                        # Returns as soon as the hello arrives or the client
+                        # disconnects; never waits the full stall.
+                        received.append(conn.recv(4096))
+                    except OSError:
+                        received.append(b"")
+                    # Hold the connection open without replying until the
+                    # test releases the peer.
+                    release.wait(stall_seconds)
+                return
         finally:
             listener.close()
 
     thread = threading.Thread(target=stalled_peer, daemon=True)
     thread.start()
-    client = Client("127.0.0.1", port=port, connect_timeout=1, send_receive_timeout=1)
+    client = None
+    error = reason = None
     try:
-        elapsed, error = _elapsed_until_error(
-            source(client, limits=ur.Limits(seconds=0.1))
+        client = Client(
+            "127.0.0.1",
+            port=port,
+            connect_timeout=stall_seconds,
+            send_receive_timeout=stall_seconds,
         )
+        src = source(client, limits=ur.Limits(seconds=0.1))
+        # Measured locally rather than via _elapsed_until_error so the
+        # exception text is kept for the reason check below.
+        started = time.monotonic()
+        try:
+            ur.reduce_users(src, "any", [WINDOW], retained_from=START)
+        except Exception as exc:
+            error = type(exc).__name__
+            reason = str(exc)
+        elapsed = time.monotonic() - started
         assert not client.connection.connected
     finally:
-        client.disconnect()
-        thread.join(timeout=3)
-    assert error is not None
-    assert elapsed < 0.3, f"100ms budget took {elapsed:.6f}s; error={error}"
+        # Always release the peer, even if disconnect raises, so the listener
+        # and the peer thread never outlive the test.
+        try:
+            if client is not None:
+                client.disconnect()
+        finally:
+            release.set()
+            # Cover the peer's worst-case recv wait; a pass returns at once.
+            thread.join(timeout=stall_seconds + 5)
+    detail = (
+        f"100ms budget took {elapsed:.6f}s; error={error}; reason={reason}; "
+        f"peer received hello={bool(received and received[0])}"
+    )
+    assert error is not None, detail
+    # Budget-driven outcomes on this path: the narrowed handshake read times
+    # out, the stream's own deadline check fires, or the reducer's check does.
+    budget_errors = {"SocketTimeoutError", "TimeoutError", "UserRulesUnavailable"}
+    assert error in budget_errors, detail
+    if error == "UserRulesUnavailable":
+        # Only the reducer's deadline reason is budget-driven; any other
+        # reason fails before the handshake and proves nothing here.
+        assert reason == "deadline", detail
+    assert elapsed < 5, detail
+    assert not thread.is_alive(), f"stalled peer did not shut down; {detail}"
 
 
 def pooled(native, *, readonly=False, preserve=True):

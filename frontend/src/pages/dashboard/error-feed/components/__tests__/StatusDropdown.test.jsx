@@ -27,6 +27,38 @@ describe("manual status intent", () => {
     });
   });
 
+  it("offers Reopened on a Resolved issue for manual reopen", () => {
+    render(<StatusDropdown clusterId="S-TEST" current="resolved" />);
+    fireEvent.click(screen.getByRole("button", { name: "Change status" }));
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      "Escalating",
+      "Reopened",
+      "Acknowledged",
+      "For review",
+      "Resolved",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reopened" }));
+    expect(mocked.mutate).toHaveBeenCalledWith({
+      clusterId: "S-TEST",
+      status: "reopened",
+    });
+  });
+
+  it("renders Reopened and lets a user triage it to Acknowledged", () => {
+    render(<StatusDropdown clusterId="S-TEST" current="reopened" />);
+    expect(
+      screen.getByRole("button", { name: "Change status" }),
+    ).toHaveTextContent("Reopened");
+    fireEvent.click(screen.getByRole("button", { name: "Change status" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Acknowledged" }));
+    expect(mocked.mutate).toHaveBeenCalledWith({
+      clusterId: "S-TEST",
+      status: "acknowledged",
+    });
+  });
+
   it("shows an unknown status with the review fallback", () => {
     render(<StatusDropdown clusterId="S-TEST" current="unknown" />);
     expect(

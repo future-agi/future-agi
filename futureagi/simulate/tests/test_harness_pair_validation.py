@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +22,7 @@ from simulate.services.harness_agent_versions import (
     HAND_MOVE_KEY,
     _activate_on,
     _still_waiting,
+    make_default,
 )
 from simulate.services.harness_versioning import assembly, rebuild, validation
 from simulate.services.harness_versioning.backfill import effective_runtime
@@ -32,6 +34,7 @@ from simulate.services.hosted_harness import (
     record_cleanup,
 )
 from simulate.tests.harness_validation import running_validations, settle_validations
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_harness_affected_scenarios import PROVED
 from simulate.tests.test_harness_agent_versions import (
     _a1,
@@ -333,6 +336,17 @@ class TestStart:
 
         assert assembly.certify_scenario_count(job) == 3
 
+    def test_job_without_suite_certifies_with_its_own_count(
+        self, user, workspace, storage
+    ):
+        # An uploaded bundle on a new environment has no pinned suite yet.
+        environment = _pending(user, workspace, storage, "pv-no-suite")
+        job = _start(environment).job
+        job.suite_version_id = None
+        job.scenario_count = 4
+
+        assert assembly.certify_scenario_count(job) == 4
+
 
 class TestDispatch:
     def test_the_workflow_starts_on_commit(
@@ -425,12 +439,8 @@ def _exit(gateway, monkeypatch, code, files=None):
         "inspect",
         lambda _: {"exit_code": code, "logs": "", "process_logs": ""},
     )
-    files = files or {}
-    monkeypatch.setattr(
-        gateway.client.sandbox.fs,
-        "download_file",
-        lambda path, timeout=None: files[path],
-    )
+    process = gateway.client.sandbox.process
+    monkeypatch.setattr(process, "exec", reading_exec(files or {}, process.exec))
     monkeypatch.setattr(
         gateway,
         "_delete_and_record",
@@ -940,6 +950,35 @@ class TestAgentMoves:
         ).update(state="failed")
         assert _still_waiting(runtime, by_environment="another") is False
 
+    def test_validated_move_waiting_for_idle_counts_as_waiting(
+        self, user, workspace, storage
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "pv-busy-waiting")
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=a2)
+        runtime.agent_payload = {
+            **(runtime.agent_payload or {}),
+            "requested_by_environments": [str(environment.id)],
+        }
+        runtime.save(update_fields=["agent_payload"])
+        _activate_on(environment.id, a2, explicit=True, user=user)
+        runtime.preflight_report = {
+            "activation": [
+                {"environment_id": str(environment.id), "outcome": "validating"}
+            ]
+        }
+        runtime.save(update_fields=["preflight_report"])
+        job = _move_job(environment, a2)
+        _ready(job.assembled_bundle)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state="running"
+        )
+
+        assert _end(job, state="completed") == "ready"
+
+        runtime.refresh_from_db()
+        assert runtime.preflight_report["activation"][0]["outcome"] == "validating"
+        assert _still_waiting(runtime, by_environment="another") is True
+
     def test_fix_candidate_default_accepts_validating(self):
         from types import SimpleNamespace
 
@@ -1177,6 +1216,150 @@ class TestUnfinishedMoves:
         )
         return environment, a1, a2, job
 
+    @pytest.mark.parametrize("caller", ["hand", "activation"])
+    def test_busy_hand_rollback_retries_as_original_user(
+        self, user, workspace, storage, caller
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "pv-busy-rollback")
+        # A3 was requested after A2, so a background activation would refuse A2.
+        a3 = _a3(environment, a1)
+        head = HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+        head.update(agent_version=a3)
+        environment.refresh_from_db()
+        if caller == "hand":
+            move_agent_default(environment, a2.id, expected_default_id=a3.id, user=user)
+        else:
+            assert (
+                make_default(a2, environment, user=user, expected_default_id=a3.id)
+                == "validating"
+            )
+        job = _move_job(environment, a2)
+        _ready(job.assembled_bundle)
+
+        head.update(state="running")
+        assert _end(job, state="completed") == "ready"
+        rebuild.check_nudges(environment.id)
+        pending = _job_metadata(job)
+
+        head.update(state="completed")
+        deferred = rebuild.retry_deferred_activations(a2.id)
+        rebuild.check_nudges(environment.id)
+
+        environment.refresh_from_db()
+        assert environment.agent_version_id == a2.id
+        assert environment.payload["metadata"][HAND_MOVE_KEY]["by"] == str(user.id)
+        assert _activations(a2)[str(environment.id)] == "activated"
+        assert _job_metadata(job)[validation.MOVE_RESULT] == "activated"
+        assert deferred == {}
+        assert validation.MOVE_RESULT not in pending
+        assert pending.get(validation.MOVE_TRIES_KEY, 0) == 0
+
+    @pytest.mark.parametrize("state", ["failed", "canceled"])
+    def test_busy_hand_move_stops_when_the_build_cannot_finish(
+        self, user, workspace, storage, state
+    ):
+        environment, a1, a2, job = self._passed(user, workspace, storage, "pv-unready")
+        head = HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+        head.update(state="running")
+        assert validation.finish_validation(job.id) == "ready"
+
+        head.update(state=state)
+        rebuild.check_nudges(environment.id)
+
+        environment.refresh_from_db()
+        assert environment.agent_version_id == a1.id
+        assert _job_metadata(job)[validation.MOVE_RESULT] == "environment_not_ready"
+        assert _activations(a2)[str(environment.id)] == "environment_not_ready"
+
+    def _waiting_for_idle(self, user, workspace, storage, key):
+        """A hand pick of A2 validated while the environment built, then went idle
+        before the tick made the move."""
+        environment, a1, a2, job = self._passed(user, workspace, storage, key)
+        head = HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+        head.update(state="running")
+        assert validation.finish_validation(job.id) == "ready"
+        assert _activations(a2)[str(environment.id)] == "validating"
+        head.update(state="completed")
+        environment.refresh_from_db()
+        return environment, a1, a2, job
+
+    def test_a_keep_made_while_a_waiting_move_is_tried_again_stands(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning import versions
+
+        environment, a1, a2, job = self._waiting_for_idle(
+            user, workspace, storage, "pv-keep-retry"
+        )
+        lock = versions.lock_environment
+        kept = []
+
+        def keep_first(*args, **kwargs):
+            # Keeping A1 by hand lands just before the retry takes the environment's
+            # lock: run here, on this connection, inside the retry's first lock call.
+            if not kept:
+                kept.append(True)
+                move_agent_default(
+                    environment, a1.id, expected_default_id=a1.id, user=user
+                )
+            return lock(*args, **kwargs)
+
+        with patch.object(versions, "lock_environment", side_effect=keep_first):
+            validation.finish_validation(job.id)
+
+        environment.refresh_from_db()
+        assert kept
+        assert environment.agent_version_id == a1.id
+        assert _job_metadata(job)[validation.MOVE_RESULT] == "replaced"
+        assert _activations(a2)[str(environment.id)] == "superseded"
+
+    def test_a_waiting_move_tried_again_locks_the_environment_before_its_job(
+        self, user, workspace, storage
+    ):
+        # In the order a keep takes them, so a keep never passes over the job's row
+        # while the move it replaces is about to be made.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        environment, _a1, _a2, job = self._waiting_for_idle(
+            user, workspace, storage, "pv-retry-order"
+        )
+        with CaptureQueriesContext(connection) as seen:
+            validation.finish_validation(job.id)
+
+        def first_lock(row_id):
+            # The environment and its validation are both jobs: told apart by id.
+            where = (
+                f'"{HostedHarnessJob._meta.db_table}"."id" = '
+                f"'{uuid.UUID(str(row_id)).hex}'"
+            )
+            return next(
+                index
+                for index, query in enumerate(seen.captured_queries)
+                if "FOR UPDATE" in query["sql"] and where in query["sql"]
+            )
+
+        assert first_lock(environment.id) < first_lock(job.id)
+
+    def test_picking_a_waiting_version_again_once_idle_records_it_moved(
+        self, user, workspace, storage
+    ):
+        environment, a1, a2, job = self._waiting_for_idle(
+            user, workspace, storage, "pv-repick"
+        )
+
+        # Picked again in Version History before the tick makes the waiting move.
+        _moved, started = move_agent_default(
+            environment, a2.id, expected_default_id=a1.id, user=user
+        )
+
+        environment.refresh_from_db()
+        assert started is None
+        assert environment.agent_version_id == a2.id
+        assert _activations(a2)[str(environment.id)] == "activated"
+        assert _job_metadata(job)[validation.MOVE_RESULT] == "replaced"
+        assert validation.finish_validation(job.id) is None
+
     def test_a_move_cut_off_after_the_outcome_lands_on_the_next_settle(
         self, user, workspace, storage
     ):
@@ -1342,7 +1525,7 @@ class TestNotUserRuns:
             user_executions,
             user_runs,
         )
-        from simulate.services.harness_environment import annotate_for_list
+        from simulate.services.harness_environment import environment_run_counts
 
         environment = _pending(user, workspace, storage, "pv-not-a-run")
         executions = user_executions().count()
@@ -1353,10 +1536,7 @@ class TestNotUserRuns:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), id=job.id
         ).exists()
-        listed = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-        assert listed.simulation_run_count == 0
+        assert environment_run_counts([environment.id]) == {}
         assert user_executions().count() == executions
 
 
@@ -1867,6 +2047,7 @@ def _template(settings, build):
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted"
     settings.ALK_E2B_TEMPLATE_BUILD_ID = build
+    settings.ALK_E2B_MAX_TTL_SECONDS = 7200
 
 
 def _checks(environment):
@@ -2298,9 +2479,9 @@ class TestFailureRecord:
         )
         files = {assembly.FAILURE_RECORD_PATH: json.dumps(record).encode()}
         monkeypatch.setattr(
-            gateway.client.sandbox.fs,
-            "download_file",
-            lambda path, timeout=None: files[path],
+            gateway.client.sandbox.process,
+            "exec",
+            reading_exec(files, gateway.client.sandbox.process.exec),
         )
         monkeypatch.setattr(
             gateway,
@@ -2323,14 +2504,28 @@ class TestFailureRecord:
         assert assembly.reported_excerpt(failure).startswith(assembly.REPORTED_PREFIX)
 
     def test_an_unreadable_record_is_none(self):
-        class Files:
-            def download_file(self, path, timeout=None):
-                return b'{"domain": "ours"}'
-
         class Sandbox:
-            fs = Files()
+            process = SimpleNamespace(
+                exec=reading_exec({assembly.FAILURE_RECORD_PATH: b'{"domain": "ours"}'})
+            )
 
         assert assembly.failure_record(Sandbox()) is None
+
+    def test_a_record_reads_as_before_and_an_oversized_one_is_none(self):
+        record = _recorded("world", process="world-db", message="seed failed")
+        reads = []
+
+        def _sandbox(body):
+            files = {assembly.FAILURE_RECORD_PATH: body}
+            return SimpleNamespace(
+                process=SimpleNamespace(exec=reading_exec(files, reads=reads))
+            )
+
+        assert assembly.failure_record(_sandbox(json.dumps(record).encode())) == record
+        assert assembly.failure_record(_sandbox(Oversized(200 * 1024 * 1024))) is None
+        assert {(one.kind, one.count) for one in reads} == {
+            ("head", assembly._FAILURE_RECORD_MAX_BYTES + 1)
+        }
 
     def test_a_failed_pairing_shows_alks_line_and_never_the_agents_output(
         self, user, workspace, storage
@@ -2383,6 +2578,26 @@ class TestFailureRecord:
         assert row.error["excerpt"] == (
             "Reported by the sandbox's failure record: spawn/spawn_failed (agent): exited 1"
         )
+
+    def test_unsupported_chat_ingress_settles_pairing_as_failed_not_unavailable(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness_gateway import FailureCause
+
+        environment = _pending(user, workspace, storage, "pv-chat-ingress-unsupported")
+        job = _start(environment).job
+        failure = _failure(
+            "runtime validation: environment: unsupported_chat_ingress: "
+            "interactive console REPL detected"
+        )
+        failure["cause"] = FailureCause.CHAT_INGRESS_UNSUPPORTED
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state="failed", failure=failure
+        )
+
+        assert validation.platform_failure(failure) is None
+        assert validation.finish_validation(job.id) == "failed"
+        assert _row(environment).state == "failed"
 
 
 class TestToolRoutingKept:

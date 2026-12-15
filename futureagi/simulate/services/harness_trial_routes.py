@@ -3,6 +3,8 @@ trials first went different ways. Read from each trial's worker record; nothing 
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +14,8 @@ from simulate.types import (
     RouteCell,
     RouteCellState,
     RouteColumn,
+    RouteComparison,
+    RouteDifference,
     RouteParty,
     RouteSplit,
     RouteSplitGroup,
@@ -32,6 +36,10 @@ _HAND_OFF_CELL: dict[str, RouteCellState] = {
     "no_return": "no_answer",
     "cut_off": "cut_off",
 }
+
+
+class TrialNotCompared(ValueError):
+    """A trial asked to be compared is not one of the scenario's compared trials."""
 
 
 @dataclass(frozen=True)
@@ -110,18 +118,87 @@ def _state(step: WorkerStep) -> RouteCellState:
     if step["kind"] == "handoff":
         return _HAND_OFF_CELL.get(str(step.get("end") or ""), "step")
     call: Mapping[str, Any] = step.get("call") or {}
+    if call.get("refusal_code"):
+        return "refused"
     return "failed" if call.get("status") == "error" else "step"
 
 
+def _input(step: WorkerStep) -> str | None:
+    """A tool call's input exactly as recorded, as a digest that ignores key order and keeps types (50 is not "50");
+    a call with no input digests as no input. Null on a hand-off, or when the record did not keep the input."""
+    call: Mapping[str, Any] = step.get("call") or {}
+    if step["kind"] == "handoff" or call.get("input_omitted"):
+        return None
+    text = json.dumps(
+        call.get("input"), sort_keys=True, separators=(",", ":"), default=repr
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# A column of a trial's route: the column, the step's key in the record (null for the caller's turn), its state and its
+# tool input.
+_Step = tuple[RouteColumn, int | None, RouteCellState, str | None]
+
+
+def _turn(kind: str, coordinator: str | None, ended: bool) -> _Step:
+    """The caller's message (`said`) or the reply to it (`reply`); a reply that never came reads no answer."""
+    said = kind == "said"
+    party: tuple[RouteParty, str | None] = ("caller", None)
+    agent: tuple[RouteParty, str | None] = ("coordinator", coordinator)
+    (from_kind, from_name), (to_kind, to_name) = (
+        (party, agent) if said else (agent, party)
+    )
+    column: RouteColumn = {
+        "key": f"{kind}:{from_kind}>{to_kind}",
+        "kind": "said" if said else "reply",
+        "from_kind": from_kind,
+        "from_id": None,
+        "from_name": from_name,
+        "to_kind": to_kind,
+        "to_id": None,
+        "to_name": to_name,
+        "tool": None,
+    }
+    return column, None, "step" if ended else "no_answer", None
+
+
 def _route(
-    record: CallWorkersRecord, tool_calls: bool
-) -> list[tuple[RouteColumn, int, RouteCellState]]:
-    """Each step of the record that is a column, in reading order: its column, its key in the record, its state."""
-    return [
-        (_column(step, record), step["key"], _state(step))
+    record: CallWorkersRecord, tool_calls: bool, turns: bool = False
+) -> list[_Step]:
+    """Each step of the record that is a column, in reading order: its column, its key in the record, its state and
+    its input. With `turns`, each turn the caller took opens with their message and closes with the reply."""
+    steps = [
+        (
+            _column(step, record),
+            step["key"],
+            _state(step),
+            _input(step),
+            step.get("turn"),
+        )
         for step in record.get("steps") or []
         if step["kind"] == "handoff" or tool_calls
     ]
+    if not turns:
+        return [step[:4] for step in steps]
+    lead = record.get("coordinator")
+    coordinator = lead["name"] if lead else None
+    # Only a turn the caller opened has their message and a reply due; other work keeps its place before them.
+    spoken = [
+        one
+        for one in record.get("turns") or []
+        if one["expects_messages"] and one["request"] is not None
+    ]
+    numbers = {one["turn"] for one in spoken}
+    # Work before the caller spoke comes first; work in no recorded turn (no time, or after the kept transcript) last.
+    route: list[_Step] = [
+        step[:4] for step in steps if step[4] is not None and step[4] not in numbers
+    ]
+    for one in spoken:
+        route.append(_turn("said", coordinator, True))
+        route.extend(step[:4] for step in steps if step[4] == one["turn"])
+        route.append(_turn("reply", coordinator, one["response"] is not None))
+    route.extend(step[:4] for step in steps if step[4] is None)
+    return route
 
 
 def _lined_up(
@@ -165,29 +242,43 @@ def _lined_up(
     return merged, [[positions[id(one)] for one in mine] for mine in placed]
 
 
-def _cell(found: list[tuple[int, RouteCellState]]) -> RouteCell:
-    states = [state for _, state in found]
-    if not found:
-        return {
-            "state": "absent",
-            "step": None,
-            "steps": [],
-            "count": 0,
-            "states": states,
-        }
+def _cell(found: list[tuple[int | None, RouteCellState, str | None]]) -> RouteCell:
+    states = [state for _, state, _ in found]
+    state: RouteCellState = (
+        "repeated" if len(found) > 1 else states[0] if found else "absent"
+    )
     return {
-        "state": states[0] if len(found) == 1 else "repeated",
-        "step": found[0][0],
-        "steps": [key for key, _ in found],
+        "state": state,
+        "step": found[0][0] if found else None,
+        "steps": [key for key, _, _ in found if key is not None],
         "count": len(found),
         "states": states,
+        "inputs": [kept for _, _, kept in found],
     }
 
 
+def _same_way(column: RouteColumn, one: RouteCell, other: RouteCell) -> bool | None:
+    """Whether two trials went the same way in a column: each occurrence ended the same, in order, and a tool was
+    called with the same input each time. None when it can't be told: the ends match and the kept inputs do, but an
+    input was not kept in one of them."""
+    if (one["state"], one["states"]) != (other["state"], other["states"]):
+        return False
+    if column["kind"] != "tool_call":
+        return True
+    pairs = list(zip(one["inputs"], other["inputs"], strict=True))
+    if any(a is not None and b is not None and a != b for a, b in pairs):
+        return False
+    return None if any(a is None or b is None for a, b in pairs) else True
+
+
 def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit | None:
-    """The first column where the compared trials did different things, and which trials did what there."""
+    """The first column where the compared trials did different things, and which trials did what there. Trials split
+    on how each occurrence ended, in order; tool inputs show only in a comparison. The caller's turns never split
+    trials, so the split reads the same with `compare`."""
     compared = [one for one in trials if one["cells"] is not None]
     for index, column in enumerate(columns):
+        if column["kind"] in ("said", "reply"):
+            continue
         groups: list[RouteSplitGroup] = []
         for trial in compared:
             cell = (trial["cells"] or [])[index]
@@ -214,17 +305,61 @@ def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit |
     return None
 
 
+def _differs(
+    column: RouteColumn, one: RouteCell, other: RouteCell
+) -> RouteDifference | None:
+    """What went differently in a row two trials did not take the same way: how it ended, or only the tool input."""
+    same = _same_way(column, one, other)
+    if same is not False:
+        return None
+    return (
+        "end"
+        if (one["state"], one["states"]) != (other["state"], other["states"])
+        else "input"
+    )
+
+
+def _comparison(
+    columns: list[RouteColumn], trials: list[RouteTrial], pair: tuple[int, int]
+) -> RouteComparison:
+    """Two trials side by side: every column either of them took, and whether the two went the same way there."""
+    cells = {one["number"]: one["cells"] for one in trials}
+    first, second = (cells.get(number) for number in pair)
+    if first is None or second is None:
+        raise TrialNotCompared(pair)
+    return {
+        "trials": list(pair),
+        "rows": [
+            {
+                "column": index,
+                "same": _same_way(column, first[index], second[index]),
+                "differs": _differs(column, first[index], second[index]),
+            }
+            for index, column in enumerate(columns)
+            if first[index]["count"] or second[index]["count"]
+        ],
+    }
+
+
 def trial_routes(
-    scenario_key: str, trials: list[Trial], *, tool_calls: bool = False
+    scenario_key: str,
+    trials: list[Trial],
+    *,
+    tool_calls: bool = False,
+    compare: tuple[int, int] | None = None,
 ) -> TrialRoutes:
-    """The scenario's trials lined up: columns in order, each trial's cell in each, and the first split."""
-    routes: dict[int, list[tuple[RouteColumn, int, RouteCellState]]] = {
-        index: _route(one.record, tool_calls) if one.record is not None else []
+    """The scenario's trials lined up: columns in order, each trial's cell in each, the first split, and the two
+    trials in `compare` side by side, each caller turn its own columns there. Raises `TrialNotCompared` when either is
+    not a compared trial."""
+    routes: dict[int, list[_Step]] = {
+        index: _route(one.record, tool_calls, compare is not None)
+        if one.record is not None
+        else []
         for index, one in enumerate(trials)
         if one.route in COMPARED
     }
     columns, positions = _lined_up(
-        [[column for column, _, _ in route] for route in routes.values()]
+        [[step[0] for step in route] for route in routes.values()]
     )
     at = dict(zip(routes, positions, strict=True))
     lined: list[RouteTrial] = []
@@ -232,9 +367,11 @@ def trial_routes(
         route = routes.get(index)
         cells = None
         if route is not None:
-            found: dict[int, list[tuple[int, RouteCellState]]] = {}
-            for position, (_, number, state) in zip(at[index], route, strict=True):
-                found.setdefault(position, []).append((number, state))
+            found: dict[int, list[tuple[int | None, RouteCellState, str | None]]] = {}
+            for position, (_, number, state, kept) in zip(
+                at[index], route, strict=True
+            ):
+                found.setdefault(position, []).append((number, state, kept))
             cells = [_cell(found.get(position, [])) for position in range(len(columns))]
         lined.append(
             {
@@ -253,4 +390,5 @@ def trial_routes(
         "columns": columns,
         "split": split,
         "same_route": split is None,
+        "comparison": None if compare is None else _comparison(columns, lined, compare),
     }

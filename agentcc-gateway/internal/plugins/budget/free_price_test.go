@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestFreeCatalogueBudgetRate(t *testing.T) {
@@ -35,5 +36,32 @@ func TestFreeCatalogueBudgetRate(t *testing.T) {
 				t.Errorf("known free model produced a missing-price warning: %s", log)
 			}
 		})
+	}
+}
+
+// A routed embedding whose label moves from unpriced to catalogue is counted
+// the same: no cost is written on either label. Budgets return before reading
+// the label for a request with no chat response, so this pins the outcome
+// rather than proving it.
+func TestEmbeddingLabelLeavesBudgetUnchanged(t *testing.T) {
+	log := captureSlog(t)
+	type outcome struct{ spend, remaining float64 }
+	got := map[string]outcome{}
+	for _, source := range []string{"unpriced", "catalogue"} {
+		tracker := testTracker()
+		p := New(tracker, testPricing(), true, nil)
+		rc := makeRC("team-embed-alias", "volcengine", map[string]string{"cost_source": source})
+		rc.EndpointType = "embedding"
+		rc.EmbeddingRequest = &models.EmbeddingRequest{Model: "doubao-embedding"}
+		rc.EmbeddingResponse = &models.EmbeddingResponse{Usage: &models.EmbeddingUsage{PromptTokens: 1000, TotalTokens: 1000}}
+		p.ProcessResponse(context.Background(), rc)
+		spend, _ := tracker.GetSpend("org", "")
+		got[source] = outcome{spend, tracker.CheckBudget("", "", "", rc.Model, nil).Remaining}
+	}
+	if got["unpriced"] != got["catalogue"] || got["catalogue"].spend != 0 {
+		t.Fatalf("spend/remaining by label = %+v; want equal and no spend", got)
+	}
+	if strings.Contains(log.String(), "budget: no pricing") {
+		t.Errorf("an embedding label produced a budget warning: %s", log)
 	}
 }

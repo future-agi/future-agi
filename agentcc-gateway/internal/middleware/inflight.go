@@ -1,0 +1,86 @@
+package middleware
+
+import (
+	"net/http"
+	"strings"
+	"sync/atomic"
+
+	"github.com/futureagi/agentcc-gateway/internal/httppath"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
+
+// MaxInFlight returns middleware that sheds excess concurrent data-plane
+// requests with HTTP 503 Service Unavailable and Retry-After: 1 before auth or
+// quota Redis work runs. When limit <= 0, shedding is disabled.
+//
+// These never take a slot and are never shed:
+//   - the health probes, so liveness/readiness checks stay green under
+//     overload;
+//   - the /-/ control plane. Without a dedicated admin listener it shares this
+//     handler, and key revocation and sync, org config pushes, reload and
+//     metrics must keep working during the very overload the gate sheds;
+//   - requests an exempt predicate reports true for. The server passes its
+//     long-lived streams (speech vendor WebSocket relays, the MCP SSE
+//     streams): each holds its connection for a whole session, so counting
+//     them would let one tenant's open sessions fill the gate and shed every
+//     other tenant's requests.
+func MaxInFlight(limit int, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	if limit <= 0 {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	var current atomic.Int64
+	maxAllowed := int64(limit)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if inFlightUncounted(r, exempt) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if current.Add(1) > maxAllowed {
+				current.Add(-1)
+				models.WriteError(w, &models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "server_overloaded",
+					Message:    "Gateway is temporarily overloaded; please retry after backoff",
+					RetryAfter: "1",
+				})
+				return
+			}
+			defer current.Add(-1)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func inFlightUncounted(r *http.Request, exempt []func(*http.Request) bool) bool {
+	if isHealthProbePath(r.URL.Path) || isControlPlanePath(r.URL.Path) {
+		return true
+	}
+	for _, e := range exempt {
+		if e != nil && e(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isControlPlanePath reports a path under /-/, decided on its canonical form
+// as KeyAuth decides (httppath): "/-/../v1/chat/completions" is the data-plane
+// path it names and stays counted. The router serves only canonical paths, and
+// its escaped-parameter routes are all under /-/orgs/, so a request this
+// passes reaches no data-plane handler directly. The one /-/ route that serves
+// data-plane work, /-/delegated/v1/chat/completions, re-enters the whole chain
+// as /v1/chat/completions, and that inner pass takes a slot.
+func isControlPlanePath(path string) bool {
+	return strings.HasPrefix(httppath.Canonical(path), "/-/")
+}
+
+func isHealthProbePath(path string) bool {
+	switch path {
+	case "/healthz", "/readyz", "/livez":
+		return true
+	default:
+		return false
+	}
+}

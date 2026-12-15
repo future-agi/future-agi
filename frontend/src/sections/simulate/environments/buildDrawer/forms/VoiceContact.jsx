@@ -8,6 +8,7 @@ import {
 } from "../../components/phoneNumber";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, SegmentedToggle, ToggleRow } from "./formBits";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /** The contact number's problem, or null; an empty number says to add one. */
 export const contactNumberError = (countryIso, number) =>
@@ -43,7 +44,12 @@ CountryCode.propTypes = {
  * How a voice agent is reached in simulation, as the design's ContactInformation:
  * over the web or by a real call, and who speaks first.
  */
-export default function VoiceContact({ form, set, phoneError }) {
+export default function VoiceContact({
+  form,
+  set,
+  phoneError,
+  inboundOnly = false,
+}) {
   const phone = form.simMode === "phone";
   return (
     <Stack spacing={1}>
@@ -83,18 +89,20 @@ export default function VoiceContact({ form, set, phoneError }) {
               mono
               value={form.contactNumber}
               onChange={(value) => set("contactNumber")(toContactDigits(value))}
-              inputProps={{ inputMode: "numeric" }}
+              inputProps={{ id: PREFLIGHT_FIELD.phone, inputMode: "numeric" }}
               placeholder="Number to call for the simulation"
               error={form.contactNumber.trim() ? phoneError : null}
               sx={{ flex: 1 }}
             />
           </Stack>
-          <ToggleRow
-            title="Inbound Calls"
-            body="Allows the agent to take inbound calls."
-            checked={form.inboundCalls}
-            onChange={set("inboundCalls")}
-          />
+          {!inboundOnly && (
+            <ToggleRow
+              title="Inbound Calls"
+              body="Allows the agent to take inbound calls."
+              checked={form.inboundCalls}
+              onChange={set("inboundCalls")}
+            />
+          )}
         </>
       )}
       <ToggleRow
@@ -110,4 +118,5 @@ VoiceContact.propTypes = {
   form: PropTypes.object.isRequired,
   set: PropTypes.func.isRequired,
   phoneError: PropTypes.string,
+  inboundOnly: PropTypes.bool,
 };

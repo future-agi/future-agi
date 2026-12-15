@@ -6,10 +6,14 @@ Nothing here writes a default or reads a review; ``drafts``, ``review`` and ``ca
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
+import structlog
 from minio.error import S3Error
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from simulate.models import (
     HarnessEnvironmentVersion,
@@ -31,6 +35,93 @@ from simulate.services.harness_versioning.versions import (
 from simulate.services.hosted_harness import HostedHarnessError
 
 DRAFT_PIECES = ("environment", "suite")
+_MISSING_ARCHIVE_CODES = frozenset({"NoSuchKey", "NoSuchBucket"})
+logger = structlog.get_logger(__name__)
+
+# Version archive keys are content-addressed (sha256 of body), so a key's bytes never
+# change; the mutable own_authoring_key fallback is memoized only for one request for a
+# consistent snapshot. Each decoded archive is capped by archives.MAX_ARCHIVE_INFLATED_BYTES
+# (512 MiB). Callers never mutate the returned dict.
+# shortcut: memo lives for one request only; upgrade to a size-bounded process LRU
+# keyed by content hash if Validate still shows repeated downloads.
+_ARCHIVE_MEMO: ContextVar[dict[str, dict[str, bytes]] | None] = ContextVar(
+    "harness_version_archive_memo", default=None
+)
+
+
+@contextmanager
+def reading_once() -> Iterator[None]:
+    """Memoize decoded version archives by storage key for this scope. Re-entrant: outer scope wins."""
+    if _ARCHIVE_MEMO.get() is not None:
+        yield
+        return
+    token = _ARCHIVE_MEMO.set({})
+    try:
+        yield
+    finally:
+        _ARCHIVE_MEMO.reset(token)
+
+
+def _archive_files(key: str) -> dict[str, bytes]:
+    memo = _ARCHIVE_MEMO.get()
+    if memo is not None and key in memo:
+        return memo[key]
+    files = archives.read_archive(archives.get_archive(key))
+    if memo is not None:
+        memo[key] = files
+    return files
+
+
+def _is_missing_archive_error(exc: S3Error) -> bool:
+    return exc.code in _MISSING_ARCHIVE_CODES
+
+
+def _unavailable_archive_error(
+    environment: HostedHarnessJob,
+    piece: str,
+    archive_key: str,
+    exc: Urllib3HTTPError,
+    *,
+    fallback_key: str = "",
+) -> HostedHarnessError:
+    logger.warning(
+        "harness_version_archive_unavailable",
+        environment_id=str(environment.id),
+        piece=piece,
+        archive_object_key=archive_key,
+        fallback_object_key=fallback_key,
+        error_type=type(exc).__name__,
+        error=str(exc),
+    )
+    return HostedHarnessError(
+        "version_storage_unavailable",
+        "Couldn't read this version from storage. Try again in a moment.",
+        status_code=503,
+        retryable=True,
+    )
+
+
+def _missing_archive_error(
+    environment: HostedHarnessJob,
+    piece: str,
+    archive_key: str,
+    exc: S3Error,
+    *,
+    fallback_key: str = "",
+) -> HostedHarnessError:
+    logger.warning(
+        "harness_version_archive_missing",
+        environment_id=str(environment.id),
+        piece=piece,
+        archive_object_key=archive_key,
+        fallback_object_key=fallback_key,
+        error_code=exc.code,
+    )
+    return HostedHarnessError(
+        "version_archive_missing",
+        f"The {piece} version archive is missing from storage.",
+        status_code=409,
+    )
 
 
 def piece_model(piece: str) -> Any:
@@ -74,27 +165,78 @@ def piece_side(files: Mapping[str, bytes], piece: str) -> dict[str, bytes]:
 def piece_files(
     environment: HostedHarnessJob, piece: str, version: Any
 ) -> dict[str, bytes]:
-    """A version's files; an environment with no version yet, or a backfilled version whose
-    archive is gone, reads the default pair's side instead."""
-    fallback = str(
-        ((environment.payload or {}).get("metadata") or {}).get("authoring_object_key")
-        or ""
+    """A version's files; an environment with no version yet or a backfilled version
+    without its own archive reads the default authoring archive (or returns ``{}``
+    when no version exists yet or for immutable locked public benchmark releases)."""
+    fallback = archives.own_authoring_key(environment)
+    archive_key = (
+        getattr(version, "archive_object_key", "") if version is not None else ""
     )
-    if version is None:
-        return (
-            piece_side(archives.read_archive(archives.get_archive(fallback)), piece)
-            if fallback
-            else {}
+    if not archive_key:
+        if fallback:
+            try:
+                return piece_side(_archive_files(fallback), piece)
+            except Urllib3HTTPError as exc:
+                raise _unavailable_archive_error(
+                    environment, piece, fallback, exc
+                ) from exc
+            except S3Error as exc:
+                if not _is_missing_archive_error(exc):
+                    raise
+                from simulate.services.public_benchmarks import (
+                    is_public_benchmark_environment,
+                )
+
+                if is_public_benchmark_environment(environment):
+                    return {}
+                raise _missing_archive_error(environment, piece, fallback, exc) from exc
+        if version is None:
+            return {}
+        from simulate.services.public_benchmarks import (
+            is_public_benchmark_environment,
+        )
+
+        if is_public_benchmark_environment(environment):
+            return {}
+        raise HostedHarnessError(
+            "version_archive_missing",
+            f"The {piece} version has no stored archive.",
+            status_code=409,
         )
     try:
-        return piece_side(
-            archives.read_archive(archives.get_archive(version.archive_object_key)),
-            piece,
+        return piece_side(_archive_files(archive_key), piece)
+    except Urllib3HTTPError as exc:
+        raise _unavailable_archive_error(environment, piece, archive_key, exc) from exc
+    except (S3Error, HostedHarnessError) as exc:
+        missing_exc = (
+            exc if isinstance(exc, S3Error) and _is_missing_archive_error(exc) else None
         )
-    except (S3Error, HostedHarnessError):
-        if not fallback:
-            raise
-        return piece_side(archives.read_archive(archives.get_archive(fallback)), piece)
+        if fallback and fallback != archive_key:
+            try:
+                return piece_side(_archive_files(fallback), piece)
+            except Urllib3HTTPError as fallback_exc:
+                raise _unavailable_archive_error(
+                    environment,
+                    piece,
+                    archive_key,
+                    fallback_exc,
+                    fallback_key=fallback,
+                ) from fallback_exc
+            except S3Error as fallback_exc:
+                if missing_exc is not None and _is_missing_archive_error(fallback_exc):
+                    raise _missing_archive_error(
+                        environment,
+                        piece,
+                        archive_key,
+                        fallback_exc,
+                        fallback_key=fallback,
+                    ) from fallback_exc
+                raise exc from fallback_exc
+        if missing_exc is not None:
+            raise _missing_archive_error(
+                environment, piece, archive_key, missing_exc
+            ) from missing_exc
+        raise
 
 
 def document_token(document: Mapping[str, Any]) -> str:
@@ -219,7 +361,11 @@ def active_twin(
     """The newest active version of the piece with this content, to reuse rather than make another. A suite
     version private to a fix's check runs is never reused for the environment."""
     versions = model.no_workspace_objects.filter(
-        job=locked, hash=content_hash, hash_kind=hash_kind, status=VersionStatus.ACTIVE
+        job=locked,
+        hash=content_hash,
+        hash_kind=hash_kind,
+        status=VersionStatus.ACTIVE,
+        evidence_import__isnull=True,
     )
     if model is HarnessSuiteVersion:
         versions = versions.filter(fix_run__isnull=True)

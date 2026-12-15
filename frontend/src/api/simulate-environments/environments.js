@@ -15,15 +15,24 @@ import {
   listHarnessEnvironments,
   deleteHarnessEnvironment,
   renameHarnessEnvironment,
+  addSuggestedEvaluation,
   deleteAppliedEvaluation,
+  setEvaluationRequirement,
   updateAppliedEvaluation,
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
 import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
+  AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+  ENV_STATUS,
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
+  PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 import {
   EMPTY_ENV_FILTERS,
@@ -61,7 +70,26 @@ const toPage = (data) => ({
       : NOT_PROVIDED,
 });
 
-const LIST_REFETCH_MS = 3000;
+// A build takes minutes, so a calmer poll still flips a row soon after it finishes
+// without re-reading the whole page every few seconds.
+const LIST_REFETCH_MS = 10000;
+
+const isParkedRow = (row) =>
+  row?.stage === AWAITING_USER_INPUT_STAGE ||
+  row?.stage === SOURCE_READ_FAILED_STAGE ||
+  row?.stage === SOURCE_NEEDS_REPAIR_STAGE ||
+  row?.status === ENV_STATUS.NEEDS_INPUT ||
+  row?.status === ENV_STATUS.SOURCE_FAILED ||
+  row?.status === ENV_STATUS.NEEDS_REVIEW ||
+  (row?.stage === AWAITING_APPROVAL_STAGE && row?.source_kind !== "design");
+
+export const listRefetchInterval = (data) => {
+  const live = (data?.results ?? []).filter((row) =>
+    LIVE_ENV_STATUSES.has(row?.status),
+  );
+  if (live.some((row) => !isParkedRow(row))) return LIST_REFETCH_MS;
+  return live.length ? PARKED_REFETCH_MS : false;
+};
 
 // Server-paginated: `page` is the table's 0-indexed page, the endpoint is
 // 1-indexed. keepPreviousData holds the current page on screen while the next
@@ -83,12 +111,7 @@ export function useMyEnvironments({
     // to its final state without a reload. `select` never touches the cache, so
     // `query.state.data` is the raw payload with the backend's `status`; an
     // unknown status stops the poll rather than polling forever.
-    refetchInterval: (query) =>
-      (query.state.data?.results ?? []).some((row) =>
-        LIVE_ENV_STATUSES.has(row?.status),
-      )
-        ? LIST_REFETCH_MS
-        : false,
+    refetchInterval: (query) => listRefetchInterval(query.state.data),
   });
 }
 
@@ -244,10 +267,13 @@ export function useAddRunTestEval() {
 // on the mutation (`mutation.data`) for the caller to render; they are a
 // receipt for one click, not cached state.
 export function useAddRunEvaluation() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ id, executionId, name }) =>
       addRunEvaluation(id, executionId, name),
+    onSuccess: (_data, { executionId }) =>
+      refreshGradedRun(queryClient, executionId),
   });
 }
 
@@ -268,7 +294,12 @@ export function useBuildEnvironment() {
     meta: { errorHandled: true },
     // Its variables hold credential values: drop them once nothing observes it.
     gcTime: 0,
-    mutationFn: async ({ draft, credentialValues, idempotencyKey } = {}) => {
+    mutationFn: async ({
+      draft,
+      credentialValues,
+      idempotencyKey,
+      sourceSelection,
+    } = {}) => {
       const built = draftToPreflightPayload(draft);
       if (built.skipped) {
         return {
@@ -279,6 +310,14 @@ export function useBuildEnvironment() {
       if (credentialValues && Object.keys(credentialValues).length) {
         built.payload.credential_values = credentialValues;
       }
+      if (draft.requiredEnvNames?.length) {
+        built.payload.required_env_names = draft.requiredEnvNames;
+      }
+      if (draft.requiredEnvChoices?.length) {
+        built.payload.required_env_choices = draft.requiredEnvChoices;
+      }
+      if (draft.testFocus) built.payload.test_focus = draft.testFocus;
+      if (sourceSelection) built.payload.source_selection = sourceSelection;
       const dto = await createHarnessJob(
         built.payload,
         idempotencyKey || harnessIdempotencyKey(),
@@ -338,5 +377,34 @@ export function useRunSimulation() {
       envId,
       runId: `run-${Date.now().toString(36)}`,
     }),
+  });
+}
+
+export function useAddSuggestedEvaluation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ id, ...body }) => addSuggestedEvaluation(id, body),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+    },
+    onSettled: (_data, _error, { id }) => {
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      queryClient.invalidateQueries({
+        queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+    },
+  });
+}
+
+export function useSetEvaluationRequirement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ id, evalConfigId, ...body }) =>
+      setEvaluationRequirement(id, evalConfigId, body),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+    },
   });
 }

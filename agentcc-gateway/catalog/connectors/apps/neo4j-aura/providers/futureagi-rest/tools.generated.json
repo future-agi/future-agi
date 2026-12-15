@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://neo4j.com/docs/aura/platform/api/",
+    "sha256": "df24bb0a71431febdb8067dc35ed46cb987c6d792f21ce2b9b59040c015c5504"
+  },
+  "tools": [
+    {
+      "name": "list_aura_instances",
+      "title": "List Neo4j Aura aura instances",
+      "description": "Retrieve a paginated list of aura instances from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aura instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aura_instance",
+      "title": "Get Neo4j Aura aura instance",
+      "description": "Fetch full details for one Neo4j Aura aura instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aura_instance",
+      "title": "Create Neo4j Aura aura instance",
+      "description": "Create a new aura instance record in Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "AuraDB instance name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "gcp, aws, or azure"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "memory": {
+            "type": "string",
+            "description": "Memory tier (e.g. 4GB)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "name",
+          "tenant_id",
+          "cloud_provider",
+          "region",
+          "memory"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aura_instance",
+      "title": "Update Neo4j Aura aura instance",
+      "description": "Update fields on an existing Neo4j Aura aura instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "AuraDB instance name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant UUID"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "gcp, aws, or azure"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "memory": {
+            "type": "string",
+            "description": "Memory tier (e.g. 4GB)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aura_instance",
+      "title": "Delete Neo4j Aura aura instance",
+      "description": "Permanently delete a aura instance from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aura_snapshots",
+      "title": "List Neo4j Aura aura snapshots",
+      "description": "Retrieve a paginated list of aura snapshots from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aura snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aura_snapshot",
+      "title": "Get Neo4j Aura aura snapshot",
+      "description": "Fetch full details for one Neo4j Aura aura snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aura_snapshot",
+      "title": "Create Neo4j Aura aura snapshot",
+      "description": "Create a new aura snapshot record in Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aura_tenants",
+      "title": "List Neo4j Aura aura tenants",
+      "description": "Retrieve a paginated list of aura tenants from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aura tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aura_tenant",
+      "title": "Get Neo4j Aura aura tenant",
+      "description": "Fetch full details for one Neo4j Aura aura tenant by tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aura_cmks",
+      "title": "List Neo4j Aura aura cmks",
+      "description": "Retrieve a paginated list of aura cmks from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customer-managed-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aura cmks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aura_cmk",
+      "title": "Get Neo4j Aura aura cmk",
+      "description": "Fetch full details for one Neo4j Aura aura cmk by cmk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customer-managed-keys/{cmk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cmk_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura cmk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "cmk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aura_cmk",
+      "title": "Create Neo4j Aura aura cmk",
+      "description": "Create a new aura cmk record in Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customer-managed-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Encryption key label"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws or gcp"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "KMS key ARN/URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "name",
+          "cloud_provider",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aura_cmk",
+      "title": "Delete Neo4j Aura aura cmk",
+      "description": "Permanently delete a aura cmk from Neo4j Aura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customer-managed-keys/{cmk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cmk_id": {
+            "type": "string",
+            "description": "Neo4j Aura aura cmk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "cmk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_aura_instance",
+      "title": "Pause Neo4j Aura instance",
+      "description": "Pause a Neo4j AuraDB graph database instance to save compute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_aura_instance",
+      "title": "Resume Neo4j Aura instance",
+      "description": "Resume a paused Neo4j AuraDB graph database instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_aura_snapshot",
+      "title": "Restore Neo4j Aura snapshot",
+      "description": "Restore an AuraDB graph database from a specific snapshot ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/snapshots/{snapshot_id}/restore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Aura instance ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Snapshot UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "overwrite_aura_instance",
+      "title": "Overwrite Aura instance from source",
+      "description": "Clone graph state from a source AuraDB instance onto a target instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/overwrite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Target Aura instance ID"
+          },
+          "source_instance_id": {
+            "type": "string",
+            "description": "Source Aura instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.neo4j.io",
+        "required": [
+          "instance_id",
+          "source_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

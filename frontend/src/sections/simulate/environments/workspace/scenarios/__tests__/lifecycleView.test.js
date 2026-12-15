@@ -118,11 +118,9 @@ describe("countsLine", () => {
       not_proved: 4,
       legacy_without_control: 0,
     };
-    expect(countsLine(counts)).toBe(
-      "6 proved · 0 kept as written · 4 not proved",
-    );
+    expect(countsLine(counts)).toBe("4 not proved");
     expect(countsLine({ ...counts, legacy_without_control: 3 })).toBe(
-      "6 proved · 0 kept as written · 4 not proved · 3 without a wrong-way example",
+      "4 not proved · 3 without a wrong-way example",
     );
     expect(countsLine(null)).toBeNull();
   });

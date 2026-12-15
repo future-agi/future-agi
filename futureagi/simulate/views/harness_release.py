@@ -1,30 +1,55 @@
-"""Environment releases, adaptations and our hosted agents (`environment-releases.md` §6.4, §7.6).
+"""Environment releases, adaptations, designs and our hosted agents (`environment-releases.md`
+§6.4, §7.6, §7.9).
 
 Organization-scoped like the other harness routes: an organization sees system releases and its
 own, never another organization's. A customer's agent is composed with a release only through
 adaptation; our own hosted agent through the binding the platform builds for it.
 """
 
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from simulate.constants.harness_environment import FIT_PROGRESS_ID_CHARS
 from simulate.models import HostedHarnessJob
 from simulate.serializers.harness_job import HarnessJobReadSerializer
 from simulate.serializers.harness_release import (
     HarnessAdaptationApprovedSerializer,
     HarnessAdaptationDesignSerializer,
+    HarnessCatalogueAddLinkRequestSerializer,
+    HarnessCatalogueAddLinkResponseSerializer,
+    HarnessCatalogueInterestRequestSerializer,
+    HarnessCatalogueInterestResponseSerializer,
+    HarnessCatalogueListResponseSerializer,
+    HarnessCatalogueQuerySerializer,
+    HarnessDesignContinueRequestSerializer,
+    HarnessDesignDocumentResponseSerializer,
+    HarnessDesignRequestSerializer,
     HarnessHostedAgentRequestSerializer,
     HarnessHostedAgentResponseSerializer,
     HarnessReleaseAgentRequestSerializer,
+    HarnessReleaseCustomizeRequestSerializer,
+    HarnessReleaseFitProgressSerializer,
     HarnessReleaseFitRequestSerializer,
     HarnessReleaseFitResponseSerializer,
     HarnessReleaseListResponseSerializer,
 )
-from simulate.services.harness_fit import adaptation_design, release_fit
+from simulate.services.harness_catalogue import (
+    add_open_environment_link,
+    list_catalogue,
+    record_catalogue_interest,
+)
+from simulate.services.harness_fit import (
+    FitProgress,
+    adaptation_design,
+    fit_progress,
+    release_fit,
+)
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
     request_organization,
@@ -92,6 +117,96 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
             return _no_organization()
         return Response({"results": list_releases(organization)})
 
+    @validated_request(
+        query_serializer=HarnessCatalogueQuerySerializer,
+        responses={
+            200: HarnessCatalogueListResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"])
+    def catalogue(self, request):
+        """List the unified environment catalogue with 7 facets, search, and sort."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        params = request.validated_query_data
+        return Response(
+            list_catalogue(
+                organization,
+                request_workspace(request),
+                request.user,
+                q=params.get("q", ""),
+                agent_type=params.get("agent_type", ""),
+                task_type=params.get("task_type", ""),
+                category=params.get("category", ""),
+                support=params.get("support", ""),
+                split=params.get("split", ""),
+                source=params.get("source", ""),
+                release=params.get("release", ""),
+                sort=params.get("sort", "most_used"),
+            )
+        )
+
+    @viewer_denied("add an open environment")
+    @validated_request(
+        request_serializer=HarnessCatalogueAddLinkRequestSerializer,
+        responses={
+            200: HarnessCatalogueAddLinkResponseSerializer,
+            201: HarnessCatalogueAddLinkResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="catalogue/open-environments")
+    def open_environments(self, request):
+        """Add an OpenReward or GitHub environment link to this workspace's catalogue."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        try:
+            entry, created = add_open_environment_link(
+                organization,
+                request_workspace(request),
+                request.user,
+                request.validated_data["url"],
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(
+            {"entry": entry, "created": created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    @viewer_denied("request support for a catalogue environment")
+    @validated_request(
+        request_serializer=HarnessCatalogueInterestRequestSerializer,
+        responses={
+            200: HarnessCatalogueInterestResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="catalogue/interest")
+    def interest(self, request):
+        """Record demand for a catalogue environment."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        try:
+            result = record_catalogue_interest(
+                organization,
+                request_workspace(request),
+                request.user,
+                request.validated_data["entry_key"],
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(result, status=status.HTTP_200_OK)
+
     @viewer_denied("check how an agent fits an environment")
     @validated_request(
         request_serializer=HarnessReleaseFitRequestSerializer,
@@ -106,20 +221,88 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        progress = FitProgress.for_request(
+            organization, data.get("progress_id") or None
+        )
         try:
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
+
+            suite = visible_suite(organization, data["suite_id"])
+            version = organization_agent_version(
+                organization,
+                request_workspace(request),
+                data["agent_version_id"],
+                for_adaptation=True,
+            )
+            ensure_ready_agent_contract(version, retry=data.get("retry_reading", False))
             return Response(
                 release_fit(
-                    visible_suite(organization, data["suite_id"]),
-                    organization_agent_version(
-                        organization,
-                        request_workspace(request),
-                        data["agent_version_id"],
-                    ),
+                    suite,
+                    version,
                     data.get("pairing"),
+                    progress=progress,
                 )
             )
         except HostedHarnessError as exc:
+            progress.failed(exc.message)
             return Response(exc.as_dict(), status=exc.status_code)
+
+    @validated_request(
+        responses={200: HarnessReleaseFitProgressSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path=rf"fit/progress/(?P<progress_id>{FIT_PROGRESS_ID_CHARS})",
+    )
+    def fit_progress(self, request, progress_id=None):
+        """Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+        step under way, how many are finished, and the step that failed and why. Every step is
+        pending until the fit starts."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        return Response(
+            fit_progress(organization, progress_id) or FitProgress.silent().state()
+        )
+
+    @viewer_denied("customize a ready environment")
+    @validated_request(
+        request_serializer=HarnessReleaseCustomizeRequestSerializer,
+        responses={
+            202: HarnessJobReadSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"])
+    def customize(self, request):
+        """Build a private copy of a ready environment with the person's change. The builder
+        starts from the ready world; the copy is sealed as this organization's own release and
+        the original stays as it was. The job is followed like any harness job."""
+        return HostedHarnessProvider().create_customization(request)
+
+    @viewer_denied("continue a copy")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={
+            202: HarnessJobReadSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path=r"customize/(?P<job_id>[^/.]+)/continue",
+    )
+    def continue_customization(self, request, job_id=None):
+        """Continue a copy whose design paused on an unanswered question: it starts again from
+        the workspace it paused in and asks that question again."""
+        return HostedHarnessProvider().continue_customization(request, job_id)
 
 
 class HarnessAdaptationViewSet(viewsets.ViewSet):
@@ -148,7 +331,9 @@ class HarnessAdaptationViewSet(viewsets.ViewSet):
         if job is None:
             return _adaptation_not_found()
         try:
-            return Response(adaptation_design(job))
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(adaptation_design(job, audience=viewer_audience(request)))
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
 
@@ -204,11 +389,78 @@ class HarnessHostedAgentViewSet(viewsets.ViewSet):
                 idempotency_key=data["idempotency_key"],
                 parallelism=data.get("parallelism"),
             )
+            run_test = job.run_test
+            if run_test is None or run_test.agent_version_id is None:
+                raise HostedHarnessError(
+                    "composition_invalid",
+                    "the composition has no linked agent version",
+                    status_code=409,
+                )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        run_test = job.run_test
-        version_id = run_test.agent_version_id if run_test is not None else None
         return Response(
-            {"id": str(job.id), "agent_version_id": str(version_id)},
+            {"id": str(job.id), "agent_version_id": str(run_test.agent_version_id)},
             status=status.HTTP_201_CREATED,
         )
+
+
+class HarnessDesignViewSet(viewsets.ViewSet):
+    """Environment designs: the harness designs an environment from requirements (and a root
+    template and documents) and seals it as the organization's own release. The job is followed
+    like any harness job."""
+
+    permission_classes = [IsAuthenticated]
+
+    @viewer_denied("create environment design")
+    @validated_request(
+        request_serializer=HarnessDesignRequestSerializer,
+        responses={
+            202: HarnessJobReadSerializer,
+            404: ApiTextErrorResponseSerializer,
+            422: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def create(self, request):
+        return HostedHarnessProvider().create_design(request)
+
+    @viewer_denied("continue environment design")
+    @validated_request(
+        request_serializer=HarnessDesignContinueRequestSerializer,
+        responses={
+            202: HarnessJobReadSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="continue")
+    def continue_design(self, request, pk=None):
+        """Continue a design that stopped at an unanswered question, as a new design job."""
+        return HostedHarnessProvider().continue_design(request, pk)
+
+    @viewer_denied("upload environment design documents")
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="documents",
+        parser_classes=[MultiPartParser],
+    )
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "file",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=True,
+                description="One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD.",
+            ),
+        ],
+        responses={
+            201: HarnessDesignDocumentResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
+            415: ApiTextErrorResponseSerializer,
+        },
+    )
+    def documents(self, request):
+        return HostedHarnessProvider().upload_design_document(request)

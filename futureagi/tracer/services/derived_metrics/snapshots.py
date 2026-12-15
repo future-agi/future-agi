@@ -736,6 +736,7 @@ def _rollup_ranges(store, run, rollup, *, unit_range=False):
 
 
 def commit_results(store, run, *, capturing=False):
+    from tracer.services.derived_metrics.deletion_protocol import _lock_budget
     from tracer.services.derived_metrics.source_retention import require_run
 
     require_run(run)
@@ -753,6 +754,9 @@ def commit_results(store, run, *, capturing=False):
     for rollup in ROLLUPS:
         unit_range = rollup == "session" and not unaligned_sessions
         for group_range in _rollup_ranges(store, run, rollup, unit_range=unit_range):
+            lease = _lock_budget.get()
+            if lease is not None:
+                lease.keepalive()
             sql, params = rollup_insert(
                 run.definition,
                 run,
