@@ -74,7 +74,7 @@ from model_hub.views.scores import (
     _auto_create_queue_items_for_default_queues,
 )
 from tfc.routers import primary_required
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
@@ -4450,6 +4450,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         return self._gm.success_response(response)
 
+    # The POST body carries graph filters only and the handler writes nothing,
+    # so workspace Viewers may call it.
+    @read_only_post
     @bounded_graph_action_request(resource="span_graph")
     @validated_request(
         query_serializer=ObserveGraphDataQuerySerializer,
