@@ -591,7 +591,7 @@ def _replace_generated_block(
 def render_unreachable_hosts_py_block(hosts: list[str]) -> str:
     lines = ["UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(", "    {"]
     for h in hosts:
-        lines.append(f"        "{h}",")
+        lines.append(f'        "{h}",')
     lines.append("    }")
     lines.append(")")
     return "\n".join(lines)
@@ -601,7 +601,7 @@ def render_unreachable_hosts_js_block(hosts: list[str]) -> str:
     lines = ["export const UNREACHABLE_CONNECTOR_HOSTS = new Set(["]
     for h in hosts:
         suffix = " // gitleaks:allow" if "api" in h else ""
-        lines.append(f"  "{h}",{suffix}")
+        lines.append(f'  "{h}",{suffix}')
     lines.append("]);")
     return "\n".join(lines)
 
