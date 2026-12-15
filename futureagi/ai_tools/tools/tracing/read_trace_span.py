@@ -12,7 +12,7 @@ from ai_tools.formatting import (
     truncate,
 )
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import resolve_trace_project
+from ai_tools.tools.tracing._scope import project_scope_q
 
 # Default section budgets fit a full span preview (header + input + output +
 # metadata) inside ContextManager.MAX_RESULT_CHARS (6000) while reserving
@@ -125,14 +125,16 @@ class ReadTraceSpanTool(BaseTool):
     input_model = ReadTraceSpanInput
 
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
+        from tracer.models.trace import Trace
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access across PG and ClickHouse-only collector traces.
-        # The trace's project must be in the caller's organization and
-        # workspace; a trace outside them answers like an unknown id.
-        _trace, project = resolve_trace_project(params.trace_id, context)
-        if project is None:
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
+        try:
+            trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
+        except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
         # Read all spans for the trace from CH 25.3 — was
@@ -144,7 +146,7 @@ class ReadTraceSpanTool(BaseTool):
         # in another project or organization.
         with get_reader() as reader:
             ch_spans = reader.list_by_trace(
-                str(params.trace_id), project_id=str(project.id)
+                str(params.trace_id), project_id=str(trace.project_id)
             )
         all_spans = [(s.id, s.name) for s in ch_spans]
         valid_ids = {str(sid) for sid, _ in all_spans}

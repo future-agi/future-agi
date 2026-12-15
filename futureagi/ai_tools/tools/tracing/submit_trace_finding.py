@@ -7,7 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import resolve_trace_project, write_refusal
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 
 class SubmitTraceFindingInput(PydanticBaseModel):
@@ -107,13 +107,14 @@ class SubmitTraceFindingTool(BaseTool):
                 f"Invalid impact '{params.impact}'. Must be HIGH, MEDIUM, or LOW."
             )
 
-        # Verify trace access across PG and ClickHouse-only collector traces.
-        # The trace's project must be in the caller's organization and
-        # workspace; a trace outside them answers like an unknown id.
-        trace, project = resolve_trace_project(
-            params.trace_id, context, analysis_id=params.analysis_id
-        )
-        if project is None:
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
+        try:
+            trace = Trace.objects.select_related("project").get(
+                project_scope_q(context), id=params.trace_id
+            )
+        except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
         # Reading the trace is enough to find it; storing a finding needs
@@ -122,19 +123,12 @@ class SubmitTraceFindingTool(BaseTool):
         if refusal is not None:
             return refusal
 
-        from tracer.models.project import Project
-
-        scope_key = (str(project.id), str(params.trace_id))
+        scope_key = (str(trace.project_id), str(trace.id))
         with transaction.atomic():
             # Serialize concurrent finding appends for the same trace so
             # parallel tool calls in one turn share a single analysis and
             # assign sequential E001..E00N identifiers without races.
-            if trace is not None:
-                Trace.objects.select_for_update().get(id=trace.id, project=project)
-            else:
-                Project.no_workspace_objects.select_for_update(no_key=True).get(
-                    id=project.id
-                )
+            Trace.objects.select_for_update().get(id=trace.id, project=trace.project)
             analysis = None
 
             # If analysis_id provided, strictly validate it against this trace
@@ -143,8 +137,8 @@ class SubmitTraceFindingTool(BaseTool):
                 try:
                     analysis = TraceErrorAnalysis.objects.select_for_update().get(
                         id=params.analysis_id,
-                        trace_id=params.trace_id,
-                        project=project,
+                        trace=trace,
+                        project=trace.project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
                     return ToolResult.error(
@@ -160,8 +154,8 @@ class SubmitTraceFindingTool(BaseTool):
                         TraceErrorAnalysis.objects.select_for_update()
                         .filter(
                             id=run_analysis_id,
-                            trace_id=params.trace_id,
-                            project=project,
+                            trace=trace,
+                            project=trace.project,
                         )
                         .first()
                     )
@@ -169,8 +163,8 @@ class SubmitTraceFindingTool(BaseTool):
             # Create a new analysis record for this run when none exists yet
             if analysis is None:
                 analysis = TraceErrorAnalysis.objects.create(
-                    trace_id=params.trace_id,
-                    project=project,
+                    trace=trace,
+                    project=trace.project,
                     overall_score=None,
                     total_errors=0,
                     high_impact_errors=0,
