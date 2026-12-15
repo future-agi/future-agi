@@ -38,7 +38,9 @@ from tracer.utils.vapi_recording import VapiRecordingService
 
 PUBLIC_IP = "93.184.216.34"
 _REAL_GETADDRINFO = socket.getaddrinfo
-_LOCAL_SERVICE_PORTS = frozenset({5432, 6379, 15432, 16379, "5432", "6379", "15432", "16379"})
+_LOCAL_SERVICE_PORTS = frozenset(
+    {5432, 6379, 15432, 16379, "5432", "6379", "15432", "16379"}
+)
 
 
 class _FakeDNS:
