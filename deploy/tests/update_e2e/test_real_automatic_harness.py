@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -11,7 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Also runnable with -I and no implicit project-directory import path.
-SPEC = importlib.util.spec_from_file_location("real_automatic_under_test", Path(__file__).with_name("real_automatic.py"))
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+SPEC = importlib.util.spec_from_file_location(
+    "real_automatic_under_test", Path(__file__).with_name("real_automatic.py")
+)
 real = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(real)
 
@@ -945,7 +951,7 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         path = self.evidence / 'command-diagnostics.json'
         return path.read_text(), json.loads(path.read_bytes())
 
-    def test_failed_command_is_listed_with_redacted_error_tail(self):
+    def test_failed_command_is_listed_with_only_its_error_class(self):
         stderr = (b'x' * 6000 + b'\nAPI_KEY=sk-live-0123456789abcdef\n'
                   b'auth generated-secret-value\nError: No such object: deadbeef\n')
         docker = self.fake('docker', stderr, 3)
@@ -959,18 +965,20 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
                          ('name', 'executable', 'operation', 'outcome', 'exit_code'))
         self.assertEqual(observed, ('command-0001', 'docker', 'inspect', 'failed', 3))
         self.assertIsInstance(row['seconds'], float)
-        self.assertIn('Error: No such object: deadbeef', row['stderr_tail'])
-        self.assertIn('[REDACTED]', row['stderr_tail'])
+        self.assertEqual(row['stderr_class'], 'other')
+        self.assertNotIn('stderr_tail', row)
         message = str(raised.exception)
         self.assertIn('command-0001 failed (docker inspect, exit 3)', message)
-        self.assertIn('Error: No such object: deadbeef', message)
-        for private in ('sk-live-0123456789abcdef', 'generated-secret-value',
+        for private in ('deadbeef', 'sk-live-0123456789abcdef', 'generated-secret-value',
                         'private-argv', 'API_KEY'):
             self.assertNotIn(private, text)
             self.assertNotIn(private, message)
-        # A tolerated failure is still listed; it does not raise.
+        row['stderr_tail'] = 'private-history-text'
+        (self.evidence / 'command-diagnostics.json').write_text(json.dumps(data))
         self.assertEqual(self.h.command(args, check=False).returncode, 3)
-        self.assertEqual([row['name'] for row in self.diagnostics()[1]['commands']],
+        text, data = self.diagnostics()
+        self.assertNotIn('private-history-text', text)
+        self.assertEqual([row['name'] for row in data['commands']],
                          ['command-0001', 'command-0002'])
 
     def test_passing_command_records_are_unchanged(self):
@@ -1021,11 +1029,23 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
             self.h.command([str(docker), 'pull', 'private-argv'])
         text, data = self.diagnostics()
         message = str(raised.exception)
-        self.assertEqual(data['commands'][0]['stderr_tail'],
-                         'Error: manifest unknown\n')
-        self.assertIn('Error: manifest unknown', message)
+        self.assertEqual(data['commands'][0]['stderr_class'], 'manifest_unknown')
+        self.assertNotIn('Error: manifest unknown', text)
+        self.assertNotIn('Error: manifest unknown', message)
         for private in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host', 'pulling',
                         'host/repo', 'private-argv'):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, message)
+
+    def test_manifest_unknown_sharing_a_line_with_an_assignment_is_classified(self):
+        stderr = b'ENV PRIVATE_SECRET=abc123 Error: manifest unknown\n'
+        docker = self.fake('docker', stderr, 1)
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command([str(docker), 'pull', 'private-argv'])
+        text, data = self.diagnostics()
+        message = str(raised.exception)
+        self.assertEqual(data['commands'][0]['stderr_class'], 'manifest_unknown')
+        for private in ('PRIVATE_SECRET', 'abc123', 'manifest unknown'):
             self.assertNotIn(private, text)
             self.assertNotIn(private, message)
 
@@ -1061,7 +1081,8 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         row = data['commands'][0]
         self.assertEqual((row['outcome'], row['operation']), ('timed_out', 'pull'))
         self.assertNotIn('exit_code', row)
-        self.assertIn('waiting for daemon', row['stderr_tail'])
+        self.assertEqual(row['stderr_class'], 'other')
+        self.assertNotIn('waiting for daemon', text)
         self.assertNotIn('abcdef123456', text)
         self.assertNotIn('private-ref', text)
 

@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rebuyengine.com/reference",
+    "sha256": "0a93c19639b1035645c3c0ae262c3c2e0c8852a414b4f982452fef1eab3a02c0"
+  },
+  "tools": [
+    {
+      "name": "list_rebuy_widgets",
+      "title": "List Rebuy rebuy widgets",
+      "description": "Retrieve a paginated list of rebuy widgets from Rebuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rebuy widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rebuy_widget",
+      "title": "Get Rebuy rebuy widget",
+      "description": "Fetch full details for one Rebuy rebuy widget by widget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/widgets/{widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "description": "Rebuy rebuy widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rebuy_widget",
+      "title": "Create Rebuy rebuy widget",
+      "description": "Create a new rebuy widget record in Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Merchandising widget title"
+          },
+          "placement": {
+            "type": "string",
+            "description": "cart, pdp, or checkout"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "name",
+          "placement"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rebuy_widget",
+      "title": "Update Rebuy rebuy widget",
+      "description": "Update fields on an existing Rebuy rebuy widget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/widgets/{widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "description": "Rebuy rebuy widget identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Merchandising widget title"
+          },
+          "placement": {
+            "type": "string",
+            "description": "cart, pdp, or checkout"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rebuy_widget",
+      "title": "Delete Rebuy rebuy widget",
+      "description": "Permanently delete a rebuy widget from Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/widgets/{widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "description": "Rebuy rebuy widget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_sources",
+      "title": "List Rebuy data sources",
+      "description": "Retrieve a paginated list of data sources from Rebuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_source",
+      "title": "Get Rebuy data source",
+      "description": "Fetch full details for one Rebuy data source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data_sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Rebuy data source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_source",
+      "title": "Create Rebuy data source",
+      "description": "Create a new data source record in Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/data_sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recommendation rule engine name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Cross-sell condition rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_source",
+      "title": "Update Rebuy data source",
+      "description": "Update fields on an existing Rebuy data source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/data_sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Rebuy data source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recommendation rule engine name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Cross-sell condition rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_links",
+      "title": "List Rebuy smart links",
+      "description": "Retrieve a paginated list of smart links from Rebuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/smart_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_link",
+      "title": "Get Rebuy smart link",
+      "description": "Fetch full details for one Rebuy smart link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/smart_links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Rebuy smart link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_link",
+      "title": "Create Rebuy smart link",
+      "description": "Create a new smart link record in Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/smart_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pre-filled cart checkout link"
+          },
+          "items": {
+            "type": "array",
+            "description": "Variant quantities",
+            "items": {
+              "type": "string"
+            }
+          },
+          "discount_code": {
+            "type": "string",
+            "description": "Auto-applied discount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "name",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_link",
+      "title": "Delete Rebuy smart link",
+      "description": "Permanently delete a smart link from Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/smart_links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Rebuy smart link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upsell_flows",
+      "title": "List Rebuy upsell flows",
+      "description": "Retrieve a paginated list of upsell flows from Rebuy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/post_purchase/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upsell flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upsell_flow",
+      "title": "Get Rebuy upsell flow",
+      "description": "Fetch full details for one Rebuy upsell flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/post_purchase/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Rebuy upsell flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upsell_flow",
+      "title": "Create Rebuy upsell flow",
+      "description": "Create a new upsell flow record in Rebuy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/post_purchase/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Post-purchase offer flow title"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upsell_flow",
+      "title": "Update Rebuy upsell flow",
+      "description": "Update fields on an existing Rebuy upsell flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/post_purchase/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Rebuy upsell flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Post-purchase offer flow title"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rebuy_recommendations",
+      "title": "Fetch Rebuy AI product recommendations",
+      "description": "Retrieve personalized cross-sell or bundle SKUs for a live shopper cart.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/recommended"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shopify_product_ids": {
+            "type": "string",
+            "description": "Comma-separated cart product IDs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Recommended count",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "shopify_product_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rebuy_aov_metrics",
+      "title": "Get Rebuy Smart Cart AOV analytics",
+      "description": "Fetch attributed upsell revenue, accept rate, and AOV lift over a date window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/analytics/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rebuyengine.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

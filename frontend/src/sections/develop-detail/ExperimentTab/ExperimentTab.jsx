@@ -1,6 +1,7 @@
 import { Box, Button, IconButton, keyframes } from "@mui/material";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -20,6 +21,8 @@ import CustomTooltip from "src/components/tooltip";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import { useReRunExperiment, useStopExperiment } from "../Experiment/api";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { useRunExperimentStoreShallow } from "../states";
 import { format } from "date-fns";
 
@@ -88,6 +91,11 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
     onRefresh,
   );
 
+  const role = useContext(AuthContext)?.role;
+  const canRunExp = role
+    ? Boolean(RolePermission.PROTOTYPING[PERMISSIONS.RUN_EXP][role])
+    : true;
+
   return (
     <Box
       sx={{
@@ -111,24 +119,33 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
           type="black"
           arrow={true}
           show={true}
-          title="Rerun Experiment"
+          title={
+            canRunExp
+              ? "Rerun Experiment"
+              : "Viewers can't rerun experiments. Ask a workspace admin for Member access."
+          }
         >
-          <IconButton
-            sx={{
-              width: 32,
-              border: "1px solid",
-              borderColor: isReRunningExperiment ? "text.disabled" : "divider",
-              backgroundColor: "transparent",
-              p: 0,
-            }}
-            onClick={() => reRunExperiment()}
-            disabled={isReRunningExperiment}
-          >
-            <SvgColor
-              sx={{ width: 20, height: 20 }}
-              src="/assets/icons/navbar/ic_evaluate.svg"
-            />
-          </IconButton>
+          <span>
+            <IconButton
+              sx={{
+                width: 32,
+                border: "1px solid",
+                borderColor:
+                  isReRunningExperiment || !canRunExp
+                    ? "text.disabled"
+                    : "divider",
+                backgroundColor: "transparent",
+                p: 0,
+              }}
+              onClick={() => reRunExperiment()}
+              disabled={isReRunningExperiment || !canRunExp}
+            >
+              <SvgColor
+                sx={{ width: 20, height: 20 }}
+                src="/assets/icons/navbar/ic_evaluate.svg"
+              />
+            </IconButton>
+          </span>
         </CustomTooltip>
       </ShowComponent>
 
@@ -139,9 +156,11 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
           arrow={true}
           show={true}
           title={
-            normalizedStatus === "notstarted"
-              ? "Experiment has not started yet"
-              : "Stop Experiment"
+            !canRunExp
+              ? "Viewers can't stop experiments. Ask a workspace admin for Member access."
+              : normalizedStatus === "notstarted"
+                ? "Experiment has not started yet"
+                : "Stop Experiment"
           }
         >
           <span>
@@ -157,7 +176,9 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               }}
               onClick={() => stopExperiment()}
               disabled={
-                isStoppingExperiment || normalizedStatus === "notstarted"
+                isStoppingExperiment ||
+                normalizedStatus === "notstarted" ||
+                !canRunExp
               }
             >
               <SvgColor
@@ -264,10 +285,7 @@ const ExperimentTab = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (sel) => {
         setRowSelection(sel);
-        const selected = Object.keys(sel)
-          .filter((k) => sel[k])
-          .map((k) => rows[parseInt(k, 10)])
-          .filter(Boolean);
+        const selected = rows.filter((row) => Boolean(sel[row.id]));
         setRowSelected(selected);
       },
       [rows, setRowSelected],

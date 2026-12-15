@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "drivetrain-fpa"
+version: "1.0.0"
+name: "Drivetrain"
+description: "Strategic finance platform helping B2B SaaS teams build multi-driver revenue forecasts."
+vendor:
+  name: "Drivetrain"
+  domains:
+    - "drivetrain.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "saas-metrics"
+  - "finance"
+tags:
+  - "drivetrain"
+  - "arr-planning"
+  - "bva"
+  - "forecasts"
+docsUrl: "https://www.drivetrain.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.drivetrain.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

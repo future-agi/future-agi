@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeTaskFilterRowForApi } from "src/sections/common/EvalsTasks/task_filter_serialization";
 
-import {
-  buildAddEvalsDraft,
-  toAddEvalsFormRows,
-} from "../buildAddEvalsDraft";
+import { buildAddEvalsDraft, toAddEvalsFormRows } from "../buildAddEvalsDraft";
 
 // The draft is the only thing that survives the hop to the create page, so
 // whatever preset the toolbar was showing has to travel with the range.
@@ -157,5 +154,27 @@ describe("buildAddEvalsDraft property identity", () => {
         }),
       ]),
     );
+  });
+});
+
+describe("buildAddEvalsDraft sampling", () => {
+  beforeEach(() => {
+    testStorage.clear();
+    vi.stubGlobal("localStorage", testStorage);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the toolbar's 50% sample when no rate is given", () => {
+    const url = buildAddEvalsDraft({ observeId: "proj", rowType: "spans" });
+    expect(draftValues(url).samplingRate).toBe(50);
+  });
+
+  it("uses the rate a caller asks for", () => {
+    const url = buildAddEvalsDraft({
+      observeId: "proj",
+      rowType: "spans",
+      samplingRate: 100,
+    });
+    expect(draftValues(url).samplingRate).toBe(100);
   });
 });

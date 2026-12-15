@@ -310,7 +310,14 @@ class ModelConfigs:
     def get_vertex_location(cls, model_name: str) -> Optional[str]:
         """Resolves the Vertex region a model must be called in, if it needs one."""
         cfg = cls.get_config(model_name)
-        return cfg.vertex_location if cfg else None
+        if cfg and cfg.vertex_location:
+            return cfg.vertex_location
+        bare = (model_name or "").strip().lower()
+        if bare.startswith("vertex_ai/"):
+            bare = bare.removeprefix("vertex_ai/")
+        if bare.startswith("gemini-4"):
+            return "global"
+        return None
 
     @classmethod
     def is_turing(cls, model_name: str) -> bool:

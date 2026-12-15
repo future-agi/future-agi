@@ -228,19 +228,31 @@ class VoiceServiceBlueprint(ABC):
                     time.sleep(retry_delay)
 
     def _is_url_reachable(self, url: str, timeout: int = 5) -> bool:
-        """Lightweight reachability check with default 5 sec timeout."""
+        """Lightweight reachability check using the shared outbound URL guard."""
+        from tfc.utils.ssrf_guard import BodyTooLarge, safe_fetch
+
         try:
-            resp = requests.head(url, timeout=timeout, allow_redirects=True)
+            resp = safe_fetch(
+                url, method="HEAD", timeout=timeout, follow_redirects=True
+            )
             if resp.status_code < 400:
                 return True
-            # HEAD failed — try GET with stream to avoid downloading body
-            resp = requests.get(url, timeout=timeout, stream=True)
+            # HEAD failed — try a bounded range GET to avoid downloading body
             try:
-                return resp.status_code < 400
-            finally:
-                resp.close()
+                resp = safe_fetch(
+                    url,
+                    method="GET",
+                    timeout=timeout,
+                    follow_redirects=True,
+                    headers={"Range": "bytes=0-0"},
+                    max_bytes=64 * 1024,
+                )
+                return bool(resp.status_code < 400)
+            except BodyTooLarge:
+                # BodyTooLarge is raised only after a 2xx response exceeded max_bytes.
+                return True
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"[BG] URL check failed for {url}: {e}")
+            logger.warning("voice_url_check_failed", error_type=type(e).__name__)
             return False
 
     # ------------------------------------------------------------------

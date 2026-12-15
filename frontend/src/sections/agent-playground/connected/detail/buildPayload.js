@@ -34,8 +34,10 @@ export const buildFromAgentPayload = ({
   parallelism = 1,
   testFocus = "",
   sourceSelection,
+  holdUntilChecked = false,
 }) => ({
   schema_version: SCHEMA_VERSION,
+  ...(holdUntilChecked ? { hold_until_checked: true } : {}),
   scenario_count: scenarioCount,
   ...(parallelism > 1 ? { runtime: { parallelism } } : {}),
   ...(sourceSelection ? { source_selection: sourceSelection } : {}),
