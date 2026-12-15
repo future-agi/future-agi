@@ -38,25 +38,31 @@ def _is_secret_key(key):
     return _is_guardrail_secret_key(key)
 
 
-def _extract_mapping_secrets(mapping, check_secrets, prefix=""):
-    for key in list(mapping.keys()):
-        value = mapping[key]
-        path = f"{prefix}.{key}" if prefix else key
-        if isinstance(value, dict):
-            _extract_mapping_secrets(value, check_secrets, prefix=path)
-        elif _is_secret_key(key) and value and value != ENCRYPTED_SENTINEL:
-            check_secrets[path] = value
-            mapping[key] = ENCRYPTED_SENTINEL
+def _extract_mapping_secrets(mapping, check_secrets):
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key in list(current.keys()):
+            value = current[key]
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value and value != ENCRYPTED_SENTINEL:
+                check_secrets[path] = value
+                current[key] = ENCRYPTED_SENTINEL
 
 
-def _collect_sentinel_paths(mapping, prefix=""):
+def _collect_sentinel_paths(mapping):
     paths = set()
-    for key, value in mapping.items():
-        path = f"{prefix}.{key}" if prefix else key
-        if isinstance(value, dict):
-            paths |= _collect_sentinel_paths(value, prefix=path)
-        elif _is_secret_key(key) and value == ENCRYPTED_SENTINEL:
-            paths.add(path)
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key, value in current.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value == ENCRYPTED_SENTINEL:
+                paths.add(path)
     return paths
 
 

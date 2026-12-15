@@ -346,11 +346,14 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                 )
 
     def _strip_sentinels(mapping):
-        for key, value in list(mapping.items()):
-            if isinstance(value, dict):
-                _strip_sentinels(value)
-            elif value == ENCRYPTED_SENTINEL:
-                del mapping[key]
+        stack = [mapping]
+        while stack:
+            current = stack.pop()
+            for key, value in list(current.items()):
+                if isinstance(value, dict):
+                    stack.append(value)
+                elif value == ENCRYPTED_SENTINEL:
+                    del current[key]
 
     def _lookup_secret(secret_bucket, path):
         if not isinstance(secret_bucket, dict):
@@ -364,22 +367,22 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             current = current[part]
         return True, current
 
-    def _restore_mapping(mapping, secret_bucket, destination_matches, prefix=""):
+    def _restore_mapping(mapping, secret_bucket, destination_matches):
         dropped_any = False
-        for key, value in list(mapping.items()):
-            path = f"{prefix}.{key}" if prefix else key
-            if isinstance(value, dict):
-                if _restore_mapping(
-                    value, secret_bucket, destination_matches, prefix=path
-                ):
-                    dropped_any = True
-            elif value == ENCRYPTED_SENTINEL:
-                found, secret_val = _lookup_secret(secret_bucket, path)
-                if destination_matches and found:
-                    mapping[key] = secret_val
-                else:
-                    del mapping[key]
-                    dropped_any = dropped_any or bool(secret_bucket)
+        stack = [(mapping, "")]
+        while stack:
+            current, prefix = stack.pop()
+            for key, value in list(current.items()):
+                path = f"{prefix}.{key}" if prefix else key
+                if isinstance(value, dict):
+                    stack.append((value, path))
+                elif value == ENCRYPTED_SENTINEL:
+                    found, secret_val = _lookup_secret(secret_bucket, path)
+                    if destination_matches and found:
+                        current[key] = secret_val
+                    else:
+                        del current[key]
+                        dropped_any = dropped_any or bool(secret_bucket)
         return dropped_any
 
     # Inject real credentials into each check's config
