@@ -120,6 +120,7 @@ def _policy_rows(organization):
 
 
 class TestValidateOrgConfig:
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -136,6 +137,7 @@ class TestValidateOrgConfig:
         assert "routing.default_strategy" in str(rejected.value)
         assert "mcp.guardrails.custom_patterns" in str(rejected.value)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -149,6 +151,7 @@ class TestValidateOrgConfig:
         validate_org_config(config)
 
     @pytest.mark.parametrize(("section", "fields"), NOT_FINITE_SECTIONS)
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -169,6 +172,7 @@ class TestValidateOrgConfig:
         assert "1e999" not in message
         assert rejected.value.__cause__ is None
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -190,6 +194,7 @@ class TestValidateOrgConfig:
 
         assert rendered_org_payload(body, max_bytes=None) == JSONRenderer().render(body)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -219,6 +224,7 @@ class TestAPushThatCannotBeSent:
             ({"routing": REJECTED_ROUTING}, "contract_error"),
         ],
     )
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})

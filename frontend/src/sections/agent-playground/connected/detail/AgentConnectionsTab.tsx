@@ -892,8 +892,12 @@ export default function AgentConnectionsTab() {
                       </Button>
                     )}
                     <CustomTooltip
-                      show={!canUpdate}
-                      title="You don't have permission to change the tracing project."
+                      show={!canUpdate || managed}
+                      title={
+                        managed
+                          ? "An environment manages this agent; change it from there."
+                          : "You don't have permission to change the tracing project."
+                      }
                       size="small"
                       arrow
                     >
@@ -902,7 +906,7 @@ export default function AgentConnectionsTab() {
                           size="small"
                           variant="outlined"
                           color="inherit"
-                          disabled={!canUpdate}
+                          disabled={!canUpdate || managed}
                           onClick={() =>
                             setTracingPanelMode((prev) =>
                               prev === "link" ? null : "link",
@@ -917,8 +921,12 @@ export default function AgentConnectionsTab() {
                   </>
                 ) : (
                   <CustomTooltip
-                    show={!canUpdate}
-                    title="You don't have permission to link a tracing project."
+                    show={!canUpdate || managed}
+                    title={
+                      managed
+                        ? "An environment manages this agent; change it from there."
+                        : "You don't have permission to link a tracing project."
+                    }
                     size="small"
                     arrow
                   >
@@ -927,7 +935,7 @@ export default function AgentConnectionsTab() {
                         size="small"
                         variant="outlined"
                         color="inherit"
-                        disabled={!canUpdate}
+                        disabled={!canUpdate || managed}
                         onClick={() =>
                           setTracingPanelMode((prev) =>
                             prev === "link" ? null : "link",
@@ -1021,7 +1029,7 @@ export default function AgentConnectionsTab() {
               <LinkTracingProjectPanel
                 agent={agent}
                 mode={tracingPanelMode}
-                canEdit={canUpdate}
+                canEdit={canUpdate && !managed}
                 onModeChange={(nextMode) => setTracingPanelMode(nextMode)}
                 onClose={() => setTracingPanelMode(null)}
               />

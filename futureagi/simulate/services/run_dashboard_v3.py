@@ -87,6 +87,7 @@ END_REASONS = [
     ("Agent ended", r"^(?:target|assistant)[-_]end(?:ed)?[-_]call$"),
     ("Agent disconnected", r"^target[-_]disconnected$"),
     ("Session closed", r"^(?:session[-_]closed|close[-_]on[-_]disconnect)$"),
+    ("Media lost", r"^provider[-_]media[-_]lost$"),
     ("Disconnected", r"^(?:participant|room|provider)[-_]disconnected$"),
     (
         "Caller hung up",

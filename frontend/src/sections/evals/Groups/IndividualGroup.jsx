@@ -18,6 +18,7 @@ import {
 import Iconify from "src/components/iconify";
 import { format, isValid, parseISO } from "date-fns";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -441,13 +442,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
         </Typography>
       </Stack>
 
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-        }}
-      >
+      <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
         <FormSearchField
           size="small"
           searchQuery={searchQuery}
@@ -456,6 +451,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
           sx={{ minWidth: "360px" }}
           disabled={isLoadingBasicData}
         />
+        <Box sx={{ flex: 1 }} />
         <Box
           sx={{
             display: "flex",
@@ -515,7 +511,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
             </Button>
           </ShowComponent>
         </Box>
-      </Box>
+      </ListToolbar>
 
       <Typography sx={{ fontSize: "12px", fontWeight: 500 }}>
         {`All (${currentRowCount || 0})`}

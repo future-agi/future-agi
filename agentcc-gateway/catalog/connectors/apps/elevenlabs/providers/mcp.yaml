@@ -1,0 +1,89 @@
+# ElevenLabs' hosted MCP server (global environment). OAuth from ElevenLabs'
+# own authorization server, which supports client ID metadata documents and
+# advertises no registration endpoint, so there is no DCR and no pre-registered
+# client to enter. Isolated data-residency workspaces (EU, India, Singapore) use
+# other hosts, which this record does not cover. A connection acts within the
+# workspace the person chooses at consent. The scopes are the ones the server
+# advertises. Neither EE (pre-registered clients only) nor OSS (cannot register
+# a client) can sign in, so both are excluded.
+schema: "connector-manifest/v1#provider"
+app: elevenlabs
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.elevenlabs.io/v1/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://elevenlabs.io/app/oauth/authorize
+    tokenUrl: https://api.us.elevenlabs.io/v1/oauth/token
+    scopes:
+      - convai_read
+      - convai_write
+      - text_to_speech
+      - speech_history_read
+      - flows
+      - image_video_generation
+      - voice_generation
+      - ads_read
+      - ads_write
+      - user_read
+      - pronunciation_dictionaries_read
+      - pronunciation_dictionaries_write
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://api.us.elevenlabs.io/v1/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://api.elevenlabs.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://api.elevenlabs.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://api.elevenlabs.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

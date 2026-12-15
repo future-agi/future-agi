@@ -89,6 +89,38 @@ def test_publishes_demo_trace_session_and_spans_with_matching_ids(
     assert written_span["attrs_string"] == {"model": "demo-model"}
 
 
+def test_publishes_demo_spans_to_a_fresh_install_spans_table(demo_trace, monkeypatch):
+    # Span inserts omit environment and release so ClickHouse computes them via
+    # the 039 DEFAULT expression (and inserts still succeed on tables before
+    # 039). The insert looks up each named column's type from DESCRIBE, so it
+    # may name only columns every spans table has.
+    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
+    from tracer.services.clickhouse.v2.query_builders.span_list import (
+        _ENVIRONMENT_RELEASE_COLUMNS,
+        _PHYSICAL_SPAN_COLUMNS,
+    )
+
+    pre_039_columns = (
+        set(_PHYSICAL_SPAN_COLUMNS) - set(_ENVIRONMENT_RELEASE_COLUMNS)
+    ) | {"trace_name"}
+    client = MagicMock()
+    client.query.return_value.result_rows = []
+    client.query.return_value.named_results.return_value = [
+        {"name": name, "type": "String"} for name in sorted(pre_039_columns)
+    ]
+    with patch("clickhouse_connect.get_client") as connect:
+        connect.return_value.__enter__.return_value = client
+        _write_demo_trace_to_clickhouse(*demo_trace)
+
+    (spans_insert,) = [
+        call for call in client.insert.call_args_list if call.args[0] == "spans"
+    ]
+    columns = spans_insert.kwargs["column_names"]
+    assert not {"environment", "release"} & set(columns)
+    assert set(columns) <= pre_039_columns
+    assert len(spans_insert.kwargs["column_type_names"]) == len(columns)
+
+
 def test_legacy_deployment_keeps_cdc_path(demo_trace, monkeypatch):
     monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
     with patch("clickhouse_connect.get_client") as connect:

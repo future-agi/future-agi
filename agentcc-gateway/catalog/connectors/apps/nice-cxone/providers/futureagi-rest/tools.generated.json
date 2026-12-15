@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.niceincontact.com/",
+    "sha256": "e542f88d2b84adec6022e1149e0b85189745dae067d7e00e89977ceecdc5724c"
+  },
+  "tools": [
+    {
+      "name": "list_cxone_skills",
+      "title": "List NICE CXone cxone skills",
+      "description": "Retrieve a paginated list of cxone skills from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cxone skills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cxone_skill",
+      "title": "Get NICE CXone cxone skill",
+      "description": "Fetch full details for one NICE CXone cxone skill by skill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "NICE CXone cxone skill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cxone_skill",
+      "title": "Create NICE CXone cxone skill",
+      "description": "Create a new cxone skill record in NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/incontactapi/services/v29.0/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_name": {
+            "type": "string",
+            "description": "CXone routing skill name"
+          },
+          "media_type_id": {
+            "type": "integer",
+            "description": "Media channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "skill_name",
+          "media_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cxone_skill",
+      "title": "Update NICE CXone cxone skill",
+      "description": "Update fields on an existing NICE CXone cxone skill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/incontactapi/services/v29.0/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "NICE CXone cxone skill identifier"
+          },
+          "skill_name": {
+            "type": "string",
+            "description": "CXone routing skill name"
+          },
+          "media_type_id": {
+            "type": "integer",
+            "description": "Media channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cxone_agents",
+      "title": "List NICE CXone cxone agents",
+      "description": "Retrieve a paginated list of cxone agents from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cxone agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cxone_agent",
+      "title": "Get NICE CXone cxone agent",
+      "description": "Fetch full details for one NICE CXone cxone agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "NICE CXone cxone agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cxone_agent",
+      "title": "Create NICE CXone cxone agent",
+      "description": "Create a new cxone agent record in NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/incontactapi/services/v29.0/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Agent first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Agent last name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cxone_agent",
+      "title": "Update NICE CXone cxone agent",
+      "description": "Update fields on an existing NICE CXone cxone agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/incontactapi/services/v29.0/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "NICE CXone cxone agent identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Agent first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Agent last name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cxone_agent",
+      "title": "Delete NICE CXone cxone agent",
+      "description": "Permanently delete a cxone agent from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/incontactapi/services/v29.0/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "NICE CXone cxone agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cxone_contacts",
+      "title": "List NICE CXone cxone contacts",
+      "description": "Retrieve a paginated list of cxone contacts from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cxone contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cxone_contact",
+      "title": "Get NICE CXone cxone contact",
+      "description": "Fetch full details for one NICE CXone cxone contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "NICE CXone cxone contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cxone_contact",
+      "title": "Create NICE CXone cxone contact",
+      "description": "Create a new cxone contact record in NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/incontactapi/services/v29.0/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "integer",
+            "description": "Handling skill ID"
+          },
+          "from_addr": {
+            "type": "string",
+            "description": "Originating phone or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cxone_contact",
+      "title": "Delete NICE CXone cxone contact",
+      "description": "Permanently delete a cxone contact from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/incontactapi/services/v29.0/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "NICE CXone cxone contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_points_of_contact",
+      "title": "List NICE CXone points of contact",
+      "description": "Retrieve a paginated list of points of contact from NICE CXone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/points-of-contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum points of contact per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_point_of_contact",
+      "title": "Get NICE CXone point of contact",
+      "description": "Fetch full details for one NICE CXone point of contact by poc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/points-of-contact/{poc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poc_id": {
+            "type": "string",
+            "description": "NICE CXone point of contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "poc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_point_of_contact",
+      "title": "Create NICE CXone point of contact",
+      "description": "Create a new point of contact record in NICE CXone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/incontactapi/services/v29.0/points-of-contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_description": {
+            "type": "string",
+            "description": "Entry point description"
+          },
+          "script_name": {
+            "type": "string",
+            "description": "Studio routing script"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "contact_description",
+          "script_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_point_of_contact",
+      "title": "Update NICE CXone point of contact",
+      "description": "Update fields on an existing NICE CXone point of contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/incontactapi/services/v29.0/points-of-contact/{poc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poc_id": {
+            "type": "string",
+            "description": "NICE CXone point of contact identifier"
+          },
+          "contact_description": {
+            "type": "string",
+            "description": "Entry point description"
+          },
+          "script_name": {
+            "type": "string",
+            "description": "Studio routing script"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "poc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cxone_skill_activity",
+      "title": "Get CXone live skill activity",
+      "description": "Fetch real-time queue depth, longest wait, and agents working per skill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/incontactapi/services/v29.0/skills/{skill_id}/activity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "integer",
+            "description": "Skill ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_cxone_script",
+      "title": "Trigger CXone Studio script",
+      "description": "Spawn an inbound or automated CXone Studio workflow script.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/incontactapi/services/v29.0/scripts/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_path": {
+            "type": "string",
+            "description": "Studio script path"
+          },
+          "skill_id": {
+            "type": "integer",
+            "description": "Skill ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-na1.niceincontact.com",
+        "required": [
+          "script_path",
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

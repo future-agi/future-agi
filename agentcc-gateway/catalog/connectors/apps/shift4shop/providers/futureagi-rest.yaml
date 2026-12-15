@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "shift4shop"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/shift4shop/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "PrivateKey"
+      secret: true
+      label: "Shift4Shop API key"
+      help: "API credential from your Shift4Shop developer settings."
+      helpUrl: "https://apirest.3dcart.com/v2/getting-started/index.html"
+  verify:
+    tool: "list_s4_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apirest.3dcart.com/v2/getting-started/index.html"
+    format: "openapi-3"
+    sha256: "b68967b41b43e44742776f8bc671f27fc38437e8edf0a9973954a082ee88a35f"
+    licence: "Vendor API specification at shift4shop.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apirest.3dcart.com/v2/getting-started/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

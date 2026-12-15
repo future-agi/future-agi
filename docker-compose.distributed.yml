@@ -90,10 +90,11 @@ x-backend-env: &backend-env
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-  # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
-  ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+  # Omitted when unset so settings derive these from ALK_E2B_MAX_TTL_SECONDS and older images stay bootable.
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+  ALK_HOSTED_AUTHORING_TIMEOUT:
+  ALK_HOSTED_SANDBOX_TTL_SECONDS:
+  ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -117,6 +118,7 @@ x-backend-env: &backend-env
   ALK_DAYTONA_SNAPSHOT_DIGEST: ${ALK_DAYTONA_SNAPSHOT_DIGEST:-}
   ALK_DAYTONA_DOCKERFILE: ${ALK_DAYTONA_DOCKERFILE:-}
   E2B_API_KEY: ${E2B_API_KEY:-}
+  E2B_DOMAIN: ${E2B_DOMAIN:-}
   ALK_E2B_TEMPLATE_REFERENCE: ${ALK_E2B_TEMPLATE_REFERENCE:-}
   ALK_E2B_TEMPLATE_BUILD_ID: ${ALK_E2B_TEMPLATE_BUILD_ID:-}
   ALK_E2B_TEMPLATE_CPU_UNITS: ${ALK_E2B_TEMPLATE_CPU_UNITS:-4}
@@ -130,6 +132,7 @@ x-backend-env: &backend-env
   # exported host-facing :8090 URL to override this service-to-service route.
   AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
   AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
   AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
   # Provider base URLs on private networks (a local Ollama or vLLM); the
@@ -151,6 +154,9 @@ x-backend-env: &backend-env
   # Code evals run only on code-executor. true lets them run in the worker when
   # code-executor cannot be reached; see INSTALLATION.md before enabling.
   CODE_EXECUTOR_LOCAL_FALLBACK: ${CODE_EXECUTOR_LOCAL_FALLBACK:-false}
+  # Bearer token code-executor requires on every run (it gets the same value).
+  # Empty: code-executor refuses every code eval. ./bin/install writes one.
+  CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
   MODEL_SERVING_URL: ${MODEL_SERVING_URL:-http://serving:8080}
 
   # The setup screen probes the collector on the compose network. The
@@ -356,6 +362,14 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
+      # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -631,6 +645,11 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      # Serve admin endpoints (/-/*) on an internal-only port (not published to
+      # the host) so only services on the Compose network can reach them. Set
+      # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
+      # in .env to opt in to serving admin endpoints on the published port.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-:8081}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
@@ -648,6 +667,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -662,6 +685,9 @@ services:
         required: false
     environment:
       <<: *backend-env
+      # Serving does not call code-executor; clear inherited token from
+      # *backend-env and .env so it is not exposed to the serving container.
+      CODE_EXECUTOR_API_TOKEN: ""
     depends_on:
       - backend
     restart: unless-stopped
@@ -680,6 +706,9 @@ services:
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
+    environment:
+      # The backends send it (x-backend-env); without it every run is refused.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     # On Docker Desktop and Colima these names resolve to the host. Pointing
     # them at the container only stops the names resolving to the host; it does
     # not block the host's address. See INSTALLATION.md (code-executor network).
@@ -1116,13 +1145,14 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233
@@ -1217,8 +1247,8 @@ services:
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
-    # The pinned image includes BusyBox wget. GET /v1/version traverses the
-    # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
+    # Probe peerdb-init's first catalog read with the image's BusyBox wget.
+    # The version endpoint can succeed before peerdb-server migrates the catalog.
     healthcheck:
       test:
         [
@@ -1231,7 +1261,7 @@ services:
           "off",
           "-O",
           "/dev/null",
-          "http://127.0.0.1:8113/v1/version",
+          "http://127.0.0.1:8113/v1/peers/list",
         ]
       interval: 5s
       timeout: 5s
@@ -1333,6 +1363,8 @@ services:
         condition: service_completed_successfully
       peerdb-temporal-init:
         condition: service_completed_successfully
+      peerdb-server:
+        condition: service_started
       peerdb-flow-api:
         condition: service_healthy
       peerdb-flow-worker:
@@ -1343,6 +1375,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+
 
 volumes:
   telemetry-data:

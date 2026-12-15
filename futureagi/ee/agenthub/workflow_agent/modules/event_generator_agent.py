@@ -1,8 +1,8 @@
 from pydantic import Field, RootModel
 
-from ee.agenthub.workflow_agent.prompts import EVENT_GENERATOR_PROMPT
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import parse_llm_str_response
+from ee.agenthub.workflow_agent.prompts import EVENT_GENERATOR_PROMPT
 
 
 class DynamicEventFeatures(RootModel):

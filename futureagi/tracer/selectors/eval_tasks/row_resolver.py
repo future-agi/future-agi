@@ -15,7 +15,9 @@ the row limit. The entry FKs are batch-resolved by the materializer later.
 
 from __future__ import annotations
 
+import math
 import time
+import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -32,7 +34,11 @@ from tracer.services.clickhouse.read_budget import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.cursor_policy import CONTINUOUS_MIN_PROOF_WINDOW
-from tracer.utils.filter_operators import split_comma_joined_uuid_members
+from tracer.utils.filter_operators import (
+    normalize_col_type,
+    normalize_filter_type,
+    split_comma_joined_uuid_members,
+)
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
@@ -1770,6 +1776,217 @@ def _validated_task_filters(filters: dict | None) -> dict[str, Any]:
     return filters
 
 
+_SAMPLING_NORMAL_SPAN_COLUMNS = frozenset(
+    {
+        "project_id",
+        "observation_type",
+        "service_name",
+        "start_time",
+        "trace_id",
+        "id",
+        "parent_span_id",
+        "name",
+        "end_time",
+        "latency_ms",
+        "org_id",
+        "project_version_id",
+        "end_user_id",
+        "trace_session_id",
+        "prompt_version_id",
+        "prompt_label_id",
+        "custom_eval_config_id",
+        "status",
+        "status_message",
+        "model",
+        "provider",
+        "gen_ai_system",
+        "gen_ai_operation",
+        "operation_name",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost",
+        "input",
+        "output",
+        "input_length",
+        "output_length",
+        "input_gcs_url",
+        "output_gcs_url",
+        "tags",
+        "span_events",
+        "eval_status",
+        "semconv_source",
+        "created_at",
+        "updated_at",
+        "streaming",
+        "temperature",
+        "top_p",
+        "max_tokens",
+        # Virtual/aggregate list columns
+        "duration",
+        "total_cost",
+        "traces_count",
+        "total_traces_count",
+        "spans_count",
+        "first_message",
+        "last_message",
+        "session_id",
+        "session",
+        "session_start",
+        "session_end",
+        "trace_name",
+        "display_trace_name",
+        "has_eval",
+        "has_annotation",
+        "annotator",
+        "my_annotations",
+    }
+)
+_SAMPLING_STRICT_UUID_COLUMNS = frozenset(
+    {
+        "org_id",
+        "project_id",
+        "project_version_id",
+        "trace_session_id",
+        "prompt_version_id",
+        "prompt_label_id",
+        "custom_eval_config_id",
+    }
+)
+_SAMPLING_NUMERIC_NO_COERCE_OPS = frozenset(
+    {
+        "is_null",
+        "is_not_null",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+    }
+)
+
+
+def _validate_finite_number(value: Any, column_id: str) -> None:
+    if isinstance(value, bool):
+        raise ValueError(f"Filter '{column_id}' requires a numeric value.")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Filter '{column_id}' requires a numeric value.") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"Filter '{column_id}' requires a finite numeric value.")
+
+
+def _validate_uuid_filter_value(value: Any, column_id: str) -> None:
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise ValueError(f"Filter '{column_id}' requires a valid UUID value.") from exc
+
+
+def _validate_sample_ui_filters(ui_filters: list[dict[str, Any]]) -> None:
+    """Reject invalid annotation label UUIDs, unknown NORMAL columns, or bad casts before ClickHouse."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+        normalize_filter_op,
+    )
+
+    promoted_columns = (
+        frozenset(ClickHouseFilterBuilder.SYSTEM_METRIC_MAP)
+        | frozenset(ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_STR_MAP)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_STR_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS)
+        | _SAMPLING_NORMAL_SPAN_COLUMNS
+    )
+
+    for item in ui_filters:
+        col_id = item.get("column_id") or item.get("columnId")
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        if not isinstance(col_id, str) or not col_id.strip():
+            raise ValueError("Filter column_id must be a non-empty string.")
+        if not isinstance(config, dict):
+            raise ValueError("Filter filter_config must be an object.")
+
+        raw_col_type = (
+            config.get("col_type")
+            or config.get("colType")
+            or ClickHouseFilterBuilder.NORMAL
+        )
+        col_type = normalize_col_type(str(raw_col_type))
+        if isinstance(raw_col_type, str) and raw_col_type.upper() == "METRIC_FIELD":
+            col_type = "METRIC_FIELD"
+        if col_id.startswith("metric_field:") or str(
+            item.get("property_id") or ""
+        ).startswith("metric_field:"):
+            continue
+
+        if col_type == ClickHouseFilterBuilder.ANNOTATION:
+            label_id = col_id.split("**", 1)[0]
+            try:
+                uuid.UUID(label_id)
+            except (ValueError, AttributeError, TypeError) as exc:
+                raise ValueError(
+                    "Annotation filter column_id must contain a valid UUID."
+                ) from exc
+            continue
+
+        if (
+            col_type == ClickHouseFilterBuilder.NORMAL
+            and col_id not in promoted_columns
+        ):
+            raise ValueError(f"Unsupported filter column: '{col_id}'.")
+
+        filter_op = normalize_filter_op(
+            config.get("filter_op") or config.get("filterOp")
+        )
+        filter_type = normalize_filter_type(
+            config.get("filter_type") or config.get("filterType")
+        )
+        filter_value = config.get("filter_value", config.get("filterValue"))
+
+        if (
+            col_type
+            in (ClickHouseFilterBuilder.NORMAL, ClickHouseFilterBuilder.SYSTEM_METRIC)
+            and filter_type == "number"
+            and filter_op not in _SAMPLING_NUMERIC_NO_COERCE_OPS
+        ):
+            if filter_op in ("between", "not_between"):
+                if not isinstance(filter_value, list | tuple) or len(filter_value) != 2:
+                    raise ValueError(
+                        f"Filter '{col_id}' range requires two numeric values."
+                    )
+                for member in filter_value:
+                    _validate_finite_number(member, col_id)
+            elif filter_op in ("in", "not_in"):
+                members = (
+                    list(filter_value)
+                    if isinstance(filter_value, list | tuple)
+                    else [filter_value]
+                )
+                for member in members:
+                    _validate_finite_number(member, col_id)
+            else:
+                _validate_finite_number(filter_value, col_id)
+
+        mapped_col = ClickHouseFilterBuilder.SYSTEM_METRIC_MAP.get(col_id, col_id)
+        if (
+            col_type
+            in (ClickHouseFilterBuilder.NORMAL, ClickHouseFilterBuilder.SYSTEM_METRIC)
+            and mapped_col in _SAMPLING_STRICT_UUID_COLUMNS
+            and filter_op in ("equals", "not_equals", "in", "not_in")
+        ):
+            members = (
+                list(filter_value)
+                if isinstance(filter_value, list | tuple)
+                else [filter_value]
+            )
+            for member in members:
+                _validate_uuid_filter_value(member, col_id)
+
+
 def _validated_date_range(task_filters: dict[str, Any]) -> list[Any] | None:
     if "date_range" not in task_filters or task_filters["date_range"] is None:
         return None
@@ -1973,6 +2190,7 @@ def _build_sample_query(
         source_table = resolved_source.value
         if row_type == RowType.SESSIONS:
             source_kwargs["resolved_source"] = resolved_source
+    _validate_sample_ui_filters(ui_filters)
     builder = get_v2_class(query_type)(
         project_id=str(project_id), filters=ui_filters, **source_kwargs
     )

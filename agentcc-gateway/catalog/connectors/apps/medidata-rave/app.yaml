@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "medidata-rave"
+version: "1.0.0"
+name: "Medidata Rave"
+description: "Extract CDISC ODM clinical trial eCRFs, subject enrollments, and safety queries from Medidata Rave."
+vendor:
+  name: "Dassault Medidata"
+  domains:
+    - "medidata.com"
+    - "mdsol.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "clinical-trials"
+  - "edc"
+  - "life-sciences"
+tags:
+  - "medidata"
+  - "rave"
+  - "odm"
+  - "crf"
+docsUrl: "https://developer.mdsol.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.mdsol.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

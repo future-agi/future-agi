@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.strapi.io/dev-docs/api/rest",
+    "sha256": "e7335095d06c4250a79b2143e704cc4bf6a5a5cfdbbe72701f04b0ebb06e0791"
+  },
+  "tools": [
+    {
+      "name": "list_strapi_entries",
+      "title": "List Strapi strapi entries",
+      "description": "Retrieve a paginated list of strapi entries from Strapi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{content_type_plural}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Strapi content type plural parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum strapi entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_strapi_entry",
+      "title": "Get Strapi strapi entry",
+      "description": "Fetch full details for one Strapi strapi entry by document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{content_type_plural}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Strapi content type plural parameter"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Strapi strapi entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_strapi_entry",
+      "title": "Create Strapi strapi entry",
+      "description": "Create a new strapi entry record in Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{content_type_plural}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Strapi content type plural parameter"
+          },
+          "data": {
+            "type": "object",
+            "description": "Content entry field payload"
+          },
+          "locale": {
+            "type": "string",
+            "description": "i18n locale code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_strapi_entry",
+      "title": "Update Strapi strapi entry",
+      "description": "Update fields on an existing Strapi strapi entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{content_type_plural}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Strapi content type plural parameter"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Strapi strapi entry identifier"
+          },
+          "data": {
+            "type": "object",
+            "description": "Content entry field payload"
+          },
+          "locale": {
+            "type": "string",
+            "description": "i18n locale code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_strapi_entry",
+      "title": "Delete Strapi strapi entry",
+      "description": "Permanently delete a strapi entry from Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{content_type_plural}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Strapi content type plural parameter"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Strapi strapi entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upload_files",
+      "title": "List Strapi upload files",
+      "description": "Retrieve a paginated list of upload files from Strapi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/upload/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upload files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upload_file",
+      "title": "Get Strapi upload file",
+      "description": "Fetch full details for one Strapi upload file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/upload/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Strapi upload file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upload_file",
+      "title": "Create Strapi upload file",
+      "description": "Create a new upload file record in Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/upload/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Media filename"
+          },
+          "alternative_text": {
+            "type": "string",
+            "description": "Alt text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upload_file",
+      "title": "Delete Strapi upload file",
+      "description": "Permanently delete a upload file from Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/upload/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Strapi upload file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_i18n_locales",
+      "title": "List Strapi i18n locales",
+      "description": "Retrieve a paginated list of i18n locales from Strapi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/i18n/locales"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum i18n locales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_i18n_locale",
+      "title": "Get Strapi i18n locale",
+      "description": "Fetch full details for one Strapi i18n locale by locale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/i18n/locales/{locale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locale_id": {
+            "type": "string",
+            "description": "Strapi i18n locale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "locale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_i18n_locale",
+      "title": "Create Strapi i18n locale",
+      "description": "Create a new i18n locale record in Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/i18n/locales"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Locale display name"
+          },
+          "code": {
+            "type": "string",
+            "description": "ISO locale code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_i18n_locale",
+      "title": "Update Strapi i18n locale",
+      "description": "Update fields on an existing Strapi i18n locale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/i18n/locales/{locale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locale_id": {
+            "type": "string",
+            "description": "Strapi i18n locale identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Locale display name"
+          },
+          "code": {
+            "type": "string",
+            "description": "ISO locale code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "locale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_releases",
+      "title": "List Strapi content releases",
+      "description": "Retrieve a paginated list of content releases from Strapi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/content-releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_release",
+      "title": "Get Strapi content release",
+      "description": "Fetch full details for one Strapi content release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/content-releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Strapi content release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_release",
+      "title": "Create Strapi content release",
+      "description": "Create a new content release record in Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/content-releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scheduled release bundle name"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "Publish ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_release",
+      "title": "Update Strapi content release",
+      "description": "Update fields on an existing Strapi content release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/content-releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Strapi content release identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scheduled release bundle name"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "Publish ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_release",
+      "title": "Delete Strapi content release",
+      "description": "Permanently delete a content release from Strapi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/content-releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Strapi content release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_strapi_release",
+      "title": "Publish Strapi content release",
+      "description": "Atomically publish all staged content entries inside a Strapi release bundle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/content-releases/{release_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "localize_strapi_entry",
+      "title": "Create Strapi entry localization",
+      "description": "Add a translated locale variant linked to an existing Strapi document ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{content_type_plural}/{document_id}/localizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_type_plural": {
+            "type": "string",
+            "description": "Collection API plural ID"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Target locale"
+          },
+          "data": {
+            "type": "object",
+            "description": "Localized fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.strapi.io",
+        "required": [
+          "content_type_plural",
+          "document_id",
+          "locale",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

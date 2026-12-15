@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "delinea"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/delinea/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Delinea Secret Server API key"
+      help: "API credential from your Delinea Secret Server developer settings."
+      helpUrl: "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm"
+  verify:
+    tool: "list_delinea_secrets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm"
+    format: "openapi-3"
+    sha256: "aa3c7d9c5a8e0d4de17d81169cf793b50345a9c631cb8eab7d2c5e2dc0dec3e3"
+    licence: "Vendor API specification at delinea.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
