@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from django.db.models import Q, QuerySet
 
-from tfc.utils.base_viewset import reads_every_workspace_of
 from tracer.models.why import RESCORE_CONFIG_KEY
 
 
@@ -58,33 +57,31 @@ def project_workspace_scope_q(
 def public_eval_config_scope(request) -> Q:
     """Saved configs the caller may discover or supply to an ordinary run.
 
-    The organization is resolved as the custom eval config views resolve it:
-    the request's organization, else the user's. A request that sends a
-    workspace sees the configs of projects in that workspace; one that sends
-    none sees every config of its organization only when the caller reads
-    every workspace of it (``reads_every_workspace_of``), else none. A re-score's own
-    copies (a config holding the re-score key) are never in scope. A request
-    whose organization cannot be resolved sees nothing.
+    The scope is the custom eval config views' own
+    (``observation_span._project_workspace_scope_q``): the request's
+    organization, else the user's; a request that sends a workspace sees the
+    configs of projects in that workspace, and one that sends none sees every
+    config of its organization unless it reads no workspace rows, when it sees
+    none. A re-score's own copies (a config holding the re-score key) are never
+    in scope. A request whose organization cannot be resolved sees nothing.
     """
     # Imported here: the views that use this scope are imported by
     # tracer.views, so a load-time import of a views module could cycle.
-    from tracer.views.observation_span import _get_request_organization
+    from tracer.views.observation_span import (
+        _get_request_organization,
+        _project_workspace_scope_q,
+    )
 
     authenticated = getattr(getattr(request, "user", None), "is_authenticated", False)
     if getattr(request, "organization", None) is None and not authenticated:
         # The helper reads request.user.organization, which an anonymous
         # user (such as the schema generator's fake request) does not have.
         return Q(pk__in=[])
-    org = _get_request_organization(request)
-    if org is None:
+    if _get_request_organization(request) is None:
         return Q(pk__in=[])
-    workspace = getattr(request, "workspace", None)
-    reads_all = workspace is None and reads_every_workspace_of(request, org)
     return (
-        (Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY))
-        & Q(project__organization_id=org.pk)
-        & project_workspace_scope_q(org.pk, workspace, reads_every_workspace=reads_all)
-    )
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
+    ) & _project_workspace_scope_q(request)
 
 
 def eval_tasks_in_scope(

@@ -757,30 +757,14 @@ def _member_without_workspace(
     return client
 
 
+@pytest.mark.parametrize("admin", [False, True])
 @pytest.mark.django_db
-def test_without_a_workspace_a_member_lists_no_config(
-    tone, billed, started, organization, monkeypatch
+def test_without_a_workspace_the_list_shows_the_source_config_only(
+    tone, billed, started, organization, monkeypatch, admin
 ):
-    """With no workspace a Member reads no workspace, so lists no config."""
-    rescore.start(
-        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
-    )
-    client = _member_without_workspace(monkeypatch, organization)
-    response = client.get(
-        "/tracer/custom-eval-config/list_custom_eval_configs/",
-        {"project_id": str(tone.config.project_id), "fresh": "false"},
-    )
-    assert response.status_code == 200, response.content
-    assert response.json()["result"] == []
-
-
-@pytest.mark.django_db
-def test_without_a_workspace_an_admin_lists_the_source_config_only(
-    tone, billed, started, organization, monkeypatch
-):
-    """With no workspace an Admin, who reads every workspace of the
-    organization, lists its configs, and still never a re-score's own
-    copies."""
+    """A request with no workspace lists its organization's configs, as the
+    custom eval config views scope it, whatever the caller's role, and still
+    never a re-score's own copies."""
     made = rescore.start(
         tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
     )
@@ -790,7 +774,7 @@ def test_without_a_workspace_an_admin_lists_the_source_config_only(
         config__has_key=RESCORE_CONFIG_KEY,
     )
     assert copies.count() == 2
-    client = _member_without_workspace(monkeypatch, organization, admin=True)
+    client = _member_without_workspace(monkeypatch, organization, admin=admin)
     for fresh in ("true", "false"):
         response = client.get(
             "/tracer/custom-eval-config/list_custom_eval_configs/",
