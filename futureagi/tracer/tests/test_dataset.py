@@ -1373,6 +1373,63 @@ class TestProcessSpansChunkTask:
         assert "Output 0" in values[str(dataset_columns[1].id)]
 
 
+@pytest.mark.django_db
+def test_process_spans_chunk_task_records_trace_span_lineage(
+    monkeypatch, organization, workspace, user, dataset, dataset_columns, observe_spans
+):
+    """Each created Row keeps its source span id and canonical trace id, and
+    trace_id is read from ClickHouse even when no metric column is mapped."""
+    import contextlib
+
+    import tracer.services.clickhouse.v2 as ch_v2
+    import tracer.tasks.dataset as dataset_tasks
+    from model_hub.models.develop_dataset import Row
+    from tracer.services.dataset_export_scope import export_scope
+
+    requested_fields = []
+
+    def export_span_rows(reader, span_ids, fields, project_id=None, org_id=None):
+        requested_fields.append(set(fields))
+        by_id = {str(s.id): s for s in observe_spans}
+        return {
+            str(span_id): {
+                "id": str(span_id),
+                # ClickHouse returns the UUID as text; upper-case to check it
+                # is stored in canonical form.
+                "trace_id": str(by_id[str(span_id)].trace_id).upper(),
+                "input": f"in {span_id}",
+            }
+            for span_id in span_ids
+        }
+
+    monkeypatch.setattr(ch_v2, "get_reader", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(dataset_tasks, "_export_span_rows", export_span_rows)
+
+    span = observe_spans[0]
+    result = dataset_tasks.process_spans_chunk_task._original_func(
+        [span.id for span in observe_spans],
+        str(dataset.id),
+        [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            }
+        ],
+        str(span.project_id),
+        str(organization.id),
+        scope=export_scope(organization, workspace, user),
+    )
+
+    assert result["rows_created"] == len(observe_spans)
+    assert requested_fields and all("trace_id" in f for f in requested_fields)
+    rows = list(Row.objects.filter(dataset=dataset).order_by("order"))
+    assert [row.source_span_id for row in rows] == [str(s.id) for s in observe_spans]
+    assert [str(row.source_trace_id) for row in rows] == [
+        str(s.trace_id) for s in observe_spans
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Select-all carries the grid's filters, so the dataset receives exactly the
 # rows the grid counted (not every root span in the project). The grid always
