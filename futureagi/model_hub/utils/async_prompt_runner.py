@@ -14,10 +14,7 @@ from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
 from model_hub.utils.column_utils import is_json_response_format
-from model_hub.utils.prompt_config import resolve_prompt_template_format
 from tfc.constants.api_calls import APICallTypeChoices
-
-logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -109,7 +106,9 @@ async def run_template_async(
                     prompt_messages,
                     variable_combination,
                     config.get("configuration", {}).get("model"),
-                    template_format=resolve_prompt_template_format(config),
+                    template_format=config.get("configuration", {}).get(
+                        "template_format"
+                    ),
                 )
                 messages_with_replacement = remove_empty_text_from_messages(
                     messages_with_replacement

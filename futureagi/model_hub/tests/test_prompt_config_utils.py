@@ -5,9 +5,10 @@ These pin the template-format contract shared by every prompt runner:
   ``configuration.template_format`` (issue #5948);
 - the ``"jinja"`` spelling renders exactly like ``"jinja2"`` while stored
   configs keep their spelling;
-- partial ``run_prompt_config`` edits merge with the stored config so omitted
-  fields (e.g. a saved template_format) survive, and an empty patch is an
-  explicit clear.
+- partial ``run_prompt_config`` edits stand alone (the form removes keys by
+  leaving them out, so a full merge would resurrect the previous model's
+  settings after a model switch) and only a saved template_format carries
+  over when the patch leaves it out; an empty patch is an explicit clear.
 """
 
 import pytest
@@ -15,7 +16,7 @@ import pytest
 from model_hub.utils.prompt_config import (
     TEMPLATE_FORMAT_JINJA2,
     canonical_template_format,
-    merge_partial_config,
+    edit_run_prompt_config,
     resolve_prompt_template_format,
     resolve_template_format,
 )
@@ -101,37 +102,50 @@ class TestRenderTemplateAcceptsJinjaAlias:
             render_template("Hi {{ name }}", {"name": "Ada"}, "handlebars")
 
 
-class TestMergePartialConfig:
+class TestEditRunPromptConfig:
     def test_none_patch_keeps_stored_config(self):
         stored = {"template_format": "mustache", "modelType": "llm"}
-        assert merge_partial_config(stored, None) is stored
+        assert edit_run_prompt_config(stored, None) is stored
 
-    def test_partial_patch_preserves_saved_format_and_unrelated_fields(self):
+    def test_patch_stands_alone_and_carries_only_the_saved_format(self):
+        # The form removes keys by leaving them out: after a model switch the
+        # old model's settings must not survive the edit.
         stored = {"template_format": "f-string", "modelType": "llm", "voice": "alloy"}
-        merged = merge_partial_config(stored, {"modelType": "tts"})
-        assert merged == {
-            "template_format": "f-string",
-            "modelType": "tts",
-            "voice": "alloy",
-        }
+        merged = edit_run_prompt_config(stored, {"modelType": "tts"})
+        assert merged == {"modelType": "tts", "template_format": "f-string"}
         # the stored dict is not mutated
         assert stored["modelType"] == "llm"
 
+    def test_patch_format_wins_over_saved_format(self):
+        stored = {"template_format": "f-string", "modelType": "llm"}
+        merged = edit_run_prompt_config(stored, {"template_format": "mustache"})
+        assert merged == {"template_format": "mustache"}
+
+    def test_explicit_null_format_is_a_clear_not_a_carry(self):
+        stored = {"template_format": "mustache"}
+        merged = edit_run_prompt_config(stored, {"modelType": "llm", "template_format": None})
+        assert merged == {"modelType": "llm", "template_format": None}
+
     def test_empty_patch_is_an_explicit_clear(self):
         stored = {"template_format": "mustache"}
-        assert merge_partial_config(stored, {}) == {}
+        assert edit_run_prompt_config(stored, {}) == {}
 
-    def test_patch_values_override_including_null(self):
-        stored = {"template_format": "mustache", "temperature": 0.5}
-        merged = merge_partial_config(stored, {"temperature": None})
-        assert merged == {"template_format": "mustache", "temperature": None}
+    def test_saved_format_read_from_the_legacy_wrapper(self):
+        stored = {"configuration": {"template_format": "mustache"}}
+        merged = edit_run_prompt_config(stored, {"modelType": "llm"})
+        assert merged == {"modelType": "llm", "template_format": "mustache"}
+
+    def test_saved_format_read_from_the_current_nested_key(self):
+        stored = {"run_prompt_config": {"template_format": "mustache", "voice": "alloy"}}
+        merged = edit_run_prompt_config(stored, {"modelType": "llm"})
+        assert merged == {"modelType": "llm", "template_format": "mustache"}
 
     def test_stored_none_returns_patch(self):
-        assert merge_partial_config(None, {"template_format": "jinja"}) == {
+        assert edit_run_prompt_config(None, {"template_format": "jinja"}) == {
             "template_format": "jinja"
         }
 
     def test_stored_non_dict_returns_patch(self):
-        assert merge_partial_config("legacy", {"modelType": "llm"}) == {
+        assert edit_run_prompt_config("legacy", {"modelType": "llm"}) == {
             "modelType": "llm"
         }

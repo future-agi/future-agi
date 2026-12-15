@@ -62,17 +62,25 @@ def canonical_template_format(template_format):
     return template_format
 
 
-def merge_partial_config(stored, partial):
-    """Merge a partial ``run_prompt_config`` edit into the stored config.
+def edit_run_prompt_config(stored, patch):
+    """Apply a partial ``run_prompt_config`` edit from the column form.
 
-    ``partial`` omitted (``None``) keeps the stored config untouched; an empty
-    dict is an explicit clear of every field; otherwise fields absent from the
-    patch survive and patch values (including ``null``, which the frontend
-    sends for "use provider default") override the stored ones.
+    The edit form always sends the whole config it renders and removes keys by
+    leaving them out, so merging the patch into the stored config would
+    resurrect the previous model's keys (``reasoning``, ``size``, ``voice``,
+    ...) after a model switch. The patch therefore stands alone, and only a
+    saved ``template_format`` — the one field the issue asks to preserve —
+    is carried over when the patch leaves it out. A patch that includes
+    ``"template_format": null`` clears it; ``patch`` omitted (``None``) keeps
+    the stored config untouched.
     """
-    if partial is None:
+    if patch is None:
         return stored
-    if not partial:
+    if not patch:
         return {}
-    base = stored if isinstance(stored, dict) else {}
-    return {**base, **partial}
+    merged = dict(patch)
+    if "template_format" not in merged:
+        saved = resolve_prompt_template_format(stored)
+        if saved:
+            merged["template_format"] = saved
+    return merged
