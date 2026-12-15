@@ -719,23 +719,27 @@ def test_task_details_and_reruns_are_for_ordinary_tasks(
     assert not reruns and len(started) == 1
 
 
-def _member_without_workspace(monkeypatch, organization, *, on_request=True):
-    """A client for an organization Member whose requests resolve no
-    workspace. With ``on_request`` the request carries the organization;
-    without it the view has only the user's own organization to go on."""
+def _member_without_workspace(
+    monkeypatch, organization, *, on_request=True, admin=False
+):
+    """A client for an organization Member (or, with ``admin``, an Admin, who
+    reads every workspace of it) whose requests resolve no workspace. With
+    ``on_request`` the request carries the organization; without it the view
+    has only the user's own organization to go on."""
+    role = OrganizationRoles.ADMIN if admin else OrganizationRoles.MEMBER
     member = User.objects.create_user(
         email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
         password="testpassword123",
         name="Member",
         organization=organization,
-        organization_role=OrganizationRoles.MEMBER,
+        organization_role=role,
     )
     OrganizationMembership.no_workspace_objects.update_or_create(
         user=member,
         organization=organization,
         defaults={
-            "role": OrganizationRoles.MEMBER,
-            "level": Level.MEMBER,
+            "role": role,
+            "level": Level.ADMIN if admin else Level.MEMBER,
             "is_active": True,
         },
     )
@@ -754,11 +758,29 @@ def _member_without_workspace(monkeypatch, organization, *, on_request=True):
 
 
 @pytest.mark.django_db
-def test_without_a_workspace_a_member_lists_the_source_config_only(
+def test_without_a_workspace_a_member_lists_no_config(
     tone, billed, started, organization, monkeypatch
 ):
-    """A request with no workspace lists its organization's configs, whatever
-    the caller's role, and still never a re-score's own copies."""
+    """With no workspace a Member reads no workspace, so lists no config."""
+    rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
+    )
+    client = _member_without_workspace(monkeypatch, organization)
+    response = client.get(
+        "/tracer/custom-eval-config/list_custom_eval_configs/",
+        {"project_id": str(tone.config.project_id), "fresh": "false"},
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["result"] == []
+
+
+@pytest.mark.django_db
+def test_without_a_workspace_an_admin_lists_the_source_config_only(
+    tone, billed, started, organization, monkeypatch
+):
+    """With no workspace an Admin, who reads every workspace of the
+    organization, lists its configs, and still never a re-score's own
+    copies."""
     made = rescore.start(
         tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
     )
@@ -768,7 +790,7 @@ def test_without_a_workspace_a_member_lists_the_source_config_only(
         config__has_key=RESCORE_CONFIG_KEY,
     )
     assert copies.count() == 2
-    client = _member_without_workspace(monkeypatch, organization)
+    client = _member_without_workspace(monkeypatch, organization, admin=True)
     for fresh in ("true", "false"):
         response = client.get(
             "/tracer/custom-eval-config/list_custom_eval_configs/",
@@ -780,11 +802,11 @@ def test_without_a_workspace_a_member_lists_the_source_config_only(
 
 
 @pytest.mark.django_db
-def test_without_a_workspace_a_member_acts_on_ordinary_tasks_only(
+def test_without_a_workspace_an_admin_acts_on_ordinary_tasks_only(
     tone, billed, started, organization, monkeypatch
 ):
-    """A request with no workspace reaches its organization's tasks, whatever
-    the caller's role, and still never a re-score's own task."""
+    """With no workspace an Admin reaches the organization's tasks, and still
+    never a re-score's own task; a Member reaches none."""
     made = rescore.start(
         tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]), confirmed_rows=2
     )
@@ -797,9 +819,11 @@ def test_without_a_workspace_a_member_acts_on_ordinary_tasks_only(
         "tracer.views.eval_task.start_eval_task_workflow_sync",
         lambda task, **kwargs: resumed.append(str(task.id)),
     )
-    client = _member_without_workspace(monkeypatch, organization)
     base = "/tracer/eval-task/"
     details = f"{base}get_eval_details/"
+    member = _member_without_workspace(monkeypatch, organization)
+    assert member.get(details, {"eval_id": str(ordinary.pk)}).status_code == 404
+    client = _member_without_workspace(monkeypatch, organization, admin=True)
     assert client.get(details, {"eval_id": str(ordinary.pk)}).status_code == 200
     task = made.eval_task
     assert client.get(details, {"eval_id": str(task.pk)}).status_code == 404
@@ -815,12 +839,11 @@ def test_without_a_workspace_a_member_acts_on_ordinary_tasks_only(
 
 
 @pytest.mark.django_db
-def test_a_request_without_an_organization_uses_the_users_own(
+def test_a_request_without_an_organization_never_reaches_a_rescore(
     tone, billed, started, organization, monkeypatch
 ):
-    """With no organization on the request, the eval-task scope and the config
-    scope fall back to the user's organization, as the view's project scope
-    does. A re-score's own task and copies stay out of scope."""
+    """With no organization put on the request, whatever the scopes then
+    resolve, a re-score's own task and copies stay out of reach."""
     made = rescore.start(
         tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]), confirmed_rows=2
     )
@@ -828,8 +851,6 @@ def test_a_request_without_an_organization_uses_the_users_own(
     ordinary.evals.set([tone.config])
     client = _member_without_workspace(monkeypatch, organization, on_request=False)
     details = "/tracer/eval-task/get_eval_details/"
-    response = client.get(details, {"eval_id": str(ordinary.pk)})
-    assert response.status_code == 200, response.content
     task = made.eval_task
     assert client.get(details, {"eval_id": str(task.pk)}).status_code == 404
 
@@ -845,8 +866,9 @@ def test_a_request_without_an_organization_uses_the_users_own(
             {"project_id": str(tone.config.project_id), "fresh": fresh},
         )
         assert response.status_code == 200, response.content
-        listed = [row["id"] for row in response.json()["result"]]
-        assert listed == [str(tone.config.pk)]
+        listed = {row["id"] for row in response.json()["result"]}
+        assert listed <= {str(tone.config.pk)}
+        assert not listed & {str(made.old_config_id), str(made.new_config_id)}
 
 
 # ─── The sample ──────────────────────────────────────────────────────────────
