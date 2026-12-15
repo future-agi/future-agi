@@ -1075,11 +1075,6 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
 
-For an admin token rotation, set `AGENTCC_ADMIN_TOKEN_PREVIOUS` only in the
-Secret named by `secrets.existingSecret`, or in `secrets.extra` when Helm
-manages the app Secret. Keep it out of all `extraEnvFrom` sources. Remove or
-empty the key and roll the backend and gateway Deployments to end the overlap.
-
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.

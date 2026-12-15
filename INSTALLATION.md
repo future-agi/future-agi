@@ -878,21 +878,16 @@ and moving on. Use the command for your deployment each time:
 
 - **Root `.env` installs:** Set both tokens in the repository-root `.env` and
   run `docker compose up -d` with the install's existing Compose file selection.
-- **Production overlay:** Set both `AGENTCC_ADMIN_TOKEN` and
-  `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the `--env-file`
-  that the production Compose helper reads. The helper passes both tokens to
-  `backend` and `agentcc-gateway`. It reads only a file its owner alone can
-  open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
-  open, run `chmod 600 deploy/.env.production`.
-  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
-  do not delete the entry. An overlap started with the previous token in the
-  repository-root `.env` must move it into `deploy/.env.production` before
-  upgrading: the helper's backend env file overrides the root `.env` and sets
-  the previous token empty. Run the production command from the repository root
+- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
+  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
+  the container environment file for both `backend` and `agentcc-gateway`.
+  The overlay passes the current token from `--env-file`, not the previous one.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
+  do not delete the entry. Run the production command from the repository root
   at every step:
 
   ```bash
-  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  docker compose --env-file deploy/.env.production \
     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
     up -d --no-build --wait --wait-timeout 1200
   ```
