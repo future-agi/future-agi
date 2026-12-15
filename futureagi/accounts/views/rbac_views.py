@@ -1019,51 +1019,98 @@ class InviteCancelAPIView(APIView):
         except InviteGrantRefused as exc:
             return gm.forbidden_response(exc.message)
 
-        invite.status = InviteStatus.CANCELLED
-        invite.save(update_fields=["status"])
+        candidate_user = _account_of_offer(invite)
+        with transaction.atomic():
+            # Canonical lock order (matching OrganizationInvite.accept and
+            # InviteResendAPIView): account row -> invite row -> memberships.
+            locked_user = None
+            if candidate_user is not None:
+                locked_user = (
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk=candidate_user.pk)
+                    .first()
+                )
+            locked_invite = (
+                OrganizationInvite.objects.select_for_update()
+                .filter(pk=invite.pk, organization=organization)
+                .first()
+            )
+            if locked_invite is None or locked_invite.status != InviteStatus.PENDING:
+                return Response(
+                    {"status": False, "message": "This invite is no longer pending."},
+                    status=409,
+                )
+            invite = locked_invite
+            invite.status = InviteStatus.CANCELLED
+            invite.save(update_fields=["status"])
 
-        # Clean up dual-write artifacts: soft-delete the OrganizationMembership
-        # and WorkspaceMembership records created during invite for users who
-        # never activated their account.
-        # BUG-4 fix: soft-delete (not just deactivate) so cancelled invites
-        # don't linger as "Deactivated" entries in the member list.
-        # A deactivated account (inactive after having been active) keeps its
-        # memberships here when this organization turned it off or is its own
-        # organization, so Reactivate can still restore them. Otherwise its
-        # membership here was still waiting on this invite and goes with it.
-        user = _account_of_offer(invite)
-        if user is not None:
-            if not user.is_active and not user.ever_activated:
-                now = timezone.now()
-                # Use _base_manager to bypass soft-delete and workspace filtering
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-                WorkspaceMembership._base_manager.filter(
-                    user=user,
-                    workspace__organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-            elif user.is_active:
-                # An account active in another org that never accepted this
-                # invite: its waiting membership goes too, so a later invite
-                # asks again instead of restoring it.
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                    is_active=False,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=timezone.now())
-            elif user.deactivation_source != str(organization.id):
-                _drop_waiting_membership(user, organization)
+            # Clean up dual-write artifacts: soft-delete the OrganizationMembership
+            # and WorkspaceMembership records created during invite for users who
+            # never activated their account.
+            # A deactivated account (inactive after having been active) keeps its
+            # memberships here when this organization turned it off or is its own
+            # organization, so Reactivate can still restore them. Otherwise its
+            # membership here was still waiting on this invite and goes with it.
+            user = locked_user if locked_user is not None else _account_of_offer(invite)
+            if user is not None:
+                if not user.is_active and not user.ever_activated:
+                    now = timezone.now()
+                    # Use _base_manager to bypass soft-delete and workspace filtering
+                    OrganizationMembership._base_manager.filter(
+                        user=user,
+                        organization=organization,
+                    ).update(is_active=False, deleted=True, deleted_at=now)
+                    WorkspaceMembership._base_manager.filter(
+                        user=user,
+                        workspace__organization=organization,
+                    ).update(is_active=False, deleted=True, deleted_at=now)
+                elif user.is_active:
+                    # An account active in another org that never accepted this
+                    # invite: its waiting membership goes too, so a later invite
+                    # asks again instead of restoring it.
+                    OrganizationMembership._base_manager.filter(
+                        user=user,
+                        organization=organization,
+                        is_active=False,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=timezone.now())
+                elif user.deactivation_source != str(organization.id):
+                    _drop_waiting_membership(user, organization)
+                else:
+                    # Kept inactive membership for a deactivated member: do not
+                    # leave an elevated level stamped by this cancelled invite
+                    # for a later Reactivate to restore.
+                    kept_org = (
+                        OrganizationMembership._base_manager.select_for_update()
+                        .filter(
+                            user=user,
+                            organization=organization,
+                            is_active=False,
+                            deleted=False,
+                        )
+                        .first()
+                    )
+                    if (
+                        kept_org is not None
+                        and invite.level is not None
+                        and invite.level > Level.MEMBER
+                        and kept_org.level_or_legacy >= invite.level
+                    ):
+                        kept_org.level = Level.MEMBER
+                        kept_org.role = Level.to_org_string(Level.MEMBER)
+                        kept_org.save(update_fields=["level", "role"])
 
-        log_audit(
-            organization=organization,
-            action="invite.cancelled",
-            scope="organization",
-            target_id=invite.id,
-            changes={"email": invite.target_email},
-        )
+            invite_id = invite.id
+            target_email = invite.target_email
+            transaction.on_commit(
+                lambda: log_audit(
+                    organization=organization,
+                    action="invite.cancelled",
+                    scope="organization",
+                    target_id=invite_id,
+                    changes={"email": target_email},
+                )
+            )
 
         return gm.success_response({"message": "Invite cancelled."})
 

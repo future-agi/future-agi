@@ -1460,14 +1460,15 @@ class UserRoleUpdateAPIView(APIView):
                     current_ws_id = (
                         str(current_workspace.id) if current_workspace else None
                     )
+                    locked_invite_ids = list(locked.checked_invite_levels)
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
+                        OrganizationInvite.objects.filter(
+                            pk__in=locked_invite_ids,
                             organization=organization,
-                            target_email__iexact=target_user.email,
                             status=InviteStatus.PENDING,
-                        )
-                        .order_by("pk")
+                        ).order_by("pk")
+                        if locked_invite_ids
+                        else ()
                     ):
                         old_invite_level = invite.level or 0
                         clamp_other_entries = (
@@ -1668,14 +1669,15 @@ class UserRoleUpdateAPIView(APIView):
 
                     # A pending invite would otherwise restore its old level for
                     # this workspace when accepted. Other workspaces keep theirs.
+                    locked_invite_ids = list(locked.checked_invite_levels)
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
+                        OrganizationInvite.objects.filter(
+                            pk__in=locked_invite_ids,
                             organization=organization,
-                            target_email__iexact=target_user.email,
                             status=InviteStatus.PENDING,
-                        )
-                        .order_by("pk")
+                        ).order_by("pk")
+                        if locked_invite_ids
+                        else ()
                     ):
                         invite.workspace_access = _merge_invite_workspace_access(
                             existing=invite.workspace_access,
