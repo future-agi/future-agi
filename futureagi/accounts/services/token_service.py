@@ -64,6 +64,7 @@ def _mint_with_row(
     auth_origin=None,
     extra_claims=None,
     refresh_family=None,
+    interactive_auth_at=None,
 ):
     row = AuthToken.objects.create(
         user=user,
@@ -72,6 +73,7 @@ def _mint_with_row(
         refresh_family=refresh_family,
         last_used_at=timezone.now(),
         is_active=True,
+        interactive_auth_at=interactive_auth_at,
     )
     payload = {"user_id": str(user.pk), "id": str(row.pk)}
     if extra_claims:
@@ -95,6 +97,7 @@ def _mint(
     auth_origin=None,
     extra_claims=None,
     refresh_family=None,
+    interactive_auth_at=None,
 ):
     token, _ = _mint_with_row(
         user,
@@ -103,6 +106,7 @@ def _mint(
         auth_origin=auth_origin,
         extra_claims=extra_claims,
         refresh_family=refresh_family,
+        interactive_auth_at=interactive_auth_at,
     )
     return token
 
@@ -114,8 +118,14 @@ def issue_tokens(
     accept_invites=True,
     access_cache_seconds=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
     refresh_cache_seconds=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+    interactive=False,
 ):
-    """Rotate refresh credentials under the same user lock as password changes."""
+    """Rotate refresh credentials under the same user lock as password changes.
+
+    ``interactive`` is True only where this request itself checked the
+    person's password, passkey or second factor: the access row then records
+    that check (``AuthToken.interactive_auth_at``).
+    """
     user = lock_current_user(user)
     if accept_invites:
         accept_pending_invites(user)
@@ -132,6 +142,7 @@ def issue_tokens(
         access_cache_seconds,
         extra_claims={"refresh_id": str(refresh_row.pk)},
         refresh_family=family,
+        interactive_auth_at=timezone.now() if interactive else None,
     )
     return {
         "refresh": refresh_token,
