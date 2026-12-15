@@ -315,10 +315,14 @@ function Show-TelemetryNotice {
   }
   if ($script:TelemetryRenderState -eq 'off') {
     Ok "Telemetry: off in the current Compose configuration ($($offKeys -join ', ')). Containers that read it send nothing."
+    if (-not $NoTelemetry -and $null -eq $env:FUTURE_AGI_TELEMETRY_DISABLED) {
+      Say "  Off by default (nothing is sent). To opt in, set FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false in .env."
+    }
   } else {
     if ($script:TelemetryRenderState -eq 'unknown') {
       Warn "Telemetry: could not read the configuration Docker Compose will use ($cause), so the installer cannot confirm it is off."
       Say "  Check it once the stack runs: $DcText exec $AppService printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
+      Say "  Telemetry is opt-in. If it is on in your configuration:"
     }
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"

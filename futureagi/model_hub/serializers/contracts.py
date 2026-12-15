@@ -1394,6 +1394,18 @@ class ConditionalColumnRequestSerializer(
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
+# Hugging Face models a vector-DB column may embed with (mirrors model serving's
+# approved list so frontend and backend enforce the same allowlist).
+APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
+    {
+        "all-mpnet-base-v2",
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    }
+)
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)
@@ -2245,10 +2257,12 @@ class EvalFeedbackListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     value = serializers.CharField(allow_blank=True)
     explanation = serializers.CharField(allow_blank=True)
+    feedback_improvement = serializers.CharField(allow_blank=True)
     source = serializers.CharField(allow_blank=True)
     source_id = serializers.CharField(allow_blank=True)
     action_type = serializers.CharField(allow_blank=True)
     user_name = serializers.CharField(allow_blank=True)
+    user_id = serializers.CharField(allow_blank=True)
     created_at = serializers.CharField()
     user_eval_metric_id = serializers.CharField(allow_blank=True)
     custom_eval_config_id = serializers.CharField(allow_blank=True)
@@ -3298,6 +3312,7 @@ class ComparePreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     dataset_ids = serializers.ListField(child=serializers.UUIDField())
     dataset_info = serializers.JSONField(required=False, default=dict)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -3579,7 +3594,18 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
 class StartEvalsProcessRequestSerializer(serializers.Serializer):
     user_eval_ids = serializers.ListField(child=serializers.UUIDField())
     experiment_id = serializers.UUIDField(required=False)
-    failed_only = serializers.BooleanField(required=False, default=False)
+    failed_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Retry only failed cells. Requires experiment_id when true.",
+    )
+
+    def validate(self, attrs):
+        if attrs.get("failed_only") and not attrs.get("experiment_id"):
+            raise serializers.ValidationError(
+                {"failed_only": "experiment_id is required when failed_only is true."}
+            )
+        return attrs
 
 
 class StopUserEvalRequestSerializer(serializers.Serializer):
@@ -3591,6 +3617,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(required=False, allow_blank=True)
     protect_flash = serializers.BooleanField(required=False, default=False)
 

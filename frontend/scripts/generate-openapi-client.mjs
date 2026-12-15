@@ -57,15 +57,19 @@ function collectDefinitionRefs(obj, refs = new Set()) {
   return refs;
 }
 
-function resolveTransitiveDefinitions(allDefinitions, refs) {
+export function resolveTransitiveDefinitions(allDefinitions, refs) {
   const allRefs = new Set(refs);
+  const missingRefs = new Set();
   let changed = true;
   while (changed) {
     changed = false;
     for (const ref of [...allRefs]) {
       const name = ref.replace("#/definitions/", "");
       const definition = allDefinitions[name];
-      if (!definition) continue;
+      if (!definition) {
+        missingRefs.add(ref);
+        continue;
+      }
       const nestedRefs = collectDefinitionRefs(definition);
       for (const nestedRef of nestedRefs) {
         if (!allRefs.has(nestedRef)) {
@@ -74,6 +78,12 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
         }
       }
     }
+  }
+  if (missingRefs.size > 0) {
+    const missingList = [...missingRefs].sort().join(", ");
+    throw new Error(
+      `Dangling OpenAPI $ref definition(s) in swagger.json: ${missingList}`,
+    );
   }
   return allRefs;
 }
@@ -228,6 +238,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixRecheckSpec: [],
   AgentFixRecheckPreview: [],
   AgentFixNotify: [],
+  // An undecided design has no agent_type yet.
+  AgentFixListEnvironment: [],
   AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
@@ -383,6 +395,9 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // RL access attempts: a "train my model" episode has no trainer session, and an
+  // attempt still running has no reward, end or grading yet.
+  RlAccessSession: [],
 };
 
 function hasNullableFields(name) {
@@ -539,6 +554,10 @@ function normalizeManagementSpec(spec) {
           // Only an agent whose model is set by a setting has one, so most send null;
           // a setting found with no line sends null path and line.
           name === "StoredModelSource" ||
+          // Only source agents carry tool-binding verdicts, and entries without a
+          // source location send null path and line.
+          name === "StoredToolBinding" ||
+          name === "StoredToolBindingEntry" ||
           // Every non-ready source state sends kind and the ids as explicit null.
           name === "EvalLogSourceNavigation" ||
           // A log row sends explicit null for ids its source does not have.

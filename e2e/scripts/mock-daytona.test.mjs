@@ -59,6 +59,87 @@ test('Daytona journals direct and session commands by job without claiming guest
   assert.equal((await (await fetch(base + '/journal')).json()).journal.length, 3);
 });
 
+test('Daytona serves guest_files capped_file_head commands over process/execute', async (t) => {
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url), env: { ...process.env, PORT: String(port) }, stdio: 'pipe',
+  });
+  let errors = '';
+  child.stderr.on('data', (data) => { errors += data; });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch {
+      assert.ok(attempt < 100, errors || 'mock did not start'); await delay(25);
+    }
+  }
+  const post = async (path, data) => {
+    const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const cappedReadCmd = (quotedPath, limit) => (
+    `test -f ${quotedPath} || { test -e ${quotedPath} || test -L ${quotedPath} || { `
+    + `d=/work/reading; while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; `
+    + `test -d "$d" && test -x "$d" && { e=$(LC_ALL=C ls -d -- ${quotedPath} 2>&1 >/dev/null); `
+    + `case "$e" in *': No such file or directory') echo futureagi-path-absent; exit 1;; esac; }}; }; exit 2; }; `
+    + `t=$(mktemp) || exit 2; head -c ${limit + 1} ${quotedPath} >"$t" 2>/dev/null; s=$?; `
+    + `wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; test "$s" -eq 0 && test "$b" -eq 0 || exit 2`
+  );
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-read' } });
+
+  // Present fixture file returns exact byte count + base64 body.
+  const scanRes = await post(`/toolbox/${box.id}/process/execute`, {
+    command: cappedReadCmd('/work/reading/agents.json', 262144),
+  });
+  assert.equal(scanRes.exitCode, 0);
+  const [scanCount, ...scanB64] = scanRes.result.split('\n');
+  assert.match(scanCount, /^[0-9]+$/);
+  const scanBody = Buffer.from(scanB64.join(''), 'base64');
+  assert.equal(scanBody.length, Number(scanCount));
+  assert.equal(JSON.parse(scanBody.toString('utf8')).status, 'found');
+
+  // Limit + 1 truncation lets guest_files detect files larger than the cap.
+  const truncatedRes = await post(`/toolbox/${box.id}/process/execute`, {
+    command: cappedReadCmd('/work/reading/agents.json', 4),
+  });
+  assert.equal(truncatedRes.exitCode, 0);
+  const [truncCount, ...truncB64] = truncatedRes.result.split('\n');
+  assert.equal(Number(truncCount), 5);
+  assert.equal(Buffer.from(truncB64.join(''), 'base64').length, 5);
+
+  // Uploaded command id file is returned via capped_file_head as well.
+  const form = new FormData();
+  form.append('files[0].path', '/run/futureagi/entrypoint-command-id');
+  form.append('files[0].file', new Blob(['cmd-12345']), 'entrypoint-command-id');
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+  const cmdIdRes = await post(`/toolbox/${box.id}/process/execute`, {
+    command: cappedReadCmd('/run/futureagi/entrypoint-command-id', 1024),
+  });
+  assert.equal(cmdIdRes.exitCode, 0);
+  const [cmdCount, ...cmdB64] = cmdIdRes.result.split('\n');
+  assert.equal(Number(cmdCount), 9);
+  assert.equal(Buffer.from(cmdB64.join(''), 'base64').toString('utf8'), 'cmd-12345');
+
+  // Absent file reports the exact PROBE_ABSENT sentinel with exit code 1.
+  const missingRes = await post(`/toolbox/${box.id}/process/execute`, {
+    command: cappedReadCmd('/work/reading/failure.json', 65536),
+  });
+  assert.equal(missingRes.exitCode, 1);
+  assert.equal(missingRes.result.trim(), 'futureagi-path-absent');
+
+  // Single-quoted path with spaces and escaped quotes is unquoted cleanly.
+  const quotedMissingRes = await post(`/toolbox/${box.id}/process/execute`, {
+    command: cappedReadCmd("'/work/reading/no such '\"'\"'file.json'", 65536),
+  });
+  assert.equal(quotedMissingRes.exitCode, 1);
+  assert.equal(quotedMissingRes.result.trim(), 'futureagi-path-absent');
+});
+
 const canonical = (value) => JSON.stringify(value, (_, child) => child && typeof child === 'object' && !Array.isArray(child)
   ? Object.fromEntries(Object.keys(child).sort().map((key) => [key, child[key]])) : child);
 function unpack(name) {

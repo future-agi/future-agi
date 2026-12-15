@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-todo"
+version: "1.0.0"
+name: "Microsoft To Do"
+description: "Manage Microsoft To Do task lists and personal action items via Microsoft Graph REST API v1.0."
+vendor:
+  name: "Microsoft To Do"
+  domains:
+    - "graph.microsoft.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "productivity"
+  - "task-management"
+tags:
+  - "productivity"
+  - "task-management"
+docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

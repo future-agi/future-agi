@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sketchfab"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sketchfab/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Sketchfab API key"
+      help: "API credential from your Sketchfab developer settings."
+      helpUrl: "https://sketchfab.com/developers/data-api/v3"
+  verify:
+    tool: "list_models_3d"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://sketchfab.com/developers/data-api/v3"
+    format: "openapi-3"
+    sha256: "cee15b2c31dfbcfc9b87ffcd3d5c6812d1c0aab841400fc9018b89f6cf686a50"
+    licence: "Vendor API specification at sketchfab.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://sketchfab.com/developers/data-api/v3"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

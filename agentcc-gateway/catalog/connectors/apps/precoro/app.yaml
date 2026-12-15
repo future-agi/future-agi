@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "precoro"
+version: "1.0.0"
+name: "Precoro"
+description: "Centralized procurement platform automating PR approvals, PO dispatch, 3-way matching, and budgets."
+vendor:
+  name: "Precoro"
+  domains:
+    - "precoro.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "ap-automation"
+  - "smb"
+tags:
+  - "precoro"
+  - "requisitions"
+  - "three-way-match"
+  - "suppliers"
+docsUrl: "https://developers.precoro.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.precoro.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

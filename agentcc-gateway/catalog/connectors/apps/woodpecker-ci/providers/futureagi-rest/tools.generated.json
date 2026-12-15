@@ -1,0 +1,764 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://woodpecker-ci.org/docs/usage/api",
+    "sha256": "c3320a267845449a6dd6f0402ac9bb35b30f5e4a6f86694b03e5dc19e36c1787"
+  },
+  "tools": [
+    {
+      "name": "list_wp_pipelines",
+      "title": "List Woodpecker CI wp pipelines",
+      "description": "Retrieve a paginated list of wp pipelines from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_pipeline",
+      "title": "Get Woodpecker CI wp pipeline",
+      "description": "Fetch full details for one Woodpecker CI wp pipeline by pipeline_num.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/pipelines/{pipeline_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "pipeline_num": {
+            "type": "string",
+            "description": "Woodpecker CI wp pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "pipeline_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_pipeline",
+      "title": "Create Woodpecker CI wp pipeline",
+      "description": "Create a new wp pipeline record in Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{repo_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch name"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Pipeline input variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_secrets",
+      "title": "List Woodpecker CI wp secrets",
+      "description": "Retrieve a paginated list of wp secrets from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_secret",
+      "title": "Get Woodpecker CI wp secret",
+      "description": "Fetch full details for one Woodpecker CI wp secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Woodpecker CI wp secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_secret",
+      "title": "Create Woodpecker CI wp secret",
+      "description": "Create a new wp secret record in Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{repo_id}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret payload"
+          },
+          "events": {
+            "type": "array",
+            "description": "Permitted trigger events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "name",
+          "value",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wp_secret",
+      "title": "Update Woodpecker CI wp secret",
+      "description": "Update fields on an existing Woodpecker CI wp secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/repos/{repo_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Woodpecker CI wp secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret payload"
+          },
+          "events": {
+            "type": "array",
+            "description": "Permitted trigger events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wp_secret",
+      "title": "Delete Woodpecker CI wp secret",
+      "description": "Permanently delete a wp secret from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{repo_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Woodpecker CI wp secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_crons",
+      "title": "List Woodpecker CI wp crons",
+      "description": "Retrieve a paginated list of wp crons from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/cron"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp crons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_cron",
+      "title": "Get Woodpecker CI wp cron",
+      "description": "Fetch full details for one Woodpecker CI wp cron by cron_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/cron/{cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "cron_id": {
+            "type": "string",
+            "description": "Woodpecker CI wp cron identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_cron",
+      "title": "Create Woodpecker CI wp cron",
+      "description": "Create a new wp cron record in Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{repo_id}/cron"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cron label"
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Cron spec"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "name",
+          "schedule",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wp_cron",
+      "title": "Delete Woodpecker CI wp cron",
+      "description": "Permanently delete a wp cron from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/repos/{repo_id}/cron/{cron_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "cron_id": {
+            "type": "string",
+            "description": "Woodpecker CI wp cron identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "cron_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_agents",
+      "title": "List Woodpecker CI wp agents",
+      "description": "Retrieve a paginated list of wp agents from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_agent",
+      "title": "Get Woodpecker CI wp agent",
+      "description": "Fetch full details for one Woodpecker CI wp agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Woodpecker CI wp agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_agent",
+      "title": "Create Woodpecker CI wp agent",
+      "description": "Create a new wp agent record in Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "CI agent name"
+          },
+          "no_schedule": {
+            "type": "boolean",
+            "description": "Drain agent flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wp_agent",
+      "title": "Delete Woodpecker CI wp agent",
+      "description": "Permanently delete a wp agent from Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Woodpecker CI wp agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_wp_pipeline",
+      "title": "Approve Woodpecker CI pipeline",
+      "description": "Approve a gated external pull request pipeline in Woodpecker CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{repo_id}/pipelines/{pipeline_num}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "pipeline_num": {
+            "type": "integer",
+            "description": "Pipeline number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "pipeline_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_wp_pipeline",
+      "title": "Cancel Woodpecker CI pipeline",
+      "description": "Abort all active steps in a Woodpecker CI pipeline run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/repos/{repo_id}/pipelines/{pipeline_num}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "pipeline_num": {
+            "type": "integer",
+            "description": "Pipeline number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "pipeline_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_wp_step_logs",
+      "title": "Fetch Woodpecker step logs",
+      "description": "Download structured console logs for a single pipeline step.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/repos/{repo_id}/logs/{pipeline_num}/{step_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "pipeline_num": {
+            "type": "integer",
+            "description": "Pipeline number"
+          },
+          "step_id": {
+            "type": "integer",
+            "description": "Step ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.woodpecker-ci.org",
+        "required": [
+          "repo_id",
+          "pipeline_num",
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

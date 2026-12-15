@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "auth0"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/auth0/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      prefix: "Bearer "
+      label: "Auth0 API credential"
+      help: "Credential from your Auth0 developer dashboard."
+      helpUrl: "https://auth0.com/docs/api/management/v2"
+    - in: "header"
+      name: "X-Auth0-Tenant-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "auth0.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-tenant.us.auth0.com"
+      label: "Auth0 tenant domain"
+      help: "Your Auth0 tenant URL under auth0.com, e.g. https://your-tenant.us.auth0.com."
+      helpUrl: "https://auth0.com/docs/api/management/v2"
+  verify:
+    tool: "list_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://auth0.com/docs/api/management/v2"
+    format: "openapi-3"
+    sha256: "ff6b373ed004e4a633b7b356200e21bc6f05efe1b96e3c25abb11939c2475674"
+    licence: "Vendor API specification at auth0.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://auth0.com/docs/api/management/v2"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
