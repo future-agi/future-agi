@@ -44,7 +44,7 @@ def test_history_is_the_newest_thirty_in_chronological_order(
 
     assert loaded.id == conversation.id
     assert [m["content"] for m in history] == [f"m{i}" for i in range(10, 40)]
-    assert set(history[0]) == {"role", "content", "tool_calls"}
+    assert set(history[0]) == {"role", "content", "tool_calls", "files"}
 
 
 @pytest.mark.django_db(transaction=True)

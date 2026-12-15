@@ -20,6 +20,8 @@ import (
 //   - message.content (string) → single text content block
 //   - message.tool_calls[]     → tool_use content blocks (after text)
 //   - message.thinking_blocks  → thinking content blocks at START of content[]
+//   - message.reasoning_content is ignored (thinking_unsupported on requests),
+//     including by ResponseFromCanonicalWithMapping; never fold it into text
 //   - finish_reason reverse-mapped (stop→end_turn, etc.)
 //   - usage: prompt_tokens→input_tokens, completion_tokens→output_tokens
 //   - truncated tool names restored from Extra["tool_name_mapping"]
@@ -113,7 +115,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
 	// usage.
-	usage := responseUsage(resp.Usage)
+	usage := dialectUsage(resp.Usage)
 
 	// Response ID.
 	id := resp.ID
@@ -197,7 +199,7 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
-	usage := responseUsage(resp.Usage)
+	usage := dialectUsage(resp.Usage)
 
 	id := resp.ID
 	if id == "" {
@@ -227,6 +229,7 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 //	invalid_request  → invalid_request_error
 //	authentication   → authentication_error
 //	permission       → permission_error
+//	payment_required → billing_error
 //	not_found        → not_found_error
 //	rate_limit       → rate_limit_error
 //	api_error        → api_error
@@ -236,6 +239,11 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 //	<anything else>  → api_error
 //
 // The gateway's error code, when it has one, is sent as error.code.
+// Credentials in a URL in the message are redacted, as the native writer
+// (anthropicfmt) redacts them: callers pass raw err.Error() text here. The
+// code can be an upstream's own text too, so a credential in a URL in it is
+// redacted the same way, as models.WriteError and anthropicfmt redact it; a
+// code with no credential in it, the gateway's own included, is unchanged.
 func (t *Translator) ErrorFromCanonical(err *models.APIError) (statusCode int, body []byte, contentType string) {
 	anthType := gatewayTypeToAnthropic(err.Type)
 	// The gateway's own timeout is always a 504. An upstream's gateway_timeout
@@ -249,7 +257,7 @@ func (t *Translator) ErrorFromCanonical(err *models.APIError) (statusCode int, b
 		Error: ErrorDetail{
 			Type:    anthType,
 			Message: models.RedactForCaller(err.Message),
-			Code:    err.Code,
+			Code:    models.RedactForCaller(err.Code),
 		},
 	}
 
@@ -275,10 +283,16 @@ func gatewayTypeToAnthropic(t string) string {
 		return "authentication_error"
 	case models.ErrTypePermission: // "permission_error"
 		return "permission_error"
+	case models.ErrTypePaymentRequired: // "payment_required": a 402
+		return "billing_error"
+	case models.ErrTypeGuardrail: // "guardrail_error": a refusal, 403
+		return "permission_error"
 	case models.ErrTypeNotFound: // "not_found"
 		return "not_found_error"
 	case models.ErrTypeRateLimit: // "rate_limit_error"
 		return "rate_limit_error"
+	case models.ErrTypeInsufficientQuota: // a budget block, 429
+		return "insufficient_quota"
 	case "api_error":
 		return "api_error"
 	case "overloaded_error":
@@ -300,11 +314,13 @@ func anthropicStatusForType(t string) int {
 		return http.StatusBadRequest
 	case "authentication_error":
 		return http.StatusUnauthorized
+	case "billing_error":
+		return http.StatusPaymentRequired
 	case "permission_error":
 		return http.StatusForbidden
 	case "not_found_error":
 		return http.StatusNotFound
-	case "rate_limit_error":
+	case "rate_limit_error", "insufficient_quota":
 		return http.StatusTooManyRequests
 	case "overloaded_error":
 		return http.StatusServiceUnavailable
@@ -340,7 +356,7 @@ func reverseMapFinishReason(openaiReason string) string {
 }
 
 // extractThinkingBlocks reads the ThinkingBlocks field added to models.Message
-// (TH-4322) and converts each entry to an Anthropic thinking content block.
+// and converts each entry to an Anthropic thinking content block.
 // Returns nil if absent or empty.
 func extractThinkingBlocks(msg *models.Message) []ContentBlock {
 	if len(msg.ThinkingBlocks) == 0 {
@@ -386,26 +402,47 @@ func reverseMapFinishReasonForStream(openaiReason string) string {
 	return reverseMapFinishReason(openaiReason)
 }
 
-// responseUsage turns the gateway's usage into Anthropic's. Anthropic counts
-// tokens read from and written to cache apart from input_tokens, so both move
-// out of the prompt count: input_tokens + cache_read_input_tokens +
-// cache_creation_input_tokens is always the prompt count. A missing,
-// unreadable or negative cached count is zero, and a count above what is left
-// of the prompt is cut to it. A zero read count is left out, not stated.
-func responseUsage(u *models.Usage) ResponseUsage {
+// dialectUsage renders canonical usage in Anthropic's dialect. Canonical
+// prompt_tokens include the cache reads (prompt_tokens_details.cached_tokens)
+// and writes (cache_write_tokens), as OpenAI's do; Anthropic's input_tokens
+// count only the input after the last cache breakpoint, with the reads and
+// writes reported apart. A usage whose cache tokens exceed
+// prompt_tokens is already exclusive, so prompt_tokens stays the input.
+func dialectUsage(u *models.Usage) ResponseUsage {
 	if u == nil {
 		return ResponseUsage{}
 	}
-	reads := min(max(0, u.CachedTokens()), max(0, u.PromptTokens))
-	writes := min(max(0, u.CacheCreationInputTokens), max(0, u.PromptTokens-reads))
-	usage := ResponseUsage{
-		InputTokens:              u.PromptTokens - reads - writes,
+	d := u.PromptDetails
+	fromRawJSON := false
+	if d.CachedTokens == 0 && d.CacheWriteTokens == 0 && u.PromptTokensDetails != nil {
+		var raw models.PromptTokensDetails
+		if json.Unmarshal(*u.PromptTokensDetails, &raw) == nil {
+			d = raw
+			fromRawJSON = true
+		}
+	}
+	cached := d.CachedTokens
+	if cached < 0 {
+		cached = 0
+	}
+	input := u.PromptTokens
+	if fromRawJSON && d.CacheWriteTokens == 0 {
+		if cached > input {
+			cached = input
+		}
+		input -= cached
+	} else if cache := cached + d.CacheWriteTokens; cache > 0 && cache <= input {
+		input -= cache
+	}
+	var cacheRead *int
+	if cached > 0 {
+		v := cached
+		cacheRead = &v
+	}
+	return ResponseUsage{
+		InputTokens:              input,
 		OutputTokens:             u.CompletionTokens,
-		CacheCreationInputTokens: writes,
-		CacheCreation:            u.CacheCreation,
+		CacheReadInputTokens:     cacheRead,
+		CacheCreationInputTokens: d.CacheWriteTokens,
 	}
-	if reads > 0 {
-		usage.CacheReadInputTokens = &reads
-	}
-	return usage
 }

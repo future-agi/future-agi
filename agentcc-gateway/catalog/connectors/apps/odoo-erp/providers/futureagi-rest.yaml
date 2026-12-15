@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "odoo-erp"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/odoo-erp/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Odoo ERP API key"
+      help: "API credential from your Odoo ERP developer settings."
+      helpUrl: "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html"
+  verify:
+    tool: "list_odoo_acct_moves"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html"
+    format: "openapi-3"
+    sha256: "4a9187faceb4ce8404302fef55f15dd8a136cfd30b779ec4682fe69c399f1527"
+    licence: "Vendor API specification at odoo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

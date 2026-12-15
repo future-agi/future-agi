@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "humaans"
+version: "1.0.0"
+name: "Humaans"
+description: "Modern HRIS foundation for fast-growing teams managing onboarding and comp."
+vendor:
+  name: "Humaans"
+  domains:
+    - "humaans.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "people-ops"
+  - "onboarding"
+tags:
+  - "humaans"
+  - "people-ops"
+  - "compensations"
+  - "time-away"
+docsUrl: "https://docs.humaans.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.humaans.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

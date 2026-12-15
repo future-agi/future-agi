@@ -30,7 +30,7 @@ from agentcc.services.config_push import (
 from agentcc.views import org_config_bulk as bulk
 from integrations.services.credentials import CredentialManager
 
-ADMIN_TOKEN = "agentcc-admin-secret"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 BULK_URL = "/agentcc/org-configs/bulk/"
 PUSH_LOGGER = "agentcc.services.config_push.logger"
 

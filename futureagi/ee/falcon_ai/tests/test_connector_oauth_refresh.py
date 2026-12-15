@@ -53,12 +53,17 @@ def remote(monkeypatch):
         if method == "notifications/initialized":
             return httpx.Response(202)
         state["mcp_authorization"].append(request.headers.get("authorization"))
+        result_body = (
+            {"tools": []}
+            if method == "tools/list"
+            else {"content": [{"type": "text", "text": "ok"}]}
+        )
         return httpx.Response(
             200,
             json={
                 "jsonrpc": "2.0",
                 "id": body.get("id"),
-                "result": {"content": [{"type": "text", "text": "ok"}]},
+                "result": result_body,
             },
         )
 
@@ -251,10 +256,10 @@ def test_refresh_losing_to_a_newer_sign_in_sends_no_headerless_call(
     """A newer sign-in replaces the refresh token while the refresh request
     runs. The refresh saves nothing and the tool call answers that the
     connector changed: no MCP request goes out, with or without a token."""
-    real_post_json = oauth_client.outbound.post_json
+    real_request_json = oauth_client._bounded_request_json
 
-    def post_json_then_sign_in_again(*args, **kwargs):
-        answer = real_post_json(*args, **kwargs)
+    def request_json_then_sign_in_again(*args, **kwargs):
+        answer = real_request_json(*args, **kwargs)
         MCPConnector.no_workspace_objects.filter(pk=expired_connector.pk).update(
             oauth_access_token=oauth_client._encode_token("signed-in-access"),
             oauth_refresh_token=oauth_client._encode_token("signed-in-refresh"),
@@ -262,7 +267,7 @@ def test_refresh_losing_to_a_newer_sign_in_sends_no_headerless_call(
         return answer
 
     monkeypatch.setattr(
-        oauth_client.outbound, "post_json", post_json_then_sign_in_again
+        oauth_client, "_bounded_request_json", request_json_then_sign_in_again
     )
 
     result = async_to_sync(MCPConnectorProxy().execute_tool)(

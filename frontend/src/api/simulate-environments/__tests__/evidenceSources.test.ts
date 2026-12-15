@@ -17,17 +17,21 @@ vi.mock("src/utils/axios", () => ({
 
 import {
   EVIDENCE_REQUEST_TIMEOUT_MS,
+  importedSourcesKey,
   useEvidenceImports,
 } from "../evidenceImports";
 import {
+  importedDatasetRowsKey,
   useErrorFeedEvidenceSources,
   useErrorFeedIssueSituations,
   useFailingCaseEvidenceSources,
+  useImportedDatasetRows,
   useImportedEvidenceSources,
 } from "../evidenceSources";
 
 const ENV_ID = "11111111-1111-1111-1111-111111111111";
 const PROJECT_ID = "33333333-3333-3333-3333-333333333333";
+const DATASET_ID = "44444444-4444-4444-4444-444444444444";
 
 function createWrapper(retry: boolean | number = false) {
   const client = new QueryClient({
@@ -129,6 +133,57 @@ describe("evidence read hooks signal and timeout forwarding", () => {
         signal: expect.any(AbortSignal),
         timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       },
+    );
+  });
+
+  it("asks for a dataset's held rows by dataset_id alone, and reads them again when an import write refreshes the imported sources", async () => {
+    mockAxios.get.mockResolvedValueOnce({
+      data: { statuses: { r1: "added" }, truncated: false, limit: 2000 },
+    });
+    // Read again after the write: more than the answer's limit, so cut short.
+    mockAxios.get.mockResolvedValueOnce({
+      data: { statuses: { r1: "added" }, truncated: true, limit: 2000 },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => useImportedDatasetRows(ENV_ID, DATASET_ID),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual({
+      statuses: { r1: "added" },
+      truncated: false,
+      limit: 2000,
+    });
+    expect(mockAxios.get).toHaveBeenCalledTimes(1);
+    expect(mockAxios.get).toHaveBeenCalledWith(
+      `/simulate/api/harness-environments/${ENV_ID}/evidence-sources/imported/`,
+      {
+        params: { dataset_id: DATASET_ID },
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      },
+    );
+
+    expect(
+      client.getQueryData(importedDatasetRowsKey(ENV_ID, DATASET_ID)),
+    ).toEqual(result.current.data);
+
+    // The key evidenceImports.js and evidenceReview.ts refresh after a write.
+    await client.invalidateQueries({ queryKey: importedSourcesKey(ENV_ID) });
+    await waitFor(() => expect(mockAxios.get).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(result.current.data).toEqual({
+        statuses: { r1: "added" },
+        truncated: true,
+        limit: 2000,
+      }),
     );
   });
 

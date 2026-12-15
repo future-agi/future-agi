@@ -51,6 +51,8 @@ class EvalTextLLM:
         fewshots=None,
         is_audio=False,
         knowledge_base_id=None,
+        organization_id=None,
+        workspace_id=None,
     ):
         if fewshots is None:
             fewshots = []
@@ -71,6 +73,8 @@ class EvalTextLLM:
         self.check_internet = False
         self.is_audio = is_audio
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         if self.check_internet:
             self.online_llm = LLM(
                 is_judge=True,
@@ -197,24 +201,39 @@ class EvalTextLLM:
         # Jinja2 handles all variable substitution - no need for .format()
         prompt = template.render(**params)
         if self.knowledge_base_id:
+            from tfc.utils.storage import resolve_owned_kb_id
+
+            owned_kb_id = resolve_owned_kb_id(
+                self.knowledge_base_id,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
+            )
+        else:
+            owned_kb_id = None
+        if owned_kb_id is not None:
             try:
                 extra_knowledge = []
-                urls = get_file_from_s3(str(self.knowledge_base_id))
-                if urls:
+                files = get_file_from_s3(
+                    str(owned_kb_id),
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                )
+                if files:
                     extra_knowledge.append(
                         {
                             "type": "text",
                             "text": f"Additional documents supplied as Knowledge Base by the user: ",
                         }
                     )
-                for url in urls:
-                    # Get the file format from the URL
+                for key, signed_url in files:
+                    # Get the file format from the object key; the model reads
+                    # the file through the short-lived signed URL.
                     file_format = (
-                        mimetypes.guess_type(url)[0] or "application/octet-stream"
+                        mimetypes.guess_type(key)[0] or "application/octet-stream"
                     )
                     google_file = {
                         "type": "file",
-                        "file": {"file_id": url, "format": file_format},
+                        "file": {"file_id": signed_url, "format": file_format},
                     }
                     extra_knowledge.append(google_file)
 
@@ -235,7 +254,7 @@ class EvalTextLLM:
                             text_inputs.append(value)
                 try:
                     metadata = indexer.get_data_subset_kb_id(
-                        text_inputs, self.knowledge_base_id
+                        text_inputs, str(owned_kb_id)
                     )
                     if metadata:
                         # Handle both single metadata item and list of metadata items

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "signifyd"
+version: "1.0.0"
+name: "Signifyd"
+description: "Commerce protection platform offering fraud guarantee, chargeback recovery, and policy defense."
+vendor:
+  name: "Signifyd"
+  domains:
+    - "signifyd.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fraud-prevention"
+  - "payments"
+  - "ecommerce"
+tags:
+  - "signifyd"
+  - "chargeback-protection"
+  - "returns"
+docsUrl: "https://developer.signifyd.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.signifyd.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

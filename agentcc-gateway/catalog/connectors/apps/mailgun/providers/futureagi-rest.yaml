@@ -1,0 +1,85 @@
+# FutureAGI's own Mailgun connector: the agentcc-connectors runtime serves these
+# tools over MCP and calls the Mailgun API host the customer's region names
+# (https://api.mailgun.net or https://api.eu.mailgun.net) with HTTP Basic auth,
+# user "api" and the customer's API key as the password. Tools are generated
+# from the OpenAPI document Mailgun publishes in its mailgun-mcp-server
+# repository (src/openapi.yaml) and the curated overlay beside this file
+# (providers/futureagi-rest/tools.yaml).
+# Vendor pages (fetched 2026-11-22, saved under /tmp/b21/mailgun/), sha256:
+#   docs/mg-auth.html (documentation.mailgun.com .../api-reference/mg-auth)
+#                                0e7bc48113c2cb9739f61f45acf6b753945c7c47890eb1dae6ba52427d3f99a8
+#   docs/overview.html (.../api-reference/api-overview, US and EU base URLs)
+#                                bd815aa93568c7a56cc4e7cc89a37d15cb781ab7d05b64740a8fb61c3a333f61
+#   spec/openapi.yaml (spec)     ae7f7e941e53fb65a95562cecfc7158a2278b2ada5dd6edefb99b8abc0b7c370
+# The spec is pinned at commit 3e639097c17f8a8aee694577d422286f1b2e3972 of
+# mailgun/mailgun-mcp-server (Apache-2.0 repository, vendor-published). It is a
+# weaker source than a spec served from Mailgun's docs site, which offers no
+# stable download. Its servers match the base URLs on the overview page.
+# send_message sends a message with the messages POST as a form
+# (application/x-www-form-urlencoded, which Mailgun accepts for a message with
+# no attachment); it asks before it runs. Attachments are not offered.
+schema: "connector-manifest/v1#provider"
+app: mailgun
+id: futureagi-rest
+version: 1.1.4
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/mailgun/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-Mailgun-API-Key
+      secret: true
+      basicUser: api
+      label: API key
+      help: "Your Mailgun private API key, from the API security page of the Mailgun dashboard."
+      helpUrl: https://documentation.mailgun.com/docs/mailgun/api-reference/mg-auth
+    - in: header
+      name: X-Mailgun-API-URL
+      secret: false
+      source: customer
+      kind: host_selector
+      hosts: [api.mailgun.net, api.eu.mailgun.net]
+      hostLabels: { api.mailgun.net: US, api.eu.mailgun.net: EU }
+      hostMatch: exact
+      label: Region
+      help: "The region your sending domain was created in."
+      helpUrl: https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview
+  verify: { tool: list_domains }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/mailgun/mailgun-mcp-server/3e639097c17f8a8aee694577d422286f1b2e3972/src/openapi.yaml
+    format: openapi-3
+    sha256: ae7f7e941e53fb65a95562cecfc7158a2278b2ada5dd6edefb99b8abc0b7c370
+    licence: Apache-2.0 (repository licence; the spec is published by the vendor inside it)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://documentation.mailgun.com/docs/mailgun/api-reference/mg-auth
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://documentation.mailgun.com/docs/mailgun/api-reference/mg-auth
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]
