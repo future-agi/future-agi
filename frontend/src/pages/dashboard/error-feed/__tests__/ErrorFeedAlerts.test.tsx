@@ -54,9 +54,9 @@ const expectRestoredDraft = () => {
   expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent(
     "Checkout bot",
   );
-  expect(screen.getByRole("combobox", { name: "Issue event" })).toHaveTextContent(
-    "Occurrence count crosses a threshold",
-  );
+  expect(
+    screen.getByRole("combobox", { name: "Issue event" }),
+  ).toHaveTextContent("Occurrence count crosses a threshold");
   expect(
     screen.getByRole("spinbutton", { name: "Occurrence threshold" }),
   ).toHaveValue(5);
@@ -71,9 +71,9 @@ const expectRestoredDraft = () => {
   );
   expect(screen.getByText("Timeout")).toBeVisible();
   expect(screen.getByText("Payment")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Notify at most" })).toHaveTextContent(
-    "Once per issue every 15 minutes",
-  );
+  expect(
+    screen.getByRole("combobox", { name: "Notify at most" }),
+  ).toHaveTextContent("Once per issue every 15 minutes");
 };
 
 const expectBlankForm = () => {
@@ -121,7 +121,9 @@ describe("Error Feed alert draft after Slack connection (unit)", () => {
 
     renderPage();
 
-    expect(screen.queryByText("Create Error Feed alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Create Error Feed alert"),
+    ).not.toBeInTheDocument();
     expectBlankForm();
   });
 
@@ -135,7 +137,9 @@ describe("Error Feed alert draft after Slack connection (unit)", () => {
     // Even revisiting the OAuth return URL must not replay a consumed draft.
     renderPage();
 
-    expect(screen.queryByText("Create Error Feed alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Create Error Feed alert"),
+    ).not.toBeInTheDocument();
     expectBlankForm();
   });
 
@@ -145,7 +149,9 @@ describe("Error Feed alert draft after Slack connection (unit)", () => {
 
     renderPage();
 
-    expect(screen.queryByText("Create Error Feed alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Create Error Feed alert"),
+    ).not.toBeInTheDocument();
     expectBlankForm();
     const pending = sessionStorage.getItem(DRAFT_KEY);
     expect(pending).not.toBeNull();
@@ -157,7 +163,9 @@ describe("Error Feed alert draft after Slack connection (unit)", () => {
 
     renderPage();
 
-    expect(screen.queryByText("Create Error Feed alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Create Error Feed alert"),
+    ).not.toBeInTheDocument();
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expectBlankForm();
   });

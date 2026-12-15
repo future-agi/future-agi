@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "payoneer"
+version: "1.0.0"
+name: "Payoneer"
+description: "Global mass payout and cross-border B2B disbursement platform serving 190+ countries."
+vendor:
+  name: "Payoneer"
+  domains:
+    - "payoneer.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payouts"
+  - "cross-border"
+  - "fintech"
+tags:
+  - "payoneer"
+  - "mass-payouts"
+  - "contractors"
+  - "fx"
+docsUrl: "https://developer.payoneer.com/docs/mass-payouts-and-services.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.payoneer.com/docs/mass-payouts-and-services.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eight-by-eight"
+version: "1.0.0"
+name: "8x8"
+description: "Global cloud communications and CPaaS API for programmable SMS, voice, OTP verify, and chat."
+vendor:
+  name: "8x8"
+  domains:
+    - "8x8.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "ucaas"
+  - "voice-sms"
+tags:
+  - "sms"
+  - "voice"
+  - "otp"
+  - "cpaas"
+docsUrl: "https://developer.8x8.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.8x8.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

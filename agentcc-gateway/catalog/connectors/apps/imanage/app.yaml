@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "imanage"
+version: "1.0.0"
+name: "iManage Work"
+description: "Enterprise legal document and email management system with matter workspaces and ethical walls."
+vendor:
+  name: "iManage"
+  domains:
+    - "imanage.com"
+    - "cloudimanage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-dms"
+  - "documents"
+  - "governance"
+tags:
+  - "imanage"
+  - "work-10"
+  - "workspaces"
+  - "ethical-walls"
+docsUrl: "https://docs.imanage.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.imanage.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

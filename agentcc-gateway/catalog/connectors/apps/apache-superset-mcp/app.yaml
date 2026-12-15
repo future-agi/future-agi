@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "apache-superset-mcp"
+version: "1.0.0"
+name: "Apache Superset MCP"
+description: "Stdio MCP server querying self-hosted Apache Superset charts, datasets, and SQL Lab."
+vendor:
+  name: "Apache Software Foundation"
+  domains:
+    - "superset.apache.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "open-source-bi"
+  - "dashboards"
+tags:
+  - "superset"
+  - "charts"
+  - "dashboards"
+  - "sql-lab"
+docsUrl: "https://superset.apache.org/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://superset.apache.org/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

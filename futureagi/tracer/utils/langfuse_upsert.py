@@ -26,9 +26,12 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
     drops_end_user,
+    drops_session,
     log_end_user_dropped,
+    log_session_dropped,
     log_span_id_collision,
     redact_end_user_id,
+    redact_session_id,
     redact_span_id,
     rejected_id_groups,
 )
@@ -200,6 +203,10 @@ def redact_langfuse_traces(
     end user id of project *project_pk* (``redact_end_user_id``). A trace whose
     ``userId`` redaction changed without a signer keeps no end user
     (``drops_end_user``): its copy is marked so the upsert derives none.
+    A trace's ``sessionId``, which its session and the spans' ``session.id``
+    are derived from, gets the token the OTLP paths give a session id
+    (``redact_session_id``); one whose redaction changed without a signer keeps
+    no session (``drops_session``): its copy's ``sessionId`` becomes None.
 
     Without a signer, even the first observation is refused if redaction
     changes its id or a reference. Literal tokens are reserved in either mode.
@@ -226,6 +233,13 @@ def redact_langfuse_traces(
                 scrubbed["userId"] = redact_end_user_id(user_id, project_pk)
                 if drops_end_user([(user_id, scrubbed["userId"])]):
                     scrubbed[_END_USER_DROPPED] = True
+            session_id = scrubbed.get("sessionId")
+            if session_id is not None:
+                scrubbed["sessionId"] = redact_session_id(session_id, project_pk)
+                if drops_session([(session_id, scrubbed["sessionId"])]):
+                    # A plain token is shared by distinct sessions: keep none.
+                    scrubbed["sessionId"] = None
+                    log_session_dropped(project_pk)
             scrubbed["observations"] = [
                 (
                     _redacted_fields(obs, _OBSERVATION_PII_FIELDS)

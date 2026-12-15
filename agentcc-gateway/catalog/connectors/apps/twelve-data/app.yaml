@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "twelve-data"
+version: "1.0.0"
+name: "Twelve Data"
+description: "Global market data API for real-time equities, ETFs, forex, fundamentals, and indicators."
+vendor:
+  name: "Twelve Data"
+  domains:
+    - "twelvedata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "technical-indicators"
+  - "finance"
+tags:
+  - "twelve-data"
+  - "equities"
+  - "forex"
+  - "etfs"
+  - "indicators"
+docsUrl: "https://twelvedata.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://twelvedata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

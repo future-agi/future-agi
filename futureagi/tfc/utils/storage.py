@@ -10,6 +10,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlparse
 
@@ -32,6 +33,7 @@ from tfc.utils.storage_client import (
     ensure_bucket,
     extract_object_key,
     get_object_url,
+    get_presigned_object_url,
     get_storage_client,
 )
 
@@ -1374,7 +1376,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
@@ -1473,13 +1476,24 @@ def resolve_owned_kb_id(
     return kb_uuid
 
 
-def get_file_from_s3(
-    kb_id,
-    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
-    *,
-    organization_id=None,
-    workspace_id=None,
-):
+# Knowledge base files are private: models read them through signed links that
+# stay valid for an hour, long enough for a multi-stage evaluation; users read
+# them through the authenticated download route.
+KB_FILE_URL_EXPIRY = timedelta(hours=1)
+
+
+def kb_file_url(key):
+    """A short-lived signed read link for one knowledge base object key."""
+    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+
+
+def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
+    """Object keys of a knowledge base's files, when the caller owns the KB.
+
+    Returns an empty list when the KB does not resolve for ``organization_id``
+    (and ``workspace_id``, see :func:`resolve_owned_kb_id`). Raises
+    ``ValueError`` when the bucket is missing or the listing fails.
+    """
     owned_kb_id = resolve_owned_kb_id(
         kb_id,
         organization_id=organization_id,
@@ -1500,17 +1514,34 @@ def get_file_from_s3(
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
-
-        file_urls = []
-
-        for obj in objects:
-            url = get_object_url(bucket_name, obj.object_name)
-            file_urls.append(url)
-
-        return file_urls
+        return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
         raise ValueError("Error retrieving files from S3")
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    """``(object_key, signed_url)`` for each file of a KB the caller owns.
+
+    The key identifies the file (for de-duplication and its format); the
+    signed URL is what a model is given to read it.
+    """
+    keys = list_kb_object_keys(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    try:
+        return [(key, kb_file_url(key)) for key in keys]
+    except Exception as e:
+        logger.exception("kb_file_url_signing_failed")
+        raise ValueError("Error retrieving files from S3") from e
 
 
 def audio_bytes_from_url_or_base64(
@@ -1518,6 +1549,8 @@ def audio_bytes_from_url_or_base64(
     min_duration_seconds: float | None = 1.0,
     pad_silence: bool = True,
     timeout: int = 60,
+    *,
+    organization_id: str | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
@@ -1540,6 +1573,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
         elif isinstance(audio_input, str):
             s = audio_input.strip()
@@ -1549,6 +1583,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
             elif s.startswith("data:"):
                 try:
@@ -1597,7 +1632,34 @@ def audio_bytes_from_url_or_base64(
     return audio_bytes
 
 
-def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
+def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
+    """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
+    parts = [part for part in object_key.strip("/").split("/") if part]
+    if "\\" in object_key or any(part in (".", "..") for part in parts):
+        raise PermissionError("Storage object key contains invalid path segments.")
+    org_str = str(organization_id)
+    if len(parts) < 2:
+        raise PermissionError("Storage object key does not identify an organization.")
+    if parts[1] == org_str:
+        return
+    if parts[0] == "call-recordings":
+        try:
+            from tracer.models.project import Project
+
+            if Project.no_workspace_objects.filter(
+                id=parts[1], organization_id=org_str
+            ).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid project identifier in storage object key.")
+    raise PermissionError(
+        "Storage object does not belong to the caller's organization."
+    )
+
+
+def _read_own_storage_object(
+    file_url: str, bucket_name: str, *, organization_id: str | None = None
+) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
     Internal object-store hostnames correctly fail the generic SSRF guard.
@@ -1612,6 +1674,8 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
         raise ValueError("Storage URL does not contain an object key")
+    if organization_id is not None:
+        _verify_own_storage_key_owner(object_key, organization_id)
 
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
@@ -1641,9 +1705,12 @@ def _audio_bytes_from_url(
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
+    organization_id: str | None = None,
 ) -> bytes:
     if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
+        return _read_own_storage_object(
+            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
+        )
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "xray-test"
+version: "1.0.0"
+name: "Xray Test Management"
+description: "Import JUnit, Cucumber, and Robot Framework test executions and manage Xray Cloud QA plans."
+vendor:
+  name: "Xblend"
+  domains:
+    - "getxray.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "ci-cd"
+tags:
+  - "xray"
+  - "junit"
+  - "cucumber"
+  - "test-executions"
+docsUrl: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

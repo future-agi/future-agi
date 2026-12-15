@@ -1,17 +1,15 @@
 import asyncio
-import gzip
-import io
 import json
 import os
 import re
 import threading
-import time
 import traceback
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
 
 import requests  # type: ignore[import-not-found]
 import structlog
@@ -306,7 +304,7 @@ class VapiService(VoiceServiceBlueprint):
             response_body=response_text,
         )
 
-    def _resolve_background_sound(self, voice_settings: Dict[str, Any] | None) -> str:
+    def _resolve_background_sound(self, voice_settings: dict[str, Any] | None) -> str:
         """
         Determine the backgroundSound value with validation.
         Falls back to 'office' for invalid/unreachable URLs, 'off' when explicitly disabled.
@@ -820,13 +818,15 @@ class VapiService(VoiceServiceBlueprint):
         self,
         limit: int = 20,
         offset: int = 0,
-        assistant_id: Optional[str] = None,
-        call_type: Optional[str] = None,
-        created_at_gt: Optional[str] = None,
-        created_at_lt: Optional[str] = None,
-        created_at_ge: Optional[str] = None,
-        created_at_le: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        assistant_id: str | None = None,
+        call_type: str | None = None,
+        created_at_gt: str | None = None,
+        created_at_lt: str | None = None,
+        created_at_ge: str | None = None,
+        created_at_le: str | None = None,
+        *,
+        max_attempts: int = DEFAULT_REQUEST_ATTEMPTS,
+    ) -> dict[str, Any]:
         """
         List calls from Vapi with optional filtering
 
@@ -878,6 +878,7 @@ class VapiService(VoiceServiceBlueprint):
                 headers=self.headers,
                 params=params,
                 timeout=30,
+                max_retries=max_attempts,
             )
 
             if response.status_code == 200:
@@ -1268,7 +1269,7 @@ class VapiService(VoiceServiceBlueprint):
         except Exception:
             return False
 
-    def get_phone_number_id_by_number(self, phone_number: str) -> Optional[str]:
+    def get_phone_number_id_by_number(self, phone_number: str) -> str | None:
         """
         Find phone number ID in VAPI account by phone number
         Uses cache to avoid repeated API calls for the same phone number.
@@ -1313,7 +1314,7 @@ class VapiService(VoiceServiceBlueprint):
 
     def assign_assistant_to_phone(
         self, phone_number_id: str, assistant_id: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Assign an assistant to a phone number in VAPI
 
@@ -1353,8 +1354,8 @@ class VapiService(VoiceServiceBlueprint):
         assistant_id: str,
         from_phone_number: str,
         to_phone_number: str,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """
         Create an outbound call where the assistant calls the customer
         Used for outbound simulation where user's agent calls simulation customer
@@ -1427,7 +1428,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
-    ) -> Iterable[Dict[str, Any]]:
+    ) -> Iterable[dict[str, Any]]:
         """Yield parsed log entries from a call's gzipped JSONL log file."""
         from tracer.utils.vapi_recording import VapiRecordingService
 
@@ -1450,7 +1451,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Download gzipped call logs from the given URL, decompress the JSONL content,
         and persist it to disk.
@@ -1475,7 +1476,7 @@ class VapiService(VoiceServiceBlueprint):
         logger.info("Downloading call logs from VAPI")
 
         record_count = 0
-        first_record: Dict[str, Any] | str | None = None
+        first_record: dict[str, Any] | str | None = None
 
         with output_path.open("w", encoding="utf-8") as file_handle:
             for record in self.iter_call_log_entries(
@@ -1501,7 +1502,7 @@ class VapiService(VoiceServiceBlueprint):
         self,
         assistant_id: str,
         name: str,
-        initial_message: Optional[ChatMessage] = None,
+        initial_message: ChatMessage | None = None,
     ) -> ChatSessionResponse | None:
         """
         Create a chat session
@@ -1591,7 +1592,7 @@ class VapiService(VoiceServiceBlueprint):
     def send_message_to_chat(
         self,
         chat_session_id: str,
-        messages: List[ChatMessage],
+        messages: list[ChatMessage],
     ) -> ChatSessionSendMessageResponse:
         """
         Send a message to a chat session
@@ -1644,8 +1645,8 @@ class VapiService(VoiceServiceBlueprint):
             raise Exception(f"Error sending message to chat session: {str(e)}")
 
     def parse_user_message_for_vapi(
-        self, user_messages: List[ChatMessage]
-    ) -> List[Dict]:
+        self, user_messages: list[ChatMessage]
+    ) -> list[dict]:
         """
         Parse a user message for VAPI
         """
@@ -1690,10 +1691,19 @@ class VapiService(VoiceServiceBlueprint):
             call_data=raw_data, call_data_stored=call_data_stored
         )
 
-    async def get_call_async(self, input: GetCallInput) -> FAGICallData:
-        """Async version of get_call using run_in_executor."""
+    async def get_call_async(
+        self, input: GetCallInput, *, max_attempts: int = CALL_RESULT_READ_ATTEMPTS
+    ) -> FAGICallData:
+        """Async version of get_call using run_in_executor.
+
+        Defaults to ``CALL_RESULT_READ_ATTEMPTS`` so each monitor poll stays
+        bounded inside the activity's polling budget rather than spinning 30
+        inner retries.
+        """
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: self.get_call(input))
+        return await loop.run_in_executor(
+            None, lambda: self.get_call(input, max_attempts=max_attempts)
+        )
 
     def initiate_inbound_call(self, input: InboundCallInput) -> CallResult:
         """Create simulator assistant + call user's agent (inbound for user)."""
@@ -1892,9 +1902,8 @@ class VapiService(VoiceServiceBlueprint):
                 audio_bytes = download_audio_from_url(audio_url)
             file_extension = "mp3"
 
-            object_key = (
-                f"call-recordings/{input.call_id}/{uuid.uuid4()}.{file_extension}"
-            )
+            org_segment = f"{input.organization_id}/" if input.organization_id else ""
+            object_key = f"call-recordings/{org_segment}{input.call_id}/{uuid.uuid4()}.{file_extension}"
             audio_data = {"bytes": audio_bytes}
             s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 
@@ -2357,6 +2366,7 @@ class VapiService(VoiceServiceBlueprint):
                 call_type=client_call_type,
                 created_at_ge=search_start.isoformat(),
                 created_at_le=search_end.isoformat(),
+                max_attempts=CALL_RESULT_READ_ATTEMPTS,
             )
 
             customer_calls = (
@@ -2408,12 +2418,20 @@ class VapiService(VoiceServiceBlueprint):
             best_match = None
             best_match_score = 0
 
-            raw_log = our_call_data.raw_log.get(ProviderChoices.VAPI.value, {})
-            our_artifact = raw_log.get("artifact", {})
-            our_variables = our_artifact.get("variableValues", {}) or our_artifact.get(
-                "variables", {}
+            raw_log = our_call_data.raw_log.get(ProviderChoices.VAPI.value) or {}
+            our_artifact = (
+                raw_log.get("artifact") if isinstance(raw_log, dict) else None
             )
-            our_phone_obj = our_variables.get("phoneNumber", {})
+            if not isinstance(our_artifact, dict):
+                our_artifact = {}
+            our_variables = (
+                our_artifact.get("variableValues")
+                or our_artifact.get("variables")
+                or {}
+            )
+            if not isinstance(our_variables, dict):
+                our_variables = {}
+            our_phone_obj = our_variables.get("phoneNumber") or {}
             our_phone_number = (
                 our_phone_obj.get("number", "")
                 if isinstance(our_phone_obj, dict)
@@ -2421,11 +2439,14 @@ class VapiService(VoiceServiceBlueprint):
             )
 
             our_customer_number = our_call_data.customer_phone_number
-            our_messages = raw_log.get("messages", [])
+            our_messages = (
+                raw_log.get("messages") if isinstance(raw_log, dict) else None
+            ) or []
             our_conversation_messages = [
                 msg
                 for msg in our_messages
-                if msg.get("role") in ["user", "assistant", "bot"]
+                if isinstance(msg, dict)
+                and msg.get("role") in ["user", "assistant", "bot"]
             ]
 
             our_transcript_parts = []
@@ -2449,11 +2470,17 @@ class VapiService(VoiceServiceBlueprint):
                 match_score = 0
 
                 # 1. Phone number validation (mandatory)
-                call_artifact = call.get("artifact", {})
-                call_variables = call_artifact.get(
-                    "variableValues", {}
-                ) or call_artifact.get("variables", {})
-                call_phone_obj = call_variables.get("phoneNumber", {})
+                call_artifact = call.get("artifact")
+                if not isinstance(call_artifact, dict):
+                    call_artifact = {}
+                call_variables = (
+                    call_artifact.get("variableValues")
+                    or call_artifact.get("variables")
+                    or {}
+                )
+                if not isinstance(call_variables, dict):
+                    call_variables = {}
+                call_phone_obj = call_variables.get("phoneNumber") or {}
                 call_phone_number = (
                     call_phone_obj.get("number", "")
                     if isinstance(call_phone_obj, dict)
@@ -2518,11 +2545,12 @@ class VapiService(VoiceServiceBlueprint):
                 match_score += duration_score
 
                 # 4. Transcript fuzzy matching (max 180 pts)
-                call_messages = call.get("messages", [])
+                call_messages = call.get("messages") or []
                 call_conversation_messages = [
                     msg
                     for msg in call_messages
-                    if msg.get("role") in ["user", "assistant", "bot"]
+                    if isinstance(msg, dict)
+                    and msg.get("role") in ["user", "assistant", "bot"]
                 ]
 
                 call_transcript_parts = []
