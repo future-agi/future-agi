@@ -123136,6 +123136,75 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
   },
 );
 
+export const SimulateV3TestExecutionsInsightsConfigsReadParams = zod.object({
+  test_execution_id: zod.string(),
+  config_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+    unit: zod.string().min(1),
+    lens: zod.string().min(1),
+    question: zod.string().min(1),
+    agent_description: zod.string(),
+    instructions: zod.string(),
+    attributes: zod.array(zod.object({}).passthrough()),
+    sample_size: zod.number(),
+    scope: zod.object({}).passthrough(),
+    has_taxonomy: zod.boolean(),
+    taxonomy: zod.object({}).passthrough(),
+    created_at: zod.string().datetime({ offset: true }),
+    latest_run: zod.object({
+      id: zod.string().uuid(),
+      status: zod.string().min(1),
+      stage: zod.string().min(1),
+      created_at: zod.string().datetime({ offset: true }),
+      finished_at: zod.string().datetime({ offset: true }),
+      population_size: zod.number(),
+      sample_size: zod.number(),
+      analysed_count: zod.number(),
+      excluded_count: zod.number(),
+      failed_count: zod.number(),
+      skipped_count: zod.number(),
+      taxonomy_mode: zod.string().min(1),
+      distribution: zod.array(zod.object({}).passthrough()),
+      error: zod.string(),
+      error_code: zod.string(),
+      scope: zod.object({}).passthrough(),
+    }),
+    runs: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid(),
+          status: zod.string().min(1),
+          stage: zod.string().min(1),
+          created_at: zod.string().datetime({ offset: true }),
+          finished_at: zod.string().datetime({ offset: true }),
+          population_size: zod.number(),
+          sample_size: zod.number(),
+          analysed_count: zod.number(),
+          excluded_count: zod.number(),
+          failed_count: zod.number(),
+          skipped_count: zod.number(),
+          taxonomy_mode: zod.string().min(1),
+          distribution: zod.array(zod.object({}).passthrough()),
+          error: zod.string(),
+          error_code: zod.string(),
+          scope: zod.object({}).passthrough(),
+        }),
+      )
+      .optional(),
+  }),
+});
+
 /**
  * Delete a saved report and hide its runs.
  */
@@ -123211,75 +123280,6 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
     }),
   },
 );
-
-export const SimulateV3TestExecutionsInsightsConfigsReadParams = zod.object({
-  test_execution_id: zod.string(),
-  config_id: zod.string(),
-});
-
-export const simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault =
-  true;
-
-export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
-  status: zod
-    .boolean()
-    .default(simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault),
-  result: zod.object({
-    id: zod.string().uuid(),
-    name: zod.string().min(1),
-    unit: zod.string().min(1),
-    lens: zod.string().min(1),
-    question: zod.string().min(1),
-    agent_description: zod.string(),
-    instructions: zod.string(),
-    attributes: zod.array(zod.object({}).passthrough()),
-    sample_size: zod.number(),
-    scope: zod.object({}).passthrough(),
-    has_taxonomy: zod.boolean(),
-    taxonomy: zod.object({}).passthrough(),
-    created_at: zod.string().datetime({ offset: true }),
-    latest_run: zod.object({
-      id: zod.string().uuid(),
-      status: zod.string().min(1),
-      stage: zod.string().min(1),
-      created_at: zod.string().datetime({ offset: true }),
-      finished_at: zod.string().datetime({ offset: true }),
-      population_size: zod.number(),
-      sample_size: zod.number(),
-      analysed_count: zod.number(),
-      excluded_count: zod.number(),
-      failed_count: zod.number(),
-      skipped_count: zod.number(),
-      taxonomy_mode: zod.string().min(1),
-      distribution: zod.array(zod.object({}).passthrough()),
-      error: zod.string(),
-      error_code: zod.string(),
-      scope: zod.object({}).passthrough(),
-    }),
-    runs: zod
-      .array(
-        zod.object({
-          id: zod.string().uuid(),
-          status: zod.string().min(1),
-          stage: zod.string().min(1),
-          created_at: zod.string().datetime({ offset: true }),
-          finished_at: zod.string().datetime({ offset: true }),
-          population_size: zod.number(),
-          sample_size: zod.number(),
-          analysed_count: zod.number(),
-          excluded_count: zod.number(),
-          failed_count: zod.number(),
-          skipped_count: zod.number(),
-          taxonomy_mode: zod.string().min(1),
-          distribution: zod.array(zod.object({}).passthrough()),
-          error: zod.string(),
-          error_code: zod.string(),
-          scope: zod.object({}).passthrough(),
-        }),
-      )
-      .optional(),
-  }),
-});
 
 /**
  * How many calls a report reads (all of them) and what it costs, for

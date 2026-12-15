@@ -111403,6 +111403,99 @@ export const simulateV3TestExecutionsInsightsConfigsCreate = async (
   );
 };
 
+export type simulateV3TestExecutionsInsightsConfigsReadResponse200 = {
+  data: InsightConfigResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsReadResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsReadResponse400
+  | simulateV3TestExecutionsInsightsConfigsReadResponse402
+  | simulateV3TestExecutionsInsightsConfigsReadResponse403
+  | simulateV3TestExecutionsInsightsConfigsReadResponse404
+  | simulateV3TestExecutionsInsightsConfigsReadResponse429
+  | simulateV3TestExecutionsInsightsConfigsReadResponse500
+  | simulateV3TestExecutionsInsightsConfigsReadResponse503
+  | simulateV3TestExecutionsInsightsConfigsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse =
+  | simulateV3TestExecutionsInsightsConfigsReadResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsReadResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsReadUrl = (
+  testExecutionId: string,
+  configId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
+};
+
+export const simulateV3TestExecutionsInsightsConfigsRead = async (
+  testExecutionId: string,
+  configId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsReadResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsReadResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsReadUrl(
+      testExecutionId,
+      configId,
+    ),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateV3TestExecutionsInsightsConfigsDeleteResponse200 = {
   data: InsightConfigResponseApi;
   status: 200;
@@ -111495,99 +111588,6 @@ export const simulateV3TestExecutionsInsightsConfigsDelete = async (
     {
       ...options,
       method: "DELETE",
-    },
-  );
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse200 = {
-  data: InsightConfigResponseApi;
-  status: 200;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse400 = {
-  data: ApiErrorResponseApi;
-  status: 400;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse402 = {
-  data: ApiErrorResponseApi;
-  status: 402;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse403 = {
-  data: ApiErrorResponseApi;
-  status: 403;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse404 = {
-  data: ApiErrorResponseApi;
-  status: 404;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse429 = {
-  data: ApiErrorResponseApi;
-  status: 429;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse500 = {
-  data: ApiErrorResponseApi;
-  status: 500;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse503 = {
-  data: ApiErrorResponseApi;
-  status: 503;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
-  >;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponseSuccess =
-  simulateV3TestExecutionsInsightsConfigsReadResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type simulateV3TestExecutionsInsightsConfigsReadResponseError = (
-  | simulateV3TestExecutionsInsightsConfigsReadResponse400
-  | simulateV3TestExecutionsInsightsConfigsReadResponse402
-  | simulateV3TestExecutionsInsightsConfigsReadResponse403
-  | simulateV3TestExecutionsInsightsConfigsReadResponse404
-  | simulateV3TestExecutionsInsightsConfigsReadResponse429
-  | simulateV3TestExecutionsInsightsConfigsReadResponse500
-  | simulateV3TestExecutionsInsightsConfigsReadResponse503
-  | simulateV3TestExecutionsInsightsConfigsReadResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse =
-  | simulateV3TestExecutionsInsightsConfigsReadResponseSuccess
-  | simulateV3TestExecutionsInsightsConfigsReadResponseError;
-
-export const getSimulateV3TestExecutionsInsightsConfigsReadUrl = (
-  testExecutionId: string,
-  configId: string,
-) => {
-  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
-};
-
-export const simulateV3TestExecutionsInsightsConfigsRead = async (
-  testExecutionId: string,
-  configId: string,
-  options?: RequestInit,
-): Promise<simulateV3TestExecutionsInsightsConfigsReadResponse> => {
-  return apiMutator<simulateV3TestExecutionsInsightsConfigsReadResponse>(
-    getSimulateV3TestExecutionsInsightsConfigsReadUrl(
-      testExecutionId,
-      configId,
-    ),
-    {
-      ...options,
-      method: "GET",
     },
   );
 };
