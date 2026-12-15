@@ -18,6 +18,12 @@ const MIGRATED_DRAWERS = [
   "src/sections/develop-detail/AddColumn/ExecuteCode/ExecuteCode.jsx",
   "src/sections/develop-detail/AddColumn/Retrieval/Retrieval.jsx",
   "src/sections/develop-detail/AddColumn/ExtractJsonKey/ExtractJsonKey.jsx",
+  "src/sections/evals/Groups/AddGroupDrawer.jsx",
+  "src/sections/experiment-detail/ExperimentData/ManageExperimentEvalsDrawer.jsx",
+  "src/sections/common/EvalPicker/EvalPickerDrawer.jsx",
+  "src/sections/projects/Insights/ExamplePanel.jsx",
+  "src/sections/project-detail/CompareDrawer2/AnnotateRunDrawer.jsx",
+  "src/sections/prompt/NewPrompt/TopMenuOptions/Variables.jsx",
 ];
 
 describe("Core right-side drawers use shared SideDrawer", () => {

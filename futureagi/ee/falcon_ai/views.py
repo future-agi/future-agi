@@ -668,6 +668,8 @@ def build_falcon_file_download_url(request, falcon_file: FalconFile) -> str:
         }
     )
     path = reverse("falcon-file-download", kwargs={"token": token})
+    if request is None:
+        return path
     return str(request.build_absolute_uri(path))
 
 
@@ -723,8 +725,11 @@ class FalconFileDownloadView(APIView):
                     obj.close()
                     if hasattr(obj, "release_conn"):
                         obj.release_conn()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as error:  # noqa: BLE001 - close is best effort
+                    logger.warning(
+                        "falcon_file_download_close_failed",
+                        error_type=type(error).__name__,
+                    )
 
         safe_content_type = (
             falcon_file.content_type

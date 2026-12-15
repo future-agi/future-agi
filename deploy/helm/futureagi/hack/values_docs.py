@@ -203,6 +203,22 @@ RULES: list[tuple[str, dict]] = [
     ),
     ("global.proxy.httpProxy", {"pattern": "^((http|https|socks5h?)://[^/]+/?)?$"}),
     ("global.proxy.httpsProxy", {"pattern": "^((http|https|socks5h?)://[^/]+/?)?$"}),
+    # Deprecated: empty (null) by default; validate.yaml fails the render on
+    # true without codeExecutor.allowNetwork.
+    (
+        "codeExecutor.allowInternetEgress",
+        {"anyOf": [{"type": "null"}, {"type": "boolean"}]},
+    ),
+    # IPv4 or IPv6 CIDRs (the NetworkPolicy takes the IPv4 ones).
+    (
+        "networkPolicy.clusterCIDRs",
+        {
+            "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}([.][0-9]{1,3}){3}/[0-9]{1,2}|[0-9a-fA-F:]*:[0-9a-fA-F:]*/[0-9]{1,3})$",
+            }
+        },
+    ),
     (
         "externalSecrets.secrets",
         {

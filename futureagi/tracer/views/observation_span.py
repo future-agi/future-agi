@@ -1295,8 +1295,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             organization = _get_request_organization(request)
             project_manager = getattr(Project, "no_workspace_objects", Project.objects)
             run_scope = None
+            run_denied = False
             if any(query.get(key) is not None for key in RUN_SCOPE_KEYS):
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -1306,11 +1308,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     test_execution_id=query.get("test_execution_id"),
                     call_execution_id=query.get("call_execution_id"),
                 )
+                # A run the caller may not read opens no project at all.
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=query.get("test_execution_id"),
+                    call_execution_id=query.get("call_execution_id"),
+                )
             if physical_reference:
                 # Explicit identity is authority-scoped before a CH service is
                 # constructed. Never widen a denied selector to bare-ID lookup.
                 # With a run, the only project that opens is the run's hidden one.
-                if run_scope is not None:
+                if run_denied:
+                    allowed = False
+                elif run_scope is not None:
                     allowed = str(physical_reference["project_id"]) == str(run_scope.id)
                 else:
                     allowed = project_manager.filter(
@@ -1328,7 +1338,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     authorized_project_ids=[str(physical_reference["project_id"])],
                     physical_reference=physical_reference,
                 )
-            if run_scope is not None:
+            if run_denied:
+                authorized_project_ids = []
+            elif run_scope is not None:
                 authorized_project_ids = run_scope_project_ids(
                     run_scope, pinned_project_id
                 )
@@ -1375,7 +1387,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             }[exc.code]
             return self._gm.custom_error_response(error_status, message, code=exc.code)
         except TraceDetailNotFound:
-            return self._gm.bad_request(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
+            return self._gm.not_found(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
         except TraceDetailReadUnavailable as exc:
             logger.warning(
                 "span_detail_bounded_read_incomplete",
@@ -1629,10 +1641,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # row is linked to a simulation call whose run keeps no
             # recordings, as the trace detail serves it. Its trace is decided
             # by every physical row of it (the evidence read), where the span
-            # names a call or a simulation mark or the organization has any
-            # simulation call; a trace the read serves in strict mode is
-            # served with no URL at all, and a read that fails or finds no row
-            # of the trace leaves the span unavailable.
+            # names a call or a simulation mark, the organization has any
+            # simulation call, or one bounded probe finds a row of the trace
+            # with a resource mark path, under what is left of the detail's
+            # wall; a trace the read serves in strict mode is served with no
+            # URL at all, and a probe or read that fails or finds no row of
+            # the trace leaves the span unavailable.
             organization = _get_request_organization(request)
             memo: dict = {}
             try:
@@ -1642,6 +1656,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization,
                     span=observation_span,
                     memo=memo,
+                    deadline=read_deadline,
                 )
             except TraceSpansUnavailable:
                 raise PhysicalSpanDetailError("span_reference_unavailable") from None
@@ -5458,6 +5473,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
                         resolve_default_queue_item_for_source,
+                        span_source_trace_id,
                         tracer_project_id_for_source,
                     )
 
@@ -5484,6 +5500,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     tracer_project_id = tracer_project_id_for_source(
                         "observation_span", observation_span
                     )
+                    span_trace_id = span_source_trace_id(
+                        "observation_span", observation_span
+                    )
                     score, _ = Score.no_workspace_objects.update_or_create(
                         observation_span_id=observation_span.pk,
                         label_id=annotation_label.pk,
@@ -5496,6 +5515,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "score_source": "human",
                             "notes": notes or "",
                             "organization": _get_request_organization(request),
+                            **({"trace_id": span_trace_id} if span_trace_id else {}),
                             **(
                                 {"tracer_project_id": tracer_project_id}
                                 if tracer_project_id

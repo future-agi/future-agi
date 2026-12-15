@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
+from accounts.middleware.require_2fa import org_requires_caller_2fa
 from accounts.models import OrgApiKey, User
 from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.permissions import (
@@ -32,6 +33,7 @@ from accounts.serializers.org_api_key import (
     OrgApiKeySerializer,
     UserSecretKeySerializer,
 )
+from accounts.services.api_key_user import TWO_FACTOR_EXEMPT_KEY_TYPES
 from accounts.services.organization_access import (
     can_switch_key,
     is_organization_admin,
@@ -92,6 +94,40 @@ def _switch_denied(request: Request, apikey: OrgApiKey) -> Response:
     return denied
 
 
+MACHINE_KEY_NEEDS_2FA = "Set up two-factor authentication to view or create this key."
+
+
+def _machine_key_needs_caller_2fa(request: Request) -> bool:
+    """Whether the caller must set up a second factor to read the organization's
+    system key or mint a machine key.
+
+    While the organization requires 2FA, grace period included, the signed-in
+    user or the user of a personal key needs a second factor. A caller that is
+    itself a machine key (system, coding agent, RL trainer) is not checked
+    against one anywhere, so it is not checked here either: it already acts
+    without a second factor.
+    """
+    caller_key = getattr(request, "org_api_key", None)
+    if caller_key is not None and caller_key.type in TWO_FACTOR_EXEMPT_KEY_TYPES:
+        return False
+    organization = getattr(request, "organization", None) or getattr(
+        request.user, "organization", None
+    )
+    return org_requires_caller_2fa(request.user, organization)
+
+
+def _machine_key_2fa_required(request: Request, reason: str) -> Response:
+    logger.info(
+        "access_denied",
+        reason=reason,
+        user_id=str(request.user.id),
+    )
+    denied: Response = GeneralMethods().custom_error_response(
+        403, MACHINE_KEY_NEEDS_2FA, code="2fa_required"
+    )
+    return denied
+
+
 class CanReadOrganizationKey(BasePermission):
     message = (
         "Only organization admins can see the organization key. "
@@ -124,6 +160,11 @@ class GetKeysView(APIView):
         responses={200: SecretKeysResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
     )
     def get(self, request, *args, **kwargs):
+        # The answer is the system key pair, which is never checked against a
+        # second factor: while the organization requires 2FA, the caller needs
+        # their own before seeing it or having it created.
+        if _machine_key_needs_caller_2fa(request):
+            return _machine_key_2fa_required(request, "system_key_read_needs_2fa")
         user_organization = (
             getattr(request, "organization", None) or self.request.user.organization
         )
@@ -308,6 +349,13 @@ class SecretKeyAPIViewSet(ViewSet):
                     return self._gm.bad_request(
                         get_error_message("API_KEY_EXPIRED_CANNOT_ENABLE")
                     )
+                if (
+                    apikey.type in TWO_FACTOR_EXEMPT_KEY_TYPES
+                    and _machine_key_needs_caller_2fa(request)
+                ):
+                    return _machine_key_2fa_required(
+                        request, "machine_key_enable_needs_2fa"
+                    )
                 apikey.enabled = True
                 apikey.save(update_fields=["enabled"])
                 log_audit(
@@ -403,6 +451,13 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def generate_secret_key(self, request, *args, **kwargs):
+        key_type = request.validated_data["type"]
+        # A machine key is never checked against a second factor, so while the
+        # organization requires 2FA its minter needs their own. Personal keys
+        # are checked on each use instead.
+        machine_key = key_type in TWO_FACTOR_EXEMPT_KEY_TYPES
+        if machine_key and _machine_key_needs_caller_2fa(request):
+            return _machine_key_2fa_required(request, "machine_key_mint_needs_2fa")
         try:
             key_name = request.validated_data.get("key_name")
 
@@ -414,7 +469,6 @@ class SecretKeyAPIViewSet(ViewSet):
             ).exists():
                 return self._gm.bad_request(get_error_message("KEY_NAME_EXISTS"))
 
-            key_type = request.validated_data["type"]
             environment_id = request.validated_data.get("simulation_environment_id")
             workspace = None
             if key_type == "coding_agent":

@@ -17,6 +17,7 @@ from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
+    AgentFixRun,
     AgentVersion,
     CallExecution,
     EvidenceImport,
@@ -577,6 +578,16 @@ def create_selected_harness_run(
             "environment has no durable validated snapshot",
             status_code=409,
         )
+    from simulate.services.harness_provider import _refuse_paused_run
+
+    # Every caller, before any lookup or write: a paused run would only fail at launch.
+    _refuse_paused_run(
+        environment,
+        picks=picks,
+        rerun_of=rerun_of,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     if coding_agent_key_id is not None:
         idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
     child_idempotency_key = run_idempotency_key(environment, idempotency_key)
@@ -1012,6 +1023,14 @@ def create_selected_harness_run(
                 child_metadata["rerun_of"] = pins.rerun_of
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
+
+        from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
+            refuse_excessive_dial_calls,
+        )
+
+        refuse_disallowed_destination(child_payload)
+        refuse_excessive_dial_calls(child_payload)
 
         child, created = create_hosted_job(
             environment.organization,
@@ -3368,7 +3387,10 @@ def resume_run(
 
 
 def executions_without_result(
-    job: HostedHarnessJob, attempt_number: int
+    job: HostedHarnessJob,
+    attempt_number: int,
+    *,
+    platform_receipts_settle: bool = False,
 ) -> list[str] | None:
     """The keys of the executions an attempt was sent and delivered no result for.
 
@@ -3376,6 +3398,10 @@ def executions_without_result(
     result an earlier attempt delivered is not this attempt's. A receipt the platform's
     own failure ended is no result either: the call was interrupted, and its receipt
     is not charged, so running it again charges it once.
+
+    A Stop on a completed attempt reruns nothing, so with ``platform_receipts_settle``
+    the platform's own result_not_received receipt counts as the call's outcome:
+    nothing more will arrive for it.
     """
     if job.environment_id is None:
         return None
@@ -3390,8 +3416,11 @@ def executions_without_result(
     )
     interrupted = receipts.filter(
         body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS)
-    ).values("id")
-    received = receipts.exclude(id__in=interrupted).values("execution_id")
+    )
+    if platform_receipts_settle:
+        interrupted = interrupted.exclude(body__failure__code="result_not_received")
+    interrupted_ids = interrupted.values("id")
+    received = receipts.exclude(id__in=interrupted_ids).values("execution_id")
     return sorted(
         executions.exclude(id__in=received).values_list("execution_key", flat=True)
     )
@@ -4267,6 +4296,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RUN_CREDIT_LIMIT_CANCEL_REASON = "credit_limit"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
 RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
@@ -4277,12 +4307,20 @@ def delete_environment(
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
     waiting for its design to be approved, or held for its version's check, never
-    started, so it is closed in place."""
+    started, so it is closed in place. Its active Epoch is asked to stop, so its
+    engine makes no more billed model calls."""
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
     parent_cancel_id = None
     with transaction.atomic():
+        # The Epochs before the environment: an engine's check run locks its Epoch, then
+        # the environment, and the same order here cannot deadlock with it.
+        active_fixes = list(
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES)
+            .order_by("id")
+        )
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
@@ -4307,6 +4345,11 @@ def delete_environment(
             code="environment_deleted",
             message="The environment was deleted",
         )
+        # Once the environment is gone its Epoch can no longer be reached to stop it.
+        from simulate.services.agent_fix_runs import request_stop
+
+        for fix_run in active_fixes:
+            request_stop(fix_run)
 
         # Its evidence imports go with it, and a transcript's stored text with them.
         # One still drafting keeps its drafting chat until that is forgotten too.
@@ -4482,6 +4525,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_POLICY_NOT_ROUTED_REASON,
         RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",
@@ -4598,7 +4642,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 )
                 return locked
         locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
+        # Once a delete has claimed the job, later cancellations (such as an Epoch
+        # closing its open check runs) must not clear DELETE_CANCEL_REASON or
+        # finish_deferred_delete will skip hiding the finished child.
+        if locked.cancel_reason != DELETE_CANCEL_REASON:
+            locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
         locked.cancel_confirmed_by = ""
         locked.state = HostedHarnessJob.State.CLEANING_UP
@@ -5723,7 +5771,7 @@ def _cancel_completion_missing_results(
     attempt is canceled with STOPPED_WITH_RESULTS_MISSING as its reason, and the Run
     ends CANCELED with the results that did arrive kept."""
     if attempt.terminal_stage != "completed" or not executions_without_result(
-        job, attempt.attempt_number
+        job, attempt.attempt_number, platform_receipts_settle=True
     ):
         return
     attempt.terminal_stage = "canceled"

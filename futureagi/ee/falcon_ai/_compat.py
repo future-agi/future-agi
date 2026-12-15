@@ -137,23 +137,15 @@ def workspace_scope_q(workspace: Any, field: str = "workspace") -> Q:
 
 
 def accessible_workspace_selections(user: Any) -> Any:
-    from accounts.models.workspace import Workspace
-
-    if (
-        not _has_membership_rows(user)
-        and getattr(user, "organization_id", None) is not None
-    ):
-        return Workspace.no_workspace_objects.filter(
-            organization_id=user.organization_id,
-            is_active=True,
-        ).select_related("organization")
+    # One query, and no legacy-account fallback: as User.can_access_workspace,
+    # a selector needs an active organization membership.
     fn = _load_attr(
         "accounts.services.workspace_selection", "accessible_workspace_selections"
     )
     if callable(fn):
         return fn(user)
     from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
 
     organizations = OrganizationMembership.no_workspace_objects.filter(
         user=user, is_active=True

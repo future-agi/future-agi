@@ -19,6 +19,8 @@ const encode = (value, depth) => {
 const urls = [
   `/shared/${secret}`,
   `/auth/jwt/invitation/accept/fake-user/${secret}`,
+  `/invite/join/fake-invite/${secret}`,
+  `/accounts/organization/invite/join/fake-invite/${secret}/`,
   `/accounts/password-reset-confirm/fake-user/${secret}/`,
   `/callback?access_token=${secret}&keep=1`,
   `/callback#REFRESH_TOKEN=${secret};keep=1`,

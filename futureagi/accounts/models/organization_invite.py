@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from django.db import models, transaction
 from django.db.models.functions import Collate, Lower
@@ -207,6 +208,7 @@ class OrganizationInvite(BaseModel):
             org_membership.save()
 
             # 2. Create workspace memberships
+            granted_workspaces = []
             for ws_entry in self.workspace_access:
                 ws_id = ws_entry.get("workspace_id")
                 ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
@@ -233,16 +235,22 @@ class OrganizationInvite(BaseModel):
                         "deleted_at": None,
                     },
                 )
+                if workspace.is_active and not workspace.deleted:
+                    granted_workspaces.append(workspace)
 
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted, by this account
+            # 4. Persist the invited workspace preference when no valid
+            # preference already exists for this organization.
+            self._persist_invited_workspace_preference(user, granted_workspaces)
+
+            # 5. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
 
-            # 5. Record audit entry for invite acceptance with the accepting user as actor
+            # 6. Record audit entry for invite acceptance with the accepting user as actor
             from accounts.models.audit_log import AuditAction, AuditScope
             from tfc.utils.audit import log_audit
 
@@ -259,6 +267,70 @@ class OrganizationInvite(BaseModel):
                 },
                 actor=user,
             )
+
+    def _persist_invited_workspace_preference(self, user, granted_workspaces):
+        """Initialize the user's preferred workspace for this organization from
+        the workspaces granted by this invitation, preserving unrelated org
+        mappings and avoiding overwriting an already-valid preference."""
+        if not granted_workspaces:
+            return
+
+        from accounts.models.workspace import Workspace
+
+        def _is_valid_workspace(ws_id, organization=None):
+            if not ws_id:
+                return False
+            try:
+                qs = Workspace._base_manager.filter(
+                    id=ws_id, is_active=True, deleted=False
+                )
+                if organization is not None:
+                    qs = qs.filter(organization=organization)
+                candidate = qs.first()
+            except (ValueError, TypeError):
+                return False
+            if candidate is None:
+                return False
+            return user.can_access_workspace(candidate)
+
+        config = dict(user.config or {})
+        raw_map = config.get("orgWorkspaceMap")
+        org_ws_map = dict(raw_map) if isinstance(raw_map, dict) else {}
+        org_key = str(self.organization_id)
+
+        # Deterministic selection across multi-workspace invites: prefer an
+        # invited default workspace, else earliest created then lowest id.
+        chosen = sorted(
+            granted_workspaces,
+            key=lambda ws: (not ws.is_default, ws.created_at, str(ws.id)),
+        )[0]
+        chosen_id = str(chosen.id)
+
+        changes: dict[str, Any] = {}
+        existing_org_ws_id = org_ws_map.get(org_key)
+        if not _is_valid_workspace(existing_org_ws_id, organization=self.organization):
+            legacy_id = config.get("currentWorkspaceId") or config.get(
+                "defaultWorkspaceId"
+            )
+            if _is_valid_workspace(legacy_id, organization=self.organization):
+                org_ws_map[org_key] = str(legacy_id)
+                changes["orgWorkspaceMap"] = org_ws_map
+            else:
+                org_ws_map[org_key] = chosen_id
+                changes["orgWorkspaceMap"] = org_ws_map
+                for legacy_key in ("currentWorkspaceId", "defaultWorkspaceId"):
+                    existing_legacy = config.get(legacy_key)
+                    if user.organization_id == self.organization_id:
+                        legacy_valid = _is_valid_workspace(
+                            existing_legacy, organization=self.organization
+                        )
+                    else:
+                        legacy_valid = _is_valid_workspace(existing_legacy)
+                    if not legacy_valid:
+                        changes[legacy_key] = chosen_id
+
+        if changes:
+            user.update_config(**changes)
 
     # ------------------------------------------------------------------
     # Helpers

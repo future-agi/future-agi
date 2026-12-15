@@ -62,10 +62,6 @@
         {
           "type": "generic",
           "path": "docker-compose.yml"
-        },
-        {
-          "type": "generic",
-          "path": "docker-compose.distributed.yml"
         }
       ]
     }

@@ -55,6 +55,16 @@ Review three chart changes before upgrading an existing release:
    `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
    to keep anonymous telemetry enabled.
 
+### Config-file A2A agents and `mcp.egress.private_allow`
+
+The A2A agents named in the gateway's config file (`a2a.agents`) now dial
+through the same egress guard as MCP upstreams. After the upgrade, an agent on
+an in-cluster, private or loopback address, or on plaintext `http://`, is not
+reached until `mcp.egress.private_allow` (or the
+`AGENTCC_MCP_EGRESS_PRIVATE_ALLOW` environment variable) lists its host or
+CIDR, with an optional port. Agents on public `https://` URLs need no change.
+Link-local and cloud metadata addresses are never reached.
+
 ### Check the collector admin address
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's

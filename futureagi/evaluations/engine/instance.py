@@ -305,6 +305,24 @@ def _get_credentials_and_model(model, organization_id, workspace_id=None):
     return api_key, credential_provider, resolved_model
 
 
+def _resolve_org_workspace_ids(eval_template, organization_id=None, workspace_id=None):
+    """Resolve organization and workspace IDs, preferring explicit scope."""
+    template_org = getattr(eval_template, "organization", None)
+    template_org_id = str(template_org.id) if template_org else None
+    org_id = str(organization_id) if organization_id else template_org_id
+
+    ws_id: str | None
+    if workspace_id:
+        ws_id = str(workspace_id)
+    elif not organization_id or str(organization_id) == template_org_id:
+        template_ws = getattr(eval_template, "workspace", None)
+        ws_id = str(template_ws.id) if template_ws else None
+    else:
+        ws_id = None
+
+    return org_id, ws_id
+
+
 def _get_credentials(model, organization_id, workspace_id=None):
     """
     The saved credentials for the model and the provider they belong to.
@@ -467,7 +485,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -612,7 +631,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model

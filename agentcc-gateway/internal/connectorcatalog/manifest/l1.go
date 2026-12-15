@@ -229,7 +229,7 @@ func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 		}
 	}
 	var errs []error
-	if selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))] && hasSecretCredential && !hasHostSelector {
+	if (p.HostKind == "self_hosted" || selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))]) && hasSecretCredential && !hasHostSelector {
 		errs = append(errs, fmt.Errorf("%s: self-hosted REST provider %s/%s carries secret credentials without a host_selector credential part", p.path, p.App, p.ID))
 	}
 	for i, t := range tools {

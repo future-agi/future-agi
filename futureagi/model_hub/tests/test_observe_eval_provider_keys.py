@@ -466,3 +466,55 @@ def test_api_key_serializer_includes_model_hub_source_field():
     )
     assert resp_ser.is_valid(), resp_ser.errors
     assert resp_ser.validated_data["source"] == "gateway"
+
+
+def test_add_items_returns_400_when_all_items_fail():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from model_hub.views.annotation_queues import QueueItemViewSet
+
+    view = QueueItemViewSet()
+    queue = SimpleNamespace(id="q-1", workspace=None, status="active")
+    org = SimpleNamespace(id="org-1")
+    req = SimpleNamespace(
+        organization=org,
+        workspace=None,
+        user=SimpleNamespace(id="u-1"),
+        validated_data={
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": "00000000-0000-0000-0000-000000000099",
+                }
+            ]
+        },
+        data={},
+    )
+    qs_mock = MagicMock()
+    qs_mock.order_by.return_value.values_list.return_value.first.return_value = 0
+
+    with (
+        patch.object(view, "_get_queue_for_management", return_value=queue),
+        patch.object(view, "_require_queue_manager", return_value=None),
+        patch(
+            "model_hub.views.annotation_queues.resolve_source_objects_bulk",
+            return_value={},
+        ),
+        patch(
+            "model_hub.views.annotation_queues.QueueItem.objects.filter",
+            return_value=qs_mock,
+        ),
+        patch(
+            "model_hub.views.annotation_queues._finalize_bulk_add",
+            return_value=(0, "active"),
+        ),
+    ):
+        resp = view._add_items_enumerated(req, queue, req.validated_data["items"])
+
+    assert resp.status_code == 400
+    assert resp.data["status"] is False
+    assert resp.data["result"]["added"] == 0
+    assert resp.data["result"]["duplicates"] == 0
+    assert len(resp.data["result"]["errors"]) == 1
+    assert "Not found: dataset_row=" in resp.data["result"]["errors"][0]

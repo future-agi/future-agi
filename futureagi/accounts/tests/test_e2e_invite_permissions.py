@@ -14,6 +14,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 from django.utils import timezone
 from rest_framework import status
 
@@ -22,9 +23,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.utils import send_invite_email
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.tests.sign_in import sign_in
 
 # =====================================================================
 # Fixtures
@@ -111,6 +114,7 @@ def _invite_payload(email, org_level, workspace=None, ws_level=Level.WORKSPACE_V
 
 
 INVITE_URL = "/accounts/organization/invite/"
+REACTIVATE_URL = "/accounts/organization/members/reactivate/"
 USER_LIST_URL = "/accounts/user/list/"
 RESEND_URL = "/accounts/organization/invite/resend/"
 CANCEL_URL = "/accounts/organization/invite/cancel/"
@@ -598,10 +602,11 @@ class TestTargetUserStateVariations:
         # Multi-org support: user from another org can be invited successfully
         assert "otherorg@example.com" in result["invited"]
 
-    def test_invite_deactivated_member_reactivates(
+    def test_invite_of_a_deactivated_member_waits_for_the_join_link(
         self, auth_client, organization, workspace
     ):
-        """Inviting a deactivated member re-activates their membership."""
+        """Inviting a member whose membership here is turned off writes a
+        pending invite; the membership stays off until the link is followed."""
         member = _make_user_with_role(
             organization, "deactivated@futureagi.com", "Member", Level.MEMBER
         )
@@ -618,10 +623,16 @@ class TestTargetUserStateVariations:
             format="json",
         )
         assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        assert result["invited"] == ["deactivated@futureagi.com"]
 
-        # Verify membership re-activated (source of truth)
         org_mem.refresh_from_db()
-        assert org_mem.is_active is True
+        assert org_mem.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=organization, target_email="deactivated@futureagi.com"
+        )
+        assert invite.status == InviteStatus.PENDING
+        assert invite.accepted_by_id == member.id
 
     def test_invite_user_with_expired_invite(
         self, auth_client, organization, workspace
@@ -967,20 +978,96 @@ class TestRemovedMemberInvite:
             user=removed, workspace=workspace
         ).exists()
 
-    def test_org_admin_still_reactivates_a_removed_member(
-        self, organization, workspace
+    def test_org_admin_invite_sends_a_removed_member_the_join_link(
+        self, organization, workspace, django_capture_on_commit_callbacks
     ):
-        removed = _removed_member(organization, "removed-admin@futureagi.com")
+        email = "removed-by-admin@futureagi.com"
+        removed = _removed_member(organization, email)
         admin = _make_user_with_role(
             organization, "orgadmin-removed@futureagi.com", "Admin", Level.ADMIN
         )
         client = _make_client(admin, workspace)
         try:
-            resp = client.post(
-                INVITE_URL,
-                _invite_payload("removed-admin@futureagi.com", Level.MEMBER, workspace),
-                format="json",
-            )
+            with (
+                patch(
+                    "accounts.views.rbac_views.send_invite_email",
+                    wraps=send_invite_email,
+                ) as prepared,
+                patch("accounts.utils.email_helper") as mail,
+                django_capture_on_commit_callbacks(execute=True),
+            ):
+                resp = client.post(
+                    INVITE_URL,
+                    _invite_payload(email, Level.VIEWER, workspace),
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        # Reported as invited, like any other pending invite.
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        assert result["invited"] == [email]
+        # Nothing is turned back on by the invite itself.
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=organization
+        )
+        assert (membership.is_active, membership.deleted) == (False, False)
+        assert not WorkspaceMembership._base_manager.filter(
+            user=removed, workspace__organization=organization, is_active=True
+        ).exists()
+        invite = OrganizationInvite.objects.get(
+            organization=organization, target_email=email
+        )
+        assert (invite.status, invite.level, invite.accepted_by_id) == (
+            InviteStatus.PENDING,
+            Level.VIEWER,
+            removed.id,
+        )
+        # The email is prepared for that invite and carries its join link.
+        prepared.assert_called_once()
+        assert prepared.call_args.kwargs["offer"] == invite
+        mail.assert_called_once()
+        _, template, context, recipients = mail.call_args.args
+        assert template == "existing_user_invite.html"
+        assert recipients == [email]
+        prefix = f"{settings.APP_BASE_URL}/invite/join/{invite.id}/"
+        assert context["join_link"].startswith(prefix)
+
+        # Following the link, signed in, accepts the invite: the member comes
+        # back at the invite's level.
+        token = context["join_link"][len(prefix) :]
+        joined = sign_in(removed).post(
+            f"/accounts/organization/invite/join/{invite.id}/{token}/"
+        )
+
+        assert joined.status_code == status.HTTP_200_OK, joined.content
+        membership.refresh_from_db()
+        assert (membership.is_active, membership.level) == (True, Level.VIEWER)
+        seat = WorkspaceMembership._base_manager.get(user=removed, workspace=workspace)
+        assert (seat.is_active, seat.level) == (True, Level.WORKSPACE_VIEWER)
+        invite.refresh_from_db()
+        assert (invite.status, invite.accepted_by_id) == (
+            InviteStatus.ACCEPTED,
+            removed.id,
+        )
+
+    def test_reactivate_brings_a_removed_member_back_directly(
+        self, organization, workspace
+    ):
+        # Reactivate on the Members page turns the membership back on at
+        # once, with no invite and no link.
+        email = "reactivated-by-admin@futureagi.com"
+        removed = _removed_member(organization, email)
+        admin = _make_user_with_role(
+            organization, "orgadmin-reactivates@futureagi.com", "Admin", Level.ADMIN
+        )
+        client = _make_client(admin, workspace)
+        try:
+            with patch("accounts.utils.email_helper") as mail:
+                resp = client.post(
+                    REACTIVATE_URL, {"user_id": str(removed.id)}, format="json"
+                )
         finally:
             client.stop_workspace_injection()
 
@@ -988,7 +1075,11 @@ class TestRemovedMemberInvite:
         membership = OrganizationMembership.all_objects.get(
             user=removed, organization=organization
         )
-        assert membership.is_active is True
+        assert (membership.is_active, membership.level) == (True, Level.MEMBER)
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email=email
+        ).exists()
+        mail.assert_not_called()
 
     def test_ws_admin_invite_of_an_address_with_no_membership_here_is_unaffected(
         self, organization, workspace, user

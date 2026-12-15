@@ -74,6 +74,7 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -339,7 +340,7 @@ def _signup_email_domain(email: str) -> str:
     return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
-def _reserve_signup_slots(request, email):
+def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
     """Count this signup against the caps on its client IP and email domain.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
@@ -353,6 +354,8 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    if recaptcha_verified and ip_limit > 0:
+        ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
     domain_limit = (
         settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
         if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
@@ -508,6 +511,34 @@ def _change_password_attempt_key(user_id) -> str:
     return f"change_password_failures:{user_id}"
 
 
+def _signup_email_domain_kind(email: str) -> str:
+    """Return a non-PII domain category for structured sign-up logging."""
+    if not isinstance(email, str) or "@" not in email:
+        return "invalid"
+    domain = _signup_email_domain(email)
+    if not domain:
+        return "invalid"
+    return classify_email_domain(domain).name.lower()
+
+
+def _signup_error_fields(errors) -> list[str]:
+    """Return sorted field names from a DRF validation error mapping without values."""
+    if isinstance(errors, dict):
+        return sorted(str(key) for key in errors)
+    return ["non_field_errors"]
+
+
+def _signup_serializer_validation_error(errors):
+    """Log request-serializer validation refusals without PII and keep the error shape."""
+    logger.warning(
+        "signup_rejected",
+        reason="serializer_validation",
+        status_code=status.HTTP_400_BAD_REQUEST,
+        error_fields=_signup_error_fields(errors),
+    )
+    return _gm.bad_request(errors)
+
+
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
@@ -517,37 +548,48 @@ def _change_password_attempt_key(user_id) -> str:
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
     responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
+    validation_error_response=_signup_serializer_validation_error,
     document=False,
 )
 def user_signup(request):
+    email = ""
+    domain_kind = "invalid"
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        email = data.get("email", "").lower()
+        domain_kind = _signup_email_domain_kind(email)
+
         logger.info(
             "signup_request",
             host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            email_domain_kind=domain_kind,
+            has_recaptcha=bool(recaptcha_token),
+            has_password=bool(data.get("password")),
+            has_company_name=bool(data.get("company_name")),
         )
-
-        email = data.get("email", "")
-        email = email.lower()
 
         # Log and reject deprecated account-update parameters (security hardening)
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
                 ip=get_client_ip(request)[0],
-                email=email,
+                email_domain_kind=domain_kind,
                 old_email=bool(request.data.get("old_email")),
             )
 
         if not verify_recaptcha(recaptcha_token, action="signup"):
             logger.warning("signup_recaptcha_failed")
+            logger.warning(
+                "signup_rejected",
+                reason="recaptcha_failed",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                email_domain_kind=domain_kind,
+            )
             return _gm.bad_request("reCAPTCHA verification failed")
+        recaptcha_verified = bool(RECAPTCHA_ENABLED)
+        if recaptcha_verified:
+            logger.info("recaptcha verification passed")
 
         oss_mode = is_oss()
         oss_open_mode = oss_mode and _oss_public_signup_open()
@@ -560,6 +602,8 @@ def user_signup(request):
         if oss_mode and not oss_open_mode and any_user_exists:
             logger.warning(
                 "oss_signup_closed_after_owner",
+                reason="signup_closed",
+                status_code=status.HTTP_403_FORBIDDEN,
                 ip=get_client_ip(request)[0],
             )
             return _gm.custom_error_response(
@@ -575,7 +619,11 @@ def user_signup(request):
 
         reserved_slots = []
         if _signup_rate_limit_enabled():
-            refused, reserved_slots = _reserve_signup_slots(request, email)
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+            )
             if refused is not None:
                 return refused
 
@@ -583,7 +631,19 @@ def user_signup(request):
         # Return a uniform response without confirming account existence.
         if User.objects.using("default").filter(email__iexact=email).exists():
             _refund_signup_slots(reserved_slots)
-            if oss_open_mode or not oss_mode:
+            uniform_response = oss_open_mode or not oss_mode
+            logger.info(
+                "signup_rejected",
+                reason="existing_email",
+                status_code=(
+                    status.HTTP_200_OK
+                    if uniform_response
+                    else status.HTTP_400_BAD_REQUEST
+                ),
+                email_domain_kind=domain_kind,
+                oss_mode=oss_mode,
+            )
+            if uniform_response:
                 # Open-mode OSS and Cloud return the exact same response for known
                 # and unknown emails so public sign-up cannot enumerate accounts.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
@@ -616,12 +676,18 @@ def user_signup(request):
             _refund_signup_slots(reserved_slots)
             raise
 
+        logger.info(
+            "signup_succeeded",
+            oss_mode=oss_mode,
+            email_domain_kind=domain_kind,
+        )
+
         if oss_mode:
             if oss_open_mode and any_user_exists:
                 # Open-mode OSS after first owner returns the exact same
                 # uniform envelope for both known and unknown emails.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info("signup_auto_login", user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -643,7 +709,9 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            reason="work_email_required",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
         )
         return _gm.bad_request(
             {
@@ -656,8 +724,10 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
-            errors=exc.detail,
+            reason="model_validation",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+            error_fields=_signup_error_fields(exc.detail),
         )
         return _gm.bad_request(
             {
@@ -668,7 +738,12 @@ def user_signup(request):
         )
 
     except Exception:
-        logger.exception("Error during signup")
+        logger.exception(
+            "Error during signup",
+            reason="unexpected_error",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+        )
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -705,6 +780,11 @@ def user_logout(request):
         auth_token_obj.is_active = False
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
+        # Sockets opened with this token close; the user's other sessions
+        # keep theirs.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(auth_token_obj.user_id)
 
         # The session's refresh credential, when the client sends it, ends with
         # it. Only a refresh row of this same account is retired, so other
@@ -1112,6 +1192,11 @@ def reset_password_confirm(request, uidb64, token):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
+            # Close the sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
+
             # Once the reset commits, this peer signs in to the account again
             # at once: its admission sign-in pair for the email is cleared.
             # Other peers' pairs and every peer budget keep their counts.
@@ -1478,12 +1563,15 @@ def accept_invitation_mail(request, uidb64, token):
             status=status.HTTP_200_OK,
         )
 
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+    except (
+        binascii.Error,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+        ValidationError,
+        User.DoesNotExist,
+    ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -1532,12 +1620,15 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info("invite_email_resending", user_id=user_id)
-
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
-                # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
+                # endpoints (#2437). An invite the caller may not resend is
+                # refused here, per user, before any email goes out.
+                refresh_pending_invite_expiration(
+                    organization, user.email, actor=request.user
+                )
+
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Generate a token
                 token = invite_token_generator.make_token(user)
@@ -1566,6 +1657,8 @@ def resend_invitation_emails(request):
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
+        except InviteGrantRefused as refused:
+            responses.append({"user_id": user_id, "error": refused.message})
         except Exception as e:  # noqa: BLE001 - per-user resend boundary
             # Mail errors can repeat the address or the link, so log the
             # failure class only, without the exception text or traceback.

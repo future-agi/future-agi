@@ -1,7 +1,10 @@
 import React, { Suspense, lazy, useEffect } from "react";
 import PropTypes from "prop-types";
+import "src/utils/apexchartsCompat";
+import "quill/dist/quill.snow.css";
 
 import Box from "@mui/material/Box";
+import { LocalizationProvider } from "src/locales";
 
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
@@ -17,17 +20,14 @@ import NavVertical from "./nav-vertical";
 import NavHorizontal from "./nav-horizontal";
 import NavGatewayPanel from "./NavGatewayPanel";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
-import CommandPalette from "src/sections/common/CommandPalette/CommandPalette";
 import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
 import GlobalKeyboard from "src/sections/common/ux/GlobalKeyboard";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
-import { IconButton, Stack, Typography } from "@mui/material";
-import { addIcon } from "@iconify/react";
-import Iconify from "src/components/iconify";
-import Logo from "src/components/logo";
+import OmegaMobileBar from "src/sections/omega/shell/OmegaMobileBar";
+import { Typography } from "@mui/material";
 import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 
@@ -39,12 +39,9 @@ const FalconAISidebar = lazy(
 const AppPageCommands = lazy(
   () => import("src/sections/common/CommandPalette/AppPageCommands"),
 );
-// Bundled locally so the phone navigation control never depends on the icon CDN.
-addIcon("solar:hamburger-menu-linear", {
-  width: 24,
-  height: 24,
-  body: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" d="M20 7H4m16 5H4m16 5H4"/>',
-});
+const CommandPalette = lazy(
+  () => import("src/sections/common/CommandPalette/CommandPalette"),
+);
 
 // ----------------------------------------------------------------------
 
@@ -104,25 +101,10 @@ export default function DashboardLayout({ children }) {
   });
 
   return (
-    <>
-      {/* Below md the sidebar is a drawer: one 56px bar with the menu control and the mark, no text. */}
+    <LocalizationProvider>
+      {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
       {!lgUp && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          sx={{ height: PHONE_BAR_HEIGHT, flexShrink: 0, px: 1, bgcolor: "background.paper", borderBottom: 1, borderColor: "divider" }}
-        >
-          <IconButton
-            size="large"
-            onClick={nav.onTrue}
-            aria-label="Open navigation"
-            sx={{ color: "text.primary" }}
-          >
-            <Iconify icon="solar:hamburger-menu-linear" width={24} />
-          </IconButton>
-          <Logo disabledLink aria-hidden="true" width={28} height={28} sx={{ width: 28, height: 28, alignItems: "center" }} />
-        </Stack>
+        <OmegaMobileBar onOpenNav={nav.onTrue} navOpen={nav.value} />
       )}
       <TwoFactorBanner />
       <CreateWorkspaceModal />
@@ -171,9 +153,11 @@ export default function DashboardLayout({ children }) {
         </Suspense>
       </PaletteBoundary>
       <PaletteBoundary>
-        <CommandPalette host="app" />
+        <Suspense fallback={null}>
+          <CommandPalette host="app" />
+        </Suspense>
       </PaletteBoundary>
-    </>
+    </LocalizationProvider>
   );
 }
 

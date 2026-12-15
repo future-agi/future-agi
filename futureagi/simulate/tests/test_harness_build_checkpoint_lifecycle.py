@@ -409,7 +409,7 @@ class TestStopCheckpointOrderAndStage:
         gateway = object.__new__(HostedHarnessGateway)
         gateway._provider_error = None
         gateway.client = SimpleNamespace(name="e2b", get=lambda _ref: sandbox)
-        gateway._await_guest_seal = lambda _a: order.append("seal")
+        gateway._await_guest_seal = lambda _a, **_kw: order.append("seal")
         gateway._delete_and_record = lambda _a, **_kw: order.append("delete") or job
 
         attempt_mgr = MagicMock()
@@ -445,6 +445,14 @@ class TestStopCheckpointOrderAndStage:
                 "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort"
             ),
             patch("simulate.services.harness_cancel.confirm_cancel"),
+            # The wait for the guest to exit would poll this fake sandbox for the
+            # whole shutdown window: it is replaced, and only its place is recorded.
+            patch.object(
+                HostedHarnessGateway,
+                "_await_guest_exit",
+                autospec=True,
+                side_effect=lambda *_a: order.append("guest_exit"),
+            ),
         ):
             gateway.cancel(job, reason=USER_CANCELED, await_seal=True)
 
@@ -453,6 +461,7 @@ class TestStopCheckpointOrderAndStage:
             "upload_cancel",
             "signal_guest",
             "seal",
+            "guest_exit",
             "pack_tar",
             "download_tar",
             "save_checkpoint",

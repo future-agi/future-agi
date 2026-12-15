@@ -25,6 +25,7 @@ Playwright config — and it imports nothing from `frontend/` or `futureagi/`.
 │    backend · worker (ALL_QUEUES) · frontend · fi-collector · observation consumer                       │
 │    agentcc-gateway ──► mock-llm (OpenAI-compatible, deterministic, no host port) │
 │    backend / worker ─► mock-slack (OAuth and chat, host :28081)                  │
+│    browser ─► frontend /ingest/ ─► posthog-flags (PostHog cohort only, :28086)   │
 │    peerdb (catalog · temporal · flow-api · flow-workers · server · minio · init) │
 │      └── CDC mirrors PG→CH: tracer_eval_logger, model_hub_score, datasets,       │
 │          prompts, simulate, usage_apicalllog …                                   │
@@ -47,6 +48,16 @@ The listeners never make outbound requests. Their loopback-only journals are at
 `http://127.0.0.1:28082/requests` and `http://127.0.0.1:28083/requests`
 (`E2E_LINK_CANARY_URL` and `E2E_LINK_WORKER_CANARY_URL` in attach mode).
 The browser's local-only request guard remains in place as an additional boundary.
+
+`harness/link-executor-egress.spec.ts` checks the executor's network-on mode. It starts
+the stack's executor image a second time, privileged, with `CODE_EXECUTOR_ALLOW_NETWORK=1`,
+on two spec-owned networks: a bridge with a route out and a DNS stub
+(`stack/egress-dns/server.mjs`), and an internal public-numbered /24 with an owned
+listener. Python, JavaScript, `ctypes` and child-interpreter evals must fail to reach
+metadata, loopback, IPv6, the listener (by address, by name and by a name whose answer
+changes) and non-DNS UDP. A public HTTPS GET must succeed; set `E2E_OFFLINE=1` on a
+runner with no internet to skip that one case. The spec removes its containers and
+networks when it ends.
 
 Error Feed Slack flows use the local mock Slack OAuth/API service and inspect its captured messages at
 `http://localhost:28081/messages`. They seed issue transitions through the authenticated
@@ -518,7 +529,13 @@ parser, shared rate budgets, rights checks and source/draft CAS. The fake endpoi
 is a fixed internal address, not a configurable production endpoint. The test
 settings' `gpt-4o-mini` entry qualifies this fixture protocol only; it does not add
 a model to the production verified list. API and workers must use the same E2E
-settings. Both overlays use the image's pinned local LiteLLM price map, rather
+settings. The same switch turns on paid Skills assistance (`SKILLS_ASSIST_ENABLED`,
+off in production settings) against the same fake. An assistance request that
+carries files (draft, description and revise) has no `request` field: its whole
+user message is the canonical payload `{name, files, ...}`, so a rule matches it
+by the skill's immutable `name` and tells those kinds apart with `system_text`
+(SKILLS-E2E-155 revises a skill from failing test cases this way). A summary
+request sends `{name, diff}` with no files, so no rule matches it. Both overlays use the image's pinned local LiteLLM price map, rather
 than fetching a moving GitHub price catalog. Standalone uses read-only test-overlay mounts; Distributed copies these
 modules into its E2E backend image. Neither changes the normal backend image.
 
@@ -558,6 +575,132 @@ so the continuation cannot pass merely by hitting a fresh ref cache. This models
 a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
+
+### PostHog feature flags (`lib/posthog-flags.ts`)
+
+PostHog is on in one Skills cohort, **`campaign-installation-only`**, and off everywhere else.
+The stack turns it on, never a flow. With `SKILLS_COHORT=campaign-installation-only` on the
+Distributed stack (the Skills job sets it), `bin/e2e` adds `e2e/stack/docker-compose.posthog-e2e.yml`
+and starts `posthog-flags` (`e2e/stack/posthog-flags/server.mjs`). That overlay:
+
+- gives the cohort's `frontend` container `VITE_POSTHOG_KEY=phc_e2e_flags_mock` (a test key,
+  not a PostHog key) and `VITE_POSTHOG_HOST=/ingest`, which `frontend/docker-entrypoint.sh`
+  writes to `/config.js` (it writes each only when set) and `src/config-global.js` reads before
+  the build's values;
+- mounts `e2e/stack/posthog-flags/nginx-ingest.conf` into the container, where the server block
+  of the production `frontend/nginx.conf` includes it (`include /tmp/futureagi-nginx/listen*.conf;`).
+  Its `location ^~ /ingest/` passes the page's PostHog calls and scripts to the mock on the app's
+  own origin, so the app's CSP, security headers and nginx config stay as they are.
+  `/ingest/__e2e` answers 404: a page never reaches the mock's control API, which the test
+  process uses on host `127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}`.
+
+On every other leg and cohort, and on Standalone, the frontend gets no PostHog key, so posthog-js
+never starts, and the mock is not started. The mock stands in for PostHog for the real posthog-js
+in the app: a flag request gets the flags a flow set, events are accepted and dropped, and nothing
+is forwarded. State is in memory only; restarting the service clears it.
+
+**Why this cohort.** Before the PostHog flows it ran one test, `SKILLS-E2E-053`
+(`flows/skills/j5-driver-lifecycle.spec.ts`), on the Distributed stack, with no native client. Its
+browser part only opens Skills → Contexts → Repository rollouts and takes screenshots; it asserts
+on the API, Postgres, Git and the files on disk, never on the page's requests, console or flags.
+The app reads two PostHog flags, and with no flag set both keep the values they have with PostHog
+off: skill traces stay on (`VITE_SKILL_TRACES=on`), and `insightsHub` (the sidebar's Insights
+entry) stays off until a flow sets it. Only an organization's explicit `skillTraces: false` turns
+skill traces off, and the flows that set it (`SKILLS-E2E-152`, `SKILLS-E2E-153`,
+`flows/skills/skill-traces-switch.spec.ts`) set it for their own worker's organization only. With
+CI's two workers, a PostHog flow runs beside the others without lengthening the leg much. The
+cohort's client step also prepares the skill-traces interpreters those flows seed with
+(`e2e/stack/prepare-skill-clients.sh`).
+
+**A PostHog flow** follows the journey rule (`.claude/skills/writing-e2e-flows/SKILL.md`): it signs
+in through the sign-in page with `signInThroughPage` from `lib/page-sign-in` and reaches the
+feature by clicking through the app, as a customer does: no deep-link `page.goto`, `route`,
+`addInitScript` or `evaluate`. The helpers below only talk to the mock's control API from the
+test process. List the flow's id under `campaign-installation-only` in
+`e2e/scripts/skills-coverage.json`, so it runs in that cohort (once, with no retries) and in no
+other leg.
+
+```ts
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { lastFlagsRequest, resetFlags, setFlags, waitForFlags } from '../../lib/posthog-flags';
+
+test('the hub follows its PostHog flag', async ({ page, actor }) => {
+  const org = { organization: actor.organizationId };
+  try {
+    // Flags first, then the cursor, then the step that makes the page ask.
+    await setFlags(org, { insightsHub: false });
+    let seen = await lastFlagsRequest();
+    await signInThroughPage(page, actor);
+    expect((await waitForFlags(org, { after: seen })).flags).toEqual({ insightsHub: false });
+    // ... the sidebar has no Insights entry
+
+    await setFlags(org, { insightsHub: true });
+    seen = await lastFlagsRequest();
+    await page.reload();
+    await waitForFlags(org, { after: seen });
+    // ... click the sidebar's Insights entry; the hub opens
+  } finally {
+    await resetFlags(org);
+  }
+});
+```
+
+What a flow author needs to know:
+
+- **Targets.** `setFlags(target, flags)` replaces one target's flags (`{}` removes them). A
+  target is `{ organization }` or `'default'`; an organization's values win over the default.
+  Prefer `{ organization: actor.organizationId }`: each worker's actor has its own organization,
+  so it is isolated from the other workers (2 in CI, 3 locally). The default reaches every page
+  on the cohort's stack, the sign-in page and `SKILLS-E2E-053`'s pages included, so use it only
+  in a flow that runs alone, and reset it.
+- **When a page sees a change.** posthog-js asks for flags when the page loads, when the
+  signed-in user or organization changes (sign-in, sign-out, switching organization) and every
+  5 minutes. Until the answer arrives it serves the flags it stored on the last one. So: set the
+  flags, read `lastFlagsRequest()`, take the step that makes the page ask (sign in, reload, switch
+  organization), then `waitForFlags(org, { after })`, then assert on the UI. The sign-in page asks
+  as an anonymous visitor, with no organization; `waitForFlags` waits for a request that carries
+  the organization, which the app sends once signed in. The worker's organization outlives one
+  test, so always pass `after`.
+- **Flags the app reads, in this cohort.** `insightsHub` (`sections/insights-hub/insightsHubFlag.js`)
+  and `skillTraces` (`sections/skills/runtime/skillTracesFlag.js`). The Skills job sets
+  `VITE_SKILL_TRACES=on` and leaves `VITE_INSIGHTS_HUB` unset, so here PostHog decides
+  `insightsHub` (off until a flow sets it on). For `skillTraces`, PostHog answering `false` is
+  the off switch and wins over the runtime setting; unset or `true`, the runtime `on` applies.
+  With PostHog on, the hub waits up to 4 s for the organization's flags
+  (`INSIGHTS_HUB_FLAG_WAIT_MS`). A page that makes a one-time choice from `skillTraces`, such
+  as the tab a skill opens on, waits up to 4 s for the organization's answer before it chooses
+  (`SKILL_TRACES_FLAG_WAIT_MS`); the flag itself follows each answer as it arrives.
+- **Values.** `true`, `false`, or a variant name (a string). `false` is sent as a disabled
+  flag, so it reads `false`; a flag nobody set is absent and reads `undefined`. No payloads.
+- **Cleanup.** A flow resets every target it set, in `finally` or `test.afterEach`:
+  `resetFlags(target)`. `resetFlags()` with no target clears everything, other flows' flags
+  included.
+- **Events.** posthog-js drops events in an automated browser (it checks the user agent and
+  `navigator.webdriver`), so the mock receives few or none; it does not keep them. Flag
+  requests are not affected.
+- **Debugging.** `flagsState()` returns what the mock holds and its last 200 flag requests
+  (distinct id, groups and the values sent; never person properties). Attach it when a flag
+  assertion fails.
+- **Running one locally.** The frontend has to read the key and host from `/config.js`
+  (`src/config-global.js`) and its entrypoint has to write them (`frontend/docker-entrypoint.sh`);
+  an older released `:latest` does neither. CI builds the frontend from the PR's code; locally,
+  `bin/e2e build frontend`, then
+  `FRONTEND_VERSION=e2e-local SKILLS_COHORT=campaign-installation-only VITE_INSIGHTS_HUB=off VITE_SKILL_TRACES=on bin/e2e up`
+  and `bin/e2e test --grep <id>`. `bin/e2e build frontend` bakes both UI flags on, and the
+  run-time `off` puts `insightsHub` back in PostHog's hands, as the CI image's build default does.
+  On any other stack, attach mode included, pages have no `/ingest/` route and nothing starts the
+  mock, so a PostHog flow fails there: `waitForFlags` times out, or the mock is unreachable.
+- **SDK version.** The wire shapes are posthog-js 1.360.2's, under `/ingest`: `POST /flags/?v=2`
+  with a form-encoded base64 body, an answer read from its `flags` map, remote config from
+  `/array/<key>/config` or `/array/<key>/config.js`, and the web-vitals callbacks the app enables
+  from `/static/web-vitals.js`; the mock serves both scripts. After a posthog-js upgrade,
+  re-check them against `server.mjs`.
+
+Unit test (also part of `yarn selftest`):
+
+```bash
+node --test e2e/scripts/posthog-flags.test.mjs
+```
 
 ### Harness self-tests
 
@@ -785,8 +928,9 @@ Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a bu
 hosted.
 
 Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
-code never receives paid runners): the registered Skills journeys worker keeps its existing
-`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+code never receives paid runners): the registered Skills journeys worker runs on hosted `ubuntu-24.04`
+by default; only a `SKILLS_JOURNEY_RUNNER` variable equal to `blacksmith` (any case) moves it to
+`blacksmith-8vcpu-ubuntu-2404`, in every merge group, whatever `BACKEND_QUEUE_RUNNER` says.
 
 These stay on their hosted labels:
 
@@ -1272,7 +1416,8 @@ A checksum computed only from a downloaded package directory cannot authenticate
 
 Only the Skills E2E cohorts set `VITE_SKILL_TRACES=on` at container start (via
 `docker-compose.e2e.yml` / `docker-compose.standalone-e2e.yml`, overriding the default `off` in
-the shared `frontend` image). Host cases receive
+the shared `frontend` image). Host cases, and the `campaign-installation-only` cohort for its
+skill-traces switch flows, receive
 `SKILL_TRACES_PYTHON` (SDK with telemetry) and `SKILL_TRACES_NO_OTEL_PYTHON`
 (plain SDK, OpenTelemetry explicitly absent). Inventory and rollout clients use
 `CTXHUB_J5_PYTHON`; `E2E_SKILLS_CAMPAIGNS_ENABLED` is false for inventory and
@@ -1306,15 +1451,31 @@ interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend
 with no topology declared is checked against its own targets API.
 
-### Registered Skills journeys on Blacksmith runners
+### Registered Skills journeys on hosted runners (Blacksmith override)
 
 `e2e-ci.yml` calls `skills-e2e-journeys.yml` **in the same Actions run**, after
 both package producers succeed. Each of the seven cases runs on its own
-ephemeral `blacksmith-8vcpu-ubuntu-2404` runner (8 vCPU, 32 GB, 160 GB disk), all
-seven in parallel. On a pull request, only the journeys the change can affect
+ephemeral runner, all seven in parallel:
+
+| Runner | When | Resources |
+| --- | --- | --- |
+| GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` | 8 vCPU, 32 GB RAM, 160 GB disk |
+
+The override is for occasional, explicitly chosen runs only. If hosted runners
+stop being free or stop fitting, the next tier is the GCP test project, not
+Blacksmith. While set, the override applies to every journey of every run and
+nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
+$10 per day. Actions expression comparison ignores case, so `Blacksmith`
+also selects it. Both runners share the same 185-minute job limit (170 minutes
+for the case), which keeps the journeys inside the merge queue's 240-minute check
+timeout; the hosted runner builds the images cold on half the CPUs, so a case
+takes longer there.
+
+On a pull request, only the journeys the change can affect
 run (`journeys` in the `changes` job of `e2e-ci.yml`): a change to shared Skills
 code, the stack or these workflows runs all seven, a journey-only change runs
-that journey, and an unrelated change runs none. Fork PRs run none (no paid runners for untrusted code); the dev push after merge runs all seven. Pushes to dev and main, merge
+that journey, and an unrelated change runs none. Fork PRs run none (untrusted code never gets a journey runner); the dev push after merge runs all seven. Pushes to dev and main, merge
 groups and nightly runs always run all seven. The runner verifies the pair against the producer digest and
 the exact tested SHA; 063 also verifies the application wheel instead of
 rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
@@ -1331,5 +1492,5 @@ How it is kept safe and private:
 
 1. The jobs hold only `contents: read`. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
 2. The job log is public, so the worker sends all build, stack and Playwright output to a private file on the runner, which is discarded with it. Only fixed stage names, UTC timestamps, failure locations and the validated result JSON are uploaded as the seven `skills-journey-*` artifacts.
-3. Each result is provenance `environment: blacksmith` with the runner label and this Actions run ID. `skills-coverage.py reconcile --run-id` accepts only this run's results, so an earlier run, another commit or a differently labelled result does not count.
-4. The Blacksmith GitHub app must have access to this repository. Set the required branch/merge-queue check to **E2E Tests Pass**.
+3. Each result carries the job's own runner identity and this Actions run ID: `environment: github` with runner `ubuntu-24.04`, or `environment: blacksmith` with runner `blacksmith-8vcpu-ubuntu-2404`. Both values come from the job's `runs-on` condition and env, never from pull request input, and on the hosted runner the worker also requires GitHub's `RUNNER_ENVIRONMENT=github-hosted`. `skills-coverage.py reconcile --run-id` accepts only these two exact pairs, with every record matching its file, and only this run's results, so an earlier run, another commit, an unknown runner or a crossed environment/label does not count.
+4. The Blacksmith GitHub app must have access to this repository for the override to work. Set the required branch/merge-queue check to **E2E Tests Pass**.

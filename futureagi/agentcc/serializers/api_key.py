@@ -32,7 +32,10 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
         ):
             data["status"] = "expired"
         data["allowed_ips"] = key_allowed_ips(instance.metadata)
-        if isinstance(data.get("metadata"), dict) and PLATFORM_ALLOWED_IPS in data["metadata"]:
+        if (
+            isinstance(data.get("metadata"), dict)
+            and PLATFORM_ALLOWED_IPS in data["metadata"]
+        ):
             meta = dict(data["metadata"])
             meta.pop(PLATFORM_ALLOWED_IPS, None)
             data["metadata"] = meta
@@ -81,9 +84,7 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     allowed_providers = serializers.ListField(
         child=serializers.CharField(), required=False
     )
-    allowed_ips = serializers.ListField(
-        child=serializers.CharField(), required=False
-    )
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField(required=False)
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False

@@ -125,3 +125,25 @@ func TestAuditCommandTextJSONAndStrictBundle(t *testing.T) {
 		t.Fatalf("expected strict audit failure, got:\n%s", failOut)
 	}
 }
+
+func TestBuildPruneUnreachableRemovesDeadProvider(t *testing.T) {
+	c := newCopy(t)
+	orig := defaultDNSResolver
+	defer func() { defaultDNSResolver = orig }()
+	defaultDNSResolver = cliFakeResolver{dead: map[string]bool{"mcp.linear.app": true}}
+
+	out := c.run(t, 0, "build", "--date", "2026-10-20", "--source-commit", testCommit, "--prune-unreachable")
+	if !strings.Contains(out, "pruned 1 unreachable providers") {
+		t.Fatalf("expected prune summary in stdout, got:\n%s", out)
+	}
+	bundleBytes, err := os.ReadFile(filepath.Join(c.catalog, bundlePath))
+	if err != nil {
+		t.Fatalf("expected dist/catalog.json to be written: %v", err)
+	}
+	if strings.Contains(string(bundleBytes), "mcp.linear.app") {
+		t.Fatalf("expected pruned mcp.linear.app provider to be absent from built bundle")
+	}
+	if !strings.Contains(string(bundleBytes), "mcp.close.com") {
+		t.Fatalf("expected reachable mcp.close.com provider to remain in built bundle")
+	}
+}

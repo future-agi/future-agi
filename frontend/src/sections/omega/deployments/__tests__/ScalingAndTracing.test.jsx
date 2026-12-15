@@ -102,7 +102,7 @@ function SettingsStepHarness() {
 describe("Scaling & Concurrency + Observe Tracing model", () => {
   it("computes capacity & rate summary and validates bounds", () => {
     expect(capacityRateSummary(DEFAULT_SCALING)).toBe(
-      "Up to 50 concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M",
+      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M",
     );
     expect(
       capacityRateSummary({
@@ -111,7 +111,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
         concurrencyPerReplica: 15,
         idleScaleToZeroSeconds: 300,
       }),
-    ).toContain("Up to 300 concurrent calls");
+    ).toContain("1–20 replicas");
     expect(formatSampleRate(1)).toBe("100%");
     expect(formatSampleRate(0.1)).toBe("10%");
     expect(formatSampleRate(0.01)).toBe("1%");
@@ -164,7 +164,6 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.tracing).toBeUndefined();
     expect(req.json.env).toEqual({
       FI_TRACING_ENABLED: "true",
-      FI_PROJECT_NAME: "Production Fleet",
       FI_SAMPLE_RATE: "0.01",
     });
   });
@@ -179,19 +178,15 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
       "Scale-to-Zero · $0 idle",
     );
     expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "Up to 50 concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
+      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
     );
 
     // Concurrency and idle shutdown are read-only server defaults in the create wizard
     // (omega-deploy/1 submits scale: { min, max } only, so no dropped custom inputs).
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
-    expect(screen.getByTestId("scaling-concurrency-default")).toHaveTextContent(
-      "10 concurrent calls / replica",
-    );
+    expect(screen.queryByTestId("scaling-concurrency-default")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
-    expect(screen.getByTestId("scaling-idle-default")).toHaveTextContent(
-      "300s idle shutdown",
-    );
+    expect(screen.queryByTestId("scaling-idle-default")).toBeNull();
 
     // Switch to Always-Warm
     await userEvent.click(screen.getByTestId("scaling-mode-warm"));
@@ -206,7 +201,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     const maxInput = screen.getByTestId("scaling-max-replicas");
     fireEvent.change(maxInput, { target: { value: "10" } });
     expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "Up to 100 concurrent calls",
+      "1–10 replicas",
     );
   });
 
@@ -300,7 +295,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     );
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("0–8 replicas");
-    expect(review).toHaveTextContent("80 concurrent");
+    expect(review).not.toHaveTextContent("concurrent");
     expect(review).toHaveTextContent("Production Fleet");
     expect(review).toHaveTextContent("Sample 10%");
   });
@@ -427,7 +422,7 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     await waitFor(() =>
       expect(api.updateScaling).toHaveBeenCalledWith(
         dep.id,
-        expect.objectContaining({ maxReplicas: 12 }),
+        expect.objectContaining({ max: 12 }),
       ),
     );
   });

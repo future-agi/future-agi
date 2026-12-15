@@ -13,6 +13,9 @@ export const parsedIndex = new DOMParser().parseFromString(
 export const intake = parsedIndex.querySelector(
   "script[data-omega-connect-intake]",
 );
+export const handoffIntake = parsedIndex.querySelector(
+  "script#auth-handoff-intake",
+);
 export const stashKey = "__faiAuthRedirect";
 export const onboardingStorageKey = "fai.auth.onboarding.v1";
 export const visit = (url) =>
@@ -24,40 +27,58 @@ export function runIntake() {
   new Function(intake.textContent)();
 }
 
+export function runHandoffIntake() {
+  // Run only the real sign-in handoff intake, never the analytics scripts.
+  // eslint-disable-next-line no-new-func
+  new Function(handoffIntake.textContent)();
+}
+
 export function resetIntake() {
   window.sessionStorage.clear();
   delete window[stashKey];
   delete window.__omegaConnect;
+  delete window.__authHandoff;
+  delete window.__authHandoffScrubFailed;
   visit("/");
 }
 
+// A one-time handoff code has the server's shape: 43 URL-safe characters.
+export const handoffCode = (letter) => letter.repeat(43);
+
+// [flow, landing path, what the landing address carries]. Google, GitHub,
+// Microsoft and SAML sign-in land with a fragment handoff and never a token;
+// the marketplace and support flows keep their own query parameters.
 export const flows = [
   [
     "Google",
     "/dashboard/develop",
-    "sso_token=fake-google&is_new_user=true&next=%2Fdashboard%2Fruns",
+    `#handoff=${handoffCode("g")}&kind=sso&next=%2Fdashboard%2Fruns&is_new_user=true`,
   ],
-  ["GitHub", "/dashboard/develop", "sso_token=fake-github&is_new_user=false"],
+  [
+    "GitHub",
+    "/dashboard/develop",
+    `#handoff=${handoffCode("h")}&kind=sso&is_new_user=false`,
+  ],
   [
     "Microsoft",
     "/dashboard/develop",
-    "sso_token=fake-microsoft&is_new_user=true",
+    `#handoff=${handoffCode("m")}&kind=sso&is_new_user=true`,
   ],
   [
     "SAML",
     "/dashboard/develop",
-    "sso_token=fake-saml&next=%2Fdashboard%2Fruns&auth=saml",
+    `#handoff=${handoffCode("s")}&kind=saml&next=%2Fdashboard%2Fruns&auth=saml`,
   ],
   [
     "AWS launch",
     "/dashboard/develop",
-    "access_token=fake-aws&refresh_token=fake-aws-refresh&new_org=true",
+    "?access_token=fake-aws&refresh_token=fake-aws-refresh&new_org=true",
   ],
-  ["AWS signup", "/auth/jwt/register", "onboarding_token=fake-aws-onboarding"],
+  ["AWS signup", "/auth/jwt/register", "?onboarding_token=fake-aws-onboarding"],
   [
     "GCP signup",
     "/auth/jwt/register",
-    "onboarding_gcp_token=fake-gcp-onboarding",
+    "?onboarding_gcp_token=fake-gcp-onboarding",
   ],
-  ["SOS", "/sos", "access=fake-sos&refresh=fake-sos-refresh"],
+  ["SOS", "/sos", "?access=fake-sos&refresh=fake-sos-refresh"],
 ];

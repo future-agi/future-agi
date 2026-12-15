@@ -20,6 +20,7 @@ const UI_READY = 45_000;
 const ORDINAL = 'fi.skill.files_read.ordinal';
 const UNMANAGED = 'fi.skill.files_read.unmanaged_count';
 const DROPPED = 'fi.skill.files_read.dropped_count';
+const EVENT_CONTROL = 'fi.capture.missing_reason';
 const GUIDE = 'references/refund-steps.md';
 const TONE = 'references/tone.md';
 // A version's files are numbered in code-point order of their paths, never by
@@ -76,7 +77,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
       'filter Observe traces by each published file',
     ],
     backendChecks: [
-      'the winning revision of each stored load span keeps exactly its batch\'s integer ordinals and counts as its only file-read keys, and each batch\'s span event keeps only a non-reserved control value',
+      'the winning revision of each stored load span keeps exactly its batch\'s integer ordinals and counts as its only file-read keys, and each batch\'s span event keeps only its allowlisted control value',
       'the reported file text is in no physical span revision or trace row of the project in ClickHouse, no Postgres project, trace or span row for these traces, and not in the overlap trace\'s detail; the span scan and that detail do return the control value',
       'four stored batches make two logical loads in two traces; the count-only request adds no load',
       'usage grouped by file names all three files from the stored version with exact load and trace counts, including the file only a later batch reported, and sums the reported counts',
@@ -91,6 +92,9 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
   // Synthetic text the app reports beside the ordinals, and a control value under
   // a non-reserved key on the same spans; neither is any stored name. The token
   // must reach storage verbatim, so CONTROL can prove the scans below read text.
+  // The collector keeps only allowlisted event attribute keys
+  // (profiles.json event_attribute_keys), so the event's control rides under one
+  // that nothing reads.
   const token = redactionSafeSuffix(info.workerIndex);
   const MARKER = `reported_file_text_${token}`;
   const CONTROL = `stored_control_${token}`;
@@ -142,7 +146,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
       ...(b.ordinals ? [texts('fi.skill.files_read.path', b.ordinals.map(i => `${MARKER}/${ORDER[i]}`)),
         text('fi.skill.files_read.name', MARKER)] : [])],
     ...(b.ordinals ? { events: [{ name: 'skill.file.read', timeUnixNano: at(b.offset + 10),
-      attributes: [text('fi.skill.files_read.path', MARKER), text('e2e.note', CONTROL)] }] } : {}),
+      attributes: [text('fi.skill.files_read.path', MARKER), text(EVENT_CONTROL, CONTROL)] }] } : {}),
   });
   const resource = [text('project_name', projectName), text('project_type', 'observe'),
     text('service.name', projectName), text('fi.skill.files_read.path', MARKER)];
@@ -182,7 +186,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     expect(stored).toEqual([...batches, control].map(b => ({ load: `${b.trace}:${b.span}`, ordinals: b.ordinals ?? null,
       unmanaged: b.unmanaged ?? 0, dropped: b.dropped ?? 0,
       keys: [...(b.ordinals ? [ORDINAL] : []), ...(b.unmanaged ? [UNMANAGED] : []), ...(b.dropped ? [DROPPED] : [])].sort(),
-      events: b.ordinals ? [{ 'e2e.note': CONTROL }] : [] })).sort((a, b) => a.load.localeCompare(b.load)));
+      events: b.ordinals ? [{ [EVENT_CONTROL]: CONTROL }] : [] })).sort((a, b) => a.load.localeCompare(b.load)));
     // Every physical revision and column of every span and trace row in the project.
     const physical = await probe.ch<Record<string, unknown>>('SELECT * FROM spans WHERE project_id = {p:UUID}', { p: projectId });
     expect([...new Set(physical.map(r => `${r.trace_id}:${r.id}`))].sort()).toEqual(expectedIds);

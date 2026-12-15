@@ -130,7 +130,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	}
 	if mode == "required" || mode == "function" {
 		for _, tool := range prepared.Tools {
-			if tool.Type == "function" && tool.Function.Name != "" && (mode == "required" || name == tool.Function.Name) {
+			if tool.IsFunction() && (mode == "required" || name == tool.Function.Name) {
 				return prepared, nil
 			}
 		}
@@ -183,7 +183,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("bedrock: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -294,7 +294,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("bedrock: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()

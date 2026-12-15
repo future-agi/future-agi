@@ -214,20 +214,20 @@ def _unparsable_upload(request) -> Response | None:
     return None
 
 
-_E164_PHONE = re.compile(r"^\+[1-9]\d{6,14}$")
-
-
 def _validate_phone_connectivity(payload) -> None:
     """A phone-only target uses platform telephony, never customer SIP credentials."""
-    agent = payload["agent"]
-    if agent["connector"] != "phone" and not (
-        agent["connector"] in {"vapi", "retell"}
-        and agent.get("mode") == "connect_only"
-        and (agent.get("config") or {}).get("phone_number")
-    ):
-        return
-    from simulate.services.phone_telephony import platform_phone_telephony
+    from simulate.services.phone_telephony import (
+        E164_PATTERN,
+        platform_phone_telephony,
+        refuse_disallowed_destination,
+        refuse_excessive_dial_calls,
+        uses_platform_phone_telephony,
+    )
 
+    if not uses_platform_phone_telephony(payload):
+        return
+    refuse_disallowed_destination(payload)
+    refuse_excessive_dial_calls(payload)
     telephony = platform_phone_telephony()
     missing = [name for name, value in telephony.items() if not value]
     if missing:
@@ -238,7 +238,7 @@ def _validate_phone_connectivity(payload) -> None:
             "Platform outbound calling is not configured: " + ", ".join(missing),
             status_code=503,
         )
-    if not _E164_PHONE.fullmatch(telephony["SIP_OUTBOUND_FROM_NUMBER"]):
+    if not E164_PATTERN.fullmatch(telephony["SIP_OUTBOUND_FROM_NUMBER"]):
         from simulate.services.hosted_harness import HostedHarnessError
 
         raise HostedHarnessError(
@@ -613,6 +613,40 @@ def _named_version_unbuildable(version: Any, reason: str) -> Any:
         " Pick a version that has them, then build again.",
         status_code=409,
         details={"reason": reason, "agent_version_id": str(version.id)},
+    )
+
+
+def _unchecked_version_refusal(
+    organization_id: Any, workspace: Workspace | None, metadata: Mapping[str, Any]
+) -> Any:
+    """The refusal of a provider build naming an agent's version that has no checked
+    settings to build from. It says what the build preflight says for that agent,
+    read only where this request may read it."""
+    from simulate.services.agent_versions import unchecked_version_message
+    from simulate.services.harness_agent_versions import VERSION_UNCHECKED
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.voice_binding import workspace_scope_q
+
+    definition: AgentDefinition | None = None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+    except ValueError:
+        pass
+    else:
+        definition = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id),
+            id=definition_id,
+            organization_id=organization_id,
+            deleted=False,
+        ).first()
+    return HostedHarnessError(
+        "version_not_buildable",
+        unchecked_version_message(definition, "This agent version"),
+        status_code=409,
+        details={
+            "reason": VERSION_UNCHECKED,
+            "agent_version_id": str(metadata.get("agent_version_id") or ""),
+        },
     )
 
 
@@ -3310,6 +3344,8 @@ def _refuse_paused_run(
     *,
     picks: Any = None,
     rerun_of: HostedHarnessJob | None = None,
+    fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a new Run of ``environment``, before anything is written, while the
     platform telephony its calls need is paused. Judged on the agent the Run would
@@ -3324,7 +3360,13 @@ def _refuse_paused_run(
     from simulate.services.hosted_harness import resolve_run_pins
 
     payload = copy.deepcopy(environment.payload or {})
-    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    resolved = resolve_run_pins(
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     runtime = resolved.runtime if resolved is not None else None
     if runtime is not None and own_credential_set(runtime):
         apply_agent_version(payload, runtime, environment_id=environment.id)
@@ -4709,18 +4751,19 @@ class HostedHarnessProvider:
                 workspace,
                 payload.get("metadata") or {},
             )
-            refusal = HostedHarnessError(
-                "version_not_buildable",
-                "This agent version can't be built from here: its agent is not"
-                " connected on the Agents page. Connect the agent to make a version"
-                " that can be built"
-                if reason == VERSION_UNOWNED
-                else "This agent version can't be built from here: it was made before"
-                " agent versions were checked. Add or sync a version of the agent"
-                " to build from it",
-                status_code=409,
-                details={"reason": reason},
-            )
+            if reason == VERSION_UNOWNED:
+                refusal = HostedHarnessError(
+                    "version_not_buildable",
+                    "This agent version can't be built from here: its agent is not"
+                    " connected on the Agents page. Connect the agent to make a version"
+                    " that can be built",
+                    status_code=409,
+                    details={"reason": reason},
+                )
+            else:
+                refusal = _unchecked_version_refusal(
+                    organization.id, workspace, payload.get("metadata") or {}
+                )
             return Response(refusal.as_dict(), status=refusal.status_code)
         unstored = (
             None

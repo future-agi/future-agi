@@ -845,7 +845,7 @@ class TestPostRemovalState:
         assert entry is not None
         assert entry["status"] == "Deactivated"
 
-    def test_reinvite_restores_membership(
+    def test_reinvite_restores_membership_from_the_link(
         self, auth_client, member_user, organization, workspace
     ):
         self._remove(auth_client, member_user)
@@ -868,6 +868,18 @@ class TestPostRemovalState:
             user=member_user,
             organization=organization,
         )
+        # The membership stays off until the invite's link is followed.
+        assert org_mem.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email=member_user.email,
+            status=InviteStatus.PENDING,
+        )
+
+        # Following the link accepts the invite, as the link's POST does.
+        invite.accept(member_user)
+
+        org_mem.refresh_from_db()
         assert org_mem.is_active is True
 
     def test_user_organization_membership_deactivated_after_removal(

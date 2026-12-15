@@ -847,9 +847,10 @@ class TestProviderLookupScope:
         row.refresh_from_db()
         assert row.deleted is True
 
-    def test_member_without_workspace_finds_no_provider(
+    def test_member_without_workspace_cannot_change_a_provider(
         self, organization, provider_push
     ):
+        # Updating and removing a provider need an organization Admin or Owner.
         row = _provider(organization, "scope-org")
         member = _org_user(organization, "member")
 
@@ -868,8 +869,8 @@ class TestProviderLookupScope:
             {"name": "scope-org"},
         )
 
-        assert updated.status_code == 404
-        assert removed.status_code == 404
+        assert updated.status_code == 403
+        assert removed.status_code == 403
         assert _unchanged(row)
         provider_push.assert_not_called()
 

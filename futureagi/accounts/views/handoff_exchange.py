@@ -1,10 +1,15 @@
 """Redeem a one-time sign-in handoff code for the session it carries (CR-07).
 
-The app posts the code it was redirected with; the tokens come back only in
-this response body, which is never cached and never sent as a referrer. Only
-the app's own origin may redeem, and every failure (spent, expired, unknown or
-wrong-kind code, wrong or missing Origin, malformed body) is one categorical
-400 that does not say which check failed.
+The Google, GitHub, Microsoft and SAML sign-in callbacks and the AWS
+Marketplace launch redirect to the app with
+``#handoff=<code>&kind=<sso|saml|aws_marketplace>`` in the URL fragment
+(``login_handoff_redirect``), never with a token in the query. The app posts
+that code here; the tokens come back only in this response body, which is
+never cached and never sent as a referrer. Only the app's configured origins
+(APP_BASE_URL, FRONTEND_BASE_URL, FRONTEND_URL and the loopback twins) may
+redeem, and every failure (spent,
+expired, unknown or wrong-kind code, wrong or missing Origin, malformed body)
+is one categorical 400 that does not say which check failed.
 
 An OAuth, SAML or AWS Marketplace code is redeemed only by the browser it was
 issued to: its issuing response set a binder cookie, and a redeem without that
@@ -14,11 +19,14 @@ the raw Cookie header by that exact name, so a same-named cookie without the
 prefix, which a sibling subdomain could set, is not a binder.
 """
 
+from collections.abc import Mapping
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import structlog
 from django.conf import settings
+from django.http import HttpResponseRedirect
+from django.utils.http import urlsafe_base64_encode
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
@@ -42,8 +50,10 @@ from accounts.services.handoff_exchange import (
     binder_cookie_name,
     binder_cookie_secure,
     issue,
+    new_binder,
     redeem,
 )
+from tfc.settings.settings import default_error_next_url
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
@@ -104,16 +114,15 @@ def _app_origin():
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-def _allowed_ws_origins(request):
-    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+def _configured_app_origins():
+    """The app's own origins, taken from settings alone.
 
-    Always requires ``APP_BASE_URL`` to be configured. Includes ``APP_BASE_URL``
-    and ``FRONTEND_URL`` (when set). On self-hosted loopback deployments
-    (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also permits the
-    loopback twin (``localhost`` <-> ``127.0.0.1``), the documented self-hosted
-    proxy origin (port ``3080`` on loopback), and an explicit proxy
-    ``X-Forwarded-Host`` whose hostname is listed in ``ALLOWED_HOSTS``
-    (non-wildcard) or loopback. Arbitrary origins are never allowed.
+    Always requires ``APP_BASE_URL`` to be configured. Includes
+    ``APP_BASE_URL`` and ``FRONTEND_URL`` (when set). On self-hosted loopback
+    deployments (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also
+    permits the loopback twin (``localhost`` <-> ``127.0.0.1``) and the
+    documented self-hosted proxy origin (port ``3080`` on loopback). Nothing
+    in the request adds to this set.
     """
     app_origin = _app_origin()
     if app_origin is None:
@@ -126,14 +135,46 @@ def _allowed_ws_origins(request):
 
     app_parts = urlsplit(app_origin)
     app_host = (app_parts.hostname or "").lower()
-    is_loopback_app = app_host in _LOOPBACK_HOSTS
-    if is_loopback_app:
+    if app_host in _LOOPBACK_HOSTS:
         port_suffix = f":{app_parts.port}" if app_parts.port else ""
         for host in _LOOPBACK_HOSTS:
             allowed.add(f"{app_parts.scheme}://{host}{port_suffix}")
         for proxy_port in _SELF_HOSTED_PROXY_PORTS:
             for host in _LOOPBACK_HOSTS:
                 allowed.add(f"{app_parts.scheme}://{host}:{proxy_port}")
+    return allowed
+
+
+def _redeem_origins():
+    """The origins a sign-in handoff code may be redeemed from.
+
+    The configured app origins, plus ``FRONTEND_BASE_URL``: the UI that
+    settings take from the ``FRONTEND_URL`` environment variable, or
+    ``APP_BASE_URL``. Empty when ``APP_BASE_URL`` is unset.
+    """
+    allowed = _configured_app_origins()
+    if not allowed:
+        return allowed
+    frontend_base = _normalize_origin(getattr(settings, "FRONTEND_BASE_URL", ""))
+    if frontend_base:
+        allowed.add(frontend_base)
+    return allowed
+
+
+def _allowed_ws_origins(request):
+    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+
+    The configured app origins (``_configured_app_origins``), plus an explicit
+    proxy ``X-Forwarded-Host`` whose hostname is listed in ``ALLOWED_HOSTS``
+    (non-wildcard) or, on a loopback app, is loopback. Arbitrary origins are
+    never allowed.
+    """
+    allowed = _configured_app_origins()
+    if not allowed:
+        return allowed
+
+    app_host = (urlsplit(_app_origin()).hostname or "").lower()
+    is_loopback_app = app_host in _LOOPBACK_HOSTS
 
     raw_fwd_host = (
         (request.META.get("HTTP_X_FORWARDED_HOST") or "").split(",")[0].strip()
@@ -203,6 +244,54 @@ def set_binder_cookie(response, code, binder):
     return response
 
 
+LOGIN_HANDOFF_FAILED_MESSAGE = b"Unable to complete sign-in. Please try again."
+
+
+def login_handoff_redirect(
+    base_url: str,
+    kind: str,
+    access: str,
+    refresh: str | None = None,
+    *,
+    extra: Mapping[str, str | None] | None = None,
+) -> HttpResponseRedirect:
+    """Send the browser to ``base_url`` with a one-time code for its session.
+
+    The code travels only in the URL fragment, which browsers never send to a
+    server: ``#handoff=<code>&kind=<kind>``, then each ``extra`` field
+    (``next``, ``is_new_user``, ``auth``, ``new_org``) whose value is not
+    None, all URL-encoded. The app removes the fragment before any other
+    script reads the URL and redeems the code with a POST to
+    ``handoff-redeem``.
+
+    ``kind`` is a browser-bound kind (``KIND_SSO``, ``KIND_SAML`` or
+    ``KIND_AWS_MARKETPLACE``). The
+    response sets the binder cookie, so only this browser can redeem the code,
+    for at most ``HANDOFF_CODE_TTL_SECONDS``. The caller adds its own headers
+    and cookie changes to the returned response.
+
+    When the code cannot be stored (``issue`` raises RuntimeError), the
+    browser goes to the sign-in page with a generic error and no code. Any
+    other cache error reaches the caller's own error handling.
+    """
+    binder = new_binder()
+    try:
+        code = issue(kind, {"access": access, "refresh": refresh}, binder=binder)
+    except RuntimeError as exc:
+        logger.warning(
+            "login_handoff_issue_failed", kind=kind, error_class=type(exc).__name__
+        )
+        reason = urlsafe_base64_encode(LOGIN_HANDOFF_FAILED_MESSAGE)
+        return HttpResponseRedirect(f"{default_error_next_url}&reason={reason}")
+    fields: dict[str, str] = {"handoff": code, "kind": kind}
+    for key, value in (extra or {}).items():
+        if value is not None and key not in fields:
+            fields[key] = value
+    response = HttpResponseRedirect(f"{base_url}#{urlencode(fields)}")
+    set_binder_cookie(response, code, binder)
+    return response
+
+
 class HandoffRedeemView(APIView):
     # The code is the credential: no cookie or bearer may stand in for it, and
     # a stale Authorization header must not turn a redeem into a 401.
@@ -232,15 +321,21 @@ class HandoffRedeemView(APIView):
         security=[],
         operation_description=(
             "Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML "
-            "SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; "
+            "SSO or AWS Marketplace) for that session. JSON POST from the "
+            "app's own origin only; "
             "a code lives at most 60 seconds and redeems once. The tokens are "
             "returned only in this no-store body. Any refusal is one categorical "
             "400."
         ),
     )
     def post(self, request):
-        expected_origin = _app_origin()
-        if expected_origin is None or request.headers.get("Origin") != expected_origin:
+        # Only origins from settings: APP_BASE_URL, FRONTEND_BASE_URL,
+        # FRONTEND_URL and, on loopback, their twins. A forwarded host never
+        # widens this set.
+        allowed_origins = _redeem_origins()
+        raw_origin = request.headers.get("Origin")
+        origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
+        if not allowed_origins or origin is None or origin not in allowed_origins:
             return _refused()
         data = request.validated_data
         kind = data.get("kind")

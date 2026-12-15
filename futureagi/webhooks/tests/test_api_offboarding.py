@@ -298,7 +298,11 @@ def test_an_account_deleted_with_its_organization_is_offboarded_elsewhere(
         user=member, organization=home
     ).delete()
     Organization.objects.filter(id=home.id).delete()
-    assert not User.objects.filter(id=member.id).exists()
+    member.refresh_from_db()
+    assert member.organization_id is None
     assert not Endpoint.objects.filter(id=at_home.id).exists()
+    assert Endpoint.objects.get(id=here.id).status == "enabled"
+    member.delete()
+    assert not User.objects.filter(id=member.id).exists()
     assert _state(here.id) == ("disabled_manual", "creator_removed")
     assert _off_entry(here.id).organization_id == organization.id

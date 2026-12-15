@@ -91,7 +91,10 @@ class TestBudgetKeyValidationAndTimeoutClear:
         for bad_ident in (str(api_key.id), "sk-agentcc-prod"):
             form_err = budget_keys_validation_error(
                 organization,
-                {"enabled": True, "keys": {bad_ident: {"limit": 10, "period": "daily"}}},
+                {
+                    "enabled": True,
+                    "keys": {bad_ident: {"limit": 10, "period": "daily"}},
+                },
             )
             assert form_err is not None
             assert bad_ident in form_err

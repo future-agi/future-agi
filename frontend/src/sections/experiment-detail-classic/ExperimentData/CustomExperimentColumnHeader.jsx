@@ -145,7 +145,7 @@ export const CustomExperimentColumnHeader = (props) => {
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>
-          <Iconify icon="mdi:dots-vertical" />
+          <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
       {/* L3: dev's column-level Re run dialog (rerun-cells source_ids) is not

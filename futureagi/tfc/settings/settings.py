@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
@@ -1279,7 +1280,7 @@ ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED = os.getenv(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
-HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 1073741824)
+HARNESS_MAX_ARTIFACT_BYTES = _env_int("HARNESS_MAX_ARTIFACT_BYTES", 5368709120)
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
 ALK_HARNESS_SANDBOX_TOKEN = os.getenv("ALK_HARNESS_SANDBOX_TOKEN", "")
@@ -1852,12 +1853,57 @@ HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
 )
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
-# creation, page and API runs, reruns and resumes are refused before anything is reset,
+# creation, chat, page and API runs, reruns and resumes are refused before any write,
 # and every launch is refused, so runs started another way end failed with no call.
 # Chat and LiveKit agents still run; classic Run Test voice calls are not covered.
 HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
+
+
+def _dial_prefix_list(name: str) -> list[str]:
+    return [entry.strip() for entry in os.getenv(name, "").split(",") if entry.strip()]
+
+
+def _optional_positive_env_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "invalid_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    if value <= 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "non_positive_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    return value
+
+
+# Outbound SIP dial destination policy (TH-12113).
+# Comma-separated E.164 prefixes (e.g. "+1,+44,+91" and "+1900,+1976,+1876").
+# When both are empty, any valid E.164 destination is allowed with a warning
+# (OSS self-hosters pay for their own trunk; Cloud sets both in Helm).
+# Carrier-side geo permissions on the outbound trunk remain the primary control.
+PLATFORM_DIAL_ALLOWED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_ALLOWED_PREFIXES"
+)
+PLATFORM_DIAL_BLOCKED_PREFIXES: list[str] = _dial_prefix_list(
+    "PLATFORM_DIAL_BLOCKED_PREFIXES"
+)
+# Optional per-run cap on PSTN calls (scenarios * trials) for jobs that dial over
+# platform phone telephony; applies in OSS as well. Unset / None disables the cap.
+PLATFORM_DIAL_MAX_CALLS_PER_RUN: int | None = _optional_positive_env_int(
+    "PLATFORM_DIAL_MAX_CALLS_PER_RUN"
+)
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = _env_int("ALK_HOSTED_READING_TIMEOUT", 2400)
 
@@ -2024,6 +2070,12 @@ UPLOAD_BUCKET_NAME = os.getenv(
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3")
+# Standalone: processes deploy/standalone/bin/start did not launch (`docker
+# compose exec app python manage.py shell`) sign with the keys it gave the
+# bundled object storage, not the compose defaults or .env.example's CHANGEME-
+# placeholder. Every object-storage client reads S3_ACCESS_KEY and S3_SECRET_KEY
+# when it is made, after this.
+apply_bundled_store_keys()
 GCS_HMAC_ACCESS_KEY = os.getenv("GCS_HMAC_ACCESS_KEY", "")
 GCS_HMAC_SECRET_KEY = os.getenv("GCS_HMAC_SECRET_KEY", "")
 
@@ -2225,6 +2277,9 @@ RECAPTCHA_HOSTNAMES = tuple(
 # successful signups count; an IPv6 client counts per /64. 0 disables a cap.
 # OSS and local (ENV_TYPE=local) installs are never capped.
 SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = int(
+    os.getenv("SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY", "20") or "20"
+)
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )

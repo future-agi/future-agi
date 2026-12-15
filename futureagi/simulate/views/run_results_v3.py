@@ -86,6 +86,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_export import (
+    has_step_trajectories,
     rlds_jsonl_from_queryset,
     sft_jsonl_from_queryset,
 )
@@ -397,6 +398,9 @@ class LiveWebRunMetricsSerializer(serializers.Serializer):
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
     live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
+    # Whether any call in the run recorded step-level visual trajectories, the
+    # data the RLDS and SFT exports read.
+    has_step_trajectories = serializers.BooleanField(required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -1085,6 +1089,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         child=serializers.CharField(),
         help_text="Names of the required evaluations this call failed; any one fails the call.",
     )
+    outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
     evaluations = EvaluationResultSerializer(many=True)
     function_calls = FunctionCallSerializer(many=True)
@@ -1119,6 +1124,10 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     scoring_status = serializers.ChoiceField(choices=SCORING_STATUSES)
     csat_status = serializers.ChoiceField(choices=CSAT_STATUSES)
     csat_reason = serializers.CharField(allow_null=True)
+    failure_domain = serializers.ChoiceField(
+        choices=HARNESS_FAILURE_DOMAINS, allow_null=True
+    )
+    failure_code = serializers.CharField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1133,6 +1142,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "sub_goal_results",
             "outcome",
             "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "function_calls",
@@ -1149,6 +1159,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
         ]
 
 
@@ -1467,6 +1479,12 @@ class RunCallsV3View(APIView):
                 "live_web_metrics": live_web_run_metrics_from_rows(
                     calls_page["execution_rows"], only_if_present=True
                 ),
+                # Over the whole run, so the RLDS and SFT exports are offered
+                # only where some call recorded a step trajectory.
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
@@ -1572,6 +1590,7 @@ def build_call_execution_detail(
             "sub_goal_results": normalized["sub_goal_results"],
             "outcome": normalized["outcome"],
             "required_evals_failed": normalized["required_evals_failed"],
+            "outcome_reason": normalized["outcome_reason"],
             "overall_score": normalized["csat"],
             "csat_score": normalized["csat"],
             "cost_breakdown_cents": normalized["cost_breakdown_cents"],
@@ -1590,6 +1609,8 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "failure_domain": normalized["failure_domain"],
+            "failure_code": normalized["failure_code"],
             "visual_evidence": build_visual_evidence(call),
         }
     )
@@ -2002,6 +2023,14 @@ class RunExportV3View(APIView):
                 f'attachment; filename="simulation-run-{execution.id}.csv"'
             )
             return response
+
+        if not has_step_trajectories(queryset):
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "RLDS and SFT exports need step trajectories, which only browser "
+                "runs record. Export this run as CSV instead.",
+                code="run_export_needs_step_trajectories",
+            )
 
         include_unmeasured = bool(data.get("include_unmeasured", False))
         if export_format == "rlds_jsonl":

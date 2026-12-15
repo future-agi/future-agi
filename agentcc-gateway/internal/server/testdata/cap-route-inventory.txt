@@ -120,6 +120,8 @@ admin POST /-/keys/{key_id}/credits
 admin POST /-/mcp/approvals/{approval_id}/decision
 admin POST /-/mcp/credentials/purge
 admin-execution POST /-/mcp/probe
+admin-execution POST /-/mcp/prompts/get
+admin-execution POST /-/mcp/resources/read
 admin-execution POST /-/mcp/test
 admin POST /-/modeldb/refresh
 admin POST /-/orgs/configs/bulk

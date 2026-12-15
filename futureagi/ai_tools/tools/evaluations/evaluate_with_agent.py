@@ -1,14 +1,14 @@
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 from django.conf import settings
 from pydantic import BaseModel as PydanticBaseModel
-
-logger = structlog.get_logger(__name__)
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+
+logger = structlog.get_logger(__name__)
 
 
 class EvaluateWithAgentInput(PydanticBaseModel):
@@ -37,14 +37,14 @@ class EvaluateWithAgentInput(PydanticBaseModel):
             "Pass a list like ['Passed', 'Failed'] or ['Good', 'Acceptable', 'Poor'] for categorical evaluation."
         ),
     )
-    eval_template_id: Optional[str] = Field(
+    eval_template_id: str | None = Field(
         default=None,
         description=(
             "UUID of an existing eval template to associate with this evaluation. "
             "When provided, enables few-shot examples from past human feedback."
         ),
     )
-    kb_id: Optional[str] = Field(
+    kb_id: str | None = Field(
         default=None,
         description=(
             "UUID of a knowledge base to consult during evaluation. "
@@ -377,6 +377,7 @@ class EvaluateWithAgentTool(BaseTool):
                 organization_id=str(context.organization_id),
                 workspace=context.workspace,
                 caller_context=context,
+                user=context.user,
             )
 
             # Run the orchestrator (agentic loop)

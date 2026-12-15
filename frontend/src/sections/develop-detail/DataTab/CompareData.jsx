@@ -2,6 +2,7 @@ import EmptyContent from "src/components/empty-content";
 import { Box } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
+import { getColDefCol } from "src/utils/ag-grid-coldef";
 import React, {
   useCallback,
   useEffect,
@@ -189,7 +190,7 @@ const CompareData = ({
     // const isGroupColumn = params.column && params.column.getColDef().children;
     const allMenuItems = setMenuIcons(params);
     const menuItems = allMenuItems;
-    const column = params.column.colDef.col;
+    const column = getColDefCol(params?.column?.colDef);
     const extraMenuItems = [];
     if (
       column.originType === "evaluation" &&

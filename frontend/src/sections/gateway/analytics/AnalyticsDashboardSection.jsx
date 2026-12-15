@@ -36,6 +36,7 @@ import AnalyticsReadLabel from "./AnalyticsReadLabel";
 import EventRangeTimes from "./EventRangeTimes";
 import { zoneNote } from "../utils/timeZone";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
@@ -120,11 +121,10 @@ export default function AnalyticsDashboardSection({
     );
   };
   const panelFetching = useIsFetching({ predicate: panelQuery }) > 0;
-  const cacheOff =
-    sectionEnforcement(
-      useGatewayConfig(gatewayId, { meta: { errorHandled: true } }),
-      "cache",
-    ) === "not_enforced";
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
+  const cacheOff = sectionEnforcement(gatewayConfig, "cache") === "not_enforced";
   // Only link to MCP > Tool calls when the tool-call explorer is available.
   const mcpStatus = useMCPStatus(gatewayId);
   const toolCallsAvailable =
@@ -254,6 +254,7 @@ export default function AnalyticsDashboardSection({
           suffix=". Panels load independently."
         />
       </Typography>
+      <RequestLoggingOffBanner logging={gatewayConfig?.data?.logging} />
       {(overview.isFetching || overview.isPlaceholderData) && (
         <Typography role="status" typography="s2">
           Updating overview…

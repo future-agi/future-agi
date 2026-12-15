@@ -50,6 +50,68 @@ def _json_text(value: object) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
+def _parsed_metadata(raw):
+    """Span metadata as an object: the store holds it as JSON text."""
+    if not isinstance(raw, str):
+        return raw or {}
+    try:
+        return json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _span_content_as_served(span, organization) -> dict:
+    """The input, output, metadata and events of a span, as its trace is served.
+
+    The span is gated with its whole trace, as the span detail gates it: where
+    the trace links a call whose run keeps no recordings, the content carries
+    no recording URL. Raises ``RecordingLookupUnavailable`` or
+    ``TraceEvidenceUnavailable`` where no verdict is reached.
+    """
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+
+    key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+    attributes = merge_span_attributes(
+        span.attrs_string,
+        span.attrs_number,
+        span.attrs_bool,
+        span.attributes_extra,
+        span_input=span.input,
+        span_output=span.output,
+    )
+    metadata = _parsed_metadata(span.metadata)
+    memo: dict = {}
+    evidence: recordings.TraceEvidence | None = None
+    if recordings.spans_may_link_a_call(organization, [(attributes, metadata)], memo):
+        evidence = recordings.read_trace_evidence(
+            [key],
+            execute=recordings.evidence_execute,
+            deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+            memo=memo,
+        )
+    gate = recordings.TracePageRecordingGate(
+        organization,
+        [attributes],
+        [key],
+        span_metadata=[metadata],
+        span_resources=[span.resource_attrs],
+        evidence=evidence,
+        memo=memo,
+    )
+    content = {
+        "input": span.input,
+        "output": span.output,
+        "metadata": span.metadata,
+        "span_events": span.span_events,
+    }
+    return gate.payload(content, attributes, key)
+
+
 @register_tool
 class ReadTraceSpanTool(BaseTool):
     name = "read_trace_span"
@@ -63,6 +125,7 @@ class ReadTraceSpanTool(BaseTool):
 
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
+        from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
         from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
@@ -116,6 +179,19 @@ class ReadTraceSpanTool(BaseTool):
                 error_code="NOT_FOUND",
             )
 
+        # The content is read out only after the recording gate of the span's
+        # trace; a span whose trace cannot be decided is not served.
+        try:
+            served = _span_content_as_served(span, context.organization)
+        except (
+            recordings.RecordingLookupUnavailable,
+            recordings.TraceEvidenceUnavailable,
+        ):
+            return ToolResult.error(
+                f"Span `{params.span_id}` is unavailable right now. Try again later.",
+                error_code="EXTERNAL_SERVICE_ERROR",
+            )
+
         # Build header
         info = key_value_block(
             [
@@ -140,23 +216,23 @@ class ReadTraceSpanTool(BaseTool):
         max_len = 50000 if params.exact else LARGE_SPAN_THRESHOLD
 
         # Input
-        if span.input:
-            formatted = _format_content(span.input, max_len)
+        if served["input"]:
+            formatted = _format_content(served["input"], max_len)
             content += f"\n\n### Input\n\n```\n{formatted}\n```"
 
         # Output
-        if span.output:
-            formatted = _format_content(span.output, max_len)
+        if served["output"]:
+            formatted = _format_content(served["output"], max_len)
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
-        metadata = nonspan_attributes(span.metadata)
+        metadata = nonspan_attributes(served["metadata"])
         if metadata:
             formatted = _format_content(_json_text(metadata), min(max_len, 1000))
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
-        events = stored_events(span.span_events)
+        events = stored_events(served["span_events"])
         if events:
             formatted = _format_content(_json_text(events), min(max_len, 1000))
             content += f"\n\n### Events\n\n```\n{formatted}\n```"

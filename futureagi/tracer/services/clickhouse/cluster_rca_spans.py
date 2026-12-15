@@ -34,7 +34,7 @@ logger = structlog.get_logger(__name__)
 # without a separate PG Trace read.
 _SPAN_COLS = (
     "toString(id) AS span_id",
-    "toString(trace_id) AS trace_id",
+    "trace_id",
     "parent_span_id",
     "name",
     "observation_type",
@@ -217,12 +217,12 @@ def list_spans_in_traces(
     cols = ", ".join(query_cols)
     base = (
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(tids)s"
+        "AND trace_id IN %(tids)s"
     )
     params = {"pid": str(project_id), "tids": ids, "limit": limit, "offset": offset}
     page = _rows_to_dicts(
         _execute_read(
-            f"SELECT {cols} {base} ORDER BY trace_id, start_time "
+            f"SELECT {cols} {base} ORDER BY trace_id, spans.start_time "
             "LIMIT 1 BY id LIMIT %(limit)s OFFSET %(offset)s",
             params,
         ),
@@ -264,9 +264,9 @@ def search_spans_in_traces(
         SELECT {cols}
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND {text_pred}
-        ORDER BY trace_id, start_time
+        ORDER BY trace_id, spans.start_time
         LIMIT 1 BY id
         LIMIT %(limit)s
     """
@@ -303,7 +303,7 @@ def aggregate_span_field(
             SELECT id, {field}
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
               {extra_pred}
             LIMIT 1 BY id
         )
@@ -343,7 +343,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
                        status, start_time, id
                 FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -399,7 +399,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
                        item_scope_id, payload_encoding, payload_envelope
                 FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -455,10 +455,10 @@ def aggregate_trace_field(
     query = f"""
         SELECT k, uniqExact(trace_id) AS c
         FROM (
-            SELECT toString(trace_id) AS trace_id, {field} AS k, id
+            SELECT trace_id, {field} AS k, id
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
             LIMIT 1 BY id
         )
         GROUP BY k ORDER BY c DESC
@@ -487,7 +487,7 @@ def timeline_trace_counts(
             FROM (
                 SELECT trace_id, start_time, id FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -509,7 +509,7 @@ def search_trace_ids(
         SELECT DISTINCT toString(trace_id)
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND (positionCaseInsensitive(input, %(q)s) > 0
             OR positionCaseInsensitive(output, %(q)s) > 0
             OR positionCaseInsensitive(name, %(q)s) > 0)
@@ -531,7 +531,7 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
         SELECT DISTINCT toString(trace_session_id)
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND trace_session_id IS NOT NULL
           AND toString(trace_session_id) != ''
     """
@@ -663,7 +663,7 @@ def error_messages_in_traces(
             SELECT id, status_message
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
               AND status = 'ERROR'
               AND notEmpty(ifNull(status_message, ''))
             LIMIT 1 BY id

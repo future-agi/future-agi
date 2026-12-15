@@ -9,16 +9,16 @@ const PILL_ICON = {
   fails: "material-symbols:cancel-outline",
   score: "material-symbols:tune",
   error: "material-symbols:error-outline",
-  flaky: "mdi:dice-multiple-outline",
-  tool_error: "mdi:wrench-outline",
+  flaky: "solar:dice-linear",
+  tool_error: "solar:settings-linear",
   split: "material-symbols:call-split",
   meta: "material-symbols:label-outline",
-  human: "mdi:account-outline",
-  pref: "mdi:scale-balance",
-  pref_disagree: "mdi:scale-unbalanced",
-  latency: "mdi:timer-outline",
-  cost: "mdi:currency-usd",
-  expression: "mdi:code-parentheses",
+  human: "solar:user-linear",
+  pref: "solar:scale-linear",
+  pref_disagree: "solar:scale-linear",
+  latency: "solar:stopwatch-linear",
+  cost: "solar:dollar-linear",
+  expression: "solar:code-linear",
 };
 
 /**
@@ -68,7 +68,7 @@ const FilterPills = ({
             }
             label={label}
             onDelete={() => onRemove(pill)}
-            deleteIcon={<Iconify icon="mdi:close" width={14} />}
+            deleteIcon={<Iconify icon="solar:close-linear" width={14} />}
             sx={{
               typography: "s2",
               bgcolor: (t) => `${t.palette.primary.main}14`,

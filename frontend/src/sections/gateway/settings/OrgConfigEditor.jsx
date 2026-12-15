@@ -181,7 +181,6 @@ const draftBlockedControlSx = {
 };
 
 const ScopedOrgConfigEditor = ({
-  gatewayCacheEnabled,
   open,
   onClose,
   initialConfig,
@@ -193,6 +192,7 @@ const ScopedOrgConfigEditor = ({
   gatewayId,
   managedOffered,
   currentOrganizationId,
+  gatewayCacheEnabled,
 }) => {
   // Anyone may open the editor to read the config; saving it is Owner or
   // Admin only (useGatewayAdmin).
@@ -692,7 +692,6 @@ const ScopedOrgConfigEditor = ({
                 </Typography>
               )}
               <CacheConfigTab
-          gatewayCacheEnabled={gatewayCacheEnabled}
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
                 gatewayCacheEnabled={gatewayCacheEnabled}

@@ -54,42 +54,44 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
-	videoAudit       *audit.Logger
-	videoAuditOnce   sync.Once
-	cfg              *config.Config
-	adminMu          sync.RWMutex
-	configPath       string
-	reloadHooks      []func(*config.Config) // run after a config reload applied
-	httpServer       *http.Server
-	httpsServer      *http.Server
-	certs            *certReloader
-	lifecycle        sync.Mutex
-	listenAddrs      map[string]string
-	stopCertReload   context.CancelFunc
-	shuttingDown     bool
-	internalServer   *http.Server
-	internalInitErr  error
-	router           *Router
-	registry         *providers.Registry
-	engine           *pipeline.Engine
-	handlers         *Handlers
-	keyStore         *auth.KeyStore
-	keyHandlers      *KeyHandlers
-	orgHandlers      *OrgConfigHandlers // the per-org config admin handlers
-	metricsRegistry  *metrics.Registry
-	batchProcessor   *batch.Processor
-	delegated        *auth.EnvelopeVerifier
-	clusterMgr       *cluster.Manager
-	TenantStore      *tenant.Store
-	OrgProviderCache *providers.OrgProviderCache
-	asyncWorker      *async.Worker
-	videoWorker      *lifecycle.Worker
-	videoExporter    otel.SpanExporter
-	videoInitErr     error
-	shadowFlusher    *routing.ShadowFlusher
-	realtimeTracker  *realtime.SessionTracker
-	earlyHTTP        *EarlyHTTPListener
-	ready            atomic.Bool
+	videoAudit           *audit.Logger
+	videoAuditOnce       sync.Once
+	cfg                  *config.Config
+	adminMu              sync.RWMutex
+	configPath           string
+	reloadHooks          []func(*config.Config) // run after a config reload applied
+	httpServer           *http.Server
+	httpsServer          *http.Server
+	certs                *certReloader
+	lifecycle            sync.Mutex
+	listenAddrs          map[string]string
+	stopCertReload       context.CancelFunc
+	shuttingDown         bool
+	internalServer       *http.Server
+	internalInitErr      error
+	router               *Router
+	registry             *providers.Registry
+	engine               *pipeline.Engine
+	handlers             *Handlers
+	keyStore             *auth.KeyStore
+	keyHandlers          *KeyHandlers
+	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
+	metricsRegistry      *metrics.Registry
+	batchProcessor       *batch.Processor
+	delegated            *auth.EnvelopeVerifier
+	clusterMgr           *cluster.Manager
+	TenantStore          *tenant.Store
+	OrgProviderCache     *providers.OrgProviderCache
+	asyncWorker          *async.Worker
+	asyncProviderFn      async.ProviderFunc
+	videoWorker          *lifecycle.Worker
+	videoExporter        otel.SpanExporter
+	videoInitErr         error
+	shadowFlusher        *routing.ShadowFlusher
+	realtimeTracker      *realtime.SessionTracker
+	earlyHTTP            *EarlyHTTPListener
+	ready                atomic.Bool
+	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
 	hosted                 bool
@@ -228,7 +230,6 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		// submitter never reads, so no replica of an earlier version claims
 		// these batches during a rolling update.
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
-		warnIfRedisEvicts(redisClient, "batch")
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
 	return batch.NewProcessor(handler, opts...)
@@ -636,6 +637,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 	handlers.asyncWorker = asyncWorker
 	s.asyncWorker = asyncWorker
+	s.asyncProviderFn = asyncProviderFn
 	asyncWorker.Start()
 
 	// --- Phase 12A: Advanced routing initialization ---
@@ -959,34 +961,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// A2A protocol.
 	if cfg.A2A.Enabled {
-		// Build agent configs for the registry.
-		agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.A2A.Agents))
-		for name, agentCfg := range cfg.A2A.Agents {
-			skills := make([]a2a.Skill, 0, len(agentCfg.Skills))
-			for _, s := range agentCfg.Skills {
-				skills = append(skills, a2a.Skill{
-					ID: s.ID, Name: s.Name, Description: s.Description,
-				})
-			}
-			agentConfigs[name] = a2a.AgentConfig{
-				URL: agentCfg.URL,
-				Auth: a2a.A2AAuth{
-					Type:   agentCfg.Auth.Type,
-					Token:  agentCfg.Auth.Token,
-					Header: agentCfg.Auth.Header,
-					Key:    agentCfg.Auth.Key,
-				},
-				Description: agentCfg.Description,
-				Skills:      skills,
-			}
-		}
-
-		a2aRegistry := a2a.NewRegistry(agentConfigs)
-		if a2aEgress, egressErr := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow}); egressErr == nil {
-			a2aRegistry.SetEgress(a2aEgress)
-		} else {
-			slog.Warn("a2a: failed to build egress dialer", "error", egressErr)
-		}
+		a2aRegistry := configA2ARegistry(cfg.A2A, cfg.MCP.Egress.PrivateAllow)
 		// A task's chat request passes the RequestID middleware, as every
 		// request the HTTP server receives does: its run gets a request id of
 		// its own, and carries the trace id of the A2A request that started
@@ -1400,12 +1375,32 @@ func (s *Server) MarkInitialSyncDone() {
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
 // Liveness (/healthz, /livez) does not wait.
+// SetStateStoreDurability records the startup Redis durability probe result so
+// GET /readyz can include it without querying Redis on each readiness poll.
+func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
+	if report == nil {
+		s.stateStoreDurability.Store(nil)
+		return
+	}
+	cp := *report
+	cp.Stores = append([]string(nil), report.Stores...)
+	s.stateStoreDurability.Store(&cp)
+}
+
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	stateStore := s.stateStoreDurability.Load()
 	if !s.ready.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready"}`))
+		if stateStore == nil {
+			w.Write([]byte(`{"status":"not_ready"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":      "not_ready",
+			"state_store": stateStore,
+		})
 		return
 	}
 	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
@@ -1448,6 +1443,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
+		if stateStore != nil {
+			body["state_store"] = stateStore
+		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
 	default:
@@ -1474,6 +1472,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if stateStore != nil {
+			body["state_store"] = stateStore
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
@@ -2279,4 +2280,42 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
+}
+
+// configA2ARegistry is the registry of the A2A agents the operator's config
+// file names. They dial through the MCP egress guard, as every other upstream
+// does: a private, loopback or plaintext http:// agent is reached only when
+// mcp.egress.private_allow lists it, and link-local and metadata addresses
+// never are. A task may still run for the client's full 120 s. If the guard
+// cannot be built, the registry holds no agents.
+func configA2ARegistry(cfg config.A2AConfig, privateAllow []string) *a2a.Registry {
+	guard, err := egress.New(egress.Options{PrivateAllow: privateAllow})
+	if err != nil {
+		slog.Error("a2a: config-file agents are not loaded: mcp.egress.private_allow",
+			"error", err)
+		return a2a.NewRegistry(nil)
+	}
+	agentConfigs := make(map[string]a2a.AgentConfig, len(cfg.Agents))
+	for name, agentCfg := range cfg.Agents {
+		skills := make([]a2a.Skill, 0, len(agentCfg.Skills))
+		for _, s := range agentCfg.Skills {
+			skills = append(skills, a2a.Skill{
+				ID: s.ID, Name: s.Name, Description: s.Description,
+			})
+		}
+		agentConfigs[name] = a2a.AgentConfig{
+			URL: agentCfg.URL,
+			Auth: a2a.A2AAuth{
+				Type:   agentCfg.Auth.Type,
+				Token:  agentCfg.Auth.Token,
+				Header: agentCfg.Auth.Header,
+				Key:    agentCfg.Auth.Key,
+			},
+			Description: agentCfg.Description,
+			Skills:      skills,
+		}
+	}
+	reg := a2a.NewRegistry(agentConfigs)
+	reg.SetEgress(guard)
+	return reg
 }

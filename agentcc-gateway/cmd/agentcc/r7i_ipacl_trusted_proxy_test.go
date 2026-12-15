@@ -93,7 +93,7 @@ func TestR7iOrgIPACLEnforcedOnThePeerWithoutTrustedProxies(t *testing.T) {
 		}
 	}
 	enforced, notEnforced := r7iConfigEnforcement(t, g)
-	if want := []string{"alerting", "budgets", "ip_acl", "rate_limiting", "tool_policy"}; !reflect.DeepEqual(enforced, want) {
+	if want := []string{"alerting", "budgets", "cache", "ip_acl", "rate_limiting", "tool_policy"}; !reflect.DeepEqual(enforced, want) {
 		t.Errorf("no trusted proxy: org_sections_enforced = %v, want %v", enforced, want)
 	}
 	if _, ok := notEnforced["ip_acl"]; ok {
@@ -118,7 +118,7 @@ func TestR7iOrgIPACLEnforcedWithTrustedProxies(t *testing.T) {
 				}
 			}
 			enforced, notEnforced := r7iConfigEnforcement(t, g)
-			if want := []string{"alerting", "budgets", "ip_acl", "rate_limiting", "tool_policy"}; !reflect.DeepEqual(enforced, want) {
+			if want := []string{"alerting", "budgets", "cache", "ip_acl", "rate_limiting", "tool_policy"}; !reflect.DeepEqual(enforced, want) {
 				t.Errorf("%s set: org_sections_enforced = %v, want %v", name, enforced, want)
 			}
 			if _, ok := notEnforced["ip_acl"]; ok {

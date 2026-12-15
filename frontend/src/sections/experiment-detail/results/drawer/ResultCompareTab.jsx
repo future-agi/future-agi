@@ -548,7 +548,7 @@ const ResultCompareTab = ({
           right={
             <Button
               size="small"
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               onClick={() =>
                 navigate(
                   `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}&edit=expected`,
@@ -609,10 +609,10 @@ const ResultCompareTab = ({
                 <Iconify
                   icon={
                     c.passed === true
-                      ? "mdi:check"
+                      ? "solar:check-linear"
                       : c.passed === false
-                        ? "mdi:close"
-                        : "mdi:minus"
+                        ? "solar:close-linear"
+                        : "solar:minus-linear"
                   }
                   width={16}
                   sx={{
@@ -654,7 +654,7 @@ const ResultCompareTab = ({
                 onClick={() => setShowDefs((v) => !v)}
                 startIcon={
                   <Iconify
-                    icon={showDefs ? "mdi:chevron-down" : "mdi:chevron-right"}
+                    icon={showDefs ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                     width={16}
                   />
                 }
@@ -792,7 +792,7 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() => setAddOpen(true)}
         >
           Add to dataset
@@ -810,8 +810,8 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="mdi:refresh" width={16} />}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           onClick={(e) => setRerunAnchor(e.currentTarget)}
         >
           Re-run
@@ -869,7 +869,7 @@ const ResultCompareTab = ({
           anchorEl={queueAnchor}
           onClose={() => setQueueAnchor(null)}
           sourceType="dataset_row"
-          sourceIds={[row.example_id]}
+          sourceIds={[row.row_id || row.legacy_row_id || row.id || row.example_id].filter(Boolean)}
           itemName="row"
           onSuccess={() => setQueueAnchor(null)}
         />
