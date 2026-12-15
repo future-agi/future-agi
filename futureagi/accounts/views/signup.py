@@ -1021,14 +1021,16 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email", None)
-    if not email:
+    raw_email = request.validated_data.get("email", None)
+    if not raw_email:
         return _gm.bad_request("Email is required.")
-    email = email.lower()
+    email = raw_email.lower()
     if email:
         try:
             # Use select_related to avoid N+1 query when accessing user.organization
-            user = User.objects.select_related("organization").get(email=email)
+            from accounts.services.invite_identity import resolve_account_by_email
+
+            user = resolve_account_by_email(raw_email)
             if user:
                 # A deactivated account, or one that signs in through SSO (an
                 # enabled IdP in any organization it is a live member of), has
@@ -1742,17 +1744,25 @@ def resend_invitation_emails(request):
             # bulk path behaves the same as the other resend endpoints (#2437).
             # An invite the caller may not resend is refused here, per user,
             # before any email goes out.
-            refresh_pending_invite_expiration(
-                organization, user.email, actor=request.user
+            pending_invite = refresh_pending_invite_expiration(
+                organization, user.email, actor=request.user, user=user
             )
+            if pending_invite is None:
+                logger.info(
+                    "invite_email_skipped_no_pending_invite",
+                    user_id=user_id,
+                )
+                responses.append(
+                    {"user_id": user_id, "message": "Invitation email has been resent."}
+                )
+                continue
 
             logger.info("invite_email_resending", user_id=user_id)
 
-            # Generate a token
-            token = invite_token_generator.make_token(user)
+            from accounts.utils import build_invite_accept_link
 
-            # Generate uidb64
-            uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+            invite_link = build_invite_accept_link(user, offer=pending_invite)
+            uidb64, token = invite_link.rsplit("/", 2)[1:]
 
             org_name = organization.display_name or organization.name
             email_helper(
@@ -1762,6 +1772,7 @@ def resend_invitation_emails(request):
                     "email": user.email,
                     "uid": str(uidb64),
                     "token": token,
+                    "invite_link": invite_link,
                     "app_url": settings.APP_URL,
                     "ssl": ssl,
                 },
@@ -1802,12 +1813,9 @@ def _account_deletion_error(
     # The caller holds both account locks. Take invite locks before membership
     # locks, in the same order as organization role changes.
     target_levels: list[int] = list(
-        OrganizationInvite.objects.select_for_update()
-        .filter(
-            organization=organization,
-            target_email__iexact=target.email,
-            status=InviteStatus.PENDING,
-        )
+        OrganizationInvite.pending_for(target)
+        .select_for_update()
+        .filter(organization=organization)
         .order_by("pk")
         .values_list("level", flat=True)
     )

@@ -737,9 +737,13 @@ class InviteCreateAPIView(APIView):
             # keep is_active=False so they go through the invite-accept flow.
             # Re-invites of an existing membership follow the rules in the
             # else-branch below.
-            existing_membership = OrganizationMembership.all_objects.filter(
-                user=target_user, organization=organization
-            ).first()
+            existing_membership = (
+                OrganizationMembership.all_objects.filter(
+                    user=target_user, organization=organization
+                )
+                .order_by("deleted", "-deleted_at", "-updated_at")
+                .first()
+            )
 
             if (
                 existing_membership
@@ -780,32 +784,51 @@ class InviteCreateAPIView(APIView):
                     and not existing_membership.deleted
                     and not awaiting_accept
                 )
-                OrganizationMembership.all_objects.update_or_create(
-                    user=target_user,
-                    organization=organization,
-                    defaults={
-                        "role": org_role_string,
-                        "level": org_level,
-                        "invited_by": inviter,
-                        "is_active": membership_active,
-                        "deleted": False,
-                        "deleted_at": None,
-                    },
-                )
-        else:
-            target_user.invited_organizations.add(organization)
-            OrganizationMembership.all_objects.update_or_create(
-                user=target_user,
-                organization=organization,
-                defaults={
+                defaults = {
                     "role": org_role_string,
                     "level": org_level,
                     "invited_by": inviter,
-                    "is_active": False,  # Stays False until invite is accepted
+                    "is_active": membership_active,
                     "deleted": False,
                     "deleted_at": None,
-                },
+                }
+                if existing_membership is not None:
+                    OrganizationMembership.all_objects.filter(
+                        pk=existing_membership.pk
+                    ).update(**defaults)
+                else:
+                    OrganizationMembership.all_objects.create(
+                        user=target_user,
+                        organization=organization,
+                        **defaults,
+                    )
+        else:
+            target_user.invited_organizations.add(organization)
+            existing_new_membership = (
+                OrganizationMembership.all_objects.filter(
+                    user=target_user, organization=organization
+                )
+                .order_by("deleted", "-deleted_at", "-updated_at")
+                .first()
             )
+            new_defaults = {
+                "role": org_role_string,
+                "level": org_level,
+                "invited_by": inviter,
+                "is_active": False,  # Stays False until invite is accepted
+                "deleted": False,
+                "deleted_at": None,
+            }
+            if existing_new_membership is not None:
+                OrganizationMembership.all_objects.filter(
+                    pk=existing_new_membership.pk
+                ).update(**new_defaults)
+            else:
+                OrganizationMembership.all_objects.create(
+                    user=target_user,
+                    organization=organization,
+                    **new_defaults,
+                )
 
         # Create workspace memberships
         # Use _base_manager (plain Django Manager) to bypass both soft-delete
@@ -937,7 +960,7 @@ class InviteResendAPIView(APIView):
                     org_membership = (
                         OrganizationMembership.all_objects.select_for_update()
                         .filter(user=recipient, organization=organization)
-                        .order_by("deleted", "-updated_at")
+                        .order_by("deleted", "-deleted_at", "-updated_at")
                         .first()
                     )
                     if (

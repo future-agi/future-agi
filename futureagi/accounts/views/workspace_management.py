@@ -566,14 +566,39 @@ class WorkspaceInviteAPIView(APIView):
             results = []
             errors = []
 
-            for email in emails:
-                email = email.lower()
+            from accounts.services.invite_identity import (
+                InviteAddressRefused,
+                resolve_invite_account,
+            )
+
+            for raw_email in emails:
+                raw_email = raw_email.strip()
+                email = raw_email.lower()
+
+                try:
+                    resolved_user = resolve_invite_account(raw_email, allow_new=True)
+                except InviteAddressRefused:
+                    errors.append(
+                        {
+                            "email": raw_email,
+                            "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                        }
+                    )
+                    continue
 
                 # Check if user exists in organization
                 try:
-                    target_user = User.objects.get(
-                        email=email, organization=organization
-                    )
+                    if (
+                        resolved_user is not None
+                        and resolved_user.organization_id == organization.pk
+                    ):
+                        target_user = resolved_user
+                    elif resolved_user is not None:
+                        target_user = User.objects.get(
+                            pk=resolved_user.pk, organization=organization
+                        )
+                    else:
+                        raise User.DoesNotExist
 
                     # A membership that was removed or deactivated in this
                     # organization comes back only through Reactivate or an
@@ -685,7 +710,30 @@ class WorkspaceInviteAPIView(APIView):
                         )
                         continue
                     else:
-                        # Create new user for this organization
+                        # Create new user for this organization (or bind a pending
+                        # offer to an existing account resolved from another org).
+                        if resolved_user is not None:
+                            persist_pending_org_invite(
+                                organization=organization,
+                                target_email=resolved_user.email,
+                                org_role=(
+                                    role if role in organization_level_roles else None
+                                ),
+                                workspace_role=workspace_role,
+                                workspaces=workspaces,
+                                invited_by=user,
+                                accepted_by=resolved_user,
+                            )
+                            results.append(
+                                {
+                                    "email": resolved_user.email,
+                                    "status": "invited",
+                                    "workspaces": [str(w.id) for w in workspaces],
+                                    "select_all": select_all,
+                                    "total_workspaces": workspaces.count(),
+                                }
+                            )
+                            continue
                         try:
                             # Extract name from email (username part)
                             username = email.split("@")[0]
@@ -740,6 +788,7 @@ class WorkspaceInviteAPIView(APIView):
                                 workspace_role=workspace_role,
                                 workspaces=workspaces,
                                 invited_by=user,
+                                accepted_by=new_member,
                             )
 
                             # Send invitation email: member_invite.html shows the
@@ -1462,12 +1511,9 @@ class UserRoleUpdateAPIView(APIView):
                         str(current_workspace.id) if current_workspace else None
                     )
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
-                            organization=organization,
-                            target_email__iexact=target_user.email,
-                            status=InviteStatus.PENDING,
-                        )
+                        OrganizationInvite.pending_for(target_user)
+                        .select_for_update()
+                        .filter(organization=organization)
                         .order_by("pk")
                     ):
                         old_invite_level = invite.level or 0
@@ -1670,12 +1716,9 @@ class UserRoleUpdateAPIView(APIView):
                     # A pending invite would otherwise restore its old level for
                     # this workspace when accepted. Other workspaces keep theirs.
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
-                            organization=organization,
-                            target_email__iexact=target_user.email,
-                            status=InviteStatus.PENDING,
-                        )
+                        OrganizationInvite.pending_for(target_user)
+                        .select_for_update()
+                        .filter(organization=organization)
                         .order_by("pk")
                     ):
                         invite.workspace_access = _merge_invite_workspace_access(
@@ -1769,7 +1812,7 @@ class ResendInviteAPIView(APIView):
             # same resend rule, checked before anything is written.
             try:
                 pending_invite = refresh_pending_invite_expiration(
-                    organization, target_user.email, actor=user
+                    organization, target_user.email, actor=user, user=target_user
                 )
             except InviteGrantRefused as refused:
                 return self._gm.forbidden_response(refused.message)
@@ -2633,7 +2676,8 @@ class ManageTeamView(APIView):
                     )
                     continue
 
-                member_data["email"] = member_data["email"].lower()
+                raw_member_email = member_data["email"].strip()
+                member_data["email"] = raw_member_email.lower()
 
                 role = member_data.get("role") or member_data.get("organization_role")
                 if not role:
@@ -2676,25 +2720,35 @@ class ManageTeamView(APIView):
                     )
                     continue
 
-                existing_user = User.objects.filter(
-                    email=member_data["email"], organization=organization
-                ).first()
-                if existing_user:
+                from accounts.services.invite_identity import (
+                    InviteAddressRefused,
+                    resolve_invite_account,
+                )
+
+                try:
+                    resolved_account = resolve_invite_account(
+                        raw_member_email, allow_new=True
+                    )
+                except InviteAddressRefused:
                     errors.append(
                         {
                             "index": index,
-                            "email": member_data["email"],
-                            "error": "User is already a member of this organization",
+                            "email": raw_member_email,
+                            "error": get_error_message("CANNOT_INVITE_ADDRESS"),
                         }
                     )
                     continue
 
-                user_in_other_org = (
-                    User.objects.filter(email=member_data["email"])
-                    .exclude(organization=organization)
-                    .first()
-                )
-                if user_in_other_org:
+                if resolved_account is not None:
+                    if resolved_account.organization_id == organization.pk:
+                        errors.append(
+                            {
+                                "index": index,
+                                "email": member_data["email"],
+                                "error": "User is already a member of this organization",
+                            }
+                        )
+                        continue
                     errors.append(
                         {
                             "index": index,
@@ -2789,6 +2843,7 @@ class ManageTeamView(APIView):
                             workspace_role=workspace_role,
                             workspaces=[workspace],
                             invited_by=request.user,
+                            accepted_by=new_member,
                         )
 
                     member_response = UserSerializer(new_member).data
