@@ -416,6 +416,8 @@ class SnapshotMilestone(ShippingRehearsal):
         values = dict(self.ports, COMPOSE_PROJECT_NAME=self.project, COMPOSE_PROFILES='',
             FUTURE_AGI_VERSION=self.source_version+'@'+self.source_digest, GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
             **REHEARSAL_TELEMETRY)
+        # Releases after v1.67.0 close sign-up once an owner exists; the target witness is a second sign-up.
+        values['OSS_ALLOW_PUBLIC_SIGNUP'] = 'true'
         values['INTEGRATION_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD',
                     'AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN','AGENTCC_WEBHOOK_SECRET'):
