@@ -230,13 +230,10 @@ def _emit_eval_result_bytes(
     if not org_id:
         return
     try:
-        from ee.usage.schemas import event_types as usage_event_types
+        from ee.usage.schemas.event_types import V2BillingEventType
         from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.emitter import emit
     except ImportError:
-        return
-    v2_event_type = getattr(usage_event_types, "V2BillingEventType", None)
-    if v2_event_type is None:
         return
     byte_size = _measure_eval_result_bytes(logger_kwargs)
     row_id = str(getattr(row, "id", "") or logger_kwargs.get("id") or "")
@@ -250,7 +247,7 @@ def _emit_eval_result_bytes(
             UsageEvent(
                 event_id=event_id,
                 org_id=org_id,
-                event_type=v2_event_type.EVAL_RESULT_BYTES.value,
+                event_type=V2BillingEventType.EVAL_RESULT_BYTES.value,
                 amount=byte_size,
                 properties={
                     "source": "eval_tasks",

@@ -29,6 +29,7 @@ from django.conf import settings
 from ee.agenthub.insights import billing as insights_billing
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig
+from ee.usage.services.sandbox_job_limit import FEATURE as SANDBOX_JOBS_FEATURE
 from ee.usage.tests.test_billing_config import OPTIONAL_GATEWAY_DIMENSIONS
 from tfc.capabilities.registry import (
     FEATURE_INSIGHTS,
@@ -57,8 +58,14 @@ CREDIT_EVENTS = [BillingEventType.JEV_EVALUATOR.value, insights_billing.EVENT]
 
 # On Cloud a capability is the plan entitlement ``has_<id>``
 # (ee/usage/services/entitlements.py _CloudPlanResolver), read for every
-# feature that isn't OSS baseline (tfc/capabilities/service.py check).
-CLOUD_GATED = sorted(f.id for f in FEATURE_REGISTRY.values() if not f.oss_baseline)
+# feature that isn't OSS baseline (tfc/capabilities/service.py check). The
+# Omega products and readiness parts are decided by the rollout and the
+# release list before that read, so they are not plan entitlements here.
+CLOUD_GATED = sorted(
+    f.id
+    for f in FEATURE_REGISTRY.values()
+    if not f.oss_baseline and f.rollout_product is None and f.readiness_part is None
+)
 
 
 # The keys this change adds to billing.yaml.
@@ -90,29 +97,12 @@ def _testing_main():
     return "main" in (os.environ.get("EE_REPO_BRANCH"), os.environ.get("EE_BASE_REF"))
 
 
-def _overlay_has_any_omega_key(billing):
-    omega_features = [f for f in CLOUD_GATED if f.startswith("omega_")]
-    return any(
-        billing.get_entitlement_default(f"has_{feature_id}", plan) is not None
-        for feature_id in omega_features
-        for plan in billing.get_all_plans()
-    )
-
-
 def _skip_if_overlay_predates_new_keys(billing, key_is_new):
     if key_is_new and not _testing_main() and not _overlay_has_any_new_key(billing):
         pytest.skip(
             "the cloud overlay checked out predates the Jev / Instant eval / "
             "Insights billing keys"
         )
-
-
-def _overlay_predates_omega_keys(billing, feature_id):
-    return (
-        feature_id.startswith("omega_")
-        and not _testing_main()
-        and not _overlay_has_any_omega_key(billing)
-    )
 
 
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
@@ -146,8 +136,6 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     billing, feature_id
 ):
     _skip_if_overlay_predates_new_keys(billing, feature_id in NEW_ENTITLEMENT_FEATURES)
-    if _overlay_predates_omega_keys(billing, feature_id):
-        return
     # Entitlements.has_feature treats anything but a bool as not included.
     values = {
         plan: billing.get_entitlement_default(f"has_{feature_id}", plan)
@@ -155,6 +143,19 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     }
     assert values
     assert all(isinstance(value, bool) for value in values.values()), values
+
+
+def test_every_plan_has_a_hosted_sandbox_job_limit(billing):
+    # A plan without one silently gets the default cap instead of its own.
+    values = {
+        plan: billing.get_entitlement_default(SANDBOX_JOBS_FEATURE, plan)
+        for plan in billing.get_all_plans()
+    }
+    if all(value is None for value in values.values()) and not _testing_main():
+        pytest.skip(
+            "the cloud overlay checked out predates the hosted sandbox job limit"
+        )
+    assert all(type(value) is int and value != 0 for value in values.values()), values
 
 
 class _OverlayWithout:

@@ -194,7 +194,8 @@ class TestBatchScope:
         unknown = _get(auth_client, viewer, batch_id="never-submitted")
         got = _get(auth_client, viewer)
         cancelled = _cancel(auth_client, viewer)
-        assert got.status_code == cancelled.status_code == status.HTTP_404_NOT_FOUND
+        assert got.status_code == status.HTTP_404_NOT_FOUND
+        assert cancelled.status_code == status.HTTP_403_FORBIDDEN
         assert got.json() == unknown.json()
         gateway.get_batch.assert_not_called()
         gateway.cancel_batch.assert_not_called()
@@ -215,13 +216,17 @@ class TestBatchScope:
         _submit(auth_client, member)
         assert store["agentcc_batch:b-1"] == str(organization.id)
         unknown = _get(api_client, admin_b, batch_id="never-submitted")
-        # From B the organization check refuses. A request resolved to A reaches
-        # the role check, which reads A, where this user has no role.
-        for client in (api_client, auth_client):
+        # From B the organization check refuses with 404. A request resolved to A
+        # reaches the batch read check (404) while POST cancel is refused at the
+        # gateway write permission check (403) because admin_b has no role in A.
+        for client, expected_cancel_status in (
+            (api_client, status.HTTP_404_NOT_FOUND),
+            (auth_client, status.HTTP_403_FORBIDDEN),
+        ):
             got = _get(client, admin_b)
             cancelled = _cancel(client, admin_b)
             assert got.status_code == status.HTTP_404_NOT_FOUND
-            assert cancelled.status_code == status.HTTP_404_NOT_FOUND
+            assert cancelled.status_code == expected_cancel_status
             assert got.json() == unknown.json()
         org_gateway.get_batch.assert_not_called()
         org_gateway.cancel_batch.assert_not_called()

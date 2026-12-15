@@ -134,6 +134,13 @@ def member_of_a(organization, two_workspaces):
 
 
 @pytest.fixture
+def admin_of_a(organization, two_workspaces):
+    # Changing a provider credential is Owner or Admin only.
+    workspace_a, _ = two_workspaces
+    return _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN, (workspace_a,))
+
+
+@pytest.fixture
 def member_without_workspace(organization):
     return _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
 
@@ -304,6 +311,44 @@ class TestProviderCredentialReadsByWorkspace:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_default_workspace_sees_default_and_null_rows_only(
+        self, organization, workspace, two_workspaces
+    ):
+        workspace_a, _ = two_workspaces
+        assert workspace.is_default is True
+        clear_workspace_context()
+        for ws, provider_name, display_name in (
+            (workspace, "openai", "Default OpenAI"),
+            (None, "google", "Legacy Google"),
+            (workspace_a, "anthropic", "Workspace A Anthropic"),
+        ):
+            AgentccProviderCredential.no_workspace_objects.create(
+                organization=organization,
+                workspace=ws,
+                provider_name=provider_name,
+                display_name=display_name,
+                encrypted_credentials=CredentialManager.encrypt(
+                    {"api_key": _raw_key(provider_name)}
+                ),
+                api_format="openai",
+            )
+        default_member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (workspace,)
+        )
+
+        list_resp = _get(
+            "list",
+            CREDENTIALS,
+            default_member,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert list_resp.status_code == status.HTTP_200_OK
+        assert {r["provider_name"] for r in list_resp.data["result"]} == {
+            "openai",
+            "google",
+        }
+
 
 def _fetch_models(user, organization, workspace, provider_name):
     return _call(
@@ -405,11 +450,11 @@ class TestWritesOutsideTheWorkspace:
             ("delete", "destroy", "", None),
         ],
     )
-    def test_member_in_workspace_a_gets_404_writing_a_credential_of_b(
+    def test_admin_in_workspace_a_gets_404_writing_a_credential_of_b(
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         method,
         action,
@@ -425,14 +470,14 @@ class TestWritesOutsideTheWorkspace:
                 method,
                 action,
                 f"{CREDENTIALS}{row.id}/{suffix}",
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data=data,
                 pk=str(row.id),
             )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert _credential_state(row) == before
         push.assert_not_called()
 
@@ -448,7 +493,7 @@ class TestCreateWithANameInUse:
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         label,
         offers_update,
@@ -462,7 +507,7 @@ class TestCreateWithANameInUse:
                 "post",
                 "create",
                 CREDENTIALS,
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data={
@@ -471,12 +516,62 @@ class TestCreateWithANameInUse:
                 },
             )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
-        push.assert_not_called()
-        return
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
         text = _dumped(response)
         assert ("Use PATCH" in text) is offers_update
         assert ("already in use in this organization" in text) is not offers_update
         assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
         push.assert_not_called()
+
+    def test_create_binds_request_workspace_and_hides_from_other_workspace(
+        self, organization, two_workspaces
+    ):
+        workspace_a, workspace_b = two_workspaces
+        # Creating is Owner or Admin only; Members of each workspace read.
+        admin_a = _org_user(
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (workspace_a,)
+        )
+        member_a = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (workspace_a,)
+        )
+        member_b = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (workspace_b,)
+        )
+
+        with patch(_PUSH, return_value=True):
+            create_resp = _call(
+                "post",
+                "create",
+                CREDENTIALS,
+                admin_a,
+                organization=organization,
+                workspace=workspace_a,
+                data={
+                    "provider_name": "openai",
+                    "display_name": "Scoped OpenAI",
+                    "credentials": {"api_key": "sk-scoped-fixture"},
+                },
+            )
+
+        assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.data
+        cred = AgentccProviderCredential.no_workspace_objects.get(
+            organization=organization, provider_name="openai", deleted=False
+        )
+        assert cred.workspace_id == workspace_a.id
+
+        list_a = _get(
+            "list",
+            CREDENTIALS,
+            member_a,
+            organization=organization,
+            workspace=workspace_a,
+        )
+        list_b = _get(
+            "list",
+            CREDENTIALS,
+            member_b,
+            organization=organization,
+            workspace=workspace_b,
+        )
+        assert [r["provider_name"] for r in list_a.data["result"]] == ["openai"]
+        assert list_b.data["result"] == []

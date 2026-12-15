@@ -47,30 +47,3 @@ describe("CostCell drops float noise from summed costs", () => {
     expect(container.textContent).toBe(expected);
   });
 });
-
-describe("CostCell unknown-price marker", () => {
-  it("shows Unknown when cost is 0 with token usage and no known price", () => {
-    render(
-      <CostCell
-        value={0}
-        data={{ total_tokens: 121, prompt_tokens: 100, completion_tokens: 21 }}
-      />,
-    );
-    expect(screen.getByText("Unknown", { exact: true })).toBeInTheDocument();
-  });
-
-  it("shows Unknown when row explicitly marks price_known false", () => {
-    render(<CostCell value={0} data={{ price_known: false }} />);
-    expect(screen.getByText("Unknown", { exact: true })).toBeInTheDocument();
-  });
-
-  it("keeps $0.00 when zero cost is explicitly priced as free", () => {
-    render(
-      <CostCell
-        value={0}
-        data={{ total_tokens: 121, price_known: true, cost_is_explicit: true }}
-      />,
-    );
-    expect(screen.getByText("$0.00", { exact: true })).toBeInTheDocument();
-  });
-});

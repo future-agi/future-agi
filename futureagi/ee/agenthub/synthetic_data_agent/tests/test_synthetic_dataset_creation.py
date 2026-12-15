@@ -65,6 +65,7 @@ def _synthetic_create_payload(name, num_rows=10, columns=None, regenerate=None):
 
 
 def _allow_synthetic_entitlement(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     monkeypatch.setattr(
         "ee.usage.services.entitlements.Entitlements.check_feature",
         lambda *args, **kwargs: SimpleNamespace(allowed=True, reason=""),
@@ -165,7 +166,6 @@ def test_create_synthetic_dataset_keeps_workspace_kb(
 ):
     kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Workspace KB",
-        status="Completed",
         organization=organization,
         workspace=workspace,
         created_by="Test User",

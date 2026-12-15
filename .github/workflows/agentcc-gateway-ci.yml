@@ -2,17 +2,11 @@ name: AgentCC Gateway CI
 
 on:
   pull_request:
-    # Every base branch, so stacked PRs into feature branches get CI too.
-    paths:
-      - "agentcc-gateway/**"
-      - "api_contracts/gateway/**"
-      - "futureagi/agentcc/connector_catalog/**"
-      - "futureagi/agentcc/contracts/**"
-      - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
-      - "scripts/generate-agentcc-gateway-contracts.py"
-      - "scripts/sync-connector-catalog.py"
-      - "scripts/test_sync_connector_catalog.py"
-      - ".github/workflows/agentcc-gateway-ci.yml"
+    # No paths filter: Gateway Tests Pass always reports so it can be a required
+    # status check without stalling non-gateway PRs. The changes job applies the
+    # gateway path list to the PR diff. Default activity types (not draft-gated).
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main, develop, dev]
     paths:
@@ -40,8 +34,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
 
 jobs:
+  changes:
+    name: Gateway changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gateway: ${{ steps.filter.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check gateway path relevance
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "gateway=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" || git diff --name-only "${BASE_SHA}" "${HEAD_SHA}")
+          if printf '%s\n' "$changed" | grep -Eq '^(agentcc-gateway/|api_contracts/gateway/|futureagi/agentcc/connector_catalog/|futureagi/agentcc/contracts/|futureagi/agentcc/tests/fixtures/gateway_org_config\.full\.json$|scripts/generate-agentcc-gateway-contracts\.py$|scripts/sync-connector-catalog\.py$|scripts/test_sync_connector_catalog\.py$|\.github/workflows/agentcc-gateway-ci\.yml$)'; then
+            echo "gateway=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "gateway=false" >> "$GITHUB_OUTPUT"
+          fi
+
   gateway:
     name: Gateway contracts and tests
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
 
     services:
@@ -77,6 +104,14 @@ jobs:
       - name: Download gateway deps
         working-directory: agentcc-gateway
         run: go mod download
+
+      # The duplicate-app and REST spec hygiene checks run here, not in the
+      # runtime loader, so a catalog finding never stops the gateway loading
+      # its catalog. The committed catalog still holds known findings; the
+      # ceilings fail any new one. Lower them as the data is cleaned up.
+      - name: Audit the connector catalog
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --strict --max-duplicates 118 --max-rest-spec-issues 8044
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -120,3 +155,30 @@ jobs:
           file: ./agentcc-gateway/Dockerfile
           push: false
           tags: agentcc-gateway:ci
+
+  gateway-pass:
+    name: Gateway Tests Pass
+    if: ${{ always() }}
+    needs: [changes, gateway]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail closed unless gateway tests passed or no gateway paths changed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
+          GATEWAY: ${{ needs.gateway.result }}
+        run: |
+          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} gateway=$GATEWAY"
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::Gateway changes job did not succeed ($CHANGES)."
+            exit 1
+          fi
+          if [ "$GATEWAY" = "success" ]; then
+            echo "Gateway contracts and tests passed."
+          elif [ "$GATEWAY" = "skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
+            echo "No gateway paths changed; Gateway contracts and tests skipped."
+          else
+            echo "::error::Gateway contracts and tests did not pass (gateway=$GATEWAY, changed=${GATEWAY_CHANGED:-<none>})."
+            exit 1
+          fi

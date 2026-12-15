@@ -184,7 +184,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                        <Iconify icon="mdi:arrow-top-right" width={14} />
                       }
                       onClick={() =>
                         navigate(promptLinkOf(t, { config: full?.config }), {
@@ -206,7 +206,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                        <Iconify icon="mdi:arrow-top-right" width={14} />
                       }
                       onClick={() =>
                         navigate(agentLinkOf(t, { config: full?.config }))

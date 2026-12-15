@@ -42,6 +42,10 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- /* code evals: the bearer token code-executor requires (secrets.extra adds it below when given there) */ -}}
+{{- if and $v.codeExecutor.enabled (not (hasKey ($v.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN")) -}}
+{{- $secretEnv = append $secretEnv (include "futureagi.codeExecutorTokenRef" $root | fromJson) -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- range $name := keys $v.secrets.extra | sortAlpha -}}
@@ -176,6 +180,7 @@ wildcard "*" by default). */ -}}
       "FI_COLLECTOR_PUBLIC_URL" (include "futureagi.url.collectorPublic" $root)
       "SIM_COLLECTOR_OTLP_ENDPOINT" (printf "%s:%v" (include "futureagi.component" (dict "root" $root "component" "fi-collector")) $v.fiCollector.service.grpcPort)
       "ALK_RUNNER_API_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
+      "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
@@ -217,6 +222,9 @@ the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.enterprisePlain" $root | fromYaml) (include "futureagi.env.platform" (dict "root" $root "kind" "python") | fromYaml) -}}
 {{- $plain = mergeOverwrite $plain $v.config.extraEnv (.component | default dict) (.overrides | default dict) -}}
+{{- if or (not $v.config.telemetry) (eq (toString $v.global.airgap) "true") -}}
+{{- $_ := set $plain "FUTURE_AGI_TELEMETRY_DISABLED" "true" -}}
+{{- end -}}
 {{- $_ := unset $plain "REDIS_PASSWORD" -}}
 {{- $_ := unset $plain "POD_IP" -}}
 {{- range $name := keys $plain | sortAlpha }}
@@ -449,10 +457,6 @@ redis.external.tls. */}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}
-{{- if $v.backend.logsWebhook.enabled -}}
-{{- $logsWebhook := include "futureagi.component" (dict "root" $root "component" "backend-logs-webhook") -}}
-{{- $_ := set $plain "AGENTCC_LOGS_WEBHOOK_URL" (printf "http://%s:%v" $logsWebhook $v.backend.logsWebhook.service.port) -}}
-{{- end -}}
 {{- end -}}
 {{- if $redis -}}
 {{- $_ := set $plain "AGENTCC_REDIS_ADDRESS" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) -}}

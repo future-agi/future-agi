@@ -91,6 +91,12 @@ func (p *Plugin) Name() string { return "cache" }
 // the cached answer.
 func (p *Plugin) Priority() int { return 37 }
 
+// IsPostCommit makes the cache a publisher: the engine stores a response only
+// after every sequential response-side plugin, the output guardrails and the
+// accounting plugins among them, has accepted it, so the next identical
+// request is never served a response one of them refused.
+func (p *Plugin) IsPostCommit() bool { return true }
+
 // ProcessRequest checks the cache for a hit before the provider call, and
 // sets HeaderCacheStatus on every request it does not refuse. The internal
 // cache_status values are unchanged: the pipeline's cache-hit skip and the
@@ -392,11 +398,24 @@ func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 
 // cacheNamespace is the x-agentcc-cache-namespace of the request, or "default".
 func cacheNamespace(rc *models.RequestContext) string {
-	if ns := rc.Metadata["cache_namespace"]; ns != "" {
-		return ns
+	ns := rc.Metadata["cache_namespace"]
+	if ns == "" {
+		ns = "default"
 	}
-	return "default"
+	if rc.Metadata[completionSuffixMetadata] != "" {
+		// A native completion's suffix is the last user message of
+		// rc.Request: its own partition keeps it from matching a chat
+		// request with the same two user messages. No header value holds
+		// a NUL byte, so no client-chosen namespace can name it.
+		ns += "\x00completion_suffix"
+	}
+	return ns
 }
+
+// completionSuffixMetadata marks a native /v1/completions request with a
+// suffix (set by the handler; the HTTP metadata parser reserves the cache_
+// prefix, so callers cannot forge it).
+const completionSuffixMetadata = "cache_native_suffix"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key
 // was built with.

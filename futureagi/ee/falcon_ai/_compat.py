@@ -137,52 +137,35 @@ def workspace_scope_q(workspace: Any, field: str = "workspace") -> Q:
 
 
 def accessible_workspace_selections(user: Any) -> Any:
-    from django.db.models import Exists
-
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import Workspace
-
     fn = _load_attr(
         "accounts.services.workspace_selection", "accessible_workspace_selections"
     )
     if callable(fn):
-        qs = fn(user)
-    else:
-        from accounts.models.workspace import WorkspaceMembership
+        return fn(user)
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
 
-        organizations = OrganizationMembership.no_workspace_objects.filter(
-            user=user, is_active=True
+    organizations = OrganizationMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    )
+    global_organizations = organizations.filter(
+        Q(level__gte=Level.ADMIN)
+        | Q(
+            level__isnull=True,
+            role__in=[
+                role
+                for role, level in Level.STRING_TO_LEVEL.items()
+                if level >= Level.ADMIN
+            ],
         )
-        global_organizations = organizations.filter(
-            Q(level__gte=Level.ADMIN)
-            | Q(
-                level__isnull=True,
-                role__in=[
-                    role
-                    for role, level in Level.STRING_TO_LEVEL.items()
-                    if level >= Level.ADMIN
-                ],
-            )
-        )
-        joined = WorkspaceMembership.no_workspace_objects.filter(
-            user=user, is_active=True
-        )
-        qs = Workspace.no_workspace_objects.filter(
-            Q(organization_id__in=global_organizations.values("organization_id"))
-            | Q(pk__in=joined.values("workspace_id")),
-            organization_id__in=organizations.values("organization_id"),
-            is_active=True,
-        ).select_related("organization")
-
-    legacy_org_id = getattr(user, "organization_id", None)
-    if legacy_org_id is not None:
-        legacy_qs = Workspace.no_workspace_objects.filter(
-            ~Exists(OrganizationMembership._base_manager.filter(user=user)),
-            organization_id=legacy_org_id,
-            is_active=True,
-        ).select_related("organization")
-        return qs | legacy_qs
-    return qs
+    )
+    joined = WorkspaceMembership.no_workspace_objects.filter(user=user, is_active=True)
+    return Workspace.no_workspace_objects.filter(
+        Q(organization_id__in=global_organizations.values("organization_id"))
+        | Q(pk__in=joined.values("workspace_id")),
+        organization_id__in=organizations.values("organization_id"),
+        is_active=True,
+    ).select_related("organization")
 
 
 def resolve_user_workspace(user: Any, organization: Any) -> Any:

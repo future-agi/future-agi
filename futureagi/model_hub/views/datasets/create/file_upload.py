@@ -43,7 +43,10 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.utils.file_reader import FileProcessor
 from model_hub.validators import dataset_validators
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
@@ -1050,6 +1053,8 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             rows_in_dataset = data.shape[0]
 
             # Check usage limits after validation so failed requests do not consume quota.
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
@@ -1065,23 +1070,18 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 )
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
 
-            if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": rows_in_dataset},
                     workspace=workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
 
             # Upload file to Minio immediately
             _org = organization
@@ -1104,6 +1104,13 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 dataset.save(force_insert=True)
             except DjangoValidationError as exc:
                 return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
+
+            if call_log_row_entry is not None:
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
+            if call_log_row is not None:
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Start background processing
             process_dataset_from_file.delay(str(dataset.id), file_url, file.name)

@@ -138,7 +138,7 @@ def test_api_key_cannot_create_a_workspace_with_members(
     # The plan's workspace limit is checked before the invite; this test is
     # about the invite, so the organization has room for another workspace.
     monkeypatch.setattr(
-        "accounts.views.workspace._check_workspace_plan_limit", lambda org: None
+        "accounts.views.workspace.enforce_workspace_plan_limit", lambda org: None
     )
     key = _key(organization, workspace, None, "system")
 

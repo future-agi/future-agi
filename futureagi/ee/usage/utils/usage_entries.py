@@ -1632,6 +1632,10 @@ def log_and_deduct_cost_for_resource_request(
                     request_status, detail = check_if_row_limit_reached(
                         organization, config.get("total_rows")
                     )
+                    if not request_status and detail.get("unverified"):
+                        # Limit check failed transiently: refuse with 503 without
+                        # logging a resource-limit hit or sending an upgrade alert.
+                        return None
                 case APICallTypeChoices.KNOWLEDGE_BASE.value:
                     request_status, detail = check_if_kb_creation_is_allowed(
                         organization
@@ -2187,12 +2191,19 @@ def count_tiktoken_tokens(input_string, input_image_urls=None):
 
 
 def create_usage_entries():
-    insert_subscription_tier_entries(subscription_tier_entries)
-    insert_api_call_type_entries(api_call_type_entries)
-    insert_resource_type_entries(resource_type_choices)
-    insert_rate_limit_entries(rate_limit_entries)
-    insert_resource_limit_entries(resource_limit_entries)
-    insert_pricing_entries(pricing_entries)
+    from tfc.middleware.workspace_context import restored_workspace_context
+
+    # Global usage seed rows (organization=None) must never inherit an ambient
+    # request or test organization/workspace via pre_save/post_save signals.
+    with restored_workspace_context(
+        workspace=None, organization=None, user=None, no_workspace_access=False
+    ):
+        insert_subscription_tier_entries(subscription_tier_entries)
+        insert_api_call_type_entries(api_call_type_entries)
+        insert_resource_type_entries(resource_type_choices)
+        insert_rate_limit_entries(rate_limit_entries)
+        insert_resource_limit_entries(resource_limit_entries)
+        insert_pricing_entries(pricing_entries)
 
 
 def check_if_user_creation_is_allowed(organization, config):
@@ -2328,10 +2339,7 @@ def check_if_row_limit_reached(organization, row_count):
         logger.exception(
             f"Error checking total number of rows per dataset allowed: {str(e)}"
         )
-        detail = {}
-        detail["resource_name"] = ResourceTypeChoices.ROWS.value
-        detail["limit"] = 0
-        return False, detail
+        return False, {"unverified": True}
 
 
 # This function is used for OBSERVE Projects

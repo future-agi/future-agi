@@ -812,24 +812,14 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
-def thumbs_vote_sql_expr(column: str = "s.value") -> str:
-    """Normalize a Score JSON value into 'up', 'down', or '' for thumbs_up_down.
-
-    Handles both object payloads ({"value": "down"}, {"value": false})
-    and bare JSON scalars written via the Scores API ("down", false).
-    """
-    wrapped = f"lowerUTF8(JSONExtractString({column}, 'value'))"
-    bare = f"lowerUTF8(JSONExtractString({column}))"
+def thumbs_vote_sql_expr(col: str = "s.value") -> str:
+    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
     return (
-        "multiIf("
-        f"{wrapped} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
-        f"{wrapped} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
-        f"JSONType({column}, 'value') = 'Bool', if(JSONExtractBool({column}, 'value'), 'up', 'down'), "
-        f"{bare} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
-        f"{bare} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
-        f"JSONType({column}) = 'Bool', if(JSONExtractBool({column}), 'up', 'down'), "
-        "''"
-        ")"
+        f"multiIf("
+        f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
+        f"JSONExtractString({col}) != '', JSONExtractString({col}), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
+        f"'')"
     )
 
 
@@ -929,7 +919,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = "JSONExtractString(s.value, 'value')"
+        expression = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":
@@ -1101,6 +1091,10 @@ class ClickHouseFilterBuilder:
     # the filter result matches what the user sees in the row — without
     # this, a trace whose root has no tokens but a child LLM span does
     # would silently pass a `total_tokens > N` filter (TH-4044).
+    # Displayed trace name expression matching trace list & latest-filter reads:
+    # falls back to the root span's name when stored trace_name is empty/null.
+    DISPLAY_TRACE_NAME_EXPR = "coalesce(nullIf(trace_name, ''), name, '')"
+
     ROOT_ONLY_SYSTEM_METRICS = {
         "total_tokens",
         "prompt_tokens",
@@ -1147,8 +1141,6 @@ class ClickHouseFilterBuilder:
         "model": "model",
         "provider": "provider",
         "status": "status",
-        "environment": "if(notEmpty(resource_attrs['deployment.environment']), resource_attrs['deployment.environment'], resource_attrs['environment'])",
-        "release": "resource_attrs['service.version']",
         "observation_type": "observation_type",
         "span_kind": "observation_type",
         "node_type": "observation_type",
@@ -1373,6 +1365,7 @@ class ClickHouseFilterBuilder:
         eval_relation_root_window: tuple[datetime, datetime] | None = None,
         root_row_metrics: bool = False,
         span_version_scope: bool = False,
+        use_display_trace_name: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
@@ -1384,11 +1377,16 @@ class ClickHouseFilterBuilder:
         # same root. Default off keeps the subquery SQL byte-identical.
         self.root_row_metrics = bool(root_row_metrics)
         # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
-        # of a system-metric leaf also requires ``project_version_id =
-        # %(project_version_id)s``, so a version-scoped list matches only
-        # spans of its own project version. The caller binds that param.
-        # Default off keeps the subquery SQL byte-identical.
+        # of a system-metric leaf resolves each span key's latest version and
+        # requires ``latest_is_deleted = 0`` and ``latest_project_version_id =
+        # %(project_version_id)s`` so superseded or deleted span versions do
+        # not match. The caller binds that param. Default off keeps the
+        # subquery SQL byte-identical.
         self.span_version_scope = bool(span_version_scope)
+        # Trace-list surfaces filter ``trace_name`` against the displayed root
+        # name (``coalesce(nullIf(trace_name, ''), name, '')``) rather than the
+        # raw stored column. Voice and span surfaces keep this False.
+        self.use_display_trace_name = bool(use_display_trace_name)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -3373,6 +3371,22 @@ class ClickHouseFilterBuilder:
             f"{candidate_filter})"
         )
 
+    @staticmethod
+    def _is_json_literal_safe_needle(value: str) -> bool:
+        """Whether *value* appears verbatim inside a JSON-encoded string scalar.
+
+        Printable ASCII excluding characters that JSON or HTML-escaping JSON
+        encoders rewrite (quotes, backslashes, ``/`` (JSON allows ``\\/``),
+        ``<``, ``>``, ``&``) always appears verbatim in raw ``input``/``output``
+        whenever the unwrapped string matches, so a raw substring prefilter can
+        short-circuit ``JSONType``/``JSONExtractString`` without changing
+        results.
+        """
+        return all(
+            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "/", "<", ">", "&"}
+            for ch in value
+        )
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3429,12 +3443,12 @@ class ClickHouseFilterBuilder:
             )
         elif col_id in ("input", "output"):
             # Trace/span input and output columns may store either a plain
-            # string ("lighthouse-birch") or a JSON-encoded string
-            # ('"lighthouse-birch"'). Normalize JSON string scalars to match
-            # the list projection.
+            # string (lighthouse-birch) or a JSON-encoded string
+            # ("lighthouse-birch"). Normalize JSON string scalars to match
+            # the list projection, and count an empty JSON string ("") as
+            # empty.
             io_expr = (
-                f"if(startsWith({col_id}, '\"') "
-                f"AND endsWith({col_id}, '\"') "
+                f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
                 f"AND JSONType({col_id}) = 'String', "
                 f"JSONExtractString({col_id}), {col_id})"
             )
@@ -3451,8 +3465,26 @@ class ClickHouseFilterBuilder:
                     filter_value,
                     case_insensitive=False,
                 )
+                if (
+                    inner
+                    and filter_op
+                    in ("contains", "icontains", "starts_with", "ends_with", "equals")
+                    and isinstance(filter_value, str)
+                    and filter_value
+                    and self._is_json_literal_safe_needle(filter_value)
+                ):
+                    prefilter_param = self._next_param("io_pre")
+                    self._params[prefilter_param] = filter_value
+                    inner = (
+                        f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
+                        f"AND {inner})"
+                    )
         elif col_id in self.SYSTEM_METRIC_MAP:
-            ch_col = self.SYSTEM_METRIC_MAP[col_id]
+            ch_col = (
+                self.DISPLAY_TRACE_NAME_EXPR
+                if col_id == "trace_name" and self.use_display_trace_name
+                else self.SYSTEM_METRIC_MAP[col_id]
+            )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
             )
@@ -3475,10 +3507,14 @@ class ClickHouseFilterBuilder:
         # original col_id and the mapped ClickHouse column so OTel
         # attribute aliases (e.g. ``gen_ai.usage.total_tokens``) are caught.
         mapped_col = self.SYSTEM_METRIC_MAP.get(col_id)
-        is_root_only = col_id in self.ROOT_ONLY_SYSTEM_METRICS or (
-            col_id != "span_name"
-            and mapped_col is not None
-            and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+        is_root_only = (
+            col_id in self.ROOT_ONLY_SYSTEM_METRICS
+            or (col_id == "trace_name" and self.use_display_trace_name)
+            or (
+                col_id != "span_name"
+                and mapped_col is not None
+                and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+            )
         )
         if is_root_only and self.root_row_metrics:
             return inner
@@ -3498,20 +3534,60 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
-        version_filter = (
-            " AND project_version_id = %(project_version_id)s"
-            if self.span_version_scope
-            else ""
-        )
+        if self.span_version_scope:
+            return self._version_scoped_latest_span_subquery(
+                project_pred,
+                candidate_filter,
+                inner,
+                is_root_only=is_root_only,
+            )
         return (
             f"trace_id IN ("
             f"SELECT trace_id FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
             f"{self._span_membership_date_filter()}"
-            f"{version_filter} "
-            f"{candidate_filter} "
+            f" {candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"
+        )
+
+    def _version_scoped_latest_span_subquery(
+        self,
+        project_pred: str,
+        candidate_filter: str,
+        inner: str,
+        *,
+        is_root_only: bool = False,
+    ) -> str:
+        """Match traces via each span's latest version in the project version."""
+        root_pred = (
+            " AND (parent_span_id IS NULL OR parent_span_id = '')"
+            if is_root_only
+            else ""
+        )
+        # Replay every complete span identity before filtering tombstones,
+        # project_version_id, or the predicate; otherwise a superseded or
+        # deleted span version would resurrect a trace match. Wrapping
+        # project_version_id in tuple() prevents ClickHouse argMax from
+        # skipping NULL on a newer version, and ifNull(..., 0) keeps the
+        # match flag non-nullable UInt8.
+        return (
+            f"trace_id IN ("
+            f"SELECT trace_id FROM ("
+            f"SELECT project_id, trace_id, id, start_time, "
+            f"argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted, "
+            f"argMax(tuple(project_version_id), _peerdb_version).1 "
+            f"AS latest_project_version_id, "
+            f"argMax(ifNull(toUInt8(({inner}){root_pred}), 0), _peerdb_version) "
+            f"AS latest_match "
+            f"FROM {self.table} "
+            f"WHERE {project_pred}"
+            f"{self._span_membership_date_filter()}"
+            f"{candidate_filter} "
+            f"GROUP BY project_id, trace_id, id, start_time"
+            f") WHERE latest_is_deleted = 0 "
+            f"AND latest_project_version_id = %(project_version_id)s "
+            f"AND latest_match = 1)"
         )
 
     def _span_attr_key_sql(self, attribute_key: str) -> str:
@@ -3871,6 +3947,7 @@ class ClickHouseFilterBuilder:
         "observation_type",
         "name",
         "trace_name",
+        DISPLAY_TRACE_NAME_EXPR,
         "model",
         "provider",
     }
@@ -4029,6 +4106,8 @@ class ClickHouseFilterBuilder:
         if filter_op == "is_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} = '')"
             # Empty-string fallback is text-only; comparing a numeric/datetime
             # column to '' raises a ClickHouse cast error.
             if filter_type == FilterType.TEXT.value:
@@ -4037,6 +4116,8 @@ class ClickHouseFilterBuilder:
         elif filter_op == "is_not_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NOT NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} != '')"
             if filter_type == FilterType.TEXT.value:
                 return f"({column} IS NOT NULL AND {column} != '')"
             return f"{column} IS NOT NULL"

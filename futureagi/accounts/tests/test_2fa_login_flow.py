@@ -305,6 +305,6 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is False
-    assert workspace_membership.is_active is False
-    assert invite.status == InviteStatus.PENDING
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED

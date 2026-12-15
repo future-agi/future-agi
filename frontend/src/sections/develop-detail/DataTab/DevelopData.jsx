@@ -391,7 +391,7 @@ const DevelopData = React.forwardRef(
       const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
       const menuItems = allMenuItems.slice(0);
       // const menuItems = params.defaultItems.slice(0);
-      const column = params.column.colDef.context?.col ?? params.column.colDef.col;
+      const column = params.column.colDef.col;
       const extraMenuItems = [];
       if (column.originType === "evaluation") {
         extraMenuItems.push({

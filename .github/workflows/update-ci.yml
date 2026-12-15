@@ -82,8 +82,6 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
-      - "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json"
-      - "release/security/qualifications/omega-2.0-hosted-tools-qualification.json"
   push:
     branches: [dev, main]
     paths:
@@ -138,8 +136,6 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
-      - "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json"
-      - "release/security/qualifications/omega-2.0-hosted-tools-qualification.json"
   # No merge_group trigger: Update CI is not a required check, so a merge group
   # run gates nothing. The pull request and the push to dev run the same jobs.
   workflow_dispatch:

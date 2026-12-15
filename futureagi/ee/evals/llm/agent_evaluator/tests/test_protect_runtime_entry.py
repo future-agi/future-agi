@@ -161,7 +161,7 @@ def gateway():
     """Replace the single Protect gateway call and alias lookup only."""
     state = {"content": None, "calls": 0}
 
-    def complete(payload):
+    def complete(payload, **_kwargs):
         state["calls"] += 1
         return _gateway(state["content"])
 
@@ -434,6 +434,10 @@ def sdk_protect_post(auth_client, protect_template, gateway):
         with (
             patch(
                 "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
+                return_value=None,
+            ),
+            patch(
+                "tfc.ee_gates.turing_oss_gate_response",
                 return_value=None,
             ),
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),

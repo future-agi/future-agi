@@ -57,6 +57,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Time out stuck eval/CSAT scoring in evaluating/cancelling simulate runs",
     ),
     ScheduleConfig(
+        schedule_id="sweep-orphaned-execution-reservations",
+        activity_name="sweep_orphaned_execution_reservations",
+        interval_seconds=300,  # Every 5 minutes
+        queue="tasks_s",
+        description="Terminalize stale simulation execution reservations left active without a running workflow or valid lease",
+    ),
+    ScheduleConfig(
         schedule_id="process-prompt-based-chat-simulations",
         activity_name="process_prompt_based_chat_simulations",
         interval_seconds=30,  # Every 30 seconds
@@ -90,6 +97,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=60,
         queue="default",
         description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
+    ),
+    ScheduleConfig(
+        schedule_id="reconcile-sandbox-slots",
+        activity_name="reconcile_sandbox_slots",
+        interval_seconds=30,
+        queue="default",
+        description="Expire stale sandbox leases, evaluate queue alerts, release reconciled/dead slots, and redispatch deferred design readings",
     ),
     ScheduleConfig(
         schedule_id="advance-rl-test-evaluations",

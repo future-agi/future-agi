@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import structlog
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -16,10 +16,15 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from model_hub.models.choices import OwnerChoices, StatusType
 from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import content_attribute
+from tracer.utils.nonfinite_floats import (
+    DROPPED_TOKEN_COUNT_KEY,
+    sanitize_nonfinite_floats,
+)
 from tracer.utils.normalization import (
     CONTRACT,
     normalize_span,
@@ -36,7 +41,6 @@ from tracer.utils.skill_attributes import (
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.ai_model import AIModel
-from model_hub.models.choices import StatusType
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
@@ -877,11 +881,25 @@ def _as_number(field: str, value: Any, convert: type) -> Any:
         raise NumberFieldError(field) from None
 
 
+# PostgreSQL 32-bit integer column limit for token counts (2**31 - 1).
+_MAX_TOKEN_COUNT = 2_147_483_647
+
+
 def _as_count(field: str, value: Any) -> int | None:
-    """A token count as an ``int``, or None when it is absent. Raises
-    ``NumberFieldError`` naming *field* when it is not a number, before it can
-    reach the row, whose error would quote it."""
-    return None if value is None else _as_number(field, value, int)
+    """A token count as a non-negative 32-bit ``int``, or None when absent or
+    unusable (bool, non-finite float, negative, or above the 32-bit column
+    limit). Raises ``NumberFieldError`` naming *field* when it is not a number,
+    before it can reach the row, whose error would quote it."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and (
+        not math.isfinite(value) or value < 0 or value > _MAX_TOKEN_COUNT
+    ):
+        return None
+    count: int = _as_number(field, value, int)
+    if count < 0 or count > _MAX_TOKEN_COUNT:
+        return None
+    return count
 
 
 # A span's events must be a list, or absent; the message names the field only.
@@ -1031,14 +1049,18 @@ def convert_otel_span_to_observation_span(
             }
 
         # Use AttributeRegistry for token counts (supports multiple conventions)
-        prompt_tokens = _as_count(
-            "prompt_tokens", get_attribute(attributes, "input_tokens")
-        )
-        completion_tokens = _as_count(
-            "completion_tokens", get_attribute(attributes, "output_tokens")
-        )
+        raw_prompt_tokens = get_attribute(attributes, "input_tokens")
+        raw_completion_tokens = get_attribute(attributes, "output_tokens")
+        prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
+        completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
         total_tokens = _as_count(
             "total_tokens", get_attribute(attributes, "total_tokens")
+        )
+        dropped_token_count = (
+            bool(otel_span.get("_dropped_token_count"))
+            or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
+            or (raw_prompt_tokens is not None and prompt_tokens is None)
+            or (raw_completion_tokens is not None and completion_tokens is None)
         )
 
         # Use AttributeRegistry for model name (supports multiple conventions)
@@ -1052,32 +1074,19 @@ def convert_otel_span_to_observation_span(
             organization_id=organization_id,
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
+            dropped_counts=dropped_token_count,
         )
-        user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-            "llm.cost.prompt"
+        cost = _resolve_converted_span_cost(
+            cost,
+            attributes,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model=cost_model,
+            organization_id=organization_id,
+            project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
+            dropped_counts=dropped_token_count,
         )
-        user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-            "llm.cost.completion"
-        )
-        if cost is not None:
-            try:
-                cost = float(cost)
-            except (ValueError, TypeError):
-                cost = 0
-        elif user_cost_input is not None or user_cost_output is not None:
-            try:
-                cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-            except (ValueError, TypeError):
-                cost = 0
-        else:
-            cost = calculate_cost_from_tokens(
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                model=cost_model,
-                organization_id=organization_id,
-                project_type=project.trace_type,
-                workspace=getattr(project, "workspace", None),
-            )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
         provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
@@ -1156,9 +1165,9 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except (ResourceLimitError, NumberFieldError):
+    except (ResourceLimitError, NumberFieldError, OperationalError, InterfaceError):
         # A NumberFieldError names only its field; wrapped, it would be answered
-        # with the generic text below.
+        # with the generic text below. Database outages propagate for a 503.
         raise
     except Exception as e:
         if pricing_model is not None:
@@ -1348,20 +1357,52 @@ def get_or_create_project(
                 workspace=workspace,
             )
 
+    except (OperationalError, InterfaceError):
+        raise
     except Exception as e:
         raise Exception(f"Failed to create or get project: {str(e)}")
 
 
 def _get_eval_template(eval_template_name, project):
-    eval_template = EvalTemplate.no_workspace_objects.filter(
-        Q(name=eval_template_name, organization=project.organization)
-        | Q(name=eval_template_name, organization=None)
-    ).first()
+    if not isinstance(eval_template_name, str) or not eval_template_name:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
 
-    if not eval_template:
-        raise Exception(f"EvalTemplate '{eval_template_name}' not found")
+    organization_id = getattr(project, "organization_id", None)
+    if organization_id is None:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
 
-    return eval_template
+    try:
+        workspace = getattr(project, "workspace", None)
+    except Workspace.DoesNotExist:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found") from None
+
+    if workspace is not None:
+        if (
+            not _in_organization(workspace, organization_id)
+            or not getattr(workspace, "is_active", True)
+            or getattr(workspace, "deleted", False)
+        ):
+            raise ValueError(f"EvalTemplate '{eval_template_name}' not found")
+        workspace_q = workspace_scope_q(EvalTemplate, workspace)
+        in_workspace = Q(organization_id=organization_id) & workspace_q
+    else:
+        in_workspace = Q(organization_id=organization_id, workspace__isnull=True)
+
+    builtin = Q(
+        owner=OwnerChoices.SYSTEM.value,
+        organization__isnull=True,
+        workspace__isnull=True,
+    )
+    templates = EvalTemplate.no_workspace_objects.filter(in_workspace | builtin)
+
+    try:
+        return templates.get(name=eval_template_name)
+    except EvalTemplate.DoesNotExist:
+        raise ValueError(f"EvalTemplate '{eval_template_name}' not found") from None
+    except EvalTemplate.MultipleObjectsReturned:
+        raise ValueError(
+            f"More than one EvalTemplate matches name '{eval_template_name}'"
+        ) from None
 
 
 def _process_eval_tags(eval_tags, project, skip_invalid_mappings: bool = False):
@@ -1384,6 +1425,7 @@ def _process_eval_tags(eval_tags, project, skip_invalid_mappings: bool = False):
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON format for eval_tags: {str(e)}") from e
 
+    eval_tags = sanitize_nonfinite_floats(eval_tags)
     processed_eval_tags = []
 
     for eval_tag in eval_tags:
@@ -1547,12 +1589,12 @@ def get_or_create_project_version(
                 version=version,
                 eval_tags=final_eval_tags,
                 start_time=datetime.now(),
-                metadata=metadata or {},
+                metadata=sanitize_nonfinite_floats(metadata or {}),
                 config=get_default_trace_config(),
             )
             return project_version
 
-    except Project.DoesNotExist:
+    except (Project.DoesNotExist, OperationalError, InterfaceError):
         raise
     except Exception as e:
         raise Exception(f"Failed to create project version: {str(e)}")  # noqa: B904
@@ -1719,13 +1761,17 @@ def _convert_single_span(
     latency = otel_span.get("latency")
 
     # Use AttributeRegistry for token counts (supports multiple conventions)
-    prompt_tokens = _as_count(
-        "prompt_tokens", get_attribute(attributes, "input_tokens")
-    )
-    completion_tokens = _as_count(
-        "completion_tokens", get_attribute(attributes, "output_tokens")
-    )
+    raw_prompt_tokens = get_attribute(attributes, "input_tokens")
+    raw_completion_tokens = get_attribute(attributes, "output_tokens")
+    prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
+    completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
     total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
+    dropped_token_count = (
+        bool(otel_span.get("_dropped_token_count"))
+        or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
+        or (raw_prompt_tokens is not None and prompt_tokens is None)
+        or (raw_completion_tokens is not None and completion_tokens is None)
+    )
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
@@ -1739,32 +1785,19 @@ def _convert_single_span(
         organization_id=organization_id,
         project_type=project.trace_type,
         workspace=getattr(project, "workspace", None),
+        dropped_counts=dropped_token_count,
     )
-    user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-        "llm.cost.prompt"
+    cost = _resolve_converted_span_cost(
+        cost,
+        attributes,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        model=pricing_model,
+        organization_id=organization_id,
+        project_type=project.trace_type,
+        workspace=getattr(project, "workspace", None),
+        dropped_counts=dropped_token_count,
     )
-    user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-        "llm.cost.completion"
-    )
-    if cost is not None:
-        try:
-            cost = float(cost)
-        except (ValueError, TypeError):
-            cost = 0
-    elif user_cost_input is not None or user_cost_output is not None:
-        try:
-            cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-        except (ValueError, TypeError):
-            cost = 0
-    else:
-        cost = calculate_cost_from_tokens(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            model=pricing_model,
-            organization_id=organization_id,
-            project_type=project.trace_type,
-            workspace=getattr(project, "workspace", None),
-        )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
     provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
@@ -1965,6 +1998,44 @@ def _reported_cost(
     return summed if math.isfinite(summed) else None
 
 
+def _resolve_converted_span_cost(
+    cost: Any,
+    attributes: dict,
+    *,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None,
+    project_type: str,
+    workspace: Workspace | None,
+    dropped_counts: bool = False,
+) -> float:
+    """Validate a computed or reported span cost, falling back to token pricing."""
+    if cost is not None:
+        validated = _finite_float(cost)
+        return validated if validated is not None and validated >= 0 else 0.0
+    reported = _reported_cost(
+        attributes,
+        (),
+        AttributeAliases.COST_INPUT,
+        AttributeAliases.COST_OUTPUT,
+    )
+    if reported is not None:
+        return reported
+    if dropped_counts:
+        return 0.0
+    estimated = calculate_cost_from_tokens(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        model=model,
+        organization_id=organization_id,
+        project_type=project_type,
+        workspace=workspace,
+    )
+    validated = _finite_float(estimated)
+    return validated if validated is not None and validated >= 0 else 0.0
+
+
 def calculate_cost(
     attributes: dict,
     prompt_tokens: Optional[int],
@@ -1974,6 +2045,7 @@ def calculate_cost(
     *,
     project_type: str = "",
     workspace: Workspace | None = None,
+    dropped_counts: bool = False,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -1988,6 +2060,7 @@ def calculate_cost(
         organization_id,
         project_type=project_type,
         workspace=workspace,
+        dropped_counts=dropped_counts,
     )[0]
 
 
@@ -2000,6 +2073,7 @@ def calculate_cost_with_availability(
     *,
     project_type: str = "",
     workspace: Workspace | None = None,
+    dropped_counts: bool = False,
 ) -> tuple[float, bool]:
     """calculate_cost, plus whether a price is known: a reported amount (an
     explicit zero included) or a finite token estimate at a configured rate.
@@ -2046,6 +2120,14 @@ def calculate_cost_with_availability(
         attributes["fi.cost.kind"] = "unknown"
         return 0, False
 
+    # A dropped prompt or completion count leaves only a partial count; without
+    # a reported amount, treat the span's cost as unknown rather than pricing
+    # from the remaining side alone.
+    if dropped_counts or attributes.get(DROPPED_TOKEN_COUNT_KEY):
+        if track_cost:
+            attributes["fi.cost.kind"] = "unknown"
+        return 0, False
+
     value = calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -2055,17 +2137,12 @@ def calculate_cost_with_availability(
         workspace=workspace,
         unavailable=None,
     )
-    # A finite rate can still overflow (a huge rate times many tokens): an
-    # estimate that is not a finite amount is no price.
-    if value is not None and not math.isfinite(value):
+    # A finite rate can still overflow (a huge rate times many tokens), and a
+    # negative estimate is never a valid price.
+    if value is not None and (not math.isfinite(value) or value < 0):
         value = None
-    has_unpriced_tokens = value is None and (
-        (prompt_tokens or 0) > 0 or (completion_tokens or 0) > 0
-    )
     if track_cost:
         attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
-    elif has_unpriced_tokens:
-        attributes["fi.cost.kind"] = "unknown"
     return (0, False) if value is None else (value, True)
 
 
@@ -2195,7 +2272,12 @@ def calculate_cost_from_tokens(
         completion_tokens = 0
     else:
         completion_tokens = _as_number("completion_tokens", completion_tokens, int)
-    if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+    if (
+        not model
+        or prompt_tokens < 0
+        or completion_tokens < 0
+        or (prompt_tokens == 0 and completion_tokens == 0)
+    ):
         return unavailable
 
     custom_pricing = _custom_model_pricing(organization_id, workspace, model)
@@ -2204,9 +2286,10 @@ def calculate_cost_from_tokens(
         # only for names the catalogue does not price.
         catalogued = isinstance(model, str) and _catalogue_key(model) is not None
         unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
-        return prompt_tokens * (custom_pricing["input_cost"] / unit) + (
+        total = prompt_tokens * (custom_pricing["input_cost"] / unit) + (
             completion_tokens * (custom_pricing["output_cost"] / unit)
         )
+        return total if math.isfinite(total) and total >= 0 else unavailable
 
     if not isinstance(model, str):
         return unavailable
@@ -2218,4 +2301,5 @@ def calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
     )
-    return input_cost + output_cost
+    total = input_cost + output_cost
+    return total if math.isfinite(total) and total >= 0 else unavailable

@@ -201,13 +201,25 @@ def test_a_second_terminal_answer_keeps_the_first_reward_and_charges_once(
     assert len(charges) == 1
 
 
-def test_ungraded_no_record_or_nothing_used_is_not_charged(
+def test_ungraded_no_record_or_nothing_used_is_charged_one_unit(
     lock, charges, django_capture_on_commit_callbacks
 ):
+    """The sandbox runs the customer's code, so it cannot make a finished episode free."""
     with django_capture_on_commit_callbacks(execute=True):
         _finished(_session(lock), None, graded=False)
         _finished(_session(lock), _record(0), graded=False)
-    assert charges == []
+    assert [(e.event_type, e.amount) for e in charges] == [
+        ("text_call", 1),
+        ("text_call", 1),
+    ]
+
+
+def test_a_replaced_zero_keeps_a_customer_funded_record_as_customer_funded(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(_session(lock), _record(0, funding="customer"), graded=False)
+    assert [(e.amount, e.properties["funding"]) for e in charges] == [(1, "customer")]
 
 
 def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(

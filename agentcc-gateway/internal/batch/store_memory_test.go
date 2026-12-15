@@ -66,15 +66,7 @@ func (s *repMemStore) Confirm(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
-	if err != nil {
-		return ErrNotFound
-	}
-	// As confirmScript: a batch already accepted is confirmed again, even once
-	// it has ended; an ended batch that was never accepted was discarded.
-	if b.accepted {
-		return nil
-	}
-	if b.meta.CompletedAt != nil {
+	if err != nil || b.meta.CompletedAt != nil {
 		return ErrNotFound
 	}
 	b.accepted = true

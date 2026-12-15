@@ -1,9 +1,8 @@
 schema: "connector-manifest/v1#provider"
 app: "coder-workspaces"
 id: "futureagi-rest"
-version: "1.0.1"
+version: "1.0.0"
 kind: "rest"
-hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"

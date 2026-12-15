@@ -2,12 +2,7 @@ package config
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -118,23 +113,47 @@ func TestHostedQualification(t *testing.T) {
 	}
 }
 
-func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
-	if len(qualificationAllowlist) < 2 {
-		t.Fatalf("expected shipped release qualification allowlist entries, got %d", len(qualificationAllowlist))
+// Digests compiled into earlier builds with no issued record behind them.
+const (
+	priorMCPDigest   = "7956758e65d98e91d533953dd89f4e1e691f1bc484bfd8b95a2d8e6bb58e68ef"
+	priorToolsDigest = "8297b693c1ee0027c03d971250a3fe9b49a3047b7a9004e5efa237b455c8b41b"
+)
+
+func TestHostedQualificationAllowlistShipsEmpty(t *testing.T) {
+	if len(qualificationAllowlist) != 0 {
+		t.Fatalf("shipped qualification allowlist has %d entries, want none until a record is issued", len(qualificationAllowlist))
 	}
-	surfaces := map[string]bool{}
-	for _, q := range qualificationAllowlist {
-		if !isSHA256Hex(q.digest) {
-			t.Fatalf("shipped qualification %q has invalid digest", q.record)
+
+	t.Run("earlier compiled digests keep hosted mcp and tools off", func(t *testing.T) {
+		for _, env := range []string{"staging", "production"} {
+			t.Run(env, func(t *testing.T) {
+				text := qualFixture(t, true, true)
+				t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
+				t.Setenv(EnvDeploymentEnvironment, env)
+				t.Setenv("CLOUD_DEPLOYMENT", "")
+				t.Setenv(EnvHostedMCPQualification, priorMCPDigest)
+				t.Setenv(EnvHostedToolsQualification, priorToolsDigest)
+				if err := loadHostedFixture(t, text); err == nil {
+					t.Fatal("hosted profile admitted MCP/tools with a digest missing from the allowlist")
+				}
+			})
 		}
-		if len(q.environments) == 0 {
-			t.Fatalf("shipped qualification %q has no environments", q.record)
-		}
-		surfaces[q.surface] = true
-	}
-	if !surfaces[qualSurfaceMCP] || !surfaces[qualSurfaceTools] {
-		t.Fatalf("shipped qualification allowlist must cover both mcp and tools, got %v", surfaces)
-	}
+	})
+}
+
+// testReleaseAllowlist stands in for issued records: MCP on testDigestA and
+// tools on testDigestB, in staging and production.
+func testReleaseAllowlist(t *testing.T) {
+	t.Helper()
+	envs := []string{"staging", "production"}
+	setQualificationAllowlistForTest(t,
+		qualification{digest: testDigestA, surface: qualSurfaceMCP, environments: envs, record: "test-hosted-mcp"},
+		qualification{digest: testDigestB, surface: qualSurfaceTools, environments: envs, record: "test-hosted-tools"},
+	)
+}
+
+func TestHostedQualificationWithAnIssuedRecord(t *testing.T) {
+	testReleaseAllowlist(t)
 
 	t.Run("missing digests fail closed even with deployment environment set", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -173,10 +192,10 @@ func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
 		text += "admin: {trigger_admin_token_sha256: " + triggerTestDigest + "}\n"
 		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
 		t.Setenv(EnvDeploymentEnvironment, "staging")
-		t.Setenv(EnvHostedMCPQualification, DefaultHostedMCPQualificationDigest)
-		t.Setenv(EnvHostedToolsQualification, DefaultHostedToolsQualificationDigest)
+		t.Setenv(EnvHostedMCPQualification, testDigestA)
+		t.Setenv(EnvHostedToolsQualification, testDigestB)
 		if err := loadHostedFixture(t, text); err != nil {
-			t.Fatalf("hosted profile refused MCP/tools/triggers with explicit shipped digests: %v", err)
+			t.Fatalf("hosted profile kept MCP/tools/triggers off with allowlisted digests: %v", err)
 		}
 	})
 
@@ -185,10 +204,10 @@ func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
 		t.Setenv("AGENTCC_MCP_STATE_KEYS", strings.Repeat("k", 40))
 		t.Setenv(EnvDeploymentEnvironment, "")
 		t.Setenv("CLOUD_DEPLOYMENT", "US")
-		t.Setenv(EnvHostedMCPQualification, DefaultHostedMCPQualificationDigest)
-		t.Setenv(EnvHostedToolsQualification, DefaultHostedToolsQualificationDigest)
+		t.Setenv(EnvHostedMCPQualification, testDigestA)
+		t.Setenv(EnvHostedToolsQualification, testDigestB)
 		if err := loadHostedFixture(t, text); err != nil {
-			t.Fatalf("hosted profile refused MCP/tools under CLOUD_DEPLOYMENT=US with explicit digests: %v", err)
+			t.Fatalf("hosted profile kept MCP/tools off under CLOUD_DEPLOYMENT=US with allowlisted digests: %v", err)
 		}
 	})
 
@@ -200,10 +219,11 @@ func TestHostedQualificationAllowlistShipsReleaseRecords(t *testing.T) {
 			toolDigest string
 			env        string
 		}{
-			{name: "unknown digest", mcp: true, mcpDigest: testDigestA, env: "production"},
-			{name: "tools digest supplied for mcp", mcp: true, mcpDigest: DefaultHostedToolsQualificationDigest, env: "staging"},
-			{name: "mcp digest supplied for tools", tools: true, toolDigest: DefaultHostedMCPQualificationDigest, env: "staging"},
-			{name: "unknown environment", mcp: true, mcpDigest: DefaultHostedMCPQualificationDigest, env: "moon"},
+			{name: "unknown digest", mcp: true, mcpDigest: priorMCPDigest, env: "production"},
+			{name: "tools digest supplied for mcp", mcp: true, mcpDigest: testDigestB, env: "staging"},
+			{name: "mcp digest supplied for tools", tools: true, toolDigest: testDigestA, env: "staging"},
+			{name: "unknown environment", mcp: true, mcpDigest: testDigestA, env: "moon"},
+			{name: "environment the record does not cover", mcp: true, mcpDigest: testDigestA, env: "development"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				text := qualFixture(t, tc.mcp, tc.tools)
@@ -228,38 +248,5 @@ func TestSelfHostedIgnoresQualification(t *testing.T) {
 	c.Tools.Enabled = true
 	if err := c.validateHosted(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHostedQualificationSealedRecordsMatchAllowlist(t *testing.T) {
-	qualDir := filepath.Join("..", "..", "..", "release", "security", "qualifications")
-	for _, entry := range qualificationAllowlist {
-		t.Run(entry.record, func(t *testing.T) {
-			recordPath := filepath.Join(qualDir, entry.record+".json")
-			raw, err := os.ReadFile(recordPath)
-			if err != nil {
-				t.Fatalf("missing sealed qualification record %s: %v", recordPath, err)
-			}
-			sum := sha256.Sum256(raw)
-			gotDigest := hex.EncodeToString(sum[:])
-			if gotDigest != entry.digest {
-				t.Fatalf("sealed record %s sha256 = %s, want allowlist digest %s", recordPath, gotDigest, entry.digest)
-			}
-			var doc struct {
-				Record       string   `json:"record"`
-				Surface      string   `json:"surface"`
-				Environments []string `json:"environments"`
-				FailClosed   bool     `json:"fail_closed"`
-			}
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatalf("invalid JSON in %s: %v", recordPath, err)
-			}
-			if doc.Record != entry.record || doc.Surface != entry.surface || !doc.FailClosed {
-				t.Fatalf("sealed record metadata mismatch: got %+v, want record=%s surface=%s fail_closed=true", doc, entry.record, entry.surface)
-			}
-			if len(doc.Environments) == 0 {
-				t.Fatalf("sealed record %s must declare environments", recordPath)
-			}
-		})
 	}
 }

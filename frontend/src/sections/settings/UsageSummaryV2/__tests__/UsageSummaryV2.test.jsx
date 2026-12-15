@@ -301,11 +301,92 @@ describe("UsageSummaryV2", () => {
     expect(feeRow).toHaveTextContent("Security Pack ($275.00)");
     expect(feeRow).toHaveTextContent("Dedicated Warm Pool ($225.00)");
   });
+
+  it("shows an em dash when plan and total are missing", async () => {
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "",
+      total_with_platform: undefined,
+    });
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 />);
+    expect((await screen.findAllByText("—")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Developer/)).not.toBeInTheDocument();
+  });
+
+  it("opens the tier breakdown by default for a meter that billed", async () => {
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "payg",
+      total_with_platform: 12.5,
+      total_estimated_cost: 12.5,
+      dimensions: [
+        {
+          key: "observe_ingest_gb",
+          display_name: "Observe Trace Ingest",
+          display_unit: "GB",
+          current_usage: 26,
+          projected_usage: 30,
+          free_allowance: 1,
+          estimated_cost: 12.5,
+          tier_breakdown: [
+            { range: "0 to 1 GB", rate: "$0.00", cost: 0 },
+            { range: "1 to 26 GB", rate: "$0.50", cost: 12.5 },
+          ],
+        },
+      ],
+    });
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 />);
+    expect(await screen.findByText("1 to 26 GB")).toBeInTheDocument();
+    expect(screen.getByText(/Hide pricing tiers/)).toBeInTheDocument();
+  });
 });
 
 describe("WorkspaceBreakdown", () => {
   it("should be importable", async () => {
     const module = await import("../WorkspaceBreakdown");
     expect(module.default).toBeDefined();
+  });
+
+
+  it("shows em-dash when plan is missing and auto-expands tier breakdown for paid usage", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/usage-overview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              plan: "",
+              plan_display_name: "",
+              period: "2026-12",
+              total_estimated_cost: 12.5,
+              dimensions: [
+                {
+                  key: "observe_ingest_gb",
+                  display_name: "Observe Trace Ingest",
+                  display_unit: "GB",
+                  current_usage: 26,
+                  projected_usage: 30,
+                  free_allowance: 1,
+                  estimated_cost: 12.5,
+                  tier_breakdown: [
+                    { range: "0 to 1 GB", rate: "$0.00", cost: 0 },
+                    { range: "1 to 26 GB", rate: "$0.50", cost: 12.5 },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { banners: [], series: [], workspaces: [] } } });
+    });
+
+    const UsageSummaryV2 = (await import("../UsageSummaryV2")).default;
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect((await screen.findAllByText("Observe Trace Ingest")).length).toBeGreaterThan(0);
+    expect(screen.getByText("1 to 26 GB")).toBeInTheDocument();
+    expect(screen.getByText("Hide pricing tiers")).toBeInTheDocument();
   });
 });

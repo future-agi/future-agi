@@ -19,6 +19,7 @@ from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     EvalConfigError,
+    MediaNotAccessibleError,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -221,6 +222,7 @@ def test_a_failed_jev_run_records_its_fixed_text(
         lambda: MissingProviderKeyError("openai"),
         lambda: ProviderKeyRejectedError("openai"),
         lambda: ServingUnavailableError(),
+        lambda: MediaNotAccessibleError(key="audio"),
     ],
     ids=[
         "configuration",
@@ -229,12 +231,39 @@ def test_a_failed_jev_run_records_its_fixed_text(
         "missing-key",
         "rejected",
         "serving-unavailable",
+        "media-not-accessible",
     ],
 )
 def test_the_reason_for_a_setup_error_is_its_own_text(make_error):
     error = make_error()
 
     assert evals_module.failed_evaluation_reason(error) == str(error)
+
+
+@pytest.mark.requires_ee
+def test_managed_gateway_required_error_keeps_its_own_text():
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+
+    error = ManagedGatewayRequiredError(
+        "This model requires a managed gateway license."
+    )
+
+    assert evals_module.failed_evaluation_reason(error) == str(error)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Input type mismatch: expected 'audio' for 'recording', got 'text'.",
+        "Comparator 'exact_match' not found.",
+        "API access denied: usage limit exceeded for this organization.",
+    ],
+    ids=["type-mismatch", "comparator", "api-access"],
+)
+def test_config_error_actionable_messages_are_kept_as_raised(message):
+    error = EvalConfigError(message)
+
+    assert evals_module.failed_evaluation_reason(error) == message
 
 
 @pytest.mark.parametrize("error_class", [RuntimeError, ValueError, KeyError])
@@ -337,3 +366,21 @@ def test_a_failed_feedback_recalculate_logs_only_the_error_class(
     assert failed["log_level"] == "error"
     assert failed["error_type"] == "RuntimeError"
     assert_logs_name_only_the_class(logs)
+
+
+def test_provider_request_refusal_surfaces_concise_sanitized_reason():
+    from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+
+    err = ProviderRequestRefusalError(
+        "Provider rejected request (HTTP 400): Missing required 'additionalProperties': false",
+        status_code=400,
+    )
+    reason = evals_module.failed_evaluation_reason(err)
+    assert reason == str(err)
+    assert reason != evals_module.EVALUATION_FAILED_REASON
+
+
+def test_missing_kwarg_key_error_surfaces_actionable_mapping_message():
+    err = ValueError("Missing required key in kwargs: context")
+    reason = evals_module.failed_evaluation_reason(err)
+    assert reason == "Mapping is missing 'context'"

@@ -354,7 +354,7 @@ class UpdateCiAdmission(unittest.TestCase):
         push = self.triggers().split("  push:\n", 1)[1].split("  merge_group:", 1)[0]
         listed = re.findall(r'^      - "([^"]+)"$', pull_request, re.MULTILINE)
         pushed = re.findall(r'^      - "([^"]+)"$', push, re.MULTILINE)
-        self.assertEqual(len(listed), 49)
+        self.assertEqual(len(listed), 47)
         self.assertEqual(
             [path for path in pushed if path not in listed],
             ["api_contracts/host-update/**"],
@@ -2484,6 +2484,46 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+    def test_pr_workflows_cancel_superseded_runs_and_cap_fanout(self):
+        workflows = SCRIPTS.parent / "workflows"
+        for name in (
+            "ci-scope-pilot.yml",
+            "devflow-approval-selftest.yml",
+            "reviewer-assigner-selftest.yml",
+            "worker-release-checks.yml",
+        ):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertIn("\nconcurrency:\n", text, name)
+            self.assertIn("cancel-in-progress: true", text, name)
+            self.assertIn("${{ github.ref }}", text, name)
+
+        base_digest = (workflows / "base-digest-check.yml").read_text(encoding="utf-8")
+        self.assertIn("\nconcurrency:\n", base_digest)
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            base_digest,
+        )
+        self.assertIn("github.run_id", base_digest)
+
+        expected_cap = (
+            "max-parallel: ${{ fromJSON(github.event_name == 'pull_request' "
+            "&& github.base_ref != 'main' "
+            "&& !startsWith(github.head_ref, 'release-please--') "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '0' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL || '256') }}"
+        )
+        for workflow_name, job_name, expected_fail_fast in (
+            ("backend-ci.yml", "test", "fail-fast: ${{ github.event_name == 'merge_group' }}"),
+            ("e2e-ci.yml", "e2e", "fail-fast: false"),
+        ):
+            job_block = workflow_job(
+                (workflows / workflow_name).read_text(encoding="utf-8"), job_name
+            )
+            self.assertIn(expected_cap, job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("github.base_ref != 'main'", job_block, f"{workflow_name}:{job_name}")
+            self.assertIn(expected_fail_fast, job_block, f"{workflow_name}:{job_name}")
 
 
 def receipt_script():

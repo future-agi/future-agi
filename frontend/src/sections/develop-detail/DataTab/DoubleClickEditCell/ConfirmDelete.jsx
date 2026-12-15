@@ -7,7 +7,7 @@ import {
   Button,
   useTheme,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import LoadingButton from "@mui/lab/LoadingButton";
 import HelperText from "../../Common/HelperText";
 import PropTypes from "prop-types";

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"math"
 	"strconv"
 	"sync"
@@ -28,8 +27,9 @@ const MetaRequestID = "request_id"
 
 // Processor manages batch lifecycle.
 type Processor struct {
-	batches   sync.Map // batch_id → *Batch
-	handler   BatchHandler
+	batches     sync.Map // batch_id → *Batch
+	expiredKeys sync.Map // batch_id → time.Time (expired keyed batches on local path)
+	handler     BatchHandler
 	retention time.Duration
 	stopCh    chan struct{}
 	stopOnce  sync.Once
@@ -60,7 +60,6 @@ type Processor struct {
 	local         sync.Map
 	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
 	admissionMu   sync.Mutex
-	idemMu        sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
 	// unheldGrace is how long a caller batch whose caller this replica does not
@@ -185,18 +184,48 @@ func (p *Processor) cleanupLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			now := time.Now()
-			p.batches.Range(func(key, val any) bool {
-				b := val.(*Batch)
-				if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
-					p.batches.Delete(key)
-				}
-				return true
-			})
+			p.evictExpiredLocal(time.Now())
 		case <-p.stopCh:
 			return
 		}
 	}
+}
+
+const maxLocalExpiredKeys = 100000
+
+func (p *Processor) expiredKeyTTL() time.Duration {
+	if p.maxAge > 0 {
+		return p.maxAge
+	}
+	if p.retention > 24*time.Hour {
+		return p.retention
+	}
+	return 24 * time.Hour
+}
+
+func (p *Processor) evictExpiredLocal(now time.Time) {
+	p.batches.Range(func(key, val any) bool {
+		b := val.(*Batch)
+		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
+			if b.requestHash != "" {
+				p.expiredKeys.Store(b.ID, now)
+			}
+			p.batches.Delete(key)
+		}
+		return true
+	})
+
+	ttl := p.expiredKeyTTL()
+	kept := 0
+	p.expiredKeys.Range(func(key, val any) bool {
+		ts, ok := val.(time.Time)
+		if !ok || now.Sub(ts) > ttl || kept >= maxLocalExpiredKeys {
+			p.expiredKeys.Delete(key)
+			return true
+		}
+		kept++
+		return true
+	})
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -228,68 +257,14 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // replicated store (NewSharedProcessor without WithSharedStore) submits it as
 // SubmitWithKeyAs does, with no idempotency key.
 func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
-	return p.SubmitForWithKey(requests, maxConc, traceID, caller, "")
-}
-
-// SubmitForWithKey is SubmitFor with optional caller-scoped idempotency.
-// When idempotencyKey is non-empty, the batch ID is derived deterministically
-// from (caller.OrgID, caller.KeyID, idempotencyKey) so retries with the same
-// key and request payload return the existing batch without creating a second
-// run, while reusing the same key with a different payload returns
-// ErrIdempotencyKeyReused. Different callers (API keys or orgs) are isolated.
-func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller, idempotencyKey string) (*Batch, error) {
 	if p.KeepsUnkeyedInReplicatedStore() {
-		if idempotencyKey == "" {
-			return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
-		}
-		owner := caller.OrgID + "\x00" + caller.KeyID
-		return p.submitWithKey(context.Background(), owner, idempotencyKey, runAs{caller: caller, traceID: traceID}, requests, maxConc)
-	}
-	id, hash, owner := generateBatchID(), "", ""
-	if idempotencyKey != "" {
-		var err error
-		if hash, err = requestHash(requests, maxConc); err != nil {
-			return nil, err
-		}
-		owner = caller.OrgID + "\x00" + caller.KeyID
-		id = keyedBatchID(owner, idempotencyKey)
+		return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
 	}
 	if maxConc <= 0 {
 		maxConc = 10
 	}
 	if maxConc > len(requests) {
 		maxConc = len(requests)
-	}
-
-	if idempotencyKey != "" {
-		p.idemMu.Lock()
-		defer p.idemMu.Unlock()
-
-		if prev, ok := p.batches.Load(id); ok {
-			existing := prev.(*Batch)
-			if existing.OrgID != caller.OrgID || existing.KeyID != caller.KeyID || existing.requestHash != hash {
-				return nil, ErrIdempotencyKeyReused
-			}
-			return existing, nil
-		}
-		if p.shared != nil {
-			loadCtx, loadCancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
-			stored, found, err := p.shared.Load(loadCtx, id)
-			loadCancel()
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
-			}
-			if found {
-				rec, err := decodeRecord(stored.Record)
-				if err != nil {
-					return nil, err
-				}
-				if rec.OrgID != caller.OrgID || rec.KeyID != caller.KeyID || rec.RequestHash != hash {
-					return nil, ErrIdempotencyKeyReused
-				}
-				return decodeSharedBatch(stored)
-			}
-		}
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -299,17 +274,15 @@ func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, m
 	ctx = withCaller(ctx, caller)
 
 	b := &Batch{
-		ID:          id,
-		Status:      "processing",
-		OrgID:       caller.OrgID,
-		KeyID:       caller.KeyID,
-		Total:       len(requests),
-		Results:     make([]*Result, len(requests)),
-		MaxConc:     maxConc,
-		CreatedAt:   time.Now(),
-		Owner:       owner,
-		requestHash: hash,
-		cancel:      cancel,
+		ID:        generateBatchID(),
+		Status:    "processing",
+		OrgID:     caller.OrgID,
+		KeyID:     caller.KeyID,
+		Total:     len(requests),
+		Results:   make([]*Result, len(requests)),
+		MaxConc:   maxConc,
+		CreatedAt: time.Now(),
+		cancel:    cancel,
 	}
 
 	// Pre-initialize results.
@@ -319,48 +292,11 @@ func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, m
 
 	leased := p.clock.Now()
 	if p.shared != nil {
-		if idempotencyKey != "" {
-			if cs, ok := p.shared.(ConditionalSharedStore); ok {
-				created, err := p.createSharedIfAbsent(cs, b)
-				if err != nil {
-					cancel()
-					return nil, err
-				}
-				if !created {
-					cancel()
-					loadCtx, loadCancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
-					stored, found, loadErr := p.shared.Load(loadCtx, id)
-					loadCancel()
-					if loadErr != nil {
-						return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, loadErr)
-					}
-					if !found {
-						return nil, ErrStateUnavailable
-					}
-					rec, decErr := decodeRecord(stored.Record)
-					if decErr != nil {
-						return nil, decErr
-					}
-					if rec.OrgID != caller.OrgID || rec.KeyID != caller.KeyID || rec.RequestHash != hash {
-						return nil, ErrIdempotencyKeyReused
-					}
-					return decodeSharedBatch(stored)
-				}
-				b.finished = make(chan struct{})
-			} else {
-				if err := p.createShared(b); err != nil {
-					cancel()
-					return nil, err
-				}
-				b.finished = make(chan struct{})
-			}
-		} else {
-			if err := p.createShared(b); err != nil {
-				cancel()
-				return nil, err
-			}
-			b.finished = make(chan struct{})
+		if err := p.createShared(b); err != nil {
+			cancel()
+			return nil, err
 		}
+		b.finished = make(chan struct{})
 	}
 
 	p.batches.Store(b.ID, b)

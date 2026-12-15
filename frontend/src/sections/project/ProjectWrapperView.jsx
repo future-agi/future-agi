@@ -351,39 +351,12 @@ const ProjectWrapperView = () => {
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={
-              <Box>
-                <Typography color="text.secondary">
-                  Are you sure you want to delete{" "}
-                  {selectedRowsData.length === 1
-                    ? `project "${selectedRowsData[0]?.name || "this project"}"?`
-                    : `these ${selectedRowsData.length} projects?`}
-                </Typography>
-                {selectedRowsData.length > 1 && (
-                  <Box
-                    component="ul"
-                    sx={{ mt: 1, mb: 1, pl: 2.5, color: "text.primary" }}
-                  >
-                    {selectedRowsData.slice(0, 10).map((row, idx) => (
-                      <li key={row?.id || idx}>
-                        <Typography variant="body2" component="span">
-                          {row?.name || row?.id}
-                        </Typography>
-                      </li>
-                    ))}
-                    {selectedRowsData.length > 10 && (
-                      <li>
-                        <Typography variant="body2" color="text.secondary" component="span">
-                          +{selectedRowsData.length - 10} more
-                        </Typography>
-                      </li>
-                    )}
-                  </Box>
-                )}
-                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-                  All traces, spans, evaluations, and scores in the selected{" "}
-                  {selectedRowsData.length === 1 ? "project" : "projects"} will be permanently removed.
-                </Typography>
-              </Box>
+              <Typography color="text.secondary">
+                Are you sure you want to delete{" "}
+                {selectedRowsData.length === 1
+                  ? "this project?"
+                  : `these ${selectedRowsData.length} projects?`}
+              </Typography>
             }
             action={
               <LoadingButton

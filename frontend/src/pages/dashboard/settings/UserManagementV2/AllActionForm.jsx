@@ -6,7 +6,6 @@ import {
   Button,
   Typography,
   useTheme,
-  Alert,
   Autocomplete,
   TextField,
   Chip,
@@ -66,7 +65,7 @@ const inviteFormSchema = (existingEmails) =>
               };
             },
           ),
-        orgLevel: z.number({ required_error: "Organization role is required" }),
+        orgLevel: z.number({ error: "Organization role is required" }),
         wsLevel: z.number().optional().nullable(),
         workspaceIds: z.array(z.string()).optional(),
       })
@@ -815,41 +814,15 @@ const AllActionForm = ({
 
               {/* WS Role dropdown — disabled when org role is Admin+ */}
               {!isOrgAdminOrAbove && (
-                <>
-                  <FormSearchSelectFieldControl
-                    control={inviteForm.control}
-                    fieldName={"wsLevel"}
-                    label="Workspace role"
-                    options={wsRoleOptions}
-                    showClear={false}
-                    size="small"
-                    fullWidth
-                  />
-                  {(() => {
-                    const effectiveWsLevel =
-                      inviteForm.watch("wsLevel") ??
-                      defaultWorkspaceLevel(watchedInviteOrgLevel);
-                    const isViewerWithWsAdmin =
-                      watchedInviteOrgLevel === LEVELS.VIEWER &&
-                      effectiveWsLevel === LEVELS.WORKSPACE_ADMIN;
-                    const accessSummary =
-                      effectiveWsLevel === LEVELS.WORKSPACE_ADMIN
-                        ? isViewerWithWsAdmin
-                          ? "Organization Viewer is read-only at the organization level, while Workspace Admin grants full view, edit, and administrative access inside the selected workspaces."
-                          : "Effective access in selected workspaces: view, edit, and administer workspace resources and members."
-                        : effectiveWsLevel === LEVELS.WORKSPACE_MEMBER
-                          ? "Effective access in selected workspaces: view and edit resources (cannot administer workspace settings or members)."
-                          : "Effective access in selected workspaces: view only (read-only; cannot edit or administer).";
-                    return (
-                      <Alert
-                        severity={isViewerWithWsAdmin ? "warning" : "info"}
-                        data-testid="invite-effective-access-preview"
-                      >
-                        {accessSummary}
-                      </Alert>
-                    );
-                  })()}
-                </>
+                <FormSearchSelectFieldControl
+                  control={inviteForm.control}
+                  fieldName={"wsLevel"}
+                  label="Workspace role"
+                  options={wsRoleOptions}
+                  showClear={false}
+                  size="small"
+                  fullWidth
+                />
               )}
 
               {/* Workspace multi-select — hidden for Admin+ */}

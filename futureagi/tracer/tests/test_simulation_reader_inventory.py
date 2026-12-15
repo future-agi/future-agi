@@ -148,7 +148,11 @@ _NEVER_WALKED = {"node_modules", "__pycache__", "site-packages", "venv"}
 
 
 def reads_a_table(text):
-    return bool(READS_A_TABLE.search(text)) or HOURLY_ROLLUP_SOURCE in text
+    return (
+        bool(READS_A_TABLE.search(text))
+        or HOURLY_ROLLUP_SOURCE in text
+        or ("_dedup_sql(" in text and "include_heavy=" in text)
+    )
 
 
 def is_test_file(relative):
@@ -938,11 +942,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "simulate.services.harness_releases": {
-        "_world_sample_cell": filed(
-            NO_SPAN_TABLE,
-            why="reads one size-bounded cell of a release's own SQLite world file",
-            table="world.sqlite",
-        ),
         "_world_tables": filed(
             NO_SPAN_TABLE,
             why="lists the tables of a release's own SQLite world file",
@@ -1378,9 +1377,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="tracer_eval_logger",
         ),
     },
-    "tracer.services.clickhouse.v2.query_builders.filters": {
-        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
-    },
     "tracer.services.clickhouse.query_builders.filters": {
         "ClickHouseFilterBuilder.__init__": _FILTER_LEAF,
         "ClickHouseFilterBuilder._build_enduser_string_subquery": _FILTER_LEAF,
@@ -1415,6 +1411,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseFilterBuilder._scope_span_attr_inner": _FILTER_LEAF,
         "ClickHouseFilterBuilder._scoped_spans_subquery": _FILTER_LEAF,
         "ClickHouseFilterBuilder._score_side_candidate_filter": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._version_scoped_latest_span_subquery": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.query_builders.hourly_aggregate_states": {
         "hourly_aggregate_state_source": filed(
@@ -1914,6 +1911,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects"
             ),
         ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
         "ObserveUsageFilterBuilderV2._build_system_metric_condition": filed(
@@ -3034,6 +3034,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "caller already read; the project only narrows the read"
             ),
         ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
     },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
@@ -3188,6 +3195,8 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
+    "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3305,6 +3314,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 

@@ -58,7 +58,6 @@ def knowledge_bases(organization, workspace, user):
     )
 
     def make(name, **fields):
-        fields.setdefault("status", "Completed")
         return KnowledgeBaseFile.no_workspace_objects.create(
             name=name, created_by="Test User", **fields
         )
@@ -120,6 +119,7 @@ def _record_side_effects(monkeypatch):
     """Record usage charges, queued jobs and synthetic task state changes."""
     usage_calls = _patch_usage(monkeypatch, CREATE_VIEWS)
     task_manager = Mock()
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     monkeypatch.setattr(f"{CREATE_VIEWS}.SyntheticTaskManager", task_manager)
     queued = []
 
@@ -262,8 +262,8 @@ def test_synthetic_job_retrieves_from_workspace_kb(
     retrieved = []
 
     class Indexer:
-        def get_subset_kb_id(self, query, kb_id):
-            retrieved.append(kb_id)
+        def get_subset_kb_id(self, query, kb_id, organization_id=None):
+            retrieved.append((kb_id, organization_id))
             return []
 
     class Agent:
@@ -284,7 +284,7 @@ def test_synthetic_job_retrieves_from_workspace_kb(
     with pytest.raises(_Stop):
         _run_job(synthetic_dataset, organization, knowledge_bases[case].pk)
 
-    assert retrieved == [str(knowledge_bases[case].pk)]
+    assert retrieved == [(str(knowledge_bases[case].pk), str(organization.id))]
 
 
 def test_inactive_workspace_cannot_use_kb(organization, workspace, knowledge_bases):
@@ -313,3 +313,74 @@ def test_kb_without_workspace_is_only_usable_from_the_default_workspace(
             organization_id=organization.pk,
             workspace_id=second_workspace.pk,
         )
+
+
+def test_request_without_workspace_uses_default_workspace(
+    organization, knowledge_bases
+):
+    from model_hub.services.knowledge_base_scope import resolve_request_knowledge_base
+
+    req = SimpleNamespace(organization=organization, workspace=None)
+    resolved = resolve_request_knowledge_base(knowledge_bases["own"].pk, req)
+    assert resolved.pk == knowledge_bases["own"].pk
+
+    resolved_legacy = resolve_request_knowledge_base(
+        knowledge_bases["own_legacy"].pk, req
+    )
+    assert resolved_legacy.pk == knowledge_bases["own_legacy"].pk
+
+    with pytest.raises(KnowledgeBaseUnavailable):
+        resolve_request_knowledge_base(knowledge_bases["foreign_workspace"].pk, req)
+
+
+def test_synthetic_job_with_dataset_without_workspace_uses_default_workspace(
+    synthetic_dataset, organization, knowledge_bases, monkeypatch
+):
+    Dataset.no_workspace_objects.filter(pk=synthetic_dataset.pk).update(workspace=None)
+    seen_payloads = []
+
+    class Indexer:
+        def get_subset_kb_id(self, query, kb_id, organization_id=None):
+            return []
+
+    class Agent:
+        def __init__(self, **kwargs):
+            pass
+
+        def generate_and_validate(self, payload):
+            seen_payloads.append(payload)
+            raise _Stop
+
+    monkeypatch.setattr(develop_dataset, "SyntheticTaskManager", Mock())
+    monkeypatch.setattr(develop_dataset, "SyntheticDataAgent", Agent)
+    monkeypatch.setattr(develop_dataset, "KBIndexer", Indexer)
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *args, **kwargs: SimpleNamespace(allowed=True, reason=""),
+    )
+
+    with pytest.raises(_Stop):
+        _run_job(synthetic_dataset, organization, knowledge_bases["own_legacy"].pk)
+
+    assert len(seen_payloads) == 1
+    assert "knowledge_base" not in seen_payloads[0]
+
+
+def test_non_default_workspace_refuses_other_kb_same_as_unknown(
+    organization, user, knowledge_bases
+):
+    from model_hub.services.knowledge_base_scope import resolve_request_knowledge_base
+
+    second_workspace = Workspace.objects.create(
+        name="Non-Default KB Workspace",
+        organization=organization,
+        created_by=user,
+    )
+    req = SimpleNamespace(organization=organization, workspace=second_workspace)
+
+    with pytest.raises(KnowledgeBaseUnavailable) as refused_exc:
+        resolve_request_knowledge_base(knowledge_bases["own"].pk, req)
+    with pytest.raises(KnowledgeBaseUnavailable) as unknown_exc:
+        resolve_request_knowledge_base(uuid.uuid4(), req)
+
+    assert str(refused_exc.value) == str(unknown_exc.value)

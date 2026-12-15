@@ -2,10 +2,13 @@ import contextlib
 import html as _html
 import re
 import smtplib
+from collections.abc import Iterable
+from email.utils import parseaddr
 
 import structlog
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
+from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
@@ -17,11 +20,14 @@ from tfc.ee_loader import is_cloud_env
 # invite link or generated password to Future AGI.
 DEFAULT_FROM_EMAIL = "Future AGI <noreply@mail.futureagi.com>"
 DEFAULT_REPLY_TO = "support@futureagi.com"
+_CONSOLE_BACKEND = "django.core.mail.backends.console.EmailBackend"
+_CONSOLE_OMITTED_BODY = "[email body omitted in console fallback]\n"
+_REDACTED_FALLBACK_ADDRESS = "redacted@redacted.invalid"
 # Backends that accept a message without delivering it: console is the
 # self-hosted default when MAILGUN_API_KEY is empty.
 _UNDELIVERED_BACKENDS = frozenset(
     {
-        "django.core.mail.backends.console.EmailBackend",
+        _CONSOLE_BACKEND,
         "django.core.mail.backends.dummy.EmailBackend",
     }
 )
@@ -57,6 +63,70 @@ def email_delivery_configured() -> bool:
     """Whether a sent email reaches its recipient."""
     backend = (getattr(settings, "EMAIL_BACKEND", "") or "").strip()
     return bool(backend) and backend not in _UNDELIVERED_BACKENDS
+
+
+def redact_email_address(address: str) -> str:
+    """Mask an email address so console logs never carry the full recipient."""
+    _, parsed = parseaddr(address or "")
+    candidate = (parsed or (address or "")).strip()
+    if "@" not in candidate:
+        return _REDACTED_FALLBACK_ADDRESS
+    local, domain = candidate.split("@", 1)
+    local = local.strip()
+    domain = domain.strip()
+    if (
+        not domain
+        or "@" in domain
+        or any(ch.isspace() or ch in '<>,;:"\\()[]' for ch in domain)
+    ):
+        return _REDACTED_FALLBACK_ADDRESS
+    masked_local = f"{local[0]}***" if len(local) > 1 and local[0].isalnum() else "***"
+    return f"{masked_local}@{domain}"
+
+
+def _is_console_backend(connection: object = None) -> bool:
+    if connection is not None:
+        return isinstance(connection, ConsoleEmailBackend)
+    backend = str(getattr(settings, "EMAIL_BACKEND", "") or "").strip()
+    return backend == _CONSOLE_BACKEND
+
+
+def _redact_console_subject(subject: object, recipients: Iterable[str]) -> str:
+    text = str(subject or "")
+    for raw in recipients:
+        _, parsed = parseaddr(raw)
+        candidate = (parsed or raw).strip()
+        if candidate and "@" in candidate:
+            text = re.sub(
+                re.escape(candidate),
+                redact_email_address(candidate),
+                text,
+                flags=re.IGNORECASE,
+            )
+    return text
+
+
+def _send_console_fallback(
+    subject,
+    to,
+    sender,
+    reply_to,
+    *,
+    connection=None,
+):
+    items = [to] if isinstance(to, str) else (to or ())
+    raw_recipients = [str(addr) for addr in items]
+    redacted_to = [redact_email_address(addr) for addr in raw_recipients]
+    redacted_subject = _redact_console_subject(subject, raw_recipients)
+    msg = EmailMultiAlternatives(
+        subject=redacted_subject,
+        body=_CONSOLE_OMITTED_BODY,
+        connection=connection,
+        from_email=sender,
+        to=redacted_to,
+        reply_to=reply_to,
+    )
+    msg.send()
 
 
 def _default_from_email():
@@ -232,6 +302,15 @@ def _send(
     text_footer=None,
 ):
     html_body = render_to_string(template_name, context)
+    if _is_console_backend(connection):
+        _send_console_fallback(
+            subject,
+            to,
+            sender,
+            reply_to,
+            connection=connection,
+        )
+        return
     text_body = _html_to_text(html_body)
     if text_footer:
         text_body = f"{text_body}\n{text_footer}\n"

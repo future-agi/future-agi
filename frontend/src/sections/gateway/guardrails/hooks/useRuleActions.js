@@ -24,7 +24,6 @@ import {
   draftCheck,
   mapEditForSave,
   normalizeGuardrails,
-  RULE_TO_CATALOG,
   ruleBodyForSave,
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
@@ -217,41 +216,21 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
     hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
-  const hasNonEmptyChecksArray = hasChecksArray && saved.checks.length > 0;
+  const isPlainChecksList =
+    hasChecksArray && saved.checks.length > 0 && !isPolicyChecksList;
   const canRemoveRule = !isPolicyChecksList;
-
-  const isRowPolicyManaged = useCallback(
-    (row) => {
-      if (!hasChecksArray || !row) return false;
-      return saved.checks.some((entry) => {
-        if (!entry?._policy || !entry?.name) return false;
-        const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
-        return (
-          catalogName === row.id ||
-          entry.name === row.ruleName ||
-          entry.name === row.id
-        );
-      });
-    },
-    [hasChecksArray, saved],
-  );
-
-  const canRemoveRow = useCallback(
-    (row) => !isRowPolicyManaged(row),
-    [isRowPolicyManaged],
-  );
 
   const removeRule = useCallback(
     (row) =>
       run(
         () => {
-          if (isRowPolicyManaged(row)) {
+          if (isPolicyChecksList) {
             throw new Error(
               "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
               { cause: "policy_managed_check_removal" },
             );
           }
-          if (hasNonEmptyChecksArray) {
+          if (isPlainChecksList) {
             return axios
               .delete(endpoints.gateway.updateGuardrail(gatewayId), {
                 ...REQUEST_CONFIG,
@@ -272,7 +251,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [gatewayId, hasNonEmptyChecksArray, isRowPolicyManaged, run, saveSection],
+    [gatewayId, isPlainChecksList, isPolicyChecksList, run, saveSection],
   );
 
   const saveTimeout = useCallback(
@@ -295,7 +274,6 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     toggleRule,
     removeRule,
     canRemoveRule,
-    canRemoveRow,
     saveTimeout,
     isSaving: write.isPending,
   };

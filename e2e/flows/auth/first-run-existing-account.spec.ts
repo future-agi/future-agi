@@ -80,7 +80,8 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
     expect(signIn.request().postDataJSON().email).toBe(owner.email);
     const pair: Tokens = await signIn.json();
     expect(pair.access).toMatch(/.+/);
-    expect(pair.refresh).toMatch(/.+/);
+    // The refresh token is only in the HttpOnly fi_refresh cookie.
+    expect(pair.refresh).toBeUndefined();
     // A freshly signed-up org has is_new = true, so sign-in moves on to organization setup.
     await expect(page).toHaveURL(SETUP_ORG, { timeout: UI_READY });
   } finally {

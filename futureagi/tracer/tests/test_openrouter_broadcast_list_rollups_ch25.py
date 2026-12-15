@@ -411,8 +411,6 @@ def test_traceai_roots_with_content_render_as_before(stored):
         "provider": root["provider"],
         "input": root["input"],
         "output": root["output"],
-        "cost_status": "known",
-        "price_known": True,
     }
 
 

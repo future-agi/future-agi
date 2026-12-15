@@ -23,10 +23,10 @@ import { clipText } from "./mappingModel";
 import { FIELD_OPTIONS, INCLUDE_FLAGS, RECIPES } from "./shapes";
 
 const MODE_ICON = {
-  auto: { icon: "solar:magic-stick-3-linear", label: "Auto-mapped" },
-  field: { icon: "solar:list-linear", label: "Field" },
-  path: { icon: "solar:code-linear", label: "Path" },
-  empty: { icon: "solar:forbidden-circle-linear", label: "Leave empty" },
+  auto: { icon: "mdi:auto-fix", label: "Auto-mapped" },
+  field: { icon: "mdi:form-dropdown", label: "Field" },
+  path: { icon: "mdi:code-json", label: "Path" },
+  empty: { icon: "mdi:cancel", label: "Leave empty" },
 };
 const PATH = "__path__";
 const EMPTY = "__empty__";
@@ -117,7 +117,7 @@ const MappingRow = ({
         onClick={() => onOverride(null)}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:close-linear" width={14} />
+        <Iconify icon="mdi:close" width={14} />
       </IconButton>
     </CustomTooltip>
   );
@@ -286,7 +286,7 @@ const MappingPane = ({
       <Stack direction="row" spacing={1} alignItems="center">
         <Iconify
           icon={
-            unmapped ? "solar:danger-circle-linear" : "solar:check-circle-linear"
+            unmapped ? "mdi:alert-circle-outline" : "mdi:check-circle-outline"
           }
           width={16}
           sx={{ color: unmapped ? "warning.main" : "green.600", flexShrink: 0 }}
@@ -307,7 +307,7 @@ const MappingPane = ({
           onClick={onToggle}
           endIcon={
             <Iconify
-              icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
+              icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
               width={16}
             />
           }
@@ -435,7 +435,7 @@ export const IncludeFlags = ({
         onClick={onToggle}
         endIcon={
           <Iconify
-            icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
+            icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
             width={16}
           />
         }

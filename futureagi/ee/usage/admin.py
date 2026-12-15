@@ -127,13 +127,32 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
     actions = ("action_grant_startup_plan",)
     finance_actions = ("action_grant_startup_plan",)
 
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        from .services.scoped_credits import scoped_credit_netting_available
+
+        if not scoped_credit_netting_available():
+            actions.pop("action_grant_startup_plan", None)
+        return actions
+
     @admin.action(
         description="Grant Startup Plan ($1,000/mo Observe+Evals)",
         permissions=("change",),
     )
     def action_grant_startup_plan(self, request, queryset):
         self._assert_finance_action_permission(request, "action_grant_startup_plan")
-        from .services.scoped_credits import apply_startup_plan_preset
+        from .services.scoped_credits import (
+            apply_startup_plan_preset,
+            scoped_credit_netting_available,
+        )
+
+        if not scoped_credit_netting_available():
+            self.message_user(
+                request,
+                "Startup Plan grants are only available on Cloud deployments with scoped-credit netting enabled.",
+                level=messages.ERROR,
+            )
+            return
 
         enrolled = 0
         paid_sub_orgs: list[str] = []
@@ -478,8 +497,42 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
         return queryset
 
 
+RETENTION_FEATURE_PREFIX = "retention_"
+RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
+RETENTION_UNENFORCED_MESSAGE = (
+    "Retention windows are not enforced in this build: automatic retention "
+    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
+    "delete any data."
+)
+
+
+def retention_enforcement_available() -> bool:
+    """Whether this build ships the worker that deletes data past retention."""
+    from tfc.ee_loader import has_ee
+
+    return has_ee(RETENTION_ENFORCEMENT_MODULE)
+
+
+class PlanEntitlementAdminForm(forms.ModelForm):
+    class Meta:
+        model = PlanEntitlement
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean() or self.cleaned_data
+        feature = (cleaned.get("feature") or "").strip()
+        if (
+            feature.startswith(RETENTION_FEATURE_PREFIX)
+            and not retention_enforcement_available()
+        ):
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
 @admin.register(PlanEntitlement)
 class PlanEntitlementAdmin(admin.ModelAdmin):
+    form = PlanEntitlementAdminForm
     list_display = (
         "feature",
         "plan",
@@ -1066,13 +1119,32 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             deleted_obj.delete()
         formset.save_m2m()
 
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        from .services.scoped_credits import scoped_credit_netting_available
+
+        if not scoped_credit_netting_available():
+            actions.pop("action_apply_startup_preset", None)
+        return actions
+
     @admin.action(
         description="Apply Startup Plan ($1,000/mo · Observe + Evals · 12 mo)",
         permissions=("change",),
     )
     def action_apply_startup_preset(self, request, queryset):
         self._assert_finance_action_permission(request, "action_apply_startup_preset")
-        from .services.scoped_credits import apply_startup_plan_preset
+        from .services.scoped_credits import (
+            apply_startup_plan_preset,
+            scoped_credit_netting_available,
+        )
+
+        if not scoped_credit_netting_available():
+            self.message_user(
+                request,
+                "Startup Plan grants are only available on Cloud deployments with scoped-credit netting enabled.",
+                level=messages.ERROR,
+            )
+            return
 
         count = 0
         updated_contracts = []

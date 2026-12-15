@@ -185,6 +185,25 @@ describe("BillingPageV2", () => {
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
+  it("records the invoice link as a blocked box in session replay", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    const download = await screen.findByTitle("Download PDF");
+    // Still a working link with its row hover style.
+    expect(download).toHaveAttribute("href", "https://stripe.com/pdf/inv-001");
+    expect(download).toHaveClass("row-hover-action");
+    // Sentry Replay's block attribute and PostHog's block class, on the link
+    // itself.
+    expect(download).toHaveAttribute("data-sentry-block", "");
+    expect(download).toHaveClass("ph-no-capture");
+    // Its cell and the rest of the invoice row stay recorded.
+    const blocked = "[data-sentry-block], .ph-no-capture";
+    expect(download.parentElement.closest(blocked)).toBeNull();
+    const period = screen.getByText("2026-03-01 — 2026-03-31");
+    expect(period.closest(blocked)).toBeNull();
+  });
+
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);
@@ -397,6 +416,23 @@ describe("BillingPageV2", () => {
     }
   });
 
+
+  it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "observe_ingest_gb" }),
+    ).toBe("Observe Trace Ingest");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({ description: "Business Plan" }),
+    ).toBe("Business Plan");
+  });
+
   it("renders two-plan proration transitions and clean empty state when invoice plan snapshot is null", async () => {
     mockGet.mockImplementation((url) => {
       if (url.includes("billing-overview"))
@@ -475,5 +511,31 @@ describe("BillingPageV2", () => {
     expect(
       await screen.findByTestId("invoice-proration-plans-inv-proration"),
     ).toHaveTextContent("Plan transition: Team → Business");
+  });
+
+  it("formats raw meter keys into readable invoice line descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({
+        description:
+          "observability (observe_ingest_gb): 26.00 GB (2026-12-01 to 2026-12-31)",
+      }),
+    ).toBe("Observe Trace Ingest: 26.00 GB (2026-12-01 to 2026-12-31)");
+    expect(formatInvoiceLineDescription({ description: "Business Plan" })).toBe(
+      "Business Plan",
+    );
+    expect(formatInvoiceLineDescription({ description: "" })).toBe(
+      "Usage charge",
+    );
+    // Never expose internal pricing multipliers in the invoice label.
+    expect(
+      formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
+    ).toBe("RL Environments");
   });
 });

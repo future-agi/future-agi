@@ -72,9 +72,6 @@ channel names it, and futureagi.omega.errors refuses an override). */}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_ISSUER" $i.url -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_KEY_ID" $i.keyId -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE" (printf "%s/private.pem" (include "futureagi.omega.issuer.keyDir" .)) -}}
-{{- with .Values.omega.gateway.ee.url -}}
-{{- $_ := set $out "OMEGA_EE_INTERNAL_URL" . -}}
-{{- end -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}
@@ -401,10 +398,6 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_CONSOLE_PORT" "8081" -}}
 {{- $_ := set $plain "OMEGA_CONSOLE_TRUSTED_TYPES" $g.console.trustedTypes -}}
 {{- with $g.console.staticDir }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
-{{- end -}}
-{{- if $o.hostEvents.existingSecret -}}
-{{- $_ := set $plain "OMEGA_HOST_EVENTS_SECRETS_FILE" "/var/run/secrets/futureagi/omega-host-events/keyring.json" -}}
-{{- with $o.hostEvents.keyId }}{{ $_ := set $plain "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID" . }}{{ end -}}
 {{- end -}}
 {{- with $g.otlp.tracesUrl -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_TRACES_URL" . -}}

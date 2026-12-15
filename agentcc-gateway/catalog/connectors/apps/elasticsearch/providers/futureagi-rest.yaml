@@ -1,9 +1,8 @@
 schema: "connector-manifest/v1#provider"
 app: "elasticsearch"
 id: "futureagi-rest"
-version: "2.0.1"
+version: "2.0.0"
 kind: "rest"
-hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -33,10 +32,10 @@ auth:
       hosts:
         - "es.io"
         - "elastic.co"
-      hostMatch: "self_hosted"
+      hostMatch: "subdomain"
       placeholder: "https://your-cluster.es.io"
       label: "Elasticsearch cluster URL"
-      help: "Your Elastic Cloud or self-hosted Elasticsearch cluster URL, e.g. https://your-cluster.es.io or https://es.your-company.com."
+      help: "Your Elastic Cloud cluster URL under es.io or elastic.co, e.g. https://your-cluster.es.io."
       helpUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
   verify:
     tool: "get_cluster_health"
