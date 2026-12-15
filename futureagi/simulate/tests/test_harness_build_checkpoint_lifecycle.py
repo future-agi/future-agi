@@ -925,7 +925,8 @@ class TestRecordCleanupParkedExemption:
             job, attempt_number=1, provider_ref="sbx-park", terminal_stage="failed"
         )
         attempt_mgr = MagicMock()
-        attempt_mgr.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+        attempt_mgr.values_list.return_value.get.return_value = job.id
+        attempt_mgr.select_for_update.return_value.get.return_value = attempt
         job_mgr = _mock_job_manager(job)
 
         with (

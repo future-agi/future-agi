@@ -657,6 +657,7 @@ class TestAgentVersionResponseSerializer:
             "check_started_at",
             "reading_environment",
             "environments_count",
+            "no_code_changes_from",
             "api_key",
             "created_at",
             "updated_at",
