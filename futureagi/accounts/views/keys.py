@@ -132,15 +132,15 @@ class GetKeysView(APIView):
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
+                organization=user_organization, type="system", deleted=False
+            ).first()
+            if org_api_key is None:
                 org_api_key = OrgApiKey.no_workspace_objects.create(
                     organization=user_organization, type="system"
                 )
-            else:
-                org_api_key = apiKeys.first()
+            elif not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})

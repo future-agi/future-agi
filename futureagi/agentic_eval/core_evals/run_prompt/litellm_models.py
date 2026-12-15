@@ -110,6 +110,40 @@ _GATEWAY_PREFIX_TO_CATALOG_PREFIX = {
 }
 
 
+def resolve_scoped_custom_model(
+    organization_id, model_name, workspace_id=None
+) -> CustomAIModel | None:
+    """Resolve a CustomAIModel strictly within ``workspace_id`` (+ legacy NULL rows).
+
+    Prefers an explicit workspace-scoped row over a legacy ``workspace=None``
+    row and never returns a model saved in a sibling workspace.
+    """
+    if not organization_id or not model_name:
+        return None
+    scope = (
+        Q(workspace_id=workspace_id) | Q(workspace__isnull=True)
+        if workspace_id is not None
+        else Q(workspace__isnull=True)
+    )
+    matches = list(
+        CustomAIModel.no_workspace_objects.filter(
+            scope,
+            organization_id=organization_id,
+            user_model_id=model_name,
+            deleted=False,
+        )[:2]
+    )
+    if not matches:
+        return None
+    if workspace_id is not None:
+        for row in matches:
+            if row.workspace_id is not None and str(row.workspace_id) == str(
+                workspace_id
+            ):
+                return row
+    return matches[0]
+
+
 class LiteLLMModelManager:
     def __init__(
         self,
@@ -135,7 +169,7 @@ class LiteLLMModelManager:
         self.api_key_entry = None
         if organization_id:
             self._merge_discovered_models(organization_id, workspace_id=workspace_id)
-            self._add_custom_models(organization_id)
+            self._add_custom_models(organization_id, workspace_id=workspace_id)
         self._remove_failed_models()
 
     def _excluded_provider_set(self) -> set[str]:
@@ -333,9 +367,17 @@ class LiteLLMModelManager:
 
         return None
 
-    def _add_custom_models(self, organization_id):
-        custom_models = CustomAIModel.objects.filter(
+    def _add_custom_models(self, organization_id, workspace_id=None):
+        effective_ws = workspace_id if workspace_id is not None else self.workspace_id
+        scope = (
+            Q(workspace_id=effective_ws) | Q(workspace__isnull=True)
+            if effective_ws is not None
+            else Q(workspace__isnull=True)
+        )
+        custom_models = CustomAIModel.no_workspace_objects.filter(
+            scope,
             organization=organization_id,
+            deleted=False,
         ).values("user_model_id", "provider")
 
         # Convert self.models list into dict keyed by model_name
@@ -457,15 +499,13 @@ class LiteLLMModelManager:
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
         self.api_key_entry = None
-        try:
-            custom_models = CustomAIModel.objects.get(
-                organization=organization_id,
-                user_model_id=self.model_name,
-                deleted=False,
-            )
-        except CustomAIModel.DoesNotExist:
-            pass
-        else:
+        effective_ws = workspace_id if workspace_id is not None else self.workspace_id
+        custom_models = resolve_scoped_custom_model(
+            organization_id,
+            self.model_name,
+            workspace_id=effective_ws,
+        )
+        if custom_models is not None:
             from model_hub.utils.custom_model_credentials import (
                 custom_model_credential_error,
             )

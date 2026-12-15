@@ -247,21 +247,31 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             kwargs["consumer_send_json_func"] = self.send_json
         return WebSocketDirectManager(**kwargs)
 
-    async def _handle_stop(self, *, action_name, apply_stop, correlation):
+    async def _handle_stop(
+        self,
+        *,
+        action_name,
+        apply_stop,
+        correlation,
+        authorize_target=None,
+    ):
         """Shared body for the three stop_* handlers.
 
-        ``apply_stop(ws_manager)`` is an async callable that dispatches the
-        specific set_stop_* method. Everything else — org resolution, manager
-        construction, ack / soft-error emission — lives here.
+        Verifies workspace access (and optional target-resource authorization)
+        before writing any stop flag or acknowledging success.
         """
-        org_id = await self._resolve_org_for_stop()
-        if org_id is None:
+        result = await self._access_gate().resolve(require_write=False)
+        if not result.ok or result.workspace is None or result.org_id is None:
             await self._send_ws_error(
-                f"Cannot {action_name}: workspace not resolved.",
+                result.message or f"Cannot {action_name}: workspace access denied.",
                 correlation=correlation,
             )
             return
-        ws_manager = self._make_ws_manager(org_id, with_send=False)
+        if authorize_target is not None:
+            allowed = await authorize_target(result.workspace, result.org_id)
+            if not allowed:
+                return
+        ws_manager = self._make_ws_manager(result.org_id, with_send=False)
         await apply_stop(ws_manager)
         await self.send_json(
             {
@@ -395,13 +405,56 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             run=run,
         )
 
+    async def _authorize_template_for_stop(
+        self, template_id, workspace, org_id, correlation
+    ) -> bool:
+        """Verify that ``template_id`` is visible in ``workspace``/``org_id`` for stop."""
+        if not template_id:
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+        try:
+            template = await database_sync_to_async(PromptTemplate.objects.get)(
+                id=template_id
+            )
+        except (PromptTemplate.DoesNotExist, ValueError, ValidationError):
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        if template.organization_id != org_id:
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        if template.workspace_id:
+            if template.workspace_id != workspace.id:
+                await self._send_ws_error(
+                    TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+                )
+                return False
+        elif not getattr(workspace, "is_default", False):
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        return True
+
     async def handle_stop_streaming(self, content):
         template_id = content.get("template_id")
         version = content.get("version")
+        correlation = {"template_id": template_id, "version": version}
         await self._handle_stop(
             action_name="stop stream",
             apply_stop=lambda mgr: mgr.set_stop_streaming(template_id, version),
-            correlation={"template_id": template_id, "version": version},
+            correlation=correlation,
+            authorize_target=lambda ws, org_id: self._authorize_template_for_stop(
+                template_id, ws, org_id, correlation
+            ),
         )
 
     # ------------------------------------------------------------------
