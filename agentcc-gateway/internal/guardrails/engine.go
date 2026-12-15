@@ -196,10 +196,7 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput) *CheckResult {
 	original := input
-	owned, err := snapshotInput(input)
-	if err != nil {
-		return &CheckResult{Pass: false, Score: 1, Message: "invalid guardrail input", OperationalError: true}
-	}
+	owned := snapshotInput(input)
 	input = owned
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
@@ -266,13 +263,7 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 		return
 	}
 
-	owned, err := snapshotInput(input)
-	if err != nil {
-		<-e.asyncSem
-		slog.Warn("async guardrail snapshot failed", "guardrail", rule.guardrail.Name())
-		return
-	}
-	input = owned
+	input = snapshotInput(input)
 
 	go func() {
 		defer func() { <-e.asyncSem }()

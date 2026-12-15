@@ -381,10 +381,7 @@ func (p *GuardrailPlugin) createDynamicGuardrail(orgID, name string, cfg map[str
 // runGuardrailSafe runs a guardrail check with timeout and panic recovery.
 func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration) *CheckResult {
 	original := input
-	owned, err := snapshotInput(input)
-	if err != nil {
-		return &CheckResult{Pass: false, Score: 1, Message: "invalid guardrail input", OperationalError: true}
-	}
+	owned := snapshotInput(input)
 	input = owned
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

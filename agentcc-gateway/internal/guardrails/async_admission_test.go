@@ -34,7 +34,7 @@ func TestAsyncSaturationDoesNotClonePayload(t *testing.T) {
 	}
 }
 
-func TestAsyncSnapshotFailureAndWorkerReleaseAdmission(t *testing.T) {
+func TestAsyncWorkerOwnsSnapshotAndReleasesAdmission(t *testing.T) {
 	engine := NewEngine(config.GuardrailsConfig{}, nil)
 	engine.asyncSem = make(chan struct{}, 1)
 	seen := make(chan *CheckInput, 1)
@@ -45,11 +45,6 @@ func TestAsyncSnapshotFailureAndWorkerReleaseAdmission(t *testing.T) {
 		seen <- input
 		return nil
 	}}}
-	invalid := &CheckInput{Request: &models.ChatCompletionRequest{Stop: json.RawMessage(`{`)}}
-	engine.runAsync(rule, invalid)
-	if len(engine.asyncSem) != 0 {
-		t.Fatal("failed snapshot leaked admission slot")
-	}
 	input := &CheckInput{Request: &models.ChatCompletionRequest{Model: "original"}, Metadata: map[string]string{"value": "original"}}
 	engine.runAsync(rule, input)
 	input.Request.Model = "changed"

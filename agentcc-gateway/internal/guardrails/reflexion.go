@@ -2,7 +2,6 @@ package guardrails
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -264,16 +263,50 @@ func applyCheckMutations(original, owned *CheckInput) {
 }
 
 // Checks may outlive their timeout. Give them owned data, never pooled maps or
-// a candidate whose usage the controller will subsequently aggregate.
-func snapshotInput(input *CheckInput) (*CheckInput, error) {
-	b, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
+// a candidate whose usage the controller will subsequently aggregate. The copy
+// is structural, not a JSON round trip: the request and response structs, the
+// message and choice slices, their tool calls, usage and metadata are the
+// check's own, while message contents are shared, so its cost grows with the
+// number of messages, not the size of the prompt (review on PR 334).
+func snapshotInput(input *CheckInput) *CheckInput {
+	if input == nil {
+		return &CheckInput{}
 	}
-	var copy CheckInput
-	if err := json.Unmarshal(b, &copy); err != nil {
-		return nil, err
+	owned := *input
+	owned.Metadata = maps.Clone(input.Metadata)
+	if input.Request != nil {
+		req := *input.Request
+		req.Messages = copyMessages(input.Request.Messages)
+		owned.Request = &req
 	}
-	copy.Metadata = maps.Clone(input.Metadata)
-	return &copy, nil
+	if input.Response != nil {
+		resp := *input.Response
+		resp.Choices = append([]models.Choice(nil), input.Response.Choices...)
+		for i := range resp.Choices {
+			resp.Choices[i].Message.ToolCalls = append([]models.ToolCall(nil), resp.Choices[i].Message.ToolCalls...)
+		}
+		if input.Response.Usage != nil {
+			usage := *input.Response.Usage
+			resp.Usage = &usage
+		}
+		owned.Response = &resp
+	}
+	return &owned
+}
+
+// copyMessages is msgs in a new slice, each message's tool calls in a new
+// slice too. Message contents are shared: a check replaces a message's
+// content (pii's remediation assigns a new value), it never writes into it.
+func copyMessages(msgs []models.Message) []models.Message {
+	if msgs == nil {
+		return nil
+	}
+	out := make([]models.Message, len(msgs))
+	copy(out, msgs)
+	for i := range out {
+		if len(out[i].ToolCalls) > 0 {
+			out[i].ToolCalls = append([]models.ToolCall(nil), out[i].ToolCalls...)
+		}
+	}
+	return out
 }
