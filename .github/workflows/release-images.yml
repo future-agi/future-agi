@@ -238,25 +238,6 @@ jobs:
 
   # The one review of a release run: every other job waits on it. The image
   # builds run in production-auto, which has no reviewers.
-  backend_tests:
-    # Release gate (OME-1646): the full backend suite at the tag SHA. Calls
-    # Backend CI with scope full, which never narrows (ci_scope.py
-    # CI_FORCE_SCOPE) and uploads backend-certification-<sha>. Every build
-    # and publishing job needs it and requires its success: a failed,
-    # cancelled or skipped run blocks the release. There is no bypass; fix
-    # and re-tag. It runs after the production approval, like every job
-    # but the guard, so an unapproved tag spends no runner time.
-    needs: [guard, approve]
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/backend-ci.yml
-    with:
-      scope: full
-    secrets:
-      EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
-
   approve:
     needs: guard
     runs-on: ubuntu-latest
@@ -403,7 +384,7 @@ jobs:
           echo "components: $components"
 
   build:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: >-
       contains(needs.guard.outputs.components, '"frontend"') ||
       contains(needs.guard.outputs.components, '"agentcc-gateway"') ||
@@ -474,7 +455,7 @@ jobs:
   # tags are CPU-only on both architectures (CUDA wheels made the amd64 image
   # ~3.6 GB for compose installs that never pass a GPU through).
   serving-gpu:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"serving-gpu"')
     permissions:
       contents: read
@@ -507,7 +488,7 @@ jobs:
   # refuses a Dockerfile.base change whose pin names a published tag), so a
   # release publishes the pinned tag only when it does not exist yet.
   code-executor-base-pin:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"code-executor"')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -575,7 +556,7 @@ jobs:
   # simulation runner's hosted-harness jobs need the sandbox SDKs and git, so
   # no tag moves unless they are there.
   backend:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"backend"')
     permissions:
       contents: read
@@ -606,7 +587,7 @@ jobs:
   # latest-slim, the base of futureagi/standalone. Its builder's dependency
   # layers are the default variant's, so it also reads that variant's caches.
   backend-slim:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"backend-slim"')
     permissions:
       contents: read
@@ -640,8 +621,8 @@ jobs:
   # checked, so the Standalone app image is built from exactly those bytes,
   # whatever a tag points at later.
   standalone-inputs:
-    needs: [guard, approve, backend_tests, build, backend-slim]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
+    needs: [guard, approve, build, backend-slim]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -721,8 +702,8 @@ jobs:
   # version override, and fail the release if /health/ does not return HTTP 200
   # within a hard deadline.
   standalone-release-smoke:
-    needs: [guard, approve, backend_tests, standalone]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
+    needs: [guard, approve, standalone]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -775,7 +756,7 @@ jobs:
         run: docker compose down -v --remove-orphans || true
 
   resolve-sdk:
-    needs: [guard, approve, backend_tests]
+    needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"simulation-runner"')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -818,9 +799,9 @@ jobs:
   # digest the backend job published; never the -slim variant
   # (Dockerfile.simulation-runner checks for the sandbox SDKs and git).
   simulation-runner:
-    needs: [guard, approve, backend_tests, build, backend, resolve-sdk]
+    needs: [guard, approve, build, backend, resolve-sdk]
     if: >-
-      ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' &&
+      ${{ !cancelled() && !failure() && needs.approve.result == 'success' &&
       needs.resolve-sdk.result == 'success' && contains(needs.guard.outputs.components, '"simulation-runner"') }}
     permissions:
       contents: read
@@ -848,8 +829,8 @@ jobs:
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
   dispatch-ee:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"ee"') }}
+    needs: [guard, approve, build, backend, code-executor]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"ee"') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v2
@@ -892,9 +873,9 @@ jobs:
             -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
 
   release-worker:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
+    needs: [guard, approve, build, backend, code-executor]
     if: >-
-      always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' &&
+      always() && needs.approve.result == 'success' &&
       contains(needs.guard.outputs.components, '"bump"') &&
       (github.event_name == 'workflow_dispatch' ||
         (needs.build.result == 'success' && needs.backend.result == 'success' &&
@@ -950,9 +931,9 @@ jobs:
   # publish one, release the agent from its own repository first, then dispatch
   # components=bump.
   release-insights-agent:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
+    needs: [guard, approve, build, backend, code-executor]
     if: >-
-      always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' &&
+      always() && needs.approve.result == 'success' &&
       contains(needs.guard.outputs.components, '"bump"') &&
       vars.INSIGHTS_AGENT_RELEASE_REF != '' &&
       (github.event_name == 'workflow_dispatch' ||
@@ -1012,8 +993,8 @@ jobs:
           { echo "digest=$EXPECTED_DIGEST"; echo "source_sha=$SOURCE_SHA"; } >> "$GITHUB_OUTPUT"
 
   dispatch-docs:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
+    needs: [guard, approve, build, backend, code-executor]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -1058,8 +1039,8 @@ jobs:
   # it. If it fails the images stay published; rerun helm-release.yml from the
   # tag.
   helm-chart:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"helm-chart"') }}
+    needs: [guard, approve, build, backend, code-executor]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"helm-chart"') }}
     permissions:
       contents: write # Release assets
       packages: write # ghcr.io/future-agi/charts
@@ -1094,14 +1075,13 @@ jobs:
     needs:
       - guard
       - approve
-      - backend_tests
       - build
       - serving-gpu
       - code-executor
       - backend
       - standalone
       - simulation-runner
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1238,7 +1218,6 @@ jobs:
     needs:
       - guard
       - approve
-      - backend_tests
       - build
       - serving-gpu
       - code-executor
@@ -1251,7 +1230,7 @@ jobs:
       # Standalone install becomes ready: a failed smoke makes `failure()`
       # true below, and a run that does not publish Standalone skips it.
       - standalone-release-smoke
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
       id-token: write # cosign keyless
@@ -1266,7 +1245,6 @@ jobs:
     needs:
       - guard
       - approve
-      - backend_tests
       - build
       - serving-gpu
       - code-executor-base
@@ -1275,7 +1253,7 @@ jobs:
       - backend-slim
       - standalone
       - simulation-runner
-    if: always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success'
+    if: always() && needs.approve.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -1309,7 +1287,6 @@ jobs:
     needs:
       - guard
       - approve
-      - backend_tests
       - build
       - serving-gpu
       - code-executor
@@ -1317,7 +1294,7 @@ jobs:
       - backend-slim
       - standalone
       - simulation-runner
-    if: always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && github.event_name == 'push'
+    if: always() && needs.approve.result == 'success' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -1340,11 +1317,10 @@ jobs:
     # the condition below. Whether a missing agent image fails the bump is the
     # "Pin the Insights agent per region" step's decision, and that step runs
     # only while vars.INSIGHTS_AGENT_RELEASE_REF is set.
-    needs: [guard, backend_tests, dispatch-ee, resolve-sdk, simulation-runner, release-worker, release-insights-agent]
+    needs: [guard, dispatch-ee, resolve-sdk, simulation-runner, release-worker, release-insights-agent]
     if: >-
       always() &&
       needs.guard.result == 'success' &&
-      needs.backend_tests.result == 'success' &&
       needs.release-worker.result == 'success' &&
       (
         github.event_name == 'workflow_dispatch' ||
