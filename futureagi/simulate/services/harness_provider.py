@@ -5870,7 +5870,7 @@ class HostedHarnessProvider:
                         "readiness_selection"
                     )
                 ),
-                **created_run(environment, child),
+                **created_run(environment, child, hidden=hidden),
             },
             status=status.HTTP_202_ACCEPTED,
         )
