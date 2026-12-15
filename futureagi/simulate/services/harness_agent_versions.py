@@ -6104,7 +6104,29 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if connected_agent(found.id):
+            has_any_version = AgentVersion._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            has_any_runtime = HarnessAgentVersionRuntime._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            source = (job.payload or {}).get("source") or {}
+            agent_cfg = (job.payload or {}).get("agent") or {}
+            has_repo_source = bool(
+                isinstance(source, dict)
+                and source.get("kind")
+                not in (None, "", "none", "external", "connect_only")
+                and not (
+                    isinstance(agent_cfg, dict)
+                    and agent_cfg.get("mode") == "connect_only"
+                )
+            )
+            if connected_agent(found.id) or (
+                not environment_owned(found.id)
+                and (
+                    not has_any_version or (not has_any_runtime and not has_repo_source)
+                )
+            ):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
