@@ -60491,6 +60491,10 @@ export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
   [];
 export const simulateAgentsScanReadResponseAgentsItemRequiredEnvChoicesDefault =
   [];
+export const simulateAgentsScanReadResponseAgentsItemEstimatesToolsMin = 0;
+
+export const simulateAgentsScanReadResponseAgentsItemEstimatesPromptFilesMin = 0;
+
 export const simulateAgentsScanReadResponseAgentsItemInstrumentationDefault = `none`;
 
 export const SimulateAgentsScanReadResponse = zod.object({
@@ -60544,8 +60548,17 @@ export const SimulateAgentsScanReadResponse = zod.object({
           ),
         estimates: zod
           .object({
-            tools: zod.number().optional(),
-            prompt_files: zod.number().optional(),
+            tools: zod
+              .number()
+              .min(simulateAgentsScanReadResponseAgentsItemEstimatesToolsMin)
+              .optional(),
+            prompt_files: zod
+              .number()
+              .min(
+                simulateAgentsScanReadResponseAgentsItemEstimatesPromptFilesMin,
+              )
+              .optional(),
+            tools_counted: zod.boolean().optional(),
           })
           .optional(),
         instrumentation: zod
@@ -100028,6 +100041,66 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     ),
 });
 
+export const simulateApiHarnessJobsPreflightResponseWarningsItemEvidenceDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseBlocksItemEvidenceDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseInfoNotesItemEvidenceDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptRequiredDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptEitherOrGroupsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptOptionalDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptMissingRequiredDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptUnsatisfiedGroupsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptAllRequiredDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponseMissingEnvPromptAllOptionalDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEntrypointsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSecondaryFrameworksDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateToolsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateToolNamesDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGatePromptFilesDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGatePromptPromptFilesDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGatePromptEvidenceDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsRequiredDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsOptionalDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsEitherOrGroupsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsAllNamesDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsEvidenceDefault =
+  {};
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSuggestedSubfoldersDefault =
+  [];
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsTotalFilesMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsTotalBytesMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsCodeOrConfigFilesMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsSkippedOversizedFilesMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEstimatedComputeSavedSandboxSecondsMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateEstimatedComputeSavedEstimatedCreditsMin = 0;
+
+export const simulateApiHarnessJobsPreflightResponsePrebuildGateElapsedMsMin = 0;
+
 export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
 
 export const simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault =
@@ -100036,6 +100109,247 @@ export const simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault =
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
+  verdict: zod.enum(["pass", "warn", "block"]).optional(),
+  warnings: zod
+    .array(
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string(),
+        fix_suggestion: zod.string().optional(),
+        evidence: zod
+          .array(zod.looseObject({}).describe("Any valid JSON value."))
+          .default(
+            simulateApiHarnessJobsPreflightResponseWarningsItemEvidenceDefault,
+          ),
+      }),
+    )
+    .optional(),
+  blocks: zod
+    .array(
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string(),
+        fix_suggestion: zod.string().optional(),
+        evidence: zod
+          .array(zod.looseObject({}).describe("Any valid JSON value."))
+          .default(
+            simulateApiHarnessJobsPreflightResponseBlocksItemEvidenceDefault,
+          ),
+      }),
+    )
+    .optional(),
+  info_notes: zod
+    .array(
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string(),
+        fix_suggestion: zod.string().optional(),
+        evidence: zod
+          .array(zod.looseObject({}).describe("Any valid JSON value."))
+          .default(
+            simulateApiHarnessJobsPreflightResponseInfoNotesItemEvidenceDefault,
+          ),
+      }),
+    )
+    .optional(),
+  missing_env_prompt: zod
+    .object({
+      required: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptRequiredDefault,
+        ),
+      either_or_groups: zod
+        .array(zod.array(zod.string().min(1)))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptEitherOrGroupsDefault,
+        ),
+      optional: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptOptionalDefault,
+        ),
+      missing_required: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptMissingRequiredDefault,
+        ),
+      unsatisfied_groups: zod
+        .array(zod.array(zod.string().min(1)))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptUnsatisfiedGroupsDefault,
+        ),
+      all_required: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptAllRequiredDefault,
+        ),
+      all_optional: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseMissingEnvPromptAllOptionalDefault,
+        ),
+    })
+    .optional(),
+  prebuild_gate: zod
+    .object({
+      verdict: zod.enum(["pass", "warn", "block"]),
+      should_start_sandbox: zod.boolean().optional(),
+      agent_found: zod.boolean().optional(),
+      entrypoints: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponsePrebuildGateEntrypointsDefault,
+        ),
+      framework: zod.string().optional(),
+      framework_version: zod.string().optional(),
+      secondary_frameworks: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponsePrebuildGateSecondaryFrameworksDefault,
+        ),
+      tools: zod
+        .array(zod.looseObject({}).describe("Any valid JSON value."))
+        .default(
+          simulateApiHarnessJobsPreflightResponsePrebuildGateToolsDefault,
+        ),
+      tool_names: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponsePrebuildGateToolNamesDefault,
+        ),
+      prompt: zod
+        .object({
+          has_prompt: zod.boolean().optional(),
+          text: zod.string().optional(),
+          prompt_text: zod.string().optional(),
+          files: zod
+            .array(zod.string().min(1))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGatePromptFilesDefault,
+            ),
+          prompt_files: zod
+            .array(zod.string().min(1))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGatePromptPromptFilesDefault,
+            ),
+          prompt_source: zod.string().optional(),
+          evidence: zod
+            .array(zod.looseObject({}).describe("Any valid JSON value."))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGatePromptEvidenceDefault,
+            ),
+          confidence: zod.string().optional(),
+        })
+        .optional(),
+      env_vars: zod
+        .object({
+          required: zod
+            .array(zod.string().min(1))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsRequiredDefault,
+            ),
+          optional: zod
+            .array(zod.string().min(1))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsOptionalDefault,
+            ),
+          either_or_groups: zod
+            .array(zod.array(zod.string().min(1)))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsEitherOrGroupsDefault,
+            ),
+          all_names: zod
+            .array(zod.string().min(1))
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsAllNamesDefault,
+            ),
+          evidence: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .default(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEnvVarsEvidenceDefault,
+            ),
+          confidence: zod.string().optional(),
+        })
+        .optional(),
+      run_mode: zod.string().optional(),
+      install_command: zod.string().optional(),
+      install_family: zod.string().optional(),
+      start_command: zod.string().optional(),
+      confidence: zod
+        .object({
+          overall: zod.string().optional(),
+          framework: zod.string().optional(),
+          tools: zod.string().optional(),
+          prompt: zod.string().optional(),
+          env_vars: zod.string().optional(),
+          run_mode: zod.string().optional(),
+        })
+        .optional(),
+      evidence: zod
+        .looseObject({})
+        .optional()
+        .describe("Any valid JSON value."),
+      suggested_subfolders: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponsePrebuildGateSuggestedSubfoldersDefault,
+        ),
+      source_stats: zod
+        .object({
+          total_files: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsTotalFilesMin,
+            )
+            .optional(),
+          total_bytes: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsTotalBytesMin,
+            )
+            .optional(),
+          code_or_config_files: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsCodeOrConfigFilesMin,
+            )
+            .optional(),
+          skipped_oversized_files: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateSourceStatsSkippedOversizedFilesMin,
+            )
+            .optional(),
+          subfolder: zod.string().optional(),
+        })
+        .optional(),
+      estimated_compute_saved: zod
+        .object({
+          sandbox_skipped: zod.boolean().optional(),
+          sandbox_seconds: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEstimatedComputeSavedSandboxSecondsMin,
+            )
+            .optional(),
+          estimated_credits: zod
+            .number()
+            .min(
+              simulateApiHarnessJobsPreflightResponsePrebuildGateEstimatedComputeSavedEstimatedCreditsMin,
+            )
+            .optional(),
+        })
+        .optional(),
+      elapsed_ms: zod
+        .number()
+        .min(simulateApiHarnessJobsPreflightResponsePrebuildGateElapsedMsMin)
+        .optional(),
+    })
+    .optional(),
   checks: zod.array(
     zod.object({
       id: zod.string().min(1),
@@ -100071,6 +100385,7 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
     requirements: zod.array(zod.looseObject({})),
     credential_choices: zod.array(zod.looseObject({})),
     probe: zod.array(zod.looseObject({})),
+    verdict: zod.enum(["pass", "warn", "block"]).optional(),
   }),
   parallelism_enabled: zod.boolean(),
   effective_parallelism: zod.number(),

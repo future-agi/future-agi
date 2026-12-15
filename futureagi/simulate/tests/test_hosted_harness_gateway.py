@@ -14685,6 +14685,35 @@ def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
     assert deadline_out.active is True
 
 
+def test_source_texts_bounds_cumulative_bytes_and_marks_truncated():
+    from simulate.services.hosted_harness_gateway import _source_texts
+
+    archive = _source_tarball(
+        {
+            "a.py": "a" * 600,
+            "b.py": "b" * 600,
+            "c.py": "c" * 600,
+        }
+    )
+    truncated: list[bool] = []
+    yielded = list(
+        _source_texts(
+            archive,
+            None,
+            max_total_bytes=1000,
+            truncated_out=truncated,
+        )
+    )
+
+    assert [name for name, _text in yielded] == ["a.py"]
+    assert truncated == [True]
+
+    unbounded_truncated: list[bool] = []
+    unbounded = list(_source_texts(archive, None, truncated_out=unbounded_truncated))
+    assert [name for name, _text in unbounded] == ["a.py", "b.py", "c.py"]
+    assert unbounded_truncated == []
+
+
 class _FakeEphemeralGatewayAdminClient:
     def __init__(self) -> None:
         self.minted_ids: list[str] = []

@@ -1470,6 +1470,10 @@ ALK_HOSTED_BUILDER_SESSION = os.getenv(
 )
 # Development only: an ALK source tree a chat sandbox runs instead of the one in its image.
 ALK_HOSTED_SOURCE_OVERLAY = os.getenv("ALK_HOSTED_SOURCE_OVERLAY", "")
+ALK_RUNNER_PYTHON = os.getenv("ALK_RUNNER_PYTHON", "")
+AGENTCC_BASE_URL = os.getenv("AGENTCC_BASE_URL", "")
+AGENTCC_API_KEY = os.getenv("AGENTCC_API_KEY", "")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None

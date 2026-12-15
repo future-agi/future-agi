@@ -91,7 +91,7 @@ MAX_CREDENTIAL_BLOB_BYTES = 16 * 1024 * 1024
 _NOT_DEDUPED = (Status.FAILED, Status.DISCARDED)
 _RETRYABLE = (Status.FAILED, Status.PENDING)
 # What a version's reading wrote on its report, kept when the check writes its own.
-_KEPT_REPORT_KEYS = frozenset({"reading", "step", "_diagnostics"})
+_KEPT_REPORT_KEYS = frozenset({"reading", "step", "_diagnostics", "prebuild_gate"})
 # The environment payload's record of its default's last move by hand.
 HAND_MOVE_KEY = "agent_default_hand_move"
 # Activations turned down for a reason the environment may want to override: offered.
@@ -2355,6 +2355,315 @@ def _preflight_payload(
     }
 
 
+_VALID_VERDICTS = frozenset({"pass", "warn", "block"})
+_MAX_GATE_ISSUES = 30
+_MAX_GATE_EVIDENCE = 10
+_MAX_GATE_ENTRYPOINTS = 10
+_PROBE_ISSUE_SAFE_MESSAGES: dict[str, str] = {
+    "credentials_unverified": "Could not verify credentials with the provider.",
+    "credentials_valid": "Provider did not accept submitted credentials.",
+    "connected_agent_keys": "Provider did not accept submitted credentials.",
+    "credentials_rejected": "Provider rejected submitted credentials.",
+    "provider_target": "Could not verify target agent on the provider.",
+    "phone_routing": "Could not verify phone routing on the provider.",
+    "unreachable": "Could not reach the provider to verify credentials.",
+    "provider_error": "Provider returned an error while checking credentials.",
+    "auth_rejected": "Provider rejected submitted credentials.",
+    "not_found": "Could not find this agent on the provider.",
+    "worker_not_joined": "Target worker did not join the verification room.",
+    "preflight_failed": "Preflight check failed.",
+}
+_PROBE_ISSUE_SAFE_FIXES: dict[str, str] = {
+    "credentials_unverified": "Retry verification or confirm the credentials with the provider.",
+    "credentials_valid": "Replace the credentials with valid values and run preflight again.",
+    "connected_agent_keys": "Replace the credentials with valid values and run preflight again.",
+    "credentials_rejected": "Replace the rejected API key(s) with valid values and run preflight again.",
+    "provider_target": "Check the target agent configuration and credentials on the provider.",
+    "phone_routing": "Verify the phone number, trunk, and dispatch rule on the provider.",
+    "unreachable": "Retry preflight once the provider is reachable.",
+    "provider_error": "Check provider status and credentials, then retry preflight.",
+    "auth_rejected": "Replace the rejected API key(s) with valid values and run preflight again.",
+    "not_found": "Verify the target agent ID and provider account.",
+    "worker_not_joined": "Confirm the target worker is running and matches the agent name.",
+    "preflight_failed": "Resolve the failing preflight check and retry.",
+}
+
+
+def _scrub_secret_text(text: str, tokens: tuple[str, ...]) -> str:
+    if not text or not tokens:
+        return text
+    cleaned = text
+    for token in tokens:
+        if token in cleaned:
+            cleaned = cleaned.replace(token, "[REDACTED]")
+    return cleaned
+
+
+def _secret_tokens(secret_values: Iterable[Any] | None) -> tuple[str, ...]:
+    if not secret_values:
+        return ()
+    tokens = {
+        value.strip()
+        for value in secret_values
+        if isinstance(value, str) and len(value.strip()) >= 4
+    }
+    return tuple(sorted(tokens, key=len, reverse=True))
+
+
+def _sanitize_gate_issues(
+    items: Any,
+    *,
+    secret_tokens: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    if not items or isinstance(items, (str, bytes, Mapping)):
+        return result
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        code = str(item.get("code") or "issue")[:128]
+        raw_evidence = item.get("evidence")
+        if isinstance(raw_evidence, (list, tuple)):
+            evidence = [
+                _scrub_secret_text(str(ev), secret_tokens)[:200]
+                for ev in raw_evidence
+                if str(ev or "").strip()
+            ][:_MAX_GATE_EVIDENCE]
+        elif raw_evidence:
+            evidence = [_scrub_secret_text(str(raw_evidence), secret_tokens)[:200]]
+        else:
+            evidence = []
+        if code in _PROBE_ISSUE_SAFE_MESSAGES:
+            safe_names = [ev for ev in evidence if _is_variable_name(ev)]
+            evidence = safe_names
+            if code == "credentials_unverified" and safe_names:
+                message = f"Could not verify {', '.join(safe_names)} with the provider."
+            elif code == "credentials_rejected" and safe_names:
+                message = f"Provider rejected credentials: {', '.join(safe_names)}."
+            else:
+                message = _PROBE_ISSUE_SAFE_MESSAGES[code]
+            fix = _PROBE_ISSUE_SAFE_FIXES[code]
+        else:
+            message = _scrub_secret_text(
+                str(item.get("message") or code), secret_tokens
+            )[:500]
+            fix = _scrub_secret_text(
+                str(item.get("fix_suggestion") or item.get("fix") or ""), secret_tokens
+            )[:500]
+        result.append(
+            {
+                "code": code,
+                "message": message,
+                "fix_suggestion": fix,
+                "evidence": evidence,
+            }
+        )
+        if len(result) >= _MAX_GATE_ISSUES:
+            break
+    return result
+
+
+def _sanitize_env_name_list(raw: Any) -> list[str]:
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    return [
+        name.strip()
+        for name in raw
+        if isinstance(name, str) and _is_variable_name(name.strip())
+    ][:MAX_REQUIRED_NAMES]
+
+
+def _sanitize_env_groups(raw: Any) -> list[list[str]]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    groups: list[list[str]] = []
+    for grp in raw:
+        cleaned = _sanitize_env_name_list(grp)
+        if len(cleaned) >= 2:
+            groups.append(cleaned)
+        if len(groups) >= 20:
+            break
+    return groups
+
+
+def _sanitize_missing_env_prompt(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        return {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        }
+    out: dict[str, Any] = {
+        "required": _sanitize_env_name_list(raw.get("required")),
+        "either_or_groups": _sanitize_env_groups(raw.get("either_or_groups")),
+        "optional": _sanitize_env_name_list(raw.get("optional")),
+    }
+    if "missing_required" in raw:
+        out["missing_required"] = _sanitize_env_name_list(raw.get("missing_required"))
+    if "unsatisfied_groups" in raw:
+        out["unsatisfied_groups"] = _sanitize_env_groups(raw.get("unsatisfied_groups"))
+    if "all_required" in raw:
+        out["all_required"] = _sanitize_env_name_list(raw.get("all_required"))
+    if "all_optional" in raw:
+        out["all_optional"] = _sanitize_env_name_list(raw.get("all_optional"))
+    return out
+
+
+def summarize_prebuild_gate(
+    gate: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
+    bypassed_no_agent: bool = False,
+    secret_values: Iterable[Any] | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(gate, Mapping):
+        return None
+    tokens = _secret_tokens(secret_values)
+    blocks = _sanitize_gate_issues(gate.get("blocks"), secret_tokens=tokens)
+    warnings = _sanitize_gate_issues(gate.get("warnings"), secret_tokens=tokens)
+    info_notes = _sanitize_gate_issues(gate.get("info_notes"), secret_tokens=tokens)
+    if bypassed_no_agent:
+        blocks = [item for item in blocks if item["code"] != "no_agent"]
+    raw_verdict = str(gate.get("verdict") or "").strip().lower()
+    if bypassed_no_agent:
+        verdict = "block" if blocks else ("warn" if warnings else "pass")
+    elif raw_verdict in _VALID_VERDICTS:
+        verdict = raw_verdict
+    else:
+        verdict = "block" if blocks else ("warn" if warnings else "pass")
+    missing_env_prompt = _sanitize_missing_env_prompt(gate.get("missing_env_prompt"))
+    raw_entrypoints = gate.get("entrypoints")
+    entrypoints = (
+        [
+            _scrub_secret_text(str(ep), tokens)[:300]
+            for ep in raw_entrypoints
+            if str(ep or "").strip()
+        ][:_MAX_GATE_ENTRYPOINTS]
+        if isinstance(raw_entrypoints, (list, tuple))
+        else []
+    )
+    summary: dict[str, Any] = {
+        "verdict": verdict,
+        "should_start_sandbox": (
+            True
+            if bypassed_no_agent and not blocks
+            else bool(gate.get("should_start_sandbox", verdict != "block"))
+        ),
+        "archive_inspected": bool(gate.get("archive_inspected")),
+        "agent_found": bool(gate.get("agent_found")) or bool(bypassed_no_agent),
+        "framework": str(gate.get("framework") or "none")[:64],
+        "framework_version": (
+            str(gate["framework_version"])[:64]
+            if gate.get("framework_version")
+            else None
+        ),
+        "entrypoints": entrypoints,
+        "run_mode": str(gate.get("run_mode") or "")[:64],
+        "install_command": _scrub_secret_text(
+            str(gate.get("install_command") or ""), tokens
+        )[:500],
+        "install_family": str(gate.get("install_family") or "none")[:64],
+        "start_command": _scrub_secret_text(
+            str(gate.get("start_command") or ""), tokens
+        )[:500],
+        "blocks": blocks,
+        "warnings": warnings,
+        "info_notes": info_notes,
+        "missing_env_prompt": missing_env_prompt,
+    }
+    saved = gate.get("estimated_compute_saved")
+    if isinstance(saved, Mapping):
+        summary["estimated_compute_saved"] = {
+            "sandbox_skipped": bool(saved.get("sandbox_skipped")),
+            "sandbox_seconds": float(saved.get("sandbox_seconds") or 0.0),
+            "estimated_credits": float(saved.get("estimated_credits") or 0.0),
+        }
+    if picked_entry:
+        summary["picked_entry"] = _scrub_secret_text(picked_entry, tokens)[:512]
+    if "picked_entry_exists" in gate:
+        summary["picked_entry_exists"] = bool(gate.get("picked_entry_exists"))
+    if bypassed_no_agent:
+        summary["bypassed_no_agent"] = True
+    return summary
+
+
+def prebuild_gate_tiers_payload(
+    *,
+    verdict: str | None = None,
+    blocks: Iterable[Any] | None = None,
+    warnings: Iterable[Any] | None = None,
+    info_notes: Iterable[Any] | None = None,
+    missing_env_prompt: Mapping[str, Any] | None = None,
+    prebuild_gate: Mapping[str, Any] | None = None,
+    picked_entry: str = "",
+    bypassed_no_agent: bool = False,
+    secret_values: Iterable[Any] | None = None,
+) -> dict[str, Any] | None:
+    tokens = _secret_tokens(secret_values)
+    summary = summarize_prebuild_gate(
+        prebuild_gate,
+        picked_entry=picked_entry,
+        bypassed_no_agent=bypassed_no_agent,
+        secret_values=tokens,
+    )
+    has_tier_inputs = any(
+        value is not None
+        for value in (
+            verdict,
+            blocks,
+            warnings,
+            info_notes,
+            missing_env_prompt,
+            summary,
+        )
+    )
+    if not has_tier_inputs:
+        return None
+    tier_blocks = (
+        _sanitize_gate_issues(blocks, secret_tokens=tokens)
+        if blocks is not None
+        else (list(summary["blocks"]) if summary is not None else [])
+    )
+    tier_warnings = (
+        _sanitize_gate_issues(warnings, secret_tokens=tokens)
+        if warnings is not None
+        else (list(summary["warnings"]) if summary is not None else [])
+    )
+    tier_info_notes = (
+        _sanitize_gate_issues(info_notes, secret_tokens=tokens)
+        if info_notes is not None
+        else (list(summary["info_notes"]) if summary is not None else [])
+    )
+    raw_verdict = str(verdict or "").strip().lower()
+    if raw_verdict in _VALID_VERDICTS:
+        tier_verdict = raw_verdict
+    elif summary is not None:
+        tier_verdict = str(summary["verdict"])
+    else:
+        tier_verdict = "block" if tier_blocks else ("warn" if tier_warnings else "pass")
+    tier_prompt = (
+        _sanitize_missing_env_prompt(missing_env_prompt)
+        if missing_env_prompt is not None
+        else (
+            dict(summary["missing_env_prompt"])
+            if summary is not None
+            else _sanitize_missing_env_prompt(None)
+        )
+    )
+    payload: dict[str, Any] = {
+        "verdict": tier_verdict,
+        "blocks": tier_blocks,
+        "warnings": tier_warnings,
+        "info_notes": tier_info_notes,
+        "missing_env_prompt": tier_prompt,
+    }
+    if summary is not None:
+        payload["prebuild_gate"] = summary
+    return payload
+
+
 def _report(
     checks: list[dict[str, Any]],
     missing: Iterable[str],
@@ -2362,8 +2671,9 @@ def _report(
     error: str | None,
     scan: Mapping[str, Any] | None = None,
     credential_choices: Iterable[Mapping[str, Any]] = (),
+    gate_tiers: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
+    """Secret-safe preflight report: check statuses, closed-set reason codes, and sanitized gate tiers without raw probe text or credential values."""
     probe_items = list(probe)
     failed_probes = [item for item in probe_items if not item.get("ok")]
     all_probes_retryable = bool(failed_probes) and all(
@@ -2399,6 +2709,7 @@ def _report(
         # What the source scan found, by name, so a credentials-only child reuses it.
         **({"source_scan": dict(scan)} if scan is not None else {}),
         **({"credential_choices": choices} if choices else {}),
+        **(dict(gate_tiers) if gate_tiers else {}),
         "checks": [
             {
                 "id": check["id"],
@@ -2430,7 +2741,7 @@ def _report(
         "rejected": sorted(
             {
                 str(alias)
-                for item in probe
+                for item in probe_items
                 if item.get("rejected")
                 for alias in item.get("aliases") or []
             }
@@ -2469,10 +2780,17 @@ def _run_preflight(
     """Check the source and the credentials; a ``scan`` already made of this source
     stands for acquiring it again. ``allow_unchecked_keys`` passes a check whose only
     failure is keys the provider could not be asked about."""
-    from simulate.services.harness_provider import run_preflight_checks
+    from simulate.services.harness_provider import (
+        _SourceAnalysis,
+        run_preflight_checks,
+    )
 
-    analysis = (
-        (
+    analysis: Any = None
+    scan_gate_req: list[str] = []
+    scan_gate_opt: list[str] = []
+    scan_gate_groups: list[list[str]] = []
+    if scan is not None:
+        parts = (
             list(scan.get("detected_connectors") or []),
             list(scan.get("required_files") or []),
             int(scan.get("scanned_files") or 0),
@@ -2480,9 +2798,31 @@ def _run_preflight(
             list(scan.get("optional_api_keys") or []),
             list(scan.get("nullable_api_keys") or []),
         )
-        if scan is not None
-        else None
-    )
+        scan_gate = scan.get("prebuild_gate")
+        scan_gate_req = list(scan.get("gate_required_envs") or ())
+        scan_gate_opt = list(scan.get("gate_optional_envs") or ())
+        scan_gate_groups = [
+            list(grp)
+            for grp in (scan.get("gate_either_or_groups") or ())
+            if isinstance(grp, (list, tuple)) and len(grp) >= 2
+        ]
+        if (
+            isinstance(scan_gate, Mapping)
+            or scan_gate_req
+            or scan_gate_opt
+            or scan_gate_groups
+        ):
+            analysis = _SourceAnalysis(
+                parts,
+                prebuild_gate=(
+                    dict(scan_gate) if isinstance(scan_gate, Mapping) else None
+                ),
+                gate_required_envs=scan_gate_req,
+                gate_optional_envs=scan_gate_opt,
+                gate_either_or_groups=scan_gate_groups,
+            )
+        else:
+            analysis = parts
     secret_checks, secret_readiness, secret_probe, source_error, analysis = (
         run_preflight_checks(
             organization,
@@ -2491,6 +2831,7 @@ def _run_preflight(
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
             scan_required_choices=scan_required_choices,
+            block_missing_credentials=True,
         )
     )
     (
@@ -2510,6 +2851,37 @@ def _run_preflight(
         )
     )
     error = source_error.code if source_error is not None else None
+    returned_gate = secret_readiness.get("prebuild_gate")
+    raw_gate_env = (
+        returned_gate.get("env_vars") if isinstance(returned_gate, Mapping) else None
+    )
+    returned_gate_env: Mapping[str, Any] = (
+        raw_gate_env if isinstance(raw_gate_env, Mapping) else {}
+    )
+    found_gate_req = sorted(
+        {
+            str(name)
+            for name in (scan_gate_req or list(returned_gate_env.get("required") or ()))
+            if str(name)
+        }
+    )
+    found_gate_opt = sorted(
+        {
+            str(name)
+            for name in (scan_gate_opt or list(returned_gate_env.get("optional") or ()))
+            if str(name)
+        }
+    )
+    raw_found_groups = scan_gate_groups or [
+        list(grp)
+        for grp in (returned_gate_env.get("either_or_groups") or ())
+        if isinstance(grp, (list, tuple)) and len(grp) >= 2
+    ]
+    found_gate_groups = [
+        sorted({str(name) for name in grp if str(name)})
+        for grp in raw_found_groups
+        if len(grp) >= 2
+    ]
     found = (
         {
             "detected_connectors": sorted(str(name) for name in detected),
@@ -2522,9 +2894,29 @@ def _run_preflight(
                 if nullable_api_keys
                 else {}
             ),
+            **({"gate_required_envs": found_gate_req} if found_gate_req else {}),
+            **({"gate_optional_envs": found_gate_opt} if found_gate_opt else {}),
+            **(
+                {"gate_either_or_groups": found_gate_groups}
+                if found_gate_groups
+                else {}
+            ),
         }
         if source_error is None and not blocked
         else None
+    )
+    raw_cred_values = secret_payload.get("credential_values")
+    secret_values = (
+        raw_cred_values.values() if isinstance(raw_cred_values, Mapping) else ()
+    )
+    gate_tiers = prebuild_gate_tiers_payload(
+        verdict=secret_readiness.get("verdict"),
+        blocks=secret_readiness.get("blocks"),
+        warnings=secret_readiness.get("warnings"),
+        info_notes=secret_readiness.get("info_notes"),
+        missing_env_prompt=secret_readiness.get("missing_env_prompt"),
+        prebuild_gate=secret_readiness.get("prebuild_gate"),
+        secret_values=secret_values,
     )
     return passed, _report(
         secret_checks,
@@ -2533,6 +2925,7 @@ def _run_preflight(
         error,
         found,
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
+        gate_tiers=gate_tiers,
     )
 
 
@@ -4477,7 +4870,15 @@ def check_creation_credentials(
         and len(source_analysis) in (3, 4, 5, 6)
         else ([], [], 0, [], [], [])
     )
-    scan = {
+    prebuild_gate = getattr(source_analysis, "prebuild_gate", None)
+    gate_required_envs = list(getattr(source_analysis, "gate_required_envs", ()) or ())
+    gate_optional_envs = list(getattr(source_analysis, "gate_optional_envs", ()) or ())
+    gate_either_or_groups = [
+        list(grp)
+        for grp in (getattr(source_analysis, "gate_either_or_groups", ()) or ())
+        if isinstance(grp, (list, tuple)) and len(grp) >= 2
+    ]
+    scan: dict[str, Any] = {
         "detected_connectors": sorted(str(name) for name in detected or []),
         "required_files": sorted(str(name) for name in required_files or []),
         "scanned_files": int(scanned or 0),
@@ -4488,7 +4889,31 @@ def check_creation_credentials(
             if nullable_api_keys
             else {}
         ),
+        **(
+            {"gate_required_envs": sorted(str(name) for name in gate_required_envs)}
+            if gate_required_envs
+            else {}
+        ),
+        **(
+            {"gate_optional_envs": sorted(str(name) for name in gate_optional_envs)}
+            if gate_optional_envs
+            else {}
+        ),
+        **(
+            {
+                "gate_either_or_groups": [
+                    sorted(str(name) for name in grp) for grp in gate_either_or_groups
+                ]
+            }
+            if gate_either_or_groups
+            else {}
+        ),
     }
+    preflight_scan = (
+        {**scan, "prebuild_gate": dict(prebuild_gate)}
+        if isinstance(prebuild_gate, Mapping)
+        else scan
+    )
     submitted_values = {
         **submitted.secret_set.env,
         **submitted.provider_secrets,
@@ -4503,7 +4928,7 @@ def check_creation_credentials(
                 **payload,
                 "credential_values": submitted_values,
             },
-            scan=scan,
+            scan=preflight_scan,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
             scan_required_choices=scan_required_choices,
@@ -4532,6 +4957,9 @@ def check_creation_credentials(
         values=submitted_values,
         scan_required_envs=scan_required_envs,
         scan_required_choices=scan_required_choices,
+        gate_required_envs=gate_required_envs,
+        gate_optional_envs=gate_optional_envs,
+        gate_either_or_groups=gate_either_or_groups,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.
