@@ -6,6 +6,7 @@ from datetime import datetime
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, transaction
+from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db.models import (
     Case,
     CharField,
@@ -2081,6 +2082,30 @@ def _org_delete_refusal_response(gm, refusal):
     return gm.bad_request(message)
 
 
+def _retire_user_gateway_keys_in_atomic(target) -> None:
+    """Lock and mark REVOKED every active AgentccAPIKey belonging to ``target``
+    across all organizations before account deletion, and schedule gateway
+    revocations on commit so no ACTIVE gateway key is left orphaned with
+    ``user=None``."""
+    from functools import partial
+
+    from agentcc.models.api_key import AgentccAPIKey
+    from agentcc.services.auth_bridge import revoke_gateway_key_best_effort
+
+    active_keys = list(
+        AgentccAPIKey._base_manager.select_for_update()
+        .filter(user=target, status=AgentccAPIKey.ACTIVE)
+        .order_by("pk")
+    )
+    if not active_keys:
+        return
+    pks = [k.pk for k in active_keys]
+    gw_ids = [k.gateway_key_id for k in active_keys if k.gateway_key_id]
+    AgentccAPIKey._base_manager.filter(pk__in=pks).update(status=AgentccAPIKey.REVOKED)
+    for gw_id in gw_ids:
+        transaction.on_commit(partial(revoke_gateway_key_best_effort, gw_id))
+
+
 def _publish_key_revocations_on_commit(target) -> None:
     """Lock the API keys ``target`` holds or minted, in every workspace, and
     publish their revocations once the surrounding transaction commits.
@@ -2238,6 +2263,7 @@ class DeleteUserAPIView(APIView):
                     ).update(is_active=False, deleted=True)
 
                     _publish_key_revocations_on_commit(target_user)
+                    _retire_user_gateway_keys_in_atomic(target_user)
 
                     # Delete user
                     target_user.delete()
@@ -3274,7 +3300,12 @@ class ManageTeamView(APIView):
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         _publish_key_revocations_on_commit(member)
+                        _retire_user_gateway_keys_in_atomic(member)
                         member.delete()
+                except (ProtectedError, RestrictedError):
+                    return self._gm.bad_request(
+                        "This member's records must be kept. Deactivate the member instead."
+                    )
                 except SessionCacheUnavailableError:
                     return Response(
                         {
