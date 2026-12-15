@@ -550,8 +550,9 @@ _NOT_EVAL_RESULTS = {
 }
 
 
-# Hard deletes reviewed by hand: each retires memberships through the service
-# first, so no Feed ghost is left. path -> why.
+# Modules allowed a hard delete of eval results because they retire the
+# memberships through the service first, so no Feed ghost is left (listed by
+# the change that added the delete; a reviewer should confirm). path -> why.
 _REVIEWED_HARD_DELETES = {
     "tracer/management/commands/seed_insights_demo.py": (
         "the Insights demo seed's --reset: retires its own Ask answers through "
