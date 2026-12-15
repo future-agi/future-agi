@@ -1057,32 +1057,37 @@ class AgentLoop:
                     exec_info["tool_name"], result_text, is_error
                 )
 
-                await send_callback(
-                    {
-                        "type": "tool_call_result",
-                        "data": {
-                            "message_id": assistant_message_id,
-                            "call_id": exec_info["call_id"],
-                            "tool_name": exec_info["tool_name"],
-                            "status": "error" if is_error else "completed",
-                            "result_summary": result_summary,
-                            "result_full": result_text[:2000],
-                            "step": exec_info["step"],
-                        },
-                    }
-                )
+                # Re-verify workspace access before delivering any tool result
+                # or one-time credential; access can end while a tool is running
+                # or between credential issuance and delivery.
+                can_deliver = await self._recheck_workspace_access()
+                if can_deliver:
+                    await send_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "error" if is_error else "completed",
+                                "result_summary": result_summary,
+                                "result_full": result_text[:2000],
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
 
                 # One-time text (e.g. a new credential) replaces the result
                 # shown for this call on the live client only. It never joins
                 # the model messages, the replayable events or the saved log.
-                # Not sent once the workspace check refused a call in this
-                # batch: access had ended before the batch's results went out.
+                # Never sent once workspace access has ended.
                 one_time_display = exec_info.get("one_time_display")
                 if (
-                    one_time_display
+                    can_deliver
+                    and one_time_display
                     and not is_error
                     and one_time_callback
-                    and not self.workspace_ended
+                    and await self._recheck_workspace_access()
                 ):
                     await one_time_callback(
                         {
@@ -1113,7 +1118,11 @@ class AgentLoop:
                 )
 
                 # Emit widget_render event for render_widget tool calls
-                if exec_info["tool_name"] == "render_widget" and not is_error:
+                if (
+                    can_deliver
+                    and exec_info["tool_name"] == "render_widget"
+                    and not is_error
+                ):
                     try:
                         widget_data = json.loads(result_text)
                         widget_event = {
@@ -1131,11 +1140,24 @@ class AgentLoop:
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
 
-                # Clean error messages before sending to LLM, then truncate
+                # Clean error messages before sending to LLM, then truncate.
+                # Explicit exact span reads keep the wider exact-read budget.
                 content_for_llm = result_text
                 if is_error:
                     content_for_llm = self._clean_error_message(result_text)
-                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                is_exact_span_read = (
+                    not is_error
+                    and exec_info["tool_name"] == "read_trace_span"
+                    and bool((exec_info.get("args") or {}).get("exact"))
+                )
+                result_limit = (
+                    self.context_manager.MAX_EXACT_RESULT_CHARS
+                    if is_exact_span_read
+                    else None
+                )
+                truncated_result = self.context_manager.truncate_result(
+                    content_for_llm, max_chars=result_limit
+                )
                 messages.append(
                     {
                         "role": "tool",
@@ -1254,7 +1276,7 @@ class AgentLoop:
                 break
 
         # Send completion card if we have one
-        if completion_card:
+        if completion_card and not self.workspace_ended:
             await send_callback(
                 {
                     "type": "completion",
@@ -1289,6 +1311,20 @@ class AgentLoop:
             "title": title,
             "finish_reason": finish_reason,
         }
+
+    async def _recheck_workspace_access(self) -> bool:
+        """Re-verify live workspace access before delivering tool output or credentials."""
+        if self.workspace_ended:
+            return False
+        if self.workspace_check is None:
+            return True
+        try:
+            allowed = bool(await self.workspace_check())
+        except Exception:  # noqa: BLE001 - fail closed on check failure
+            allowed = False
+        if not allowed:
+            self.workspace_ended = True
+        return allowed
 
     async def _maybe_generate_title(
         self, user_message, assistant_response, send_callback, *, pending_updates=None

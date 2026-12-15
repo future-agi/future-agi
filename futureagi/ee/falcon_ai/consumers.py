@@ -44,6 +44,17 @@ logger = structlog.get_logger(__name__)
 # cluster-analysis step. Each is sent only once the run's access check
 # (FalconAIConsumer._run_may_continue) passes; otherwise the run stops.
 _RUN_STEP_FRAMES = frozenset({"tool_call_start", "rca_step_start"})
+# Frames that deliver tool output, widgets, or synthesis to the client.
+# Each requires live session and workspace access before delivery or buffering.
+_RUN_DELIVERY_FRAMES = frozenset(
+    {
+        "tool_call_result",
+        "rca_step_result",
+        "widget_render",
+        "completion",
+        "rca_synthesis",
+    }
+)
 
 # Close codes for a refused connection. A refusal is delivered after accepting
 # the handshake: a browser reports a close before acceptance as a dropped
@@ -1027,9 +1038,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         async def buffered_send(event):
             """Send to WebSocket AND buffer in Redis for reconnection."""
-            if isinstance(event, dict) and event.get("type") in _RUN_STEP_FRAMES:
-                # The tool batch or step starts once this frame is sent,
-                # whether or not it is delivered: check the run's access first.
+            if isinstance(event, dict) and event.get("type") in (
+                _RUN_STEP_FRAMES | _RUN_DELIVERY_FRAMES
+            ):
+                # Re-check session and workspace access before starting a step
+                # or delivering tool results, widgets, or synthesis frames.
                 await self._stop_run_unless_allowed()
             # Tag every event with conversation_id so frontend can filter
             if (
@@ -1043,6 +1056,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         async def live_only_send(event):
             """Send to this WebSocket only; never buffered for replay."""
+            # One-time credentials and live-only output require live access right
+            # before delivery so revoking access after issuance withholds them.
+            await self._stop_run_unless_allowed()
             if (
                 isinstance(event, dict)
                 and "data" in event
@@ -1351,7 +1367,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
 
     async def _deliver_json(self, content, close=False) -> bool:
-        if self._workspace_closed:
+        if self._access_refused():
             return False
         if not await self._ensure_live(inbound=False):
             return False
