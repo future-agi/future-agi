@@ -2529,6 +2529,22 @@ def test_a_rebuild_is_refused_only_for_a_value_the_environment_makes(world, case
     assert card.state == State.PENDING
 
 
+def test_a_rebuild_onto_a_version_read_as_a_browser_agent_is_refused(world):
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    contract = {"modality": "chat", "environment_needs": ["browser"]}
+    world.code(document=source_agent(extension={"contract": contract}))
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        response = _answer(world.client, world.env, card, "yes")
+
+    card.refresh_from_db()
+    assert response.status_code == 409, response.content
+    assert response.json()["error"] == "agent_type_unsupported"
+    assert card.state == State.PENDING
+
+
 def _listed(world, card):
     [item] = [one for one in nudges.list_nudges(world.env) if one["id"] == str(card.id)]
     return item["missing_values"]

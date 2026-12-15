@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "xmatters"
+version: "1.0.0"
+name: "Everbridge xMatters"
+description: "Automate Everbridge xMatters alert events, on-call resolver groups, shifts, and incident workflows."
+vendor:
+  name: "Everbridge"
+  domains:
+    - "xmatters.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "on-call"
+  - "alerting"
+tags:
+  - "xmatters"
+  - "everbridge"
+  - "groups"
+  - "shifts"
+docsUrl: "https://help.xmatters.com/xmapi/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.xmatters.com/xmapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

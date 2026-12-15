@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prismatic"
+version: "1.0.0"
+name: "Prismatic"
+description: "Embedded B2B SaaS iPaaS managing customer integration instances and components."
+vendor:
+  name: "Prismatic"
+  domains:
+    - "prismatic.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded-ipaas"
+  - "b2b-integrations"
+  - "workflows"
+tags:
+  - "prismatic"
+  - "instances"
+  - "integrations"
+  - "embedded"
+docsUrl: "https://prismatic.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://prismatic.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

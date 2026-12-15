@@ -1,5 +1,14 @@
-from .agent_definition import AgentDefinition, ProviderCredentials
-from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from .agent_definition import (
+    AgentDefinition,
+    AgentEpochConstraint,
+    ProviderCredentials,
+)
+from .agent_fix import (
+    AgentFixCandidate,
+    AgentFixEvalTopUp,
+    AgentFixIssueJob,
+    AgentFixRun,
+)
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
@@ -11,7 +20,9 @@ from .agent_setup import (
     AgentTool,
     AgentVersionSetup,
 )
+from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
+from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
@@ -20,7 +31,12 @@ from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
-from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .evidence_import import (
+    EvidenceImport,
+    EvidenceImportCase,
+    EvidenceReproduceRun,
+    HarnessScenarioLabel,
+)
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -32,12 +48,16 @@ from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_image_world import HarnessImageWorldInspection
 from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
 from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessCatalogueExternalEntry,
+    HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -56,6 +76,7 @@ from .harness_versioning import (
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HarnessTaskSplit,
+    HarnessTaskSplitChoice,
     TaskSplit,
 )
 from .hosted_harness import (
@@ -80,7 +101,12 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_evaluation import RlEvaluation, RlEvaluationTrial
+from .rl_session import RlSession
+from .rl_training_run import RlTrainingRun
+from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
+from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
 from .simulation_phone_number import SimulationPhoneNumber
@@ -93,18 +119,22 @@ from .test_execution import (
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
+from .url_gym import HarnessUrlGymBuild
 
 __all__ = [
     "SimulateAsk",
     "SimulateEvalResult",
     "AgentFixCandidate",
+    "AgentFixEvalTopUp",
     "AgentFixIssueJob",
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "EvidenceReproduceRun",
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
+    "AgentEpochConstraint",
     "ProviderCredentials",
     "AgentOptimiser",
     "AgentOptimiserRun",
@@ -112,6 +142,8 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "ALKSimulateIdempotency",
+    "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
     "AgentTool",
@@ -124,7 +156,10 @@ __all__ = [
     "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessImageWorldInspection",
     "HarnessAgentBinding",
+    "HarnessCatalogueExternalEntry",
+    "HarnessCatalogueInterest",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
     "HarnessRunManifest",
@@ -149,9 +184,15 @@ __all__ = [
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
+    "HarnessTaskSplitChoice",
+    "HarnessUrlGymBuild",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlEvaluation",
+    "RlEvaluationTrial",
+    "RlSession",
+    "RlTrainingRun",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
@@ -188,4 +229,6 @@ __all__ = [
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
+    "SandboxSlot",
+    "SimulationRunPolicy",
 ]

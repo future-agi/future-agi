@@ -307,6 +307,10 @@ const refreshGridRef = (gridRef, options) =>
 import TraceGrid from "./TraceGrid";
 import { supportsRuntimeLatencySort } from "./usageSort";
 import SpanGrid from "./SpanGrid";
+import {
+  startObserveDateRangeTimer,
+  startObserveFilterTimer,
+} from "./observeActionTimers";
 import { useAgentGraph } from "src/api/project/agent-graph";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -738,18 +742,27 @@ const slotKeyFromColumnState = (columnState, fallbackSlotKey) => {
   return fallbackSlotKey;
 };
 
+// The saved-view id in the URL's tab key (`userTab` in user mode), or null off
+// a saved view. Reads window.location, which history.replaceState updates
+// synchronously. A bare "view-" returns "" (a saved-view tab with no id);
+// callers keep their own rule for that case, so don't coerce it to null.
+const readActiveViewTabId = (isUserMode) => {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get(isUserMode ? "userTab" : "tab");
+  return tab?.startsWith("view-") ? tab.replace("view-", "") : null;
+};
+
 // The chip scope a deep link carries (OBSERVE_LINK_FILTER_PARAM), hydrated
 // once on arrival. A link from a skill surface must land on exactly the traces
 // its number counted, so if any of its SKILL items can't be read, none of its
 // filters apply (`rejected` > 0, `rows` empty). Null when there is no link
-// scope: no param, a saved-view tab (it loads its own filters), or a link that
-// can't be parsed — a hand-edited or truncated link leaves the list unscoped
-// rather than breaking the page.
+// scope: no param, a saved-view tab with an id (readActiveViewTabId; it loads
+// its own filters), or a link that can't be parsed — a hand-edited or
+// truncated link leaves the list unscoped rather than breaking the page.
 const readObserveLinkSeed = (isUserMode) => {
   try {
+    if (readActiveViewTabId(isUserMode)) return null;
     const params = new URLSearchParams(window.location.search);
-    const tab = isUserMode ? params.get("userTab") : params.get("tab");
-    if (tab?.startsWith("view-") && tab.replace("view-", "")) return null;
     const raw = params.get(OBSERVE_LINK_FILTER_PARAM);
     if (!raw) return null;
     // Ids come from the link's position, not getRandomId: React can run this
@@ -984,11 +997,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // Group-by changes off a saved view land on the corresponding default
       // tab — the saved view's filters/columns aren't meaningful for a
       // different group key, so we drop activeViewConfig and rewrite the
-      // tab URL key. Detect saved view via the URL `tab` (`userTab` in
-      // user mode) — `view-<id>` means we're on a custom saved view.
-      const params = new URLSearchParams(window.location.search);
-      const tabKey = isUserMode ? "userTab" : "tab";
-      const onSavedView = params.get(tabKey)?.startsWith("view-");
+      // tab URL key. Detect saved view via readActiveViewTabId — any
+      // `view-` tab counts here, including a bare `view-` with no id.
+      const onSavedView = readActiveViewTabId(isUserMode) !== null;
 
       switch (groupKey) {
         case "none":
@@ -2304,14 +2315,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     // Custom range — show dates
     const dates = raw?.dateFilter;
-    if (!dates || dates.length < 2) return "Past 6M";
+    if (!dates || dates.length < 2) return "Past 7D";
     try {
       const start = new Date(dates[0]);
       const end = getDateRangeDisplayEnd(dates);
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Past 6M";
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Past 7D";
       return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
     } catch {
-      return "Past 6M";
+      return "Past 7D";
     }
   }, [selectedTab, primaryTraceDateFilter, primarySpanDateFilter]);
 
@@ -2764,6 +2775,28 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setExtraFilters([]);
     localStorage.removeItem(filtersStorageKey);
   }, [setExtraFilters, filtersStorageKey]);
+  const handlePanelApplyExtraFilters = useCallback(
+    (filters) => {
+      startObserveFilterTimer("panel", filters?.length ?? 0);
+      applyPanelExtraFilters(filters);
+    },
+    [applyPanelExtraFilters],
+  );
+  const handlePanelClearExtraFilters = useCallback(() => {
+    startObserveFilterTimer("panel", 0);
+    clearPrimaryExtraFilters();
+  }, [clearPrimaryExtraFilters]);
+  const handleChipRemoveFilter = useCallback(
+    (idx) => {
+      startObserveFilterTimer("chip_remove");
+      setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+    },
+    [setExtraFilters],
+  );
+  const handleChipClearFilters = useCallback(() => {
+    startObserveFilterTimer("chip_clear", 0);
+    setExtraFilters([]);
+  }, [setExtraFilters]);
   const clearCompareExtraFilters = useCallback(() => {
     setCompareExtraFilters([]);
     localStorage.removeItem(filtersStorageKey);
@@ -2994,11 +3027,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const { mutate: updateWorkspaceSavedView } =
     useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
-  const activeViewTabId = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tab = isUserMode ? params.get("userTab") : params.get("tab");
-    return tab?.startsWith("view-") ? tab.replace("view-", "") : null;
-  }, [activeViewConfig, isUserMode]);
+  // activeViewConfig is the only dep that re-reads the URL after a view
+  // switch, so keep it even though the body doesn't use it.
+  const activeViewTabId = useMemo(
+    () => readActiveViewTabId(isUserMode),
+    [activeViewConfig, isUserMode],
+  );
 
   const buildViewConfig = useCallback(() => {
     // columnState lives inside `display` because the backend serializer
@@ -4152,17 +4186,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             // later chips and invalidates a chip-anchored popover ref.
             // Clear it so the popover falls back to the toolbar button anchor.
             setExternalFilterAnchor(null);
-            setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+            handleChipRemoveFilter(idx);
           }}
           onRemoveFilters={(indices) => {
             // A Skill chip is one correlation group of several items.
             const remove = new Set(indices);
             setExternalFilterAnchor(null);
+            startObserveFilterTimer("chip_remove");
             setExtraFilters((prev) => prev.filter((_, i) => !remove.has(i)));
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);
-            setExtraFilters([]);
+            handleChipClearFilters();
             try {
               localStorage.removeItem(filtersStorageKey);
             } catch {
@@ -4441,12 +4476,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     hasActiveFilter={extraFilters?.length > 0}
                     extraFilters={extraFilters}
                     fieldLabelMap={filterChipLabelMap}
-                    onRemoveFilter={(idx) =>
-                      setExtraFilters((prev) =>
-                        prev.filter((_, i) => i !== idx),
-                      )
-                    }
-                    onClearFilters={() => setExtraFilters([])}
+                    onRemoveFilter={handleChipRemoveFilter}
+                    onClearFilters={handleChipClearFilters}
                   />
                 )}
                 <Box sx={{ height: 220 }}>
@@ -4631,11 +4662,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   ? primaryTraceDateFilter
                   : primarySpanDateFilter
               }
-              setDateFilter={
-                selectedTab === "trace"
-                  ? setPrimaryTraceDateFilter
-                  : setPrimarySpanDateFilter
-              }
+              setDateFilter={(update) => {
+                startObserveDateRangeTimer();
+                if (selectedTab === "trace") setPrimaryTraceDateFilter(update);
+                else setPrimarySpanDateFilter(update);
+              }}
               hasActiveFilter={hasActiveFilter}
               canSaveView={canSaveViewDeferred}
               onSaveView={handleSaveView}
@@ -4650,8 +4681,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 setExternalFilterAnchor(null);
                 setIsPrimaryFilterOpen(!isPrimaryFilterOpen);
               }}
-              onApplyExtraFilters={applyPanelExtraFilters}
-              onClearExtraFilters={clearPrimaryExtraFilters}
+              onApplyExtraFilters={handlePanelApplyExtraFilters}
+              onClearExtraFilters={handlePanelClearExtraFilters}
               graphFilters={selectPanelGraphFilters(
                 filterTarget,
                 extraFilters,
@@ -5229,16 +5260,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           size="small"
                           variant="contained"
                           color="primary"
-                          sx={{
-                            "&:disabled": {
-                              color: "common.white",
-                              backgroundColor: "action.hover",
-                            },
-                          }}
                           startIcon={
                             <Iconify
                               icon="solar:add-linear"
-                              color="background.paper"
                               width="16px"
                               height="16px"
                             />

@@ -2,12 +2,14 @@ import { ROW_HEIGHT } from "src/theme/sizes";
 import { Box } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
-import React, { useMemo, forwardRef, useRef, useEffect } from "react";
+import React, { useCallback, useMemo, forwardRef, useRef, useEffect } from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { TitleCell } from "./knowledge-cells";
 import DownloadFileCell from "./download-file-cell";
 import { ProcessingStatusCell } from "../KnowledgeBaseData/CellRenderer";
+import { useRetryKnowledgeBaseFiles } from "src/api/knowledge-base/readiness";
+import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
@@ -28,6 +30,7 @@ const SheetTableView = forwardRef((props, ref) => {
   const {
     setSelectedFiles,
     setSelectedAll,
+    setSelectedAllFileIds,
     selectedAll,
     debouncedSearchQuery,
     knowledgeId,
@@ -41,6 +44,7 @@ const SheetTableView = forwardRef((props, ref) => {
   } = props;
 
   const isRefreshing = useRef(null);
+  const matchingFileIds = useRef(null);
 
   const refreshRowsManual = async () => {
     const totalPages = Object.keys(
@@ -73,6 +77,32 @@ const SheetTableView = forwardRef((props, ref) => {
     }
   };
 
+  const { mutate: retryFileIndexing, isPending: isRetryingFile } =
+    useRetryKnowledgeBaseFiles({
+      onSuccess: (res) => {
+        enqueueSnackbar(
+          res?.detail || "Re-indexing started for failed file.",
+          { variant: "success" },
+        );
+        ref?.current?.api?.refreshServerSide({});
+      },
+      onError: (err) => {
+        const msg =
+          typeof err?.result === "string"
+            ? err.result
+            : err?.message || "Failed to retry indexing.";
+        enqueueSnackbar(msg, { variant: "error" });
+      },
+    });
+
+  const handleRetryFile = useCallback(
+    (fileRow) => {
+      if (!knowledgeId || !fileRow?.id) return;
+      retryFileIndexing({ kbId: knowledgeId, fileIds: [fileRow.id] });
+    },
+    [knowledgeId, retryFileIndexing],
+  );
+
   const columnDefs = useMemo(
     () => [
       {
@@ -97,7 +127,14 @@ const SheetTableView = forwardRef((props, ref) => {
         columnId: "status",
         flex: 1,
         cellStyle: cellCenterStyle,
-        cellRenderer: ProcessingStatusCell,
+        cellRenderer: (params) => (
+          <ProcessingStatusCell
+            value={params.value}
+            data={params.data}
+            onRetry={handleRetryFile}
+            retrying={isRetryingFile}
+          />
+        ),
       },
       {
         headerName: "Updated",
@@ -126,7 +163,7 @@ const SheetTableView = forwardRef((props, ref) => {
           data ? <DownloadFileCell file={data} knowledgeId={knowledgeId} /> : null,
       },
     ],
-    [knowledgeId],
+    [handleRetryFile, isRetryingFile, knowledgeId],
   );
 
   const defaultColDef = useMemo(
@@ -179,6 +216,11 @@ const SheetTableView = forwardRef((props, ref) => {
           }
 
           const totalRows = data?.result?.total_rows ?? 0;
+          const ids = data?.result?.matching_file_ids;
+          matchingFileIds.current =
+            Array.isArray(ids) && ids.length === totalRows
+              ? { ids: [...ids], knowledgeId, search: debouncedSearchQuery }
+              : null;
           setTotalRows(totalRows);
 
           if (data?.result?.status) {
@@ -280,7 +322,9 @@ const SheetTableView = forwardRef((props, ref) => {
   useEffect(() => {
     // refresh rows if status is not completed
     let interval;
-    if (status !== "Completed") {
+    // v2.1 g8: Failed / PartialCompleted are final (the mock reads files
+    // at once); only an unknown or processing status polls.
+    if (!["Completed", "PartialCompleted", "Failed"].includes(status)) {
       interval = setInterval(() => {
         refreshRowsManual();
       }, 10000);
@@ -370,10 +414,24 @@ const SheetTableView = forwardRef((props, ref) => {
           } else {
             if (selectedAll) {
               setSelectedAll(false);
+              setSelectedAllFileIds([]);
               event.api.deselectAll();
               setExcludingIds(new Set());
               setSelectedFiles([]);
             } else {
+              const snapshot = matchingFileIds.current;
+              // Never turn a missing or stale filtered result into a KB-wide delete.
+              if (
+                !snapshot ||
+                snapshot.knowledgeId !== knowledgeId ||
+                snapshot.search !== debouncedSearchQuery ||
+                snapshot.ids.length !== totalRows
+              ) {
+                event.api.deselectAll();
+                setSelectedFiles([]);
+                return;
+              }
+              setSelectedAllFileIds([...snapshot.ids]);
               setSelectedAll(true);
               event.api.selectAll();
               setExcludingIds(new Set());
@@ -405,6 +463,7 @@ SheetTableView.propTypes = {
   setStatus: PropTypes.func,
   setLastUpdatedDate: PropTypes.func,
   setSelectedAll: PropTypes.func,
+  setSelectedAllFileIds: PropTypes.func,
   selectedAll: PropTypes.bool,
   debouncedSearchQuery: PropTypes.string,
   knowledgeId: PropTypes.string,

@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.benchling.com/docs/getting-started",
+    "sha256": "2886cf0f7600faf76ce6dccebcec9f430657a4fccce449666e9f973a707cf567"
+  },
+  "tools": [
+    {
+      "name": "list_dna_sequences",
+      "title": "List Benchling dna sequences",
+      "description": "Retrieve a paginated list of dna sequences from Benchling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dna-sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dna sequences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dna_sequence",
+      "title": "Get Benchling dna sequence",
+      "description": "Fetch full details for one Benchling dna sequence by seq_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dna-sequences/{seq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seq_id": {
+            "type": "string",
+            "description": "Benchling dna sequence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "seq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dna_sequence",
+      "title": "Create Benchling dna sequence",
+      "description": "Create a new dna sequence record in Benchling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/dna-sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plasmid or DNA construct name"
+          },
+          "bases": {
+            "type": "string",
+            "description": "Nucleotide ACGT sequence string"
+          },
+          "is_circular": {
+            "type": "boolean",
+            "description": "Circular plasmid topology"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "name",
+          "bases"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dna_sequence",
+      "title": "Update Benchling dna sequence",
+      "description": "Update fields on an existing Benchling dna sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/dna-sequences/{seq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seq_id": {
+            "type": "string",
+            "description": "Benchling dna sequence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Plasmid or DNA construct name"
+          },
+          "bases": {
+            "type": "string",
+            "description": "Nucleotide ACGT sequence string"
+          },
+          "is_circular": {
+            "type": "boolean",
+            "description": "Circular plasmid topology"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "seq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dna_sequence",
+      "title": "Delete Benchling dna sequence",
+      "description": "Permanently delete a dna sequence from Benchling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/dna-sequences/{seq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seq_id": {
+            "type": "string",
+            "description": "Benchling dna sequence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "seq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_assay_results",
+      "title": "List Benchling assay results",
+      "description": "Retrieve a paginated list of assay results from Benchling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/assay-results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum assay results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_assay_result",
+      "title": "Get Benchling assay result",
+      "description": "Fetch full details for one Benchling assay result by result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/assay-results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Benchling assay result identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_assay_result",
+      "title": "Create Benchling assay result",
+      "description": "Create a new assay result record in Benchling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/assay-results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "Benchling result schema ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Structured assay readout values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "schema_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_assay_result",
+      "title": "Update Benchling assay result",
+      "description": "Update fields on an existing Benchling assay result.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/assay-results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Benchling assay result identifier"
+          },
+          "schema_id": {
+            "type": "string",
+            "description": "Benchling result schema ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Structured assay readout values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eln_entries",
+      "title": "List Benchling eln entries",
+      "description": "Retrieve a paginated list of eln entries from Benchling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eln entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eln_entry",
+      "title": "Get Benchling eln entry",
+      "description": "Fetch full details for one Benchling eln entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Benchling eln entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eln_entry",
+      "title": "Create Benchling eln entry",
+      "description": "Create a new eln entry record in Benchling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Electronic lab notebook title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Project folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "name",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eln_entry",
+      "title": "Update Benchling eln entry",
+      "description": "Update fields on an existing Benchling eln entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Benchling eln entry identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Electronic lab notebook title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Project folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_well_plates",
+      "title": "List Benchling well plates",
+      "description": "Retrieve a paginated list of well plates from Benchling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/plates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum well plates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_well_plate",
+      "title": "Get Benchling well plate",
+      "description": "Fetch full details for one Benchling well plate by plate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/plates/{plate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plate_id": {
+            "type": "string",
+            "description": "Benchling well plate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "plate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_well_plate",
+      "title": "Create Benchling well plate",
+      "description": "Create a new well plate record in Benchling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/plates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "96- or 384-well plate schema ID"
+          },
+          "barcode": {
+            "type": "string",
+            "description": "Physical plate barcode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "schema_id",
+          "barcode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_well_plate",
+      "title": "Update Benchling well plate",
+      "description": "Update fields on an existing Benchling well plate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/plates/{plate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plate_id": {
+            "type": "string",
+            "description": "Benchling well plate identifier"
+          },
+          "schema_id": {
+            "type": "string",
+            "description": "96- or 384-well plate schema ID"
+          },
+          "barcode": {
+            "type": "string",
+            "description": "Physical plate barcode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "plate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "register_bio_entities",
+      "title": "Register entities in Benchling",
+      "description": "Assign canonical corporate registry IDs to drafted DNA or protein entities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/registries/{registry_id}:register-entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "description": "Benchling registry ID"
+          },
+          "entity_ids": {
+            "type": "array",
+            "description": "Entity IDs to register",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "registry_id",
+          "entity_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transfer_plate_samples",
+      "title": "Execute Benchling liquid transfer",
+      "description": "Record automated pipetting transfers across source and destination wells.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfers": {
+            "type": "array",
+            "description": "Source well, destination well, and volume objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.benchling.com",
+        "required": [
+          "transfers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

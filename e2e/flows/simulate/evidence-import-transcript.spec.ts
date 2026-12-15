@@ -2,6 +2,7 @@ import type { Page, Request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
@@ -39,7 +40,7 @@ const DRAWER = /Add the ones it couldn't work out from your agent/;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/importCopy.ts
 // (UPLOAD_COPY.continue, SETTINGS_COPY.create, SETTINGS_COPY.changeSelection).
 const CONTINUE = 'Continue with 1 transcript';
-const CREATE = 'Create 1 draft · reproduce the failure';
+const CREATE = 'Create 1 draft';
 const CHANGE_SELECTION = 'Change selection';
 // The import routes, pinned from simulate/views/harness_environment.py (`evidence-imports/`,
 // `evidence-imports/<id>/draft/`).
@@ -97,7 +98,7 @@ test(
     // Seeding + eight UI_READY browser steps (tab, drawer, refusal, back, create, drafting,
     // strip, review).
     test.setTimeout(300_000);
-    const suffix = `${testInfo.workerIndex}-${[...String(Date.now())].join('_')}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const ask = `e2e-ask-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
     const name = `e2e-sim4-${suffix}`;
@@ -119,8 +120,18 @@ test(
 
     await test.step('open Upload transcript or file', async () => {
       await page.goto(`/dashboard/simulate/environments/${env}?tab=scenarios`);
-      await page.getByRole('button', { name: ADD_SCENARIOS }).click({ timeout: UI_READY });
-      await page.getByRole('button', { name: UPLOAD_SOURCE }).click({ timeout: UI_READY });
+      const addBtn = page.getByRole('button', { name: ADD_SCENARIOS });
+      const uploadTile = page.getByRole('button', { name: UPLOAD_SOURCE });
+      await expect(addBtn).toBeVisible({ timeout: UI_READY });
+      await expect(async () => {
+        if (!(await uploadTile.isVisible())) {
+          // Dismiss any transient tooltip overlay before clicking Add scenarios.
+          await page.keyboard.press('Escape');
+          await addBtn.click({ timeout: 10_000 });
+        }
+        await expect(uploadTile).toBeVisible({ timeout: 10_000 });
+      }).toPass({ timeout: UI_READY });
+      await uploadTile.click({ timeout: UI_READY });
       await expect(page.getByLabel('Transcript', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(drawer).toBeVisible();
       await onEnvironment();

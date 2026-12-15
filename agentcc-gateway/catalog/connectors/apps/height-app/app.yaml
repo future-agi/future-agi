@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "height-app"
+version: "1.0.0"
+name: "Height"
+description: "Autonomous project management for engineering tasks, smart lists, and statuses."
+vendor:
+  name: "Height"
+  domains:
+    - "height.app"
+    - "height-api.xyz"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "issue-tracking"
+  - "workspace"
+tags:
+  - "height"
+  - "tasks"
+  - "lists"
+  - "workspace"
+docsUrl: "https://height-api.xyz"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://height-api.xyz"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

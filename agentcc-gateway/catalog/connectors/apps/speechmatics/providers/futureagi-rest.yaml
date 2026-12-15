@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "speechmatics"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/speechmatics/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Speechmatics API key"
+      help: "API credential from your Speechmatics developer settings."
+      helpUrl: "https://docs.speechmatics.com"
+  verify:
+    tool: "list_asr_jobs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.speechmatics.com"
+    format: "openapi-3"
+    sha256: "6d4e09d5aae5634b87445b361d27a013a6a1e1b43c01ee42fea2b66d144f073e"
+    licence: "Vendor API specification at speechmatics.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.speechmatics.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -13,7 +13,11 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
-import { frozenSummaryOf } from "../benchmarks/benchmarkCopy";
+import {
+  BENCHMARK_COPY,
+  frozenSummaryOf,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
 import { ENTRY_TAB } from "../environmentOptions";
@@ -55,6 +59,7 @@ export default function WorkspaceHeader({
   buildLogMeta,
   selectionActive = false,
   scenarioCount: serverScenarioCount,
+  trialsInPlan = false,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -64,7 +69,7 @@ export default function WorkspaceHeader({
   // Run configuration: the header's Repeats pill sets k, and Run starts a
   // run-all over every scenario × k straight away. A scenario selection on the
   // Scenarios tab takes over the primary Run, so the header yields while one is
-  // active.
+  // active. Where runs open the run plan, k is set there instead.
   const [headerTrials, setHeaderTrials] = useState(1);
   const scenarioCount = serverScenarioCount ?? envState?.scenarios?.length ?? 0;
   // Cancel is offered only while the build is actually running (not once it has
@@ -76,6 +81,11 @@ export default function WorkspaceHeader({
   const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
   const benchmarkRelease = env?.benchmarkRelease || null;
   const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
+  const effectiveCanRun = Boolean(canRun) && !unconnectedBenchmark;
+  const effectiveRunBlockedReason = unconnectedBenchmark
+    ? BENCHMARK_COPY.connectAgentToRun
+    : runBlockedReason;
   const lockedRepeats =
     benchmarkLocked && benchmarkRelease?.repeats > 0
       ? benchmarkRelease.repeats
@@ -186,7 +196,11 @@ export default function WorkspaceHeader({
           />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
-          {env.composition ? compositionSummary(env.composition) : env.tagline}
+          {unconnectedBenchmark
+            ? BENCHMARK_COPY.unconnectedSubtitle
+            : env.composition
+              ? compositionSummary(env.composition)
+              : env.tagline}
         </Typography>
       </Box>
 
@@ -195,7 +209,7 @@ export default function WorkspaceHeader({
           Repeats pill + Run to keep one primary action at a time. */}
       {!selectionActive && (
         <Stack direction="row" alignItems="center" spacing={1}>
-          {canRun &&
+          {effectiveCanRun &&
             (lockedRepeats != null ? (
               <CustomTooltip
                 show
@@ -215,17 +229,19 @@ export default function WorkspaceHeader({
                 </span>
               </CustomTooltip>
             ) : (
-              <TrialsPicker
-                trials={headerTrials}
-                onChange={setHeaderTrials}
-                scenarioCount={scenarioCount}
-                composition={env.composition}
-              />
+              !trialsInPlan && (
+                <TrialsPicker
+                  trials={headerTrials}
+                  onChange={setHeaderTrials}
+                  scenarioCount={scenarioCount}
+                  composition={env.composition}
+                />
+              )
             ))}
           <RunSimulationMenu
             env={env}
-            canRun={Boolean(canRun)}
-            runBlockedReason={runBlockedReason}
+            canRun={effectiveCanRun}
+            runBlockedReason={effectiveRunBlockedReason}
             backed={backed && !locked}
             trials={effectiveTrials}
             onRunHere={() => onStartRun?.(undefined, effectiveTrials)}
@@ -237,7 +253,7 @@ export default function WorkspaceHeader({
           self-hides once the build is no longer running. */}
       <CancelBuildControl
         envId={env?.id}
-        building={building}
+        building={building && !env.adaptationJobId}
         designing={Boolean(env?.beforeDesignApproval)}
         resumable={Boolean(env?.designApproved)}
       />
@@ -302,6 +318,7 @@ WorkspaceHeader.propTypes = {
     composition: PropTypes.object,
     status: PropTypes.string,
     buildStatus: PropTypes.string,
+    adaptationJobId: PropTypes.string,
     beforeDesignApproval: PropTypes.bool,
     designApproved: PropTypes.bool,
     platform: PropTypes.shape({
@@ -309,6 +326,7 @@ WorkspaceHeader.propTypes = {
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
     benchmarkRelease: PropTypes.shape({
       isLocked: PropTypes.bool,
       releaseId: PropTypes.string,
@@ -334,5 +352,7 @@ WorkspaceHeader.propTypes = {
   buildLogMeta: PropTypes.string,
   // True while a scenario selection owns the primary Run; hides the header's.
   selectionActive: PropTypes.bool,
+  // Runs open the run plan, whose Trials per scenario sets this, so the header has no picker of its own.
+  trialsInPlan: PropTypes.bool,
   scenarioCount: PropTypes.number,
 };

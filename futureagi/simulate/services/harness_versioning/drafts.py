@@ -225,9 +225,13 @@ def rebuild_running(piece: str | None) -> HostedHarnessError:
 def _conversations(environment: HostedHarnessJob):
     """The environment's chat and its runs' chats, which publish into it. An
     evidence import's drafting chat never publishes, so it holds up no Save."""
-    return HostedHarnessConversation.no_workspace_objects.filter(
-        Q(job_id=environment.id) | Q(job__environment_id=environment.id)
-    ).exclude(job__evidence_drafting__isnull=False)
+    return (
+        HostedHarnessConversation.no_workspace_objects.filter(
+            Q(job_id=environment.id) | Q(job__environment_id=environment.id)
+        )
+        .exclude(job__evidence_drafting__isnull=False)
+        .exclude(job__evidence_reproducing__isnull=False)
+    )
 
 
 def _awaiting_answer(conversation: HostedHarnessConversation) -> bool:
@@ -1675,7 +1679,12 @@ def drop_archived(locked: HostedHarnessJob, draft: Any, *, user: Any) -> Any:
         write_suite_edit(locked, kept, user=user)
     except AuthoringArchiveKept as exc:
         raise _archive_kept_refused() from exc
-    return open_draft(locked, "suite", lock=True)
+    rewritten = open_drafts(locked, {"suite"})["suite"]
+    # This internal edit must keep the changes recorded by apply_review.
+    if "review_changes" in (draft.documents or {}):
+        rewritten.documents["review_changes"] = draft.documents["review_changes"]
+        rewritten.save(update_fields=["documents", "updated_at"])
+    return rewritten
 
 
 def save_drafts(
@@ -1721,7 +1730,8 @@ def save_drafts(
         if not for_agent_fix and must_validate(locked, expected_review_digest):
             raise version_error(
                 "validation_required",
-                "Validate these changes first, then save the validated versions",
+                "Validate these changes first (via Validate in the UI or"
+                " POST .../drafts/validate/), then save the validated versions.",
                 409,
             )
         opened = open_drafts(locked, pieces)
@@ -1737,17 +1747,24 @@ def save_drafts(
                 draft.parent_id or ""
             ):
                 raise edits_moved(piece)
-        if "suite" in opened:
-            # A case archived while the draft was open leaves the saved suite.
-            drop_archived(locked, opened["suite"], user=user)
         apply_review(locked, pieces, expected_review_digest=expected_review_digest)
-        drafts = {
-            piece: open_draft(locked, piece).id
-            for piece in DRAFT_PIECES
-            if piece in pieces
-        }
+        # Drop archived cases from the composed suite, not from the diff the person reviewed.
+        composed = open_drafts(locked, pieces)
+        if "suite" in composed:
+            composed["suite"] = drop_archived(locked, composed["suite"], user=user)
+        drafts = {piece: draft.id for piece, draft in composed.items()}
         before = {piece: getattr(locked, f"{piece}_version_id") for piece in pieces}
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         activated = activate_drafts(locked, pieces, origin=None, user=user)
+        refuse_ungradable_suite_version(
+            activated["suite"][0] if "suite" in activated else locked.suite_version,
+            (
+                activated["environment"][0]
+                if "environment" in activated
+                else locked.environment_version
+            ),
+        )
         name_saved(
             activated,
             name=next((one.name for one in requests.values() if one.name), ""),

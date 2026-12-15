@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "morningstar"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/morningstar/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Morningstar Data API key"
+      help: "API credential from your Morningstar Data developer settings."
+      helpUrl: "https://developer.morningstar.com/"
+  verify:
+    tool: "list_ms_funds"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.morningstar.com/"
+    format: "openapi-3"
+    sha256: "04f54c10576e07b5e90b393cd96890fbccc884fc2af7baf8a7ebcb0788e44747"
+    licence: "Vendor API specification at morningstar.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.morningstar.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

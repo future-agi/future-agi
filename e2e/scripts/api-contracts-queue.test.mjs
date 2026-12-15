@@ -21,9 +21,14 @@ test('every PR reports and relevant queue candidates use EE from the queue targe
   assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened'] });
   const queuePaths = [...filter.run.matchAll(/^\s*'([^']+)'\s*$/gm)].map(match => match[1]);
   assert.deepEqual(queuePaths, workflow.on.push.paths);
-  // Merge groups decide relevance against the landed base, not the entry ahead.
-  assert.equal(filter.env.BASE_SHA, '${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}');
-  assert.equal(landed.if, "github.event_name == 'merge_group'");
+  // Both merge groups and internal PRs decide relevance against the resolved merge base.
+  const strict = jobs.changes.steps.find(step => step.id === 'strict');
+  assert.equal(filter.env.BASE_SHA, '${{ steps.landed.outputs.result }}');
+  assert.equal(strict.env.BASE_SHA, '${{ steps.landed.outputs.result }}');
+  assert.equal(
+    landed.if,
+    "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)",
+  );
   assert.equal(landed.with['result-encoding'], 'string');
   assert.equal(landed.with.retries, 3);
   assert.equal(provenance.with.retries, 3);
@@ -108,24 +113,35 @@ test('queue diff ignores docs alone but checks a serializer from an earlier queu
   }
 });
 
-test('the landed base is the merge base of the queue target and the group head', async () => {
+test('the landed base is the merge base for merge groups and pull requests', async () => {
   const run = Object.getPrototypeOf(async function () {}).constructor('github', 'context', landed.with.script);
   const repo = { owner: 'org', repo: 'repo' };
-  const github = (mergeBase = 'landed-sha') => ({
+  const landedSha = 'a'.repeat(40);
+  const groupHead = 'b'.repeat(40);
+  const prBase = 'c'.repeat(40);
+  const prHead = 'd'.repeat(40);
+  const github = (expectedBasehead, mergeBase = landedSha) => ({
     async request(route, params) {
       // Only the literal compare route exists, so a wrong method or route fails here.
       assert.equal(route, 'GET /repos/{owner}/{repo}/compare/{basehead}');
-      assert.deepEqual([params.owner, params.repo, params.basehead], ['org', 'repo', 'dev...group-head']);
+      assert.deepEqual([params.owner, params.repo, params.basehead, params.per_page], ['org', 'repo', expectedBasehead, 1]);
       return { data: mergeBase ? { merge_base_commit: { sha: mergeBase } } : {} };
     },
   });
-  const ctx = base_ref => ({ repo, payload: { merge_group: { head_sha: 'group-head', base_sha: 'entry-ahead', base_ref } } });
-  assert.equal(await run(github(), ctx('refs/heads/dev')), 'landed-sha');
-  await assert.rejects(run(github(null), ctx('refs/heads/dev')), /Cannot resolve landed base/);
-  await assert.rejects(run(github('group-head'), ctx('refs/heads/dev')), /Empty merge group: head already landed/);
+  const groupCtx = base_ref => ({ repo, payload: { merge_group: { head_sha: groupHead, base_sha: 'e'.repeat(40), base_ref } } });
+  assert.equal(await run(github(`dev...${groupHead}`), groupCtx('refs/heads/dev')), landedSha);
+  await assert.rejects(run(github(`dev...${groupHead}`, null), groupCtx('refs/heads/dev')), /Cannot resolve landed base/);
+  await assert.rejects(run(github(`dev...${groupHead}`, 'not-a-sha'), groupCtx('refs/heads/dev')), /Invalid landed base/);
+  await assert.rejects(run(github(`dev...${groupHead}`, groupHead), groupCtx('refs/heads/dev')), /Empty merge group: head already landed/);
   for (const ref of ['dev', 'refs/tags/dev', 'refs/heads/']) {
-    await assert.rejects(run(github(), ctx(ref)), /Invalid merge group target ref/);
+    await assert.rejects(run(github(`dev...${groupHead}`), groupCtx(ref)), /Invalid merge group target ref/);
   }
+
+  const prCtx = (base, head) => ({ repo, payload: { pull_request: { base: { sha: base }, head: { sha: head } } } });
+  assert.equal(await run(github(`${prBase}...${prHead}`), prCtx(prBase, prHead)), landedSha);
+  // An empty PR (head already on base) returns the merge base so filter reports contracts=false.
+  assert.equal(await run(github(`${prBase}...${prHead}`, prHead), prCtx(prBase, prHead)), prHead);
+  await assert.rejects(run(github(`${prBase}...${prHead}`), prCtx('bad', prHead)), /Invalid pull request base or head SHA/);
 });
 
 test('queue refs must be valid target branches', t => {
@@ -149,18 +165,25 @@ test('private checkout requires a unique internal PR head for every merge in the
     merge_group: { head_sha, base_sha, base_ref: 'refs/heads/dev' },
     repository: { full_name: repo },
   } });
-  const pr = (sha, fullName = repo) => ({ head: { sha, repo: { full_name: fullName } }, base: { ref: 'dev', repo: { full_name: repo } } });
+  const pr = (sha, fullName = repo) => ({
+    headRefOid: sha, headRepository: { nameWithOwner: fullName },
+    baseRefName: 'dev', baseRepository: { nameWithOwner: repo },
+  });
   const chain = {
     'member-3': ['member-2', 'pr3'],
     'member-2': ['member-1', 'pr2'],
     'member-1': [landedBase, 'pr1'],
   };
   const validPulls = { pr1: [pr('pr1')], pr2: [pr('pr2')], pr3: [pr('pr3')] };
-  async function verify({ links = chain, pulls = validPulls, head_sha, base_sha } = {}) {
+  // A pulls entry of null stands for a sha that is not a commit; totals
+  // override the reported totalCount to stand for a truncated page.
+  async function verify({ links = chain, pulls = validPulls, totals = {}, failGraphql = false, head_sha, base_sha } = {}) {
     const routes = [];
+    const batches = [];
     await run({
       // Only these literal routes exist on the fake, so a call the real client would
       // send elsewhere (a wrong method or route) fails here as it would 404 in the queue.
+      // There is no paginate: the per-member REST PR lookup is gone.
       async request(route, params) {
         routes.push(route);
         assert.equal(params.owner, 'org');
@@ -176,33 +199,140 @@ test('private checkout requires a unique internal PR head for every merge in the
         }
         throw new Error(`unexpected route ${route}`);
       },
-      async paginate(route, { commit_sha: sha, owner, repo: name }) {
-        assert.equal(route, 'GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls');
+      async graphql(query, { owner, name, ...shas }) {
         assert.deepEqual([owner, name], ['org', 'repo']);
-        return pulls[sha] || [];
+        if (failGraphql) throw new Error('GraphQL request failed');
+        const keys = Object.keys(shas);
+        batches.push(keys.length);
+        assert.ok(keys.length >= 1 && keys.length <= 50);
+        assert.match(query, /repository\(owner: \$owner, name: \$name\)/);
+        const repository = {};
+        keys.forEach((key, index) => {
+          assert.equal(key, `s${index}`);
+          // Each sha is a typed variable; none is written into the query text.
+          assert.ok(query.includes(`$${key}: GitObjectID!`));
+          assert.ok(query.includes(`m${index}: object(oid: $${key})`));
+          assert.ok(!query.includes(shas[key]));
+          const nodes = pulls[shas[key]];
+          repository[`m${index}`] = nodes === null ? null : {
+            associatedPullRequests: { totalCount: totals[shas[key]] ?? (nodes || []).length, nodes: nodes || [] },
+          };
+        });
+        return { repository };
       },
     }, ctx(head_sha, base_sha));
     assert.equal(routes[0], 'GET /repos/{owner}/{repo}/compare/{basehead}');
+    return batches;
   }
 
   // The merge_group base is the entry ahead, so all earlier members are checked.
-  await verify();
+  assert.deepEqual(await verify(), [3]);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1', 'fork/repo')] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('stale')] } }), /unique same-repository PR/);
-  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), head: { sha: 'pr1', repo: null } }] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), headRepository: null }] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [] } }), /unique same-repository PR/);
   await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1'), pr('pr1')] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), baseRefName: 'main' }] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), baseRepository: { nameWithOwner: 'fork/repo' } }] } }), /unique same-repository PR/);
   await assert.rejects(verify({ base_sha: 'not-on-chain' }), /not on the landed first-parent chain/);
   await assert.rejects(verify({ links: { ...chain, 'member-1': ['root', 'pr1'], root: [] } }), /Cannot identify merge group member/);
+  // A sha that is not a commit, a truncated PR list, or a failed query fails closed.
+  await assert.rejects(verify({ pulls: { ...validPulls, pr2: null } }), /Cannot list the PRs for pr2/);
+  await assert.rejects(verify({ totals: { pr2: 101 } }), /Cannot list the PRs for pr2/);
+  await assert.rejects(verify({ failGraphql: true }), /GraphQL request failed/);
 
-  const longChain = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [
+  const longChain = length => Object.fromEntries(Array.from({ length }, (_, index) => [
     `member-${index}`,
     [index === 0 ? landedBase : `member-${index - 1}`, `pr${index}`],
   ]));
-  const longPulls = Object.fromEntries(Object.keys(longChain).map((_, index) => [`pr${index}`, [pr(`pr${index}`)]]));
-  await assert.rejects(verify({ links: longChain, pulls: longPulls, head_sha: 'member-20', base_sha: 'member-19' }), /exceeds 20 members/);
+  const longPulls = length => Object.fromEntries(Array.from({ length }, (_, index) => [`pr${index}`, [pr(`pr${index}`)]]));
+  // A deep queue (66 entries were seen) passes, in one query per 50 members.
+  assert.deepEqual(
+    await verify({ links: longChain(66), pulls: longPulls(66), head_sha: 'member-65', base_sha: 'member-64' }),
+    [50, 16],
+  );
+  assert.deepEqual(
+    await verify({ links: longChain(100), pulls: longPulls(100), head_sha: 'member-99', base_sha: 'member-98' }),
+    [50, 50],
+  );
+  // A bad member in the second batch still fails the group.
+  await assert.rejects(
+    verify({ links: longChain(66), pulls: { ...longPulls(66), pr3: [] }, head_sha: 'member-65', base_sha: 'member-64' }),
+    /unique same-repository PR for pr3/,
+  );
+  await assert.rejects(
+    verify({ links: longChain(101), pulls: longPulls(101), head_sha: 'member-100', base_sha: 'member-99' }),
+    /exceeds 100 members/,
+  );
 
-  await verify({ links: { only: [landedBase, 'pr-only'] }, pulls: { 'pr-only': [pr('pr-only')] }, head_sha: 'only', base_sha: landedBase });
+  assert.deepEqual(
+    await verify({ links: { only: [landedBase, 'pr-only'] }, pulls: { 'pr-only': [pr('pr-only')] }, head_sha: 'only', base_sha: landedBase }),
+    [1],
+  );
+});
+
+test('a timed-out uv sync gets one bounded retry in the queue, and a retried env must import', t => {
+  const step = jobs['backend-contracts'].steps.find(s => s.name === 'Install backend dependencies');
+  const sync = 'uv sync --frozen --all-extras';
+  const check = 'uv run --no-sync python -I -c import django';
+  // The step limit stays above two syncs and the check, each with its kill grace.
+  const bounds = [...step.run.matchAll(/timeout -k (\d+) (\d+) /g)].map(m => Number(m[1]) + Number(m[2]));
+  assert.deepEqual(bounds, [510, 510, 70]);
+  assert.ok(bounds.reduce((sum, seconds) => sum + seconds, 0) < step['timeout-minutes'] * 60);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'contract-uv-sync-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const calls = path.join(dir, 'calls');
+  const codes = path.join(dir, 'codes');
+  // Stand-ins: timeout insists on a kill grace and runs the command; uv records
+  // its arguments and exits with the next code from the codes file (0 when none).
+  writeFileSync(path.join(bin, 'timeout'), [
+    '#!/bin/sh',
+    '[ "$1" = -k ] && [ -n "$2" ] || { echo "timeout without -k" >> "$CALLS"; exit 125; }',
+    'shift 3',
+    'exec "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  writeFileSync(path.join(bin, 'uv'), [
+    '#!/bin/sh',
+    'echo "uv $*" >> "$CALLS"',
+    'code=$(head -n 1 "$CODES")',
+    'sed -i.bak 1d "$CODES"',
+    'exit "${code:-0}"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const run = (event, ...exits) => {
+    writeFileSync(calls, '');
+    writeFileSync(codes, exits.map(code => `${code}\n`).join(''));
+    // No shell: is set, so GitHub runs the step as bash -e.
+    const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, EVENT: event, CALLS: calls, CODES: codes,
+    } });
+    return { status: result.status, calls: readFileSync(calls, 'utf8').trim().split('\n'), stdout: result.stdout };
+  };
+  const expectRun = (event, exits, status, expected) => {
+    const result = run(event, ...exits);
+    assert.equal(result.status, status, `${event} ${exits}`);
+    assert.deepEqual(result.calls, expected, `${event} ${exits}`);
+    return result;
+  };
+  // A first sync that finishes is not retried or checked, on any event.
+  for (const event of ['pull_request', 'merge_group']) expectRun(event, [0], 0, [sync]);
+  // Outside the queue a timeout fails at once.
+  for (const event of ['pull_request', 'push', '']) expectRun(event, [124], 124, [sync]);
+  // Only a timeout is retried: other failures and a kill after the grace are not.
+  for (const exit of [1, 2, 137]) expectRun('merge_group', [exit], exit, [sync]);
+  // A retry that succeeds must prove the environment imports.
+  const retried = expectRun('merge_group', [124, 0, 0], 0, [sync, sync, check]);
+  assert.match(retried.stdout, /::warning::uv sync did not finish within 8 min/);
+  for (const exit of [1, 124]) {
+    const broken = expectRun('merge_group', [124, 0, exit], exit, [sync, sync, check]);
+    assert.match(broken.stdout, /::error::the retried uv sync exited 0 but Django does not import/);
+  }
+  // A failed retry fails the job without the check and without a third try.
+  for (const exit of [1, 124, 137]) expectRun('merge_group', [124, exit], exit, [sync, sync]);
 });
 
 test('the final check accepts only successful work or an intentional skip', () => {
@@ -226,7 +356,10 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   const regen = jobs['frontend-contracts-regen'];
   const generate = backend.steps.find(step => step.id === 'swagger');
   const check = backend.steps.find(step => step.name === 'Check generated Swagger schema');
-  assert.equal(check.run.trim(), 'git diff --exit-code api_contracts/openapi/swagger.json');
+  assert.match(check.run, /git diff --exit-code api_contracts\/openapi\/swagger\.json/);
+  assert.equal(check.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_swagger_check }}');
+  const mcpCheck = backend.steps.find(step => step.name === 'Check generated MCP tool manifest');
+  assert.equal(mcpCheck.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_mcp_check }}');
   assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(generate) + 1);
   assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
 
@@ -277,7 +410,7 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
 
   // The regen job runs only then, after the backend job, and never decides the verdict.
   assert.deepEqual(regen.needs, ['changes', 'backend-contracts']);
-  assert.equal(regen.if, "always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+  assert.equal(regen.if, "always() && needs.backend-contracts.result == 'failure' && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
   assert.ok(!jobs['contracts-pass'].needs.includes('frontend-contracts-regen'));
   const download = regen.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
   assert.match(download.uses, /@[a-f0-9]{40} *$/);
@@ -299,4 +432,125 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   // A failed generation fails the job instead of publishing an empty patch.
   assert.doesNotMatch(regenerate.run, /contracts:generate[^\n]*\|\| true/);
   assert.match(regenerate.run, /if ! yarn contracts:generate [^\n]*; then\n[^\n]*::error::[^\n]*\n\s*exit 1/);
+});
+
+test("pure backend PRs targeting dev relax committed-contract drift while swagger and mcp checks stay independently strict", t => {
+  const strict = jobs.changes.steps.find(step => step.id === "strict");
+  assert.ok(strict, "missing id: strict step in changes job");
+  assert.equal(jobs.changes.outputs.strict_contract_check, "${{ steps.strict.outputs.strict || 'true' }}");
+  assert.equal(jobs.changes.outputs.strict_swagger_check, "${{ steps.strict.outputs.strict_swagger || 'true' }}");
+  assert.equal(jobs.changes.outputs.strict_mcp_check, "${{ steps.strict.outputs.strict_mcp || 'true' }}");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "contract-strict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runGit = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  runGit("init", "-q");
+  runGit("config", "user.email", "test@example.com");
+  runGit("config", "user.name", "Test");
+  mkdirSync(path.join(dir, "futureagi/accounts/views"), { recursive: true });
+  mkdirSync(path.join(dir, "futureagi/mcp_server/catalog"), { recursive: true });
+  mkdirSync(path.join(dir, "api_contracts/openapi"), { recursive: true });
+  writeFileSync(path.join(dir, "futureagi/accounts/views/demo.py"), "x = 1\n");
+  writeFileSync(path.join(dir, "futureagi/mcp_server/catalog/tools.yaml"), "tools: []\n");
+  writeFileSync(path.join(dir, "api_contracts/openapi/swagger.json"), "{}\n");
+  runGit("add", ".");
+  runGit("commit", "-q", "-m", "base");
+  const baseSha = runGit("rev-parse", "HEAD");
+
+  writeFileSync(path.join(dir, "futureagi/accounts/views/demo.py"), "x = 2\n");
+  runGit("commit", "-q", "-am", "backend only");
+  const backendOnlySha = runGit("rev-parse", "HEAD");
+
+  runGit("checkout", "-q", "-b", "mcp-only", baseSha);
+  writeFileSync(path.join(dir, "futureagi/mcp_server/catalog/tools.yaml"), "tools: [a]\n");
+  runGit("commit", "-q", "-am", "mcp catalog only");
+  const mcpOnlySha = runGit("rev-parse", "HEAD");
+
+  runGit("checkout", "-q", "-b", "swagger-only", baseSha);
+  writeFileSync(path.join(dir, "api_contracts/openapi/swagger.json"), "{\"v\":2}\n");
+  runGit("commit", "-q", "-am", "touches swagger");
+  const contractSha = runGit("rev-parse", "HEAD");
+
+  // Advance dev on swagger.json after backendOnlySha branched; merge-base diff must stay relaxed.
+  runGit("checkout", "-q", "-b", "dev-moved", baseSha);
+  writeFileSync(path.join(dir, "api_contracts/openapi/swagger.json"), "{\"v\":99}\n");
+  runGit("commit", "-q", "-am", "dev syncs swagger after PR branched");
+  const devMovedSha = runGit("rev-parse", "HEAD");
+  const resolvedMergeBase = runGit("merge-base", devMovedSha, backendOnlySha);
+  assert.equal(resolvedMergeBase, baseSha);
+
+  const runStrict = (eventName, baseRef, headSha, compareBaseSha = baseSha) => {
+    const out = path.join(dir, `out-${eventName}-${baseRef}-${compareBaseSha.slice(0, 7)}-${headSha.slice(0, 7)}`);
+    writeFileSync(out, "");
+    const res = spawnSync("bash", ["-c", strict.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: eventName,
+        BASE_REF: baseRef,
+        BASE_SHA: compareBaseSha,
+        HEAD_SHA: headSha,
+        GITHUB_OUTPUT: out,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return Object.fromEntries(
+      readFileSync(out, "utf8")
+        .trim()
+        .split("\n")
+        .map(line => line.split("=")),
+    );
+  };
+
+  assert.deepEqual(runStrict("pull_request", "dev", backendOnlySha, resolvedMergeBase), {
+    strict: "false",
+    strict_swagger: "false",
+    strict_mcp: "false",
+  });
+  // Contrast: comparing against the moved dev tip would falsely trip strict_swagger.
+  assert.deepEqual(runStrict("pull_request", "dev", backendOnlySha, devMovedSha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "false",
+  });
+  assert.deepEqual(runStrict("pull_request", "dev", mcpOnlySha), {
+    strict: "true",
+    strict_swagger: "false",
+    strict_mcp: "true",
+  });
+  assert.deepEqual(runStrict("pull_request", "dev", contractSha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "false",
+  });
+  assert.deepEqual(runStrict("pull_request", "main", backendOnlySha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "true",
+  });
+  assert.deepEqual(runStrict("merge_group", "dev", backendOnlySha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "true",
+  });
+});
+
+test("api-contracts-sync.yml runs serialized on push to dev with pinned EE checkout and minimal permissions", () => {
+  const syncPath = ".github/workflows/api-contracts-sync.yml";
+  const syncSource = readFileSync(new URL(`../../${syncPath}`, import.meta.url), "utf8");
+  const syncWf = parse(syncSource);
+  assert.deepEqual(syncWf.on.push.branches, ["dev"]);
+  assert.equal(syncWf.concurrency.group, "api-contracts-sync-dev");
+  assert.equal(syncWf.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(syncWf.permissions, { contents: "read" });
+  assert.deepEqual(syncWf.jobs.sync.permissions, { contents: "write", "pull-requests": "write" });
+  const apiEe = jobs["backend-contracts"].steps.find(step => step.uses?.includes("/.github/actions/checkout-ee@"));
+  const syncEe = syncWf.jobs.sync.steps.find(step => step.uses?.includes("/.github/actions/checkout-ee@"));
+  assert.equal(syncEe.uses, apiEe.uses);
+  for (const step of syncWf.jobs.sync.steps) {
+    if (typeof step.run === "string") {
+      assert.doesNotMatch(step.run, /\$\{\{/, `unsafe expression interpolation in step ${step.name}`);
+    }
+  }
 });

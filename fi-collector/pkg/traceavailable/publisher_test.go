@@ -147,3 +147,48 @@ func TestExtractRootsSkipsUnmarkedRootWhenChildSpanIsSimulated(t *testing.T) {
 		t.Fatalf("expected child-marked trace %s suppressed and only prod %s kept, got %+v", simTrace, prodTrace, roots)
 	}
 }
+
+func TestSimulationMarkStaysInItsProject(t *testing.T) {
+	org, simProject, prodProject := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	trace := uuid.NewString()
+
+	simRoot := map[string]any{
+		"parent_span_id": "",
+		"project_id":     simProject,
+		"trace_id":       trace,
+		"id":             "root000000000001",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"gateway": "edge"},
+	}
+	simChild := map[string]any{
+		"parent_span_id": "root000000000001",
+		"project_id":     simProject,
+		"trace_id":       trace,
+		"id":             "chld000000000002",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"fi.simulation.origin": "simulation"},
+	}
+	prodRoot := map[string]any{
+		"parent_span_id": "",
+		"project_id":     prodProject,
+		"trace_id":       trace,
+		"id":             "prod000000000001",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"gateway": "edge"},
+	}
+	rows := []map[string]any{simRoot, simChild, prodRoot}
+
+	marked := SimulatedTraceIDs(rows)
+	if _, ok := marked[TraceKey{ProjectID: simProject, TraceID: trace}]; !ok || len(marked) != 1 {
+		t.Fatalf("expected only the simulated project's trace marked, got %+v", marked)
+	}
+	if _, ok := marked[TraceKey{ProjectID: prodProject, TraceID: trace}]; ok {
+		t.Fatalf("simulation mark in project %s leaked to project %s", simProject, prodProject)
+	}
+
+	projects := map[string]struct{}{simProject: {}, prodProject: {}}
+	roots := ExtractRoots(rows, org, "", projects)
+	if len(roots) != 1 || roots[0].ProjectID != prodProject || roots[0].TraceID != trace || roots[0].SpanID != "prod000000000001" {
+		t.Fatalf("expected only project %s root kept, got %+v", prodProject, roots)
+	}
+}

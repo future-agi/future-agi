@@ -83,7 +83,7 @@ const toSettings = (n = 1) =>
 const create = async (n = 1) =>
   fireEvent.click(
     await screen.findByRole("button", {
-      name: `Create ${n} draft${n === 1 ? "" : "s"} · reproduce the failure`,
+      name: `Create ${n} draft${n === 1 ? "" : "s"}`,
     }),
   );
 

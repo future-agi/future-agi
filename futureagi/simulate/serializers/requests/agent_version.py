@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from simulate.credential_validation import check_credential_values
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
@@ -7,8 +8,9 @@ from simulate.models.agent_definition import (
 )
 from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
-    check_credential_values,
+    SecretReferenceSerializer,
 )
+from simulate.serializers.requests.agent_definition import validate_storable_json_text
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 
 # The bounds a variable name has everywhere else it is saved
@@ -84,6 +86,21 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
 
     # -- Field-level validators --
 
+    def validate_contact_number(self, value):
+        """Allow blank/null to clear; validate E.164 format and dial policy when set."""
+        if value is None or not str(value).strip():
+            return value
+        from simulate.serializers.requests.agent_definition import (
+            validate_contact_number_value,
+        )
+
+        try:
+            return validate_contact_number_value(value)
+        except serializers.ValidationError as exc:
+            if isinstance(exc.detail, dict) and "contact_number" in exc.detail:
+                raise serializers.ValidationError(exc.detail["contact_number"]) from exc
+            raise
+
     def validate_agent_name(self, value):
         """Ensure agent_name is not empty or whitespace-only."""
         if value is not None and not value.strip():
@@ -116,6 +133,41 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
                     )
         return value
 
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
+
+
+class AgentVersionSkillSelectorSerializer(serializers.Serializer):
+    """Target selector for an attached library skill: either a label or a pinned version_id."""
+
+    label = serializers.CharField(required=False, max_length=40)  # type: ignore[assignment]
+    version_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        has_label = "label" in attrs and bool(str(attrs["label"]).strip())
+        has_version = "version_id" in attrs and attrs["version_id"] is not None
+        if has_label == has_version:
+            raise serializers.ValidationError(
+                "Choose either a label or a version_id, not both."
+            )
+        if has_label:
+            attrs["label"] = str(attrs["label"]).strip()
+            attrs.pop("version_id", None)
+        else:
+            attrs["version_id"] = str(attrs["version_id"])
+            attrs.pop("label", None)
+        return attrs
+
+
+class AgentVersionSkillAttachItemSerializer(serializers.Serializer):
+    """One library skill to attach (or update selector for) on the next agent version."""
+
+    skill_id = serializers.UUIDField()
+    selector = AgentVersionSkillSelectorSerializer()
+
 
 MOVE_PROVIDER_CHOICES = (
     "vapi",
@@ -128,11 +180,11 @@ MOVE_PROVIDER_CHOICES = (
 
 class AgentVersionChangeRequestSerializer(serializers.Serializer):
     """One change to a connected agent, by kind: sync the branch, a new upload, a
-    prompt or settings edit, changed credentials, or moving a hosted agent to
-    another platform or ID."""
+    prompt or settings edit, changed credentials, library skill bindings, or moving
+    a hosted agent to another platform or ID."""
 
     kind = serializers.ChoiceField(
-        choices=("sync", "upload", "credentials", "manual", "move")
+        choices=("sync", "upload", "credentials", "manual", "skills", "move")
     )
     archive_artifact_id = serializers.UUIDField(required=False)
     prompt = serializers.CharField(required=False, max_length=65_536)
@@ -151,6 +203,18 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         required=False,
         max_length=MAX_REMOVED_NAMES,
     )
+    files = serializers.ListField(
+        child=SecretReferenceSerializer(),
+        required=False,
+        max_length=10,
+        help_text="Credential files staged through secret-files/, by their refs.",
+    )
+    attach = AgentVersionSkillAttachItemSerializer(many=True, required=False)
+    detach = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=200,
+    )
 
     def validate_secret_values(self, value):
         problems = check_credential_values(value)
@@ -163,13 +227,15 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         needed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names"),
+            "credentials": ("secret_values", "remove_names", "files"),
+            "skills": ("attach", "detach"),
             "move": ("provider", "assistant_id"),
         }.get(kind, ())
         allowed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names"),
+            "credentials": ("secret_values", "remove_names", "files"),
+            "skills": ("attach", "detach"),
             "move": ("provider", "assistant_id", "secret_values"),
         }.get(kind, ())
         if kind == "move":
@@ -196,6 +262,9 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 "assistant_id",
                 "secret_values",
                 "remove_names",
+                "files",
+                "attach",
+                "detach",
             )
             if name in attrs and name not in allowed
         ]
@@ -204,7 +273,9 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 {extra[0]: f"not part of a {kind} change"}
             )
         if kind == "credentials":
-            if not attrs.get("secret_values") and not attrs.get("remove_names"):
+            if not any(
+                attrs.get(name) for name in ("secret_values", "remove_names", "files")
+            ):
                 raise serializers.ValidationError(
                     {"secret_values": "nothing to change"}
                 )
@@ -217,6 +288,28 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                     {
                         "remove_names": "a name can't be both set and removed: "
                         + ", ".join(both)
+                    }
+                )
+        if kind == "skills":
+            attach_items = attrs.get("attach") or []
+            detach_ids = attrs.get("detach") or []
+            if not attach_items and not detach_ids:
+                raise serializers.ValidationError({"attach": "nothing to change"})
+            if len(attach_items) > 200:
+                raise serializers.ValidationError(
+                    {"attach": "attach at most 200 skills at once"}
+                )
+            attach_ids = [item["skill_id"] for item in attach_items]
+            if len(attach_ids) != len(set(attach_ids)):
+                raise serializers.ValidationError(
+                    {"attach": "each skill_id may appear only once"}
+                )
+            overlap = sorted(str(sid) for sid in set(attach_ids) & set(detach_ids))
+            if overlap:
+                raise serializers.ValidationError(
+                    {
+                        "detach": "a skill can't be both attached and detached: "
+                        + ", ".join(overlap)
                     }
                 )
         if "settings" in attrs and not attrs["settings"]:

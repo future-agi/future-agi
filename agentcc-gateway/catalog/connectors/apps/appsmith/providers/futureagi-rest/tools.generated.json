@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.appsmith.com",
+    "sha256": "fe470f3a04aa59e2ee12288009ed01d44e26ef9a52cb87484f05e314e1e7d019"
+  },
+  "tools": [
+    {
+      "name": "list_as_workflows",
+      "title": "List Appsmith as workflows",
+      "description": "Retrieve a paginated list of as workflows from Appsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_workflow",
+      "title": "Get Appsmith as workflow",
+      "description": "Fetch full details for one Appsmith as workflow by as_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{as_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_workflow_id": {
+            "type": "string",
+            "description": "Appsmith as workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_workflow",
+      "title": "Create Appsmith as workflow",
+      "description": "Create a new as workflow record in Appsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "name",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_as_workflow",
+      "title": "Update Appsmith as workflow",
+      "description": "Update fields on an existing Appsmith as workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{as_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_workflow_id": {
+            "type": "string",
+            "description": "Appsmith as workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_as_workflow",
+      "title": "Delete Appsmith as workflow",
+      "description": "Permanently delete a as workflow from Appsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workflows/{as_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_workflow_id": {
+            "type": "string",
+            "description": "Appsmith as workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_as_applications",
+      "title": "List Appsmith as applications",
+      "description": "Retrieve a paginated list of as applications from Appsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_application",
+      "title": "Get Appsmith as application",
+      "description": "Fetch full details for one Appsmith as application by as_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{as_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_application_id": {
+            "type": "string",
+            "description": "Appsmith as application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_application",
+      "title": "Create Appsmith as application",
+      "description": "Create a new as application record in Appsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Internal app name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "name",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_as_application",
+      "title": "Update Appsmith as application",
+      "description": "Update fields on an existing Appsmith as application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{as_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_application_id": {
+            "type": "string",
+            "description": "Appsmith as application identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Internal app name"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_as_datasources",
+      "title": "List Appsmith as datasources",
+      "description": "Retrieve a paginated list of as datasources from Appsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datasources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as datasources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_datasource",
+      "title": "Get Appsmith as datasource",
+      "description": "Fetch full details for one Appsmith as datasource by as_datasource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datasources/{as_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_datasource_id": {
+            "type": "string",
+            "description": "Appsmith as datasource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_datasource",
+      "title": "Create Appsmith as datasource",
+      "description": "Create a new as datasource record in Appsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/datasources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Datasource name"
+          },
+          "plugin_id": {
+            "type": "string",
+            "description": "Connector plugin ID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "name",
+          "plugin_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_as_datasource",
+      "title": "Update Appsmith as datasource",
+      "description": "Update fields on an existing Appsmith as datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/datasources/{as_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_datasource_id": {
+            "type": "string",
+            "description": "Appsmith as datasource identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Datasource name"
+          },
+          "plugin_id": {
+            "type": "string",
+            "description": "Connector plugin ID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "as_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_as_workflow_runs",
+      "title": "List Appsmith as workflow runs",
+      "description": "Retrieve a paginated list of as workflow runs from Appsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as workflow runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_workflow_run",
+      "title": "Get Appsmith as workflow run",
+      "description": "Fetch full details for one Appsmith as workflow run by as_workflow_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}/runs/{as_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "as_workflow_run_id": {
+            "type": "string",
+            "description": "Appsmith as workflow run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "workflow_id",
+          "as_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_as_workflow_runs",
+      "title": "Search Appsmith as workflow runs",
+      "description": "Search and filter Appsmith as workflow runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for as workflow runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "workflow_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_appsmith_workflow",
+      "title": "Trigger Appsmith workflow",
+      "description": "Execute a published Appsmith backend workflow via webhook call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Workflow JSON parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "workflow_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_appsmith_approval",
+      "title": "Assign Appsmith approval task",
+      "description": "Create a human approval request inside an Appsmith workflow run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Approver email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Approval context"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.appsmith.com",
+        "required": [
+          "workflow_id",
+          "assignee_email",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

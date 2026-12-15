@@ -1,6 +1,14 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import {
   Alert,
@@ -8,6 +16,7 @@ import {
   Button,
   CircularProgress,
   Collapse,
+  Link,
   MenuItem,
   Stack,
   TextField,
@@ -18,11 +27,16 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
+  agentDetailQueryKey,
+  pollWhileChecking,
   toVersion,
   useAgentDetail,
   useAgentVersion,
+  useAgentVersionValues,
   useBuildPreflight,
+  useRetryVersion,
 } from "src/api/agents/agentDetail";
+import { useFoundCheck } from "src/api/agents/agentConnect";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -36,17 +50,53 @@ import BuildTestField from "src/sections/simulate/environments/buildDrawer/forms
 import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
+import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
 import { isHostedPollingSource } from "./autoTracerCatalog";
 import AgentTracingProjectNote from "./AgentTracingProjectNote";
+import AgentKeysForm from "./AgentKeysForm";
+import { NewVersionButton } from "./AgentDetailHeader";
+import { agentDetailPath } from "./agentDetailTabs";
+import { newVersionAction } from "./newVersionAction";
+import {
+  EDIT_FIXES,
+  FIX,
+  FIX_LABEL,
+  checkFix,
+  sentence,
+} from "./preflightFixes";
+import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import {
+  missingChoiceText,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
 const SPENT_KEY_TEXT =
   "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const LOAD_OLDER = "load-older-versions";
+// Preflight checks of a version that lacks what a LiveKit or phone agent needs,
+// and what the Build button says about each.
+const VERSION_MISSING_CHECKS = {
+  agent_prompt_missing: "Pick a version that has a prompt",
+  agent_prompt_too_long: `Pick a version whose prompt is within ${AGENT_PROMPT_MAX_CHARS.toLocaleString("en-US")} characters`,
+  livekit_agent_name_missing: "Pick a version that has a dispatch agent name",
+};
+const versionMissingCheck = (check) =>
+  Object.keys(VERSION_MISSING_CHECKS).includes(check.name);
+
+const refusedKeysOf = (e) => {
+  const body = e?.response?.data || e;
+  const report = body?.preflight_report;
+  const refused = report?.rejected ?? report?.invalid;
+  return body?.error === "agent_preflight_failed" && Array.isArray(refused)
+    ? refused.map(String)
+    : [];
+};
 
 const scenarioCountOf = (text) => {
   const count = Number(text);
@@ -55,6 +105,12 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const readingNote = (v) =>
+  v.checkStep === "reading" ? "being read" : "being checked";
+
+const isPendingStatus = (status) =>
+  status === "pending" || status === "in_progress";
+
 const checkToneOf = (status) => {
   if (status === "ok") {
     return { label: "Verified", color: "status.success.fg" };
@@ -62,10 +118,23 @@ const checkToneOf = (status) => {
   if (status === "warning") {
     return { label: "Warning", color: "status.warning.fg" };
   }
+  if (status === "in_progress") {
+    return { label: "In progress", color: "status.info.fg" };
+  }
+  if (status === "pending") {
+    return { label: "Pending", color: "status.neutral.fg" };
+  }
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned }) {
+function PreflightCard({
+  preflight,
+  warned,
+  isRefreshing,
+  onRerun,
+  fixOf,
+  confirmReady,
+}) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -134,22 +203,68 @@ function PreflightCard({ preflight, warned }) {
 
   if (!preflight.data) return null;
 
-  const checks = preflight.data.checks ?? [];
+  // What a version lacks is said once, in the warning above this card.
+  const checks = (preflight.data.checks ?? []).filter(
+    (check) => !versionMissingCheck(check),
+  );
+  const hasValuesWarning = checks.some(
+    (c) => c.name === "values" && c.status === "warning",
+  );
+  const visibleChecks = hasValuesWarning
+    ? checks.filter(
+        (c) =>
+          !(
+            c.name === "credentials" &&
+            c.status === "ok" &&
+            String(c.message || "").startsWith("0 credential names")
+          ),
+      )
+    : checks;
   const ok = Boolean(preflight.data.ok);
-  const failedCount = checks.filter(
-    (c) => c.status !== "ok" && c.status !== "warning",
+  const failedCount = visibleChecks.filter(
+    (c) =>
+      c.status !== "ok" && c.status !== "warning" && !isPendingStatus(c.status),
   ).length;
+  const inProgressCount = visibleChecks.filter(
+    (c) => c.status === "in_progress",
+  ).length;
+  const pendingCount = visibleChecks.filter((c) =>
+    isPendingStatus(c.status),
+  ).length;
+  const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const needsConfirmation =
+    onlyPending &&
+    inProgressCount === 0 &&
+    confirmReady &&
+    visibleChecks.every(
+      (c) => !isPendingStatus(c.status) || c.name === "found_check",
+    );
+  const checkNoun = `check${visibleChecks.length === 1 ? "" : "s"}`;
   const headerIcon =
-    ok && !warned ? "solar:check-circle-bold" : "solar:danger-triangle-bold";
+    ok && !warned
+      ? "solar:check-circle-bold"
+      : onlyPending
+        ? "solar:clock-circle-linear"
+        : "solar:danger-triangle-bold";
   const headerColor = !ok
-    ? "status.danger.fg"
+    ? onlyPending
+      ? inProgressCount > 0
+        ? "status.info.fg"
+        : "status.neutral.fg"
+      : "status.danger.fg"
     : warned
       ? "status.warning.fg"
       : "status.success.fg";
   const headerText = !ok
     ? failedCount > 0
-      ? `Needs attention — ${failedCount} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-      : "Needs attention"
+      ? `Needs attention: ${failedCount} of ${visibleChecks.length} ${checkNoun} failed`
+      : inProgressCount > 0
+        ? `Checks in progress: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+        : needsConfirmation
+          ? "Needs your confirmation"
+          : pendingCount > 0
+            ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+            : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -173,11 +288,19 @@ function PreflightCard({ preflight, warned }) {
           py: 1,
         }}
       >
-        <Iconify
-          icon={headerIcon}
-          width={16}
-          sx={{ color: headerColor, flexShrink: 0 }}
-        />
+        {onlyPending && inProgressCount > 0 ? (
+          <CircularProgress
+            size={14}
+            thickness={5}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        ) : (
+          <Iconify
+            icon={headerIcon}
+            width={16}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        )}
         <Typography
           sx={{ typography: "s2", fontWeight: 600, flex: 1, minWidth: 0 }}
         >
@@ -187,16 +310,17 @@ function PreflightCard({ preflight, warned }) {
           size="small"
           variant="outlined"
           color="inherit"
-          disabled={Boolean(preflight.isFetching)}
-          onClick={() => preflight.refetch?.()}
+          disabled={Boolean(isRefreshing ?? preflight.isFetching)}
+          onClick={() => (onRerun ? onRerun() : preflight.refetch?.())}
           startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           sx={{ flexShrink: 0 }}
         >
           Re-run
         </Button>
       </Stack>
-      {checks.map((check) => {
+      {visibleChecks.map((check) => {
         const tone = checkToneOf(check.status);
+        const fix = fixOf ? fixOf(check) : { text: check.message };
         return (
           <Stack
             key={check.name}
@@ -210,17 +334,18 @@ function PreflightCard({ preflight, warned }) {
               borderColor: "divider",
             }}
           >
-            <Typography
-              sx={{
-                typography: "s2",
-                color: "text.secondary",
-                flex: 1,
-                minWidth: 0,
-                overflowWrap: "anywhere",
-              }}
-            >
-              {check.message}
-            </Typography>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  color: "text.secondary",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {fix.text}
+              </Typography>
+              {fix.action && <Box sx={{ mt: 0.75 }}>{fix.action}</Box>}
+            </Box>
             <Typography
               sx={{
                 typography: "s3",
@@ -242,6 +367,10 @@ function PreflightCard({ preflight, warned }) {
 PreflightCard.propTypes = {
   preflight: PropTypes.object.isRequired,
   warned: PropTypes.bool.isRequired,
+  isRefreshing: PropTypes.bool,
+  onRerun: PropTypes.func,
+  fixOf: PropTypes.func,
+  confirmReady: PropTypes.bool,
 };
 
 /**
@@ -251,6 +380,7 @@ PreflightCard.propTypes = {
  */
 export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const reduceMotion = usePrefersReducedMotion();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -258,6 +388,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     open &&
       agent.id &&
       (agent.observeProject === undefined ||
+        agent.source === undefined ||
+        agent.versionCount === undefined ||
+        agent.managedByEnvironment === undefined ||
+        (agent.managedByEnvironment === true &&
+          agent.managedBy === undefined) ||
         (isHostedPollingSource(agent.source, agent.provider) &&
           agent.observabilityEnabled === undefined)),
   );
@@ -281,15 +416,30 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.observeProject !== undefined ||
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
-  const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
-  const versions = useMemo(
+  const isPhone = resolvedAgent.source === "phone";
+  // Polls while a version is checked, so one that passes becomes pickable.
+  const list = useAgentDefinitionVersions({
+    selectedAgentId: agent.id,
+    refetchInterval: pollWhileChecking,
+  });
+  const allVersions = useMemo(
     () =>
-      (list.data?.pages ?? [])
-        .flatMap((p) => p.results ?? [])
-        .map(toVersion)
-        .filter(readyToBuild),
+      (list.data?.pages ?? []).flatMap((p) => p.results ?? []).map(toVersion),
     [list.data],
   );
+  const versions = useMemo(
+    () => allVersions.filter(readyToBuild),
+    [allVersions],
+  );
+  const pendingVersions = useMemo(
+    () => allVersions.filter((v) => v.check === "pending"),
+    [allVersions],
+  );
+  const newestPending = useMemo(() => {
+    if (versions.length > 0) return null;
+    const newest = allVersions.find((v) => v.check !== "discarded") ?? null;
+    return newest?.check === "pending" ? newest : null;
+  }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
   const [name, setName] = useState(`${agent.name} environment`);
   const [scenarioText, setScenarioText] = useState(
@@ -307,6 +457,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // The text outlives `errorOpen` so the alert keeps it while it collapses.
   const [error, setError] = useState("");
   const [errorOpen, setErrorOpen] = useState(false);
+  const [refusedAtBuild, setRefusedAtBuild] = useState(null);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -320,40 +471,292 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           id: detail.data.id,
           label: detail.data.label,
           isActive: detail.data.isActive,
+          check: detail.data.check,
           source: detail.data.source,
         }
       : null);
   const options = listed || !version ? versions : [version, ...versions];
-  const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
+  const preflight = useBuildPreflight(agent.id, chosen || null, {
+    enabled: !!chosen || !list.isLoading,
+  });
+  const checkStatus = version?.check;
+  const refetchPreflight = preflight.refetch;
+  const seenCheck = useRef(checkStatus);
+  useEffect(() => {
+    const was = seenCheck.current;
+    seenCheck.current = checkStatus;
+    if (was === "pending" && checkStatus && checkStatus !== "pending") {
+      refetchPreflight();
+    }
+  }, [checkStatus, refetchPreflight]);
   const blocked = !preflight.data?.ok;
+  // The version the preflight checked, read on its own: its failure says what fixes it.
+  const checkedId = preflight.data?.version_id ?? null;
+  const checked = useAgentVersion(agent.id, checkedId, { pollCheck: true });
+  const pendingVersion =
+    checked.data?.check === "pending" ? checked.data : newestPending;
+  const readingStep =
+    pendingVersion?.checkStep ??
+    (!version ? resolvedAgent.initialCheckStep ?? null : null);
+  const agentStillReading = readingStep === "reading";
+  const agentStillChecking = Boolean(pendingVersion || readingStep);
+  const keyFailure = ["credentials_missing", "credentials_rejected"].includes(
+    checked.data?.check === "failed" ? checked.data.checkFailure?.code : null,
+  )
+    ? checked.data.checkFailure
+    : null;
+  // A LiveKit or phone version without its prompt or dispatch name can't be
+  // built; the preflight names it and says what to pick instead.
+  const versionMissing =
+    (preflight.data?.checks ?? []).find(versionMissingCheck) ?? null;
+  const rejectedKeys =
+    refusedAtBuild?.versionId === chosen
+      ? refusedAtBuild.names
+      : preflight.data?.invalid ?? [];
+  const chosenValues = useAgentVersionValues(agent.id, chosen || null);
+  const missingChoices = normaliseChoices(
+    chosenValues.data?.missingRequiredChoices,
+  );
+  const choiceNameSet = new Set(missingChoices.flatMap((group) => group.names));
+  const keyRows = valuesToUpdate(
+    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])].filter(
+      (name) => !choiceNameSet.has(String(name)),
+    ),
+    [...rejectedKeys, ...(keyFailure?.invalid ?? [])],
+    [...(preflight.data?.credential_files ?? []), ...(keyFailure?.files ?? [])],
+  );
+  const production = versions.find((v) => v.isActive);
+  // Which version this build uses, and whether it is the production one.
+  const versionUsed = !version
+    ? ""
+    : version.isActive
+      ? `This build uses ${version.label}, the production version.`
+      : production
+        ? `This build uses ${version.label}, which is not the production version (${production.label} is).`
+        : `This build uses ${version.label}, which is not the production version.`;
+  const savesOn =
+    version && !version.isActive && production
+      ? `Paste new values. They are saved on production (${production.label}) as a new version, and this build then uses that new version instead of ${version.label}.`
+      : undefined;
+  const managed = resolvedAgent.managedByEnvironment
+    ? resolvedAgent.managedBy ?? {
+        id: null,
+        name: "the environment that made it",
+      }
+    : null;
+  const waitingForManaged =
+    needsDetailHydration &&
+    agent.managedByEnvironment === undefined &&
+    Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
+  const showKeys =
+    (keyRows.length > 0 || missingChoices.length > 0) &&
+    !managed &&
+    !waitingForManaged &&
+    canEdit;
+  const keysNode = useRef(null);
+  const keysRef = useCallback((node) => {
+    keysNode.current = node;
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  const [versionMenuOpen, setVersionMenuOpen] = useState(false);
+  const retry = useRetryVersion(agent.id);
+  const foundCheck = useFoundCheck(agent.id);
+  const { enqueueSnackbar } = useSnackbar();
+  const nextVersion = newVersionAction(resolvedAgent);
+  const fixCtx = {
+    versionId: checkedId,
+    version: checked.data ?? null,
+    // Only these sources make a version that is checked again from here.
+    newVersion: ["sync", "upload", "edit"].includes(nextVersion.kind)
+      ? nextVersion
+      : null,
+    hasOtherVersion: versions.some((v) => v.id !== checkedId),
+    keysShown: showKeys,
+    rejected: rejectedKeys,
+    fetching: preflight.isFetching,
+  };
+  const fixButton = (label, props) => (
+    <Button size="small" variant="outlined" color="inherit" {...props}>
+      {label}
+    </Button>
+  );
+  const fixAction = (fix) => {
+    const label = fix.label ?? FIX_LABEL[fix.action];
+    switch (fix.action) {
+      case FIX.RETRY:
+        return fixButton(label, {
+          disabled: retry.isPending,
+          onClick: () =>
+            retry.mutate(
+              { versionId: checkedId },
+              {
+                onError: (e) =>
+                  enqueueSnackbar(errorMessage(e), { variant: "error" }),
+              },
+            ),
+        });
+      case FIX.NEW_VERSION:
+        // The version it makes is the one to check and build next.
+        return <NewVersionButton agent={resolvedAgent} onMade={setVersionId} />;
+      case FIX.KEYS:
+        return fixButton(label, {
+          onClick: () => {
+            keysNode.current?.scrollIntoView?.({
+              block: "nearest",
+              behavior: reduceMotion ? "auto" : "smooth",
+            });
+            keysNode.current?.querySelector("input, textarea")?.focus();
+          },
+        });
+      case FIX.PICK_VERSION:
+        return fixButton(label, { onClick: () => setVersionMenuOpen(true) });
+      case FIX.AGENTS:
+        return fixButton(label, {
+          component: RouterLink,
+          to: CONNECTED_AGENTS_PATH,
+          onClick: onClose,
+        });
+      case FIX.CONFIRM:
+        return (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              color="inherit"
+              loading={foundCheck.isPending}
+              disabled={building}
+              data-testid="build-env-found-check-confirm"
+              onClick={() =>
+                foundCheck.mutate(undefined, {
+                  onError: (e) =>
+                    enqueueSnackbar(errorMessage(e), { variant: "error" }),
+                })
+              }
+            >
+              {label}
+            </LoadingButton>
+            {fixAction({ action: FIX.DEFINITION })}
+          </Stack>
+        );
+      case FIX.DEFINITION:
+        return fixButton(label, {
+          component: RouterLink,
+          to: agentDetailPath(agent.id, "definition"),
+          onClick: onClose,
+        });
+      default:
+        return null;
+    }
+  };
+  const confirmReady =
+    canEdit &&
+    (preflight.data?.checks ?? []).some(
+      (check) =>
+        check.name === "found_check" &&
+        check.status === "pending" &&
+        checkFix(check, fixCtx).action === FIX.CONFIRM,
+    );
+  const fixOf = (check) => {
+    const fix = checkFix(check, fixCtx);
+    if (EDIT_FIXES.has(fix.action) && !canEdit) {
+      if (fix.action === FIX.CONFIRM) {
+        return {
+          text: `${sentence(fix.text)} Ask an editor to fix this.`,
+          action: fixAction({ action: FIX.DEFINITION }),
+        };
+      }
+      return {
+        text: `${sentence(fix.text)} Ask an editor to fix this.`,
+        action: null,
+      };
+    }
+    // Only keys are changed in the environment that manages the agent.
+    if (fix.action !== FIX.KEYS || !managed) {
+      return { text: fix.text, action: fixAction(fix) };
+    }
+    return {
+      text: fix.text,
+      action: managed.id
+        ? fixButton(`Open ${managed.name}`, {
+            component: RouterLink,
+            to: paths.dashboard.simulate.environments.detail(managed.id),
+            onClick: onClose,
+          })
+        : null,
+    };
+  };
+  const keysSaved = (saved) => {
+    setRefusedAtBuild(null);
+    setErrorOpen(false);
+    setVersionId(saved.id);
+    preflight.refetch();
+  };
   // Nothing stops the build, so the person chooses: the button says so.
+  const preflightChecks = preflight.data?.checks ?? [];
   const warned =
     !blocked &&
-    (preflight.data.checks ?? []).some((check) => check.status === "warning");
-  const reason = !canEdit
-    ? "You don't have permission to build an environment."
-    : !name.trim()
-      ? "Name it first"
-      : !scenarioCount
-        ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
-        : !version
-          ? "Pick a version to build from"
-          : preflight.isLoading
-            ? "Checking the version"
-            : preflight.isError
-              ? errorMessage(preflight.error)
-              : preflight.data && !preflight.data.ok
-                ? "Fix what the preflight found first"
-                : "";
+    (preflightChecks.some((check) => check.status === "warning") ||
+      missingChoices.length > 0);
+  const preflightHasFailure = preflightChecks.some(
+    (check) =>
+      check.status !== "ok" &&
+      check.status !== "warning" &&
+      !isPendingStatus(check.status),
+  );
+  const preflightInProgress =
+    !preflightHasFailure &&
+    preflightChecks.some((check) => check.status === "in_progress");
+  const preflightPending =
+    !preflightHasFailure &&
+    !preflightInProgress &&
+    preflightChecks.some((check) => check.status === "pending");
+  const reason =
+    !canEdit && rejectedKeys.length
+      ? "Ask an editor to replace the rejected keys"
+      : !canEdit
+        ? "You don't have permission to build an environment."
+        : !name.trim()
+          ? "Name it first"
+          : !scenarioCount
+            ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
+            : agentStillReading
+              ? "This agent is still being read. Wait for reading to finish first."
+              : !version
+                ? preflightInProgress || agentStillChecking
+                  ? "Wait for the checks to finish first"
+                  : "Pick a version to build from"
+                : versionMissing
+                  ? VERSION_MISSING_CHECKS[versionMissing.name]
+                  : preflight.isLoading
+                    ? "Checking the version"
+                    : preflight.isError
+                      ? errorMessage(preflight.error)
+                      : rejectedKeys.length
+                        ? "Replace the rejected keys first"
+                        : preflight.data && !preflight.data.ok
+                          ? preflightInProgress
+                            ? "Wait for the checks to finish first"
+                            : preflightPending
+                              ? confirmReady
+                                ? "Confirm what we found first"
+                                : "Complete the pending checks first"
+                              : "Fix what the preflight found first"
+                          : agentStillChecking
+                            ? "Wait for the checks to finish first"
+                            : "";
   const canBuild =
     canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&
     !blocked &&
+    !agentStillChecking &&
+    !preflightInProgress &&
+    !versionMissing &&
+    !rejectedKeys.length &&
     !sources.blocked;
 
-  const build = async () => {
+  const build = async (buildVersion, { holdUntilChecked = false } = {}) => {
     if (inFlight.current) return;
     inFlight.current = true;
     if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
@@ -363,26 +766,46 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const dto = await createHarnessJob(
         buildFromAgentPayload({
           agent,
-          version,
+          version: buildVersion,
           name: name.trim(),
           scenarioCount,
           parallelism: DEFAULT_PARALLELISM,
           testFocus,
           sourceSelection: sources.selection,
+          holdUntilChecked,
         }),
         buildKey.current,
       );
+      queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agent.id),
+      });
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      if (buildVersion.id !== chosen) {
+        setRefusedAtBuild(null);
+        setVersionId(buildVersion.id);
+      }
+      const refused = refusedKeysOf(e);
+      if (refused.length) {
+        buildKey.current = harnessIdempotencyKey();
+        setRefusedAtBuild({ versionId: buildVersion.id, names: refused });
+        return;
+      }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
       setErrorOpen(true);
     } finally {
       inFlight.current = false;
     }
+  };
+  const buildOnSaved = (data) => {
+    const savedId = data?.version?.id ?? data?.result?.version?.id;
+    if (!savedId) return;
+    buildKey.current = harnessIdempotencyKey();
+    build({ ...version, id: savedId }, { holdUntilChecked: true });
   };
 
   return (
@@ -452,6 +875,18 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     ? list.fetchNextPage()
                     : setVersionId(e.target.value)
                 }
+                SelectProps={{
+                  displayEmpty: true,
+                  renderValue: chosen
+                    ? undefined
+                    : () =>
+                        pendingVersions[0]
+                          ? `${pendingVersions[0].label} ${readingNote(pendingVersions[0])}`
+                          : "No ready version yet",
+                  open: versionMenuOpen,
+                  onOpen: () => setVersionMenuOpen(true),
+                  onClose: () => setVersionMenuOpen(false),
+                }}
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
@@ -473,6 +908,30 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     )}
                   </MenuItem>
                 ))}
+                {pendingVersions
+                  .filter((v) => !options.some((o) => o.id === v.id))
+                  .map((v) => (
+                    <MenuItem
+                      key={`pending-${v.id}`}
+                      value={`pending-${v.id}`}
+                      disabled
+                      data-testid="build-env-version-pending"
+                      sx={{ typography: "s2" }}
+                    >
+                      <Box
+                        component="span"
+                        sx={{ fontFamily: MONO, fontWeight: 600 }}
+                      >
+                        {v.label}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{ color: "text.subtitle", ml: 1 }}
+                      >
+                        {readingNote(v)}
+                      </Box>
+                    </MenuItem>
+                  ))}
                 {list.hasNextPage && (
                   <MenuItem
                     value={LOAD_OLDER}
@@ -522,11 +981,36 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             </LabeledField>
           </Stack>
 
+          {version && (
+            <Typography
+              data-testid="build-env-version-used"
+              sx={{ typography: "s3", color: "text.secondary", mt: -1 }}
+            >
+              {versionUsed}
+            </Typography>
+          )}
+
+          {versionMissing && (
+            <Alert severity="warning" data-testid="build-env-version-warning">
+              {versionMissing.message}
+            </Alert>
+          )}
+
           <BuildSourceFields sources={sources} disabled={building} />
 
-          <PreflightCard preflight={preflight} warned={warned} />
+          <PreflightCard
+            preflight={preflight}
+            warned={warned}
+            isRefreshing={Boolean(preflight.isFetching || list.isFetching)}
+            onRerun={() => {
+              preflight.refetch?.();
+              list.refetch?.();
+            }}
+            fixOf={fixOf}
+            confirmReady={confirmReady}
+          />
 
-          {!waitingForDetail && projectStateKnown && (
+          {!isPhone && !waitingForDetail && projectStateKnown && (
             <AgentTracingProjectNote
               agent={effectiveAgent}
               canEdit={canEdit}
@@ -536,6 +1020,54 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 preflight.refetch?.();
               }}
             />
+          )}
+
+          {rejectedKeys.length > 0 && managed && (
+            <Alert severity="error" data-testid="build-env-managed-keys">
+              {`The provider rejected ${rejectedKeys.join(", ")}. ${
+                managed.name
+              } manages this agent, so its keys are changed there. `}
+              {managed.id && (
+                <Link
+                  component={RouterLink}
+                  to={paths.dashboard.simulate.environments.detail(managed.id)}
+                  onClick={onClose}
+                >
+                  Open {managed.name}
+                </Link>
+              )}
+            </Alert>
+          )}
+          {showKeys && (
+            // Scrolled into view with room to spare above the footer's line.
+            <Box ref={keysRef} sx={{ scrollMarginBottom: "16px" }}>
+              <AgentKeysForm
+                key={[
+                  ...keyRows.map((row) => row.name),
+                  ...missingChoices.map((group) => group.label),
+                ].join(",")}
+                agentId={agent.id}
+                rows={keyRows}
+                choiceGroups={missingChoices}
+                onReady={keysSaved}
+                onSaved={
+                  refusedAtBuild?.versionId === chosen
+                    ? buildOnSaved
+                    : undefined
+                }
+                disabled={building}
+                savesOn={savesOn}
+                missingOptional
+              />
+            </Box>
+          )}
+
+          {!showKeys && missingChoices.length > 0 && (
+            <Alert severity="warning" data-testid="build-env-missing-choices">
+              {`This version has no value for: ${missingChoices
+                .map(missingChoiceText)
+                .join("; ")}. You can still build.`}
+            </Alert>
           )}
 
           <Collapse
@@ -582,7 +1114,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               color="primary"
               size="small"
               disabled={!canBuild}
-              onClick={build}
+              onClick={() => build(version)}
             >
               {warned ? "Build anyway" : "Build environment"}
             </LoadingButton>

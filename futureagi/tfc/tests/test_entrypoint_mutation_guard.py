@@ -228,10 +228,9 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
     )
     mutating_branch = startup_block.index("    else\n", mutation_free_branch)
     for mutation in (
+        "bootstrap_postgres",
         "create_cache_table",
         "run_migrations",
-        "seed_system_evals",
-        "seed_ready_environments",
     ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
         assert mutation in startup_block[mutating_branch:]
@@ -252,17 +251,117 @@ def test_entrypoint_guard_defaults_by_environment_without_loose_expansion():
 def test_entrypoint_exposes_one_shot_bootstrap_service():
     source = ENTRYPOINT.read_text()
 
-    assert '"backend"|"worker"|"beat"|"grpc"|"bootstrap")' in source
-    assert (
-        'if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then'
-        in source
-    )
+    assert '"backend"|"worker"|"beat"|"grpc")' in source
+    assert 'if [ "$SERVICE_TYPE" = "bootstrap" ]; then' in source
+    assert 'python manage.py bootstrap_postgres "${bootstrap_args[@]}"' in source
     assert (
         '"bootstrap")\n        echo "One-shot database bootstrap completed successfully"'
         in source
     )
-    assert "python manage.py seed_system_evals" in source
-    assert "python manage.py seed_ready_environments" in source
+    # Single-process bootstrap runs wait, cache table, migrate, seeds, and
+    # optional checks/schedules inside one Django process, never ephemeral
+    # collectstatic or duplicate schedule registration.
+    block = source[
+        source.index("bootstrap_registered_schedules=false") : source.index(
+            "# Start the appropriate service"
+        )
+    ]
+    completed = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=45\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    calls = [line for line in completed.stdout.splitlines() if line.startswith("CALL:")]
+    assert calls == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 45 --with-temporal-schedules"
+    ]
+
+    # When REGISTER_TEMPORAL_SCHEDULES=false, no --with-temporal-schedules flag
+    # is passed and no follow-up register_temporal_schedules runs.
+    completed_no_sched = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=prod\n"
+            "DB_WAIT_TIMEOUT=60\n"
+            "REGISTER_TEMPORAL_SCHEDULES=false\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_no_sched.returncode == 0, completed_no_sched.stderr
+    calls_no_sched = [
+        line
+        for line in completed_no_sched.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_no_sched == [
+        "CALL:python manage.py bootstrap_postgres --wait-timeout 60 --validate-deploy"
+    ]
+
+    # When NO_STARTUP_DB_MUTATIONS=true and FAST_STARTUP=false, bootstrap
+    # still waits for the database without running any mutation command.
+    completed_guarded = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=true\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=30\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_guarded.returncode == 0, completed_guarded.stderr
+    calls_guarded = [
+        line
+        for line in completed_guarded.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_guarded == ["CALL:wait_for_db"]
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
@@ -447,6 +546,199 @@ def test_search_attribute_registrar_only_waits_and_registers(
     assert calls.read_text().splitlines() == expected_calls
 
 
+def _run_wait_for_db(output: str, status: int) -> subprocess.CompletedProcess[str]:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to run migrations", start)]
+    env = {**os.environ, "FAKE_DB_OUTPUT": output, "FAKE_DB_STATUS": str(status)}
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\nDB_WAIT_TIMEOUT=4\nsleep() { :; }\n"
+            'python() { if [ -n "$FAKE_DB_OUTPUT" ]; then '
+            'printf \'%s\\n\' "$FAKE_DB_OUTPUT" >&2; fi; return "$FAKE_DB_STATUS"; }\n'
+            f'{block}\nwait_for_db\necho "CONTINUED"\n'
+        ),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_wait_for_db_shows_redacted_real_error_on_timeout():
+    output = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/backend/manage.py", line 22, in <module>\n'
+        "    raise OperationalError(dsn)\n"
+        "django.db.utils.OperationalError: connection to server at "
+        '"db" (172.18.0.2), port 5432 failed: FATAL:  password authentication '
+        'failed for user "fa" dsn=postgresql://fa:uri-secret@db:5432/fa '
+        "'password': 'quoted secret' PGPASSWORD=env-secret password=dsn;tail-secret\n"
+        "\tIs the server running on that host and accepting TCP/IP connections?\n"
+    )
+    completed = _run_wait_for_db(output, 1)
+
+    assert completed.returncode == 1
+    assert "CONTINUED" not in completed.stdout
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    expected = (
+        "Last database error: django.db.utils.OperationalError: connection to "
+        'server at "db" (172.18.0.2), port 5432 failed: FATAL:  password '
+        'authentication failed for user "fa" dsn=*** '
+        "'password': *** PGPASSWORD=***\n"
+    )
+    assert expected in completed.stdout
+    combined = completed.stdout + completed.stderr
+    for secret in (
+        "uri-secret",
+        "dsn;",
+        "tail-secret",
+        "env-secret",
+        "quoted secret",
+        "postgresql://",
+        "fa:",
+    ):
+        assert secret not in combined
+    assert "volume" not in combined.lower()
+
+
+def _summarize_db_error(output: str) -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to wait for database", start)]
+    completed = subprocess.run(
+        ["bash"],
+        input=f'{block}\ndb_error_summary "$FAKE_DB_OUTPUT"\n',
+        env={**os.environ, "FAKE_DB_OUTPUT": output},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    return completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("output", "expected", "secret"),
+    [
+        (
+            "OperationalError: password='it\\'s secret' rejected",
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            'OperationalError: password="it\\"s secret" rejected',
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            "OperationalError: password='open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=p:ss@word tail",
+            "OperationalError: password=***",
+            "ss@word",
+        ),
+        (
+            "OperationalError: could not connect to fa:pw-secret@db:5432",
+            "OperationalError: could not connect to ***@db:5432",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: passwd=pw-secret",
+            "OperationalError: passwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PASSWD=pw-secret",
+            "OperationalError: PASSWD=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: pwd=pw-secret",
+            "OperationalError: pwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PGPASSWORD=env-secret",
+            "OperationalError: PGPASSWORD=***",
+            "env-secret",
+        ),
+        (
+            "OperationalError: 'password': 'quoted secret', 'host': 'db'",
+            "OperationalError: 'password': ***, 'host': 'db'",
+            "quoted secret",
+        ),
+    ],
+    ids=[
+        "single-quoted-escaped-quote",
+        "double-quoted-escaped-quote",
+        "unterminated-quote",
+        "unquoted-with-space",
+        "password-before-user-secret-host",
+        "user-secret-host",
+        "passwd",
+        "passwd-upper",
+        "pwd",
+        "pgpassword",
+        "quoted-keeps-tail",
+    ],
+)
+def test_db_error_summary_redacts_password_forms(output, expected, secret):
+    summary = _summarize_db_error(output)
+
+    assert summary == f"{expected}\n"
+    assert secret not in summary
+
+
+def test_wait_for_db_reports_elapsed_seconds():
+    completed = _run_wait_for_db("OperationalError: down", 1)
+
+    assert "Database not ready, waiting... (0s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+    assert "Database not ready, waiting... (2s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+
+
+def test_wait_for_db_prefers_the_cause_over_a_trailing_hint():
+    completed = _run_wait_for_db(
+        'FATAL:  database "tfc" does not exist\nHINT:  check PG_DB\n', 1
+    )
+
+    assert completed.returncode == 1
+    expected = 'Last database error: FATAL:  database "tfc" does not exist\n'
+    assert expected in completed.stdout
+
+
+def test_wait_for_db_without_output_still_times_out():
+    completed = _run_wait_for_db("", 1)
+
+    assert completed.returncode == 1
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    assert "Last database error: no output" in completed.stdout
+
+
+def test_wait_for_db_returns_when_database_is_ready():
+    completed = _run_wait_for_db("System check identified no issues (0 silenced).", 0)
+
+    assert completed.returncode == 0
+    assert "Database is ready!" in completed.stdout
+    assert "CONTINUED" in completed.stdout
+
+
 def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path):
     # The runtime signals only PID 1 (this script). A foreground granian never
     # saw SIGTERM: bash defers its trap until the child exits, so the pod was
@@ -484,3 +776,223 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     assert "GRANIAN_TERM" in output
     assert "GRANIAN_EXITED_UNSIGNALLED" not in output
     assert process.returncode == 0
+
+
+def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
+    # A server that ignores TERM (a worker stuck in a long stream) is stopped
+    # with KILL once the drain deadline passes, so the drain ends before the
+    # pod's grace period rather than at its SIGKILL.
+    stub = tmp_path / "granian"
+    stub.write_text(
+        "#!/bin/bash\n"
+        "trap 'echo GRANIAN_TERM' TERM\n"
+        "echo GRANIAN_UP\n"
+        "for _ in $(seq 1 150); do sleep 0.1; done\n"
+        "echo GRANIAN_EXITED_UNSIGNALLED\n"
+    )
+    stub.chmod(0o755)
+    source = ENTRYPOINT.read_text()
+    script = tmp_path / "backend.sh"
+    script.write_text(
+        "set -e\nSERVICE_TYPE=backend\nENV_TYPE=prod\nNO_STARTUP_DB_MUTATIONS=true\n"
+        "ENABLE_HTTP=true\nENABLE_GRPC=false\nGRANIAN_WORKERS=4\nGRANIAN_THREADS=1\n"
+        "BACKEND_DRAIN_TIMEOUT_SECONDS=2\n"
+        f"{source[source.index('should_register_temporal_schedules()') :]}"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    process = subprocess.Popen(
+        ["bash", str(script)], stdout=subprocess.PIPE, text=True, env=env
+    )
+    try:
+        for line in process.stdout:
+            if line.strip() == "GRANIAN_UP":
+                break
+        time.sleep(0.3)  # let the script reach its wait, as a pod would
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=12)
+        elapsed = time.monotonic() - signalled
+    finally:
+        process.kill()
+
+    assert "GRANIAN_TERM" in output
+    assert "still draining at the deadline" in output
+    assert "GRANIAN_EXITED_UNSIGNALLED" not in output
+    assert process.returncode == 0
+    # Stopped at the deadline (2 s, counted in whole seconds), well before the
+    # stub would have finished on its own (15 s).
+    assert 1 <= elapsed < 8
+
+
+def _collect_static_source() -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("collect_static() {")
+    end = source.index("# Function to validate Django settings", start)
+    return source[start:end]
+
+
+def _run_collect_static(
+    *,
+    marker: Path,
+    static_dir: Path,
+    python_exit: int = 0,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            f'STATIC_COLLECTED_MARKER="{marker}"\n'
+            f'STATIC_ROOT_DIR="{static_dir}"\n'
+            f'python() {{ echo "CALL:python $*"; return {python_exit}; }}\n'
+            f"{_collect_static_source()}\n"
+            "collect_static\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_collect_static_skips_when_marker_and_nonempty_static_dir_exist(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "admin.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "skipping collectstatic" in completed.stdout
+    assert "CALL:python" not in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_empty_despite_marker(tmp_path):
+    # Fail-safe for an empty volume or bind mount placed over STATIC_ROOT.
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_static_dir_is_missing_despite_marker(tmp_path):
+    marker = tmp_path / "static-collected"
+    marker.touch()
+    static_dir = tmp_path / "missing-static"
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_collect_static_runs_when_marker_is_missing_even_if_static_dir_populated(
+    tmp_path,
+):
+    marker = tmp_path / "missing-marker"
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "stale.css").write_text("body {}")
+
+    completed = _run_collect_static(marker=marker, static_dir=static_dir)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:python manage.py collectstatic --noinput --clear" in completed.stdout
+
+
+def test_dockerfile_oss_bakes_static_collected_marker_and_cleans_build_logs():
+    dockerfile = (ENTRYPOINT.parent / "Dockerfile.oss").read_text()
+
+    assert 'if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then' in dockerfile
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in dockerfile
+    assert "python manage.py collectstatic --noinput --clear -v 0" in dockerfile
+    assert "touch /etc/futureagi/static-collected" in dockerfile
+    assert "find tfc/logs logs -mindepth 1 -delete" in dockerfile
+    assert "chown -R appuser:appuser static" in dockerfile
+
+
+def _run_temporal_worker_branch(
+    tmp_path: Path,
+    *,
+    env_type: str = "local",
+    reload: str | None = None,
+    all_queues: str = "false",
+    task_queue: str = "default",
+) -> subprocess.CompletedProcess[str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    worker_stub = bin_dir / "temporal-worker"
+    worker_stub.write_text('#!/bin/bash\necho "CALL:temporal-worker $*"\n')
+    worker_stub.chmod(0o755)
+    watch_stub = tmp_path / "watchfiles"
+    watch_stub.write_text('#!/bin/bash\necho "CALL:watchfiles $*"\n')
+    watch_stub.chmod(0o755)
+    (tmp_path / "tfc").mkdir(exist_ok=True)
+
+    source = ENTRYPOINT.read_text()
+    defaults = source[
+        source.index("GRANIAN_RELOAD=") : source.index("DB_WAIT_TIMEOUT=")
+    ]
+    tail = source[source.index("should_register_temporal_schedules()") :]
+    script = tmp_path / "run.sh"
+    reload_line = "" if reload is None else f'TEMPORAL_WORKER_RELOAD="{reload}"\n'
+    script.write_text(
+        "set -e\n"
+        f'ENV_TYPE="{env_type}"\n'
+        'SERVICE_TYPE="temporal-worker"\n'
+        'NO_STARTUP_DB_MUTATIONS="true"\n'
+        f'TEMPORAL_ALL_QUEUES="{all_queues}"\n'
+        f'TEMPORAL_TASK_QUEUE="{task_queue}"\n'
+        f"{reload_line}"
+        f"{defaults}\n"
+        f"{tail}\n"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    for key in (
+        "TEMPORAL_WORKER_RELOAD",
+        "TEMPORAL_TARGET_MEMORY_USAGE",
+        "TEMPORAL_EXCLUDED_QUEUES",
+    ):
+        env.pop(key, None)
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_entrypoint_temporal_worker_reload_false_bypasses_watchfiles(tmp_path):
+    all_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="true", task_queue="default"
+    )
+    assert all_q.returncode == 0, all_q.stderr
+    assert "CALL:temporal-worker --task-queue default --all-queues" in all_q.stdout
+    assert "CALL:watchfiles" not in all_q.stdout
+
+    single_q = _run_temporal_worker_branch(
+        tmp_path, reload="false", all_queues="false", task_queue="simulation_runner"
+    )
+    assert single_q.returncode == 0, single_q.stderr
+    assert "CALL:temporal-worker --task-queue simulation_runner" in single_q.stdout
+    assert "--all-queues" not in single_q.stdout
+    assert "CALL:watchfiles" not in single_q.stdout
+
+
+def test_entrypoint_temporal_worker_reload_defaults_to_watchfiles_in_dev(tmp_path):
+    completed = _run_temporal_worker_branch(
+        tmp_path, env_type="local", reload=None, all_queues="true"
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:watchfiles --filter python" in completed.stdout
+    assert "--all-queues" in completed.stdout
+    assert "CALL:temporal-worker" not in completed.stdout

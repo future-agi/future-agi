@@ -1,11 +1,50 @@
 from django.db.models import Q
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from tracer.models.eval_ci_cd import EvaluationRun
 from tracer.models.project import Project
+
+
+def _request_organization(context):
+    """The organization authentication resolved for this request.
+
+    These serializers run only under CICDEvaluationsView, whose one
+    authentication class, APIKeyAuthentication, sets ``request.organization``
+    on every request it lets through outside /accounts/ and refuses the rest.
+    The legacy ``User.organization`` FK is not read: it can name an
+    organization the user does not work in or was removed from.
+    """
+    organization = getattr(context.get("request"), "organization", None)
+    if organization is None:
+        raise serializers.ValidationError("No organization for this request.")
+    return organization
+
+
+def _request_workspace(context):
+    """The authorized workspace for this CI evaluation request.
+
+    Refuses workspace-less sessions rather than relying on the optional
+    workspace manager filter so a member without workspace access cannot read
+    or create runs outside their authorized scope.
+    """
+    request = context.get("request")
+    if request is None or getattr(request, "no_workspace_access", False):
+        raise PermissionDenied("Workspace access is required for CI evaluation runs.")
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        raise PermissionDenied("Workspace access is required for CI evaluation runs.")
+    user = getattr(request, "user", None)
+    if (
+        user is not None
+        and hasattr(user, "can_access_workspace")
+        and not user.can_access_workspace(workspace)
+    ):
+        raise PermissionDenied("Access denied to this workspace.")
+    return workspace
 
 
 class CICDEvaluationItemSerializer(serializers.Serializer):
@@ -16,12 +55,12 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
     )
     config = serializers.DictField(required=False, default={})
 
-    def _get_eval_template(self, eval_template_name, user):
+    def _get_eval_template(self, eval_template_name, organization):
         """Fetches and returns the evaluation template."""
         try:
             return EvalTemplate.no_workspace_objects.get(
                 Q(name=eval_template_name)
-                & (Q(organization=user.organization) | Q(organization__isnull=True))
+                & (Q(organization=organization) | Q(organization__isnull=True))
             )
         except EvalTemplate.DoesNotExist:
             raise serializers.ValidationError(  # noqa: B904
@@ -95,12 +134,12 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                 )
 
     def validate(self, data):
-        user = self.context.get("request").user if self.context.get("request") else None
+        organization = _request_organization(self.context)
         eval_template_name = data.get("eval_template")
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        eval_template = self._get_eval_template(eval_template_name, user)
+        eval_template = self._get_eval_template(eval_template_name, organization)
         self._check_model(eval_template, model_name)
         self._check_input_keys(eval_template, inputs)
         self._check_input_values(inputs)
@@ -122,11 +161,14 @@ class CICDJobSerializer(serializers.Serializer):
         many=True, required=True, allow_empty=False
     )
 
-    def _validate_project(self, project_name, organization):
-        """Validates that the project exists and belongs to the user's organization."""
+    def _validate_project(self, project_name, organization, workspace):
+        """Validates that the project exists and belongs to the authorized org and workspace."""
         try:
             return Project.objects.get(
-                name=project_name, organization=organization, trace_type="observe"
+                name=project_name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
             )
         except Project.DoesNotExist:
             raise serializers.ValidationError(  # noqa: B904
@@ -145,10 +187,10 @@ class CICDJobSerializer(serializers.Serializer):
     def validate(self, data):
         project_name = data.get("project_name")
         version = data.get("version")
-        request = self.context.get("request")
-        organization = request.user.organization
+        organization = _request_organization(self.context)
+        workspace = _request_workspace(self.context)
 
-        project = self._validate_project(project_name, organization)
+        project = self._validate_project(project_name, organization, workspace)
         self._validate_version(project, version)
 
         data["project"] = project
@@ -170,10 +212,23 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
             )
         return versions
 
-    def _validate_evaluation_runs_exist(self, project_name, versions, organization):
+    def _validate_evaluation_runs_exist(
+        self, project_name, versions, organization, workspace
+    ):
         """Validate that evaluation runs exist for all requested versions."""
+        # Resolve the active Observe project as POST does. A deleted project
+        # keeps its runs, and a new project may reuse its name and versions.
+        projects = Project.objects.filter(
+            name=project_name,
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+        )
         evaluation_runs = EvaluationRun.objects.filter(
-            project__name=project_name, version__in=versions, organization=organization
+            project__in=projects,
+            version__in=versions,
+            organization=organization,
+            workspace=workspace,
         ).select_related("project")
 
         # Check if all requested versions exist
@@ -191,13 +246,13 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
     def validate(self, data):
         project_name = data.get("project_name")
         versions_param = data.get("versions")
-        request = self.context.get("request")
-        organization = request.user.organization
+        organization = _request_organization(self.context)
+        workspace = _request_workspace(self.context)
 
         versions = self._parse_versions(versions_param)
 
         evaluation_runs = self._validate_evaluation_runs_exist(
-            project_name, versions, organization
+            project_name, versions, organization, workspace
         )
 
         data["parsed_versions"] = versions

@@ -39,6 +39,53 @@ def test_only_the_templates_workspace_grants_access(user, organization, workspac
     assert user.can_access_workspace(other)
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_legacy_workspace_admin_row_does_not_open_every_workspace(
+    user, organization, workspace
+):
+    from django.contrib.auth import get_user_model
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from model_hub.models.run_prompt import PromptTemplate
+    from sockets.template_scope import template_workspace_access
+    from tfc.constants.levels import Level
+
+    # The caller's organization row is the ("workspace_admin", 8) pair an old
+    # data migration stored; the caller has no row in the template's workspace.
+    OrganizationMembership.no_workspace_objects.filter(user=user).update(
+        role="workspace_admin", level=Level.ADMIN
+    )
+    other = Workspace.no_workspace_objects.create(
+        name="Other", organization=organization, created_by=user
+    )
+    WorkspaceMembership.no_workspace_objects.filter(user=user, workspace=other).update(
+        is_active=False
+    )
+    template = PromptTemplate.no_workspace_objects.create(
+        name="Synthetic template", organization=organization, workspace=other
+    )
+    # Another member of the organization is Admin: the check reads the caller's
+    # own row, not any Admin row of the organization.
+    admin = get_user_model().objects.create_user(
+        email="synthetic-admin@example.test",
+        password="testpass123",
+        name="synthetic-admin",
+        organization=organization,
+        organization_role="Admin",
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role="Admin",
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    can_subscribe = async_to_sync(template_workspace_access)
+    assert can_subscribe(user.pk, organization.pk, template.pk) is False
+    assert can_subscribe(admin.pk, organization.pk, template.pk) is True
+
+
 @pytest.fixture
 def consumer():
     socket = DataConsumer()
@@ -326,3 +373,35 @@ def test_stale_workspace_denial_does_not_drop_replacement(consumer):
         assert consumer.current_subscription == consumer._uuid_group_name(target)
 
     asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_other_org_template_subscribe_matches_unknown_uuid_reply(
+    consumer, user, organization
+):
+    from accounts.models import Organization
+    from model_hub.models.run_prompt import PromptTemplate
+    from sockets.template_scope import template_workspace_access
+
+    other_org = Organization.objects.create(name="Other Org Scope Test")
+    other_template = PromptTemplate.no_workspace_objects.create(
+        name="Other org template", organization=other_org
+    )
+    unknown_id = uuid4()
+
+    can_subscribe = async_to_sync(template_workspace_access)
+    assert can_subscribe(user.pk, organization.pk, other_template.pk) is None
+    assert can_subscribe(user.pk, organization.pk, unknown_id) is None
+
+    consumer.user = user
+    consumer.organization_id = str(organization.pk)
+
+    async_to_sync(consumer.handle_subscribe)({"uuid": str(other_template.pk)})
+    other_reply = dict(consumer.send_json.await_args.args[0])
+    consumer.send_json.reset_mock()
+
+    async_to_sync(consumer.handle_subscribe)({"uuid": str(unknown_id)})
+    unknown_reply = dict(consumer.send_json.await_args.args[0])
+
+    assert other_reply["type"] == unknown_reply["type"]
+    assert other_reply.get("message") == unknown_reply.get("message")
