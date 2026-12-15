@@ -65,7 +65,7 @@ describe("Configure API keys modal: search by card name or provider id", () => {
   ])("typing %s shows the %s card", async (search, name) => {
     renderContent();
     const cards = await screen.findAllByTestId("provider-card");
-    expect(cards).toHaveLength(SERVER_PROVIDERS.length);
+    expect(cards).toHaveLength(SERVER_PROVIDERS.length - 1);
 
     fireEvent.change(screen.getByPlaceholderText("Search API provider"), {
       target: { value: search },

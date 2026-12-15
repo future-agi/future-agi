@@ -46,6 +46,7 @@ const CloudProviderCardComponent = ({
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
       setOpenModal(false);
     },
+    meta: { errorHandled: true },
     onError: () => {
       enqueueSnackbar("Failed to save config", { variant: "error" });
     },

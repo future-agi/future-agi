@@ -534,7 +534,7 @@ class EmbeddedTemporalWorker:
             )
 
             await ensure_usage_consumer_started_async(client)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - optional billing consumer startup must not fail embedded worker
             logger.warning(
                 "billing_consumer_embedded_auto_start_failed",
                 error=str(exc),

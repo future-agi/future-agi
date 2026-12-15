@@ -30,7 +30,8 @@ def _scope_seen_by_the_consumer(bearer):
             {
                 "type": "websocket",
                 "path": "/ws/connect/",
-                "query_string": f"token={quote(bearer, safe='')}".encode(),
+                "query_string": b"",
+                "subprotocols": ["fi.auth.v1", f"bearer.{quote(bearer, safe='')}"],
             },
         )
         await app.send_input({"type": "websocket.connect"})

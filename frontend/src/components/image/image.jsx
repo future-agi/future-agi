@@ -74,7 +74,11 @@ const Image = forwardRef(
         scrollPosition={scrollPosition}
         visibleByDefault={visibleByDefault}
         effect={disabledEffect ? undefined : effect}
-        useIntersectionObserver={useIntersectionObserver}
+        useIntersectionObserver={
+          useIntersectionObserver ??
+          (typeof window !== "undefined" &&
+            Boolean(window.IntersectionObserverEntry?.prototype))
+        }
         wrapperClassName={wrapperClassName || "component-image-wrapper"}
         placeholderSrc={
           disabledEffect ? "/assets/transparent.png" : "/assets/placeholder.svg"

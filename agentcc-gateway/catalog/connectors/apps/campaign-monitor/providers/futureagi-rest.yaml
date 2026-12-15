@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "campaign-monitor"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/campaign-monitor/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Campaign Monitor API key"
+      help: "API credential from your Campaign Monitor developer settings."
+      helpUrl: "https://www.campaignmonitor.com/api/v3-3/"
+  verify:
+    tool: "list_cm_lists"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.campaignmonitor.com/api/v3-3/"
+    format: "openapi-3"
+    sha256: "7320c5466dd9945d21b58266fdfa49812d8acb776ea3143132bc1abbd75f5aac"
+    licence: "Vendor API specification at campaignmonitor.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.campaignmonitor.com/api/v3-3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

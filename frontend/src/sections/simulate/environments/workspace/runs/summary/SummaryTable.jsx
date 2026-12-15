@@ -17,7 +17,7 @@ import { fDateTime, formatDuration } from "src/utils/format-time";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { STATUS_META, runColor } from "../runs.constants";
+import { STATUS_META, runColor, waitingCapacityLabel } from "../runs.constants";
 import StatusChip from "../StatusChip";
 import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
@@ -354,7 +354,10 @@ function SummaryRow({
           {row.runState ? (
             <StatusChip
               status={row.runState}
-              label={row.statusLabel}
+              label={
+                waitingCapacityLabel(row.runState, row.capacityQueue) ??
+                row.statusLabel
+              }
               tip={
                 row.adaptationJobId && row.runState === "failed"
                   ? undefined

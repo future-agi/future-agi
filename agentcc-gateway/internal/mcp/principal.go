@@ -96,7 +96,9 @@ func (ia *identityAuth) resolveKey(r *http.Request, rawKey string) (*auth.APIKey
 	case key.Status == "revoked":
 		return nil, &authFailure{AuthInvalidAPIKey, "API key has been revoked"}
 	case key.Status == "expired" || key.IsExpired():
-		return nil, &authFailure{AuthKeyExpired, "API key has expired"}
+		// A key past its expiry gets the unknown key's answer, code and
+		// message alike, so the answer never tells that the key exists.
+		return nil, &authFailure{AuthInvalidAPIKey, "invalid API key"}
 	case !key.IsActive():
 		return nil, &authFailure{AuthInvalidAPIKey, "API key is not active"}
 	}

@@ -98,34 +98,29 @@ class TestBooleanFeatureEnforcement:
         from simulate.views.run_test import CreateRunTestView
 
         view = CreateRunTestView()
-        view.gm = MagicMock()
-        view.gm.forbidden_response.return_value = MagicMock(status_code=403)
-        view.gm.bad_request.return_value = MagicMock(status_code=400)
-
+        agent_id = "11111111-1111-4111-8111-111111111111"
         request = MagicMock()
-        request.user.organization.id = "org-1"
-        request.organization = request.user.organization
-        request.data = {"agent_definition_id": "test-agent"}
+        request.organization.id = "org-1"
+        request.data = {"agent_definition_id": agent_id}
 
-        voice_agent = MagicMock(agent_type=AgentDefinition.AgentTypeChoices.VOICE)
-
-        with (
-            patch("simulate.views.run_test.CreateRunTestSerializer") as mock_ser,
-            # The view resolves the agent with get_object_or_404 on this
-            # manager. spec=["get"] hides _default_manager, so
-            # get_object_or_404 calls this mock's get() directly.
-            patch(
-                "simulate.views.run_test.AgentDefinition.no_workspace_objects",
-                spec=["get"],
-            ) as mock_agent_qs,
-        ):
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {"agent_definition_id": "test-agent"}
-            mock_agent_qs.get.return_value = voice_agent
+        voice_agent = MagicMock(
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            active_version=None,
+            latest_version=None,
+        )
+        with patch(
+            "simulate.views.run_test.AgentDefinition.objects.get",
+            return_value=voice_agent,
+        ) as mock_get:
             response = view.post(request)
 
-        assert response.status_code == 403
+        mock_get.assert_called_once_with(id=agent_id, organization=request.organization)
         mock_check.assert_called_once_with("org-1", "has_voice_sim")
+        assert response.status_code == 403
+        assert response.data["code"] == "permission_denied"
+        assert response.data["detail"] == mock_check.return_value.reason
+        assert response.data["feature"] == "voice_sim"
+        assert response.data["upgrade_required"] is True
 
     @patch("ee.usage.services.entitlements.Entitlements.check_feature")
     def test_synthetic_data_blocked_when_not_allowed(self, mock_check):
@@ -289,6 +284,13 @@ class TestBooleanFeatureEnforcement:
             request.data = {"user_id": "u-1", "ws_level": ws_level}
             request.validated_data = {"user_id": "u-1", "ws_level": ws_level}
             request.user = MagicMock()
+            target_seat = MagicMock(
+                user_id="u-1",
+                workspace_id=mock_ws.id,
+                is_active=True,
+                deleted=False,
+                level_or_legacy=Level.WORKSPACE_MEMBER,
+            )
 
             with (
                 patch("accounts.views.rbac_views.resolve_org", return_value=mock_org),
@@ -307,8 +309,25 @@ class TestBooleanFeatureEnforcement:
                     "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects.get",
                     return_value=target_ws_mem,
                 ),
+                # The view looks up and locks the target before it decides;
+                # this test needs no database, so those steps are stubbed.
+                patch("accounts.views.rbac_views.User.objects.filter") as mock_users,
+                patch(
+                    "accounts.views.rbac_views.member_role_service.lock_member_role_rows",
+                    return_value=MagicMock(
+                        active_by_id={request.user.pk: True},
+                        org_memberships=[],
+                        workspace_seats=[target_seat],
+                    ),
+                ),
+                patch(
+                    "accounts.views.rbac_views.member_role_service.locked_org_level",
+                    return_value=Level.OWNER,
+                ),
+                patch("accounts.views.rbac_views.transaction.atomic"),
                 patch("accounts.views.rbac_views.log_audit"),
             ):
+                mock_users.return_value.first.return_value = MagicMock(pk="u-1")
                 mock_org_filter.return_value.first.return_value = MagicMock(
                     level_or_legacy=Level.MEMBER
                 )

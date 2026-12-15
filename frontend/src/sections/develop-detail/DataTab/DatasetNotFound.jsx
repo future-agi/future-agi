@@ -120,14 +120,14 @@ export default function DatasetNotFound() {
         <title>Dataset not found · Future AGI</title>
       </Helmet>
       <EmptyState
-        icon="mdi:database-off-outline"
+        icon="solar:database-linear"
         title="Dataset not found"
         body="This dataset is unavailable. Check the link and your workspace access, or return to Datasets."
         actions={[
           {
             label: "Back to Datasets",
             href: paths.dashboard.develop,
-            icon: "mdi:arrow-left",
+            icon: "solar:arrow-left-linear",
           },
         ]}
       />

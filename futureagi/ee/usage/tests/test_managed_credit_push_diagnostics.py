@@ -1,5 +1,6 @@
 """Committed top-ups remain pending after an ordinary gateway push failure."""
 
+import importlib
 import logging
 import secrets
 import traceback
@@ -8,10 +9,25 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-wallet = pytest.importorskip("agentcc.tests.test_managed_credits_api")
-
 pytestmark = pytest.mark.integration
-ledger = wallet.ledger
+
+
+def _load_wallet_module():
+    try:
+        return importlib.import_module("agentcc.tests.test_managed_credits_api")
+    except ImportError:
+        return None
+
+
+_wallet = _load_wallet_module()
+if _wallet is None:
+
+    @pytest.fixture
+    def ledger():
+        pytest.importorskip("agentcc.tests.test_managed_credits_api")
+
+else:
+    ledger = _wallet.ledger
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, httpx.InvalidURL])

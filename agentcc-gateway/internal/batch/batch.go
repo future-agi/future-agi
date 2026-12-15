@@ -27,8 +27,9 @@ const MetaRequestID = "request_id"
 
 // Processor manages batch lifecycle.
 type Processor struct {
-	batches   sync.Map // batch_id → *Batch
-	handler   BatchHandler
+	batches     sync.Map // batch_id → *Batch
+	expiredKeys sync.Map // batch_id → time.Time (expired keyed batches on local path)
+	handler     BatchHandler
 	retention time.Duration
 	stopCh    chan struct{}
 	stopOnce  sync.Once
@@ -57,9 +58,15 @@ type Processor struct {
 	finishReserve time.Duration
 	deadlineGrace time.Duration
 	local         sync.Map
+	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
 	admissionMu   sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
+	// unheldGrace is how long a caller batch whose caller this replica does not
+	// hold is left to the replica that accepted it before this one claims it;
+	// unheldSince is when this replica first found each such batch unleased.
+	unheldGrace time.Duration
+	unheldSince sync.Map
 }
 
 // Batch represents a group of requests processed together.
@@ -177,18 +184,48 @@ func (p *Processor) cleanupLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			now := time.Now()
-			p.batches.Range(func(key, val any) bool {
-				b := val.(*Batch)
-				if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
-					p.batches.Delete(key)
-				}
-				return true
-			})
+			p.evictExpiredLocal(time.Now())
 		case <-p.stopCh:
 			return
 		}
 	}
+}
+
+const maxLocalExpiredKeys = 100000
+
+func (p *Processor) expiredKeyTTL() time.Duration {
+	if p.maxAge > 0 {
+		return p.maxAge
+	}
+	if p.retention > 24*time.Hour {
+		return p.retention
+	}
+	return 24 * time.Hour
+}
+
+func (p *Processor) evictExpiredLocal(now time.Time) {
+	p.batches.Range(func(key, val any) bool {
+		b := val.(*Batch)
+		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
+			if b.requestHash != "" {
+				p.expiredKeys.Store(b.ID, now)
+			}
+			p.batches.Delete(key)
+		}
+		return true
+	})
+
+	ttl := p.expiredKeyTTL()
+	kept := 0
+	p.expiredKeys.Range(func(key, val any) bool {
+		ts, ok := val.(time.Time)
+		if !ok || now.Sub(ts) > ttl || kept >= maxLocalExpiredKeys {
+			p.expiredKeys.Delete(key)
+			return true
+		}
+		kept++
+		return true
+	})
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -216,8 +253,13 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // SubmitFor is SubmitAs that reports a batch it refused. With a shared
 // store, the batch's record and this replica's lease on it are written
 // before any item runs; when they cannot be, nothing runs and the error is
-// ErrStateUnavailable. Without one it never fails.
+// ErrStateUnavailable. Without one it never fails. A processor with only a
+// replicated store (NewSharedProcessor without WithSharedStore) submits it as
+// SubmitWithKeyAs does, with no idempotency key.
 func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
+	if p.KeepsUnkeyedInReplicatedStore() {
+		return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
+	}
 	if maxConc <= 0 {
 		maxConc = 10
 	}

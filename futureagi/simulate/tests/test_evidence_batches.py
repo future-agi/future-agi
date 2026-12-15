@@ -10,6 +10,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
+from rest_framework.test import APIClient
 
 from simulate.models import (
     EvidenceImport,
@@ -17,7 +18,12 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessJob,
 )
-from simulate.selectors.evidence_import import DRAFT_BATCH
+from simulate.selectors.evidence_import import (
+    DRAFT_BATCH,
+    MAX_IMPORT_CHARS,
+    READ_ON_OPEN,
+    evidence_document,
+)
 from simulate.selectors.evidence_review import batches, import_review
 from simulate.services import evidence_drafts
 from simulate.services.evidence_import import (
@@ -29,6 +35,7 @@ from simulate.services.evidence_import import (
 from simulate.tests.test_evidence_dispatch import BASE_URL
 from simulate.tests.test_evidence_dispatch import deletable as deletable
 from simulate.tests.test_evidence_dispatch import scheduled as scheduled
+from simulate.tests.test_evidence_drafts import _certifies, _landed
 from simulate.tests.test_evidence_drafts import cases as cases
 from simulate.tests.test_evidence_drafts import environment as environment
 from simulate.tests.test_evidence_drafts import storage as storage
@@ -407,3 +414,205 @@ def test_a_transcripts_variants_are_read_from_its_stored_text(cases, user, sched
 )
 def test_the_batch_count_rounds_up(cases_left, expected):
     assert batches(cases_left) == expected
+
+
+def _sized_evidence(source_id: str, chars: int, index: int) -> SourceEvidence:
+    """An Observe source of ``chars`` unique characters carrying an email to redact."""
+    prefix = f"case {index:03d} jane.doe@example.com "
+    suffix = "end."
+    body_len = chars - len(prefix) - len(suffix)
+    text = prefix + ("word " * (body_len // 5)) + ("x" * (body_len % 5)) + suffix
+    assert len(text) == chars
+    return _evidence(
+        source_id,
+        turns=(Turn("user", text, False, "t", T0),),
+    )
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [EvidenceImport.Goal.REPRODUCE, EvidenceImport.Goal.VARIANTS],
+)
+def test_large_import_get_and_add_stay_within_source_and_redaction_budgets(
+    cases, environment, storage, user, workspace, goal
+):
+    """Opening or adding to a 200-source import whose cases were all read stays
+    within DRAFT_BATCH Observe reads and MAX_IMPORT_CHARS passed to find_pii,
+    without marking deferred cases unavailable."""
+    ids = [str(uuid.uuid4()) for _ in range(200)]
+    found = {one: _sized_evidence(one, 3000, i) for i, one in enumerate(ids)}
+
+    def observe_subset(_project, _kind, source_ids):
+        return {one: found[one] for one in source_ids if one in found}
+
+    with (
+        patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=observe_subset,
+        ),
+        patch("simulate.selectors.evidence_import.find_pii", return_value=None),
+    ):
+        made = _imported(cases, user, found, goal=goal)
+
+    # Mark every case as already read, as if all batches had been processed.
+    made.cases.update(parts={})
+    target = made.cases.get(position=150, variant=0)
+    (drafted,) = _landed(environment, [target], storage)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+
+    observed_batches: list[list[str]] = []
+    pii_chars: list[int] = []
+
+    def spy_observe(_project, _kind, source_ids):
+        observed_batches.append(list(source_ids))
+        return {one: found[one] for one in source_ids if one in found}
+
+    def spy_find_pii(texts):
+        pii_chars.append(sum(len(text) for text in texts))
+        return None
+
+    with (
+        patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=spy_observe,
+        ),
+        patch(
+            "simulate.selectors.evidence_import.find_pii",
+            side_effect=spy_find_pii,
+        ),
+    ):
+        get_response = client.get(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+            f"{made.id}/",
+            **headers,
+        )
+
+    assert get_response.status_code == 200, get_response.content
+    assert len(observed_batches) == 1
+    assert len(observed_batches[0]) == DRAFT_BATCH
+    assert 0 < sum(pii_chars) <= MAX_IMPORT_CHARS
+
+    body = get_response.json()
+    expected_cases = 200 if goal == EvidenceImport.Goal.REPRODUCE else 600
+    assert len(body["cases"]) == expected_cases
+    loaded_ids = set(observed_batches[0])
+    deferred_cases = [c for c in body["cases"] if c["source_id"] not in loaded_ids]
+    assert deferred_cases
+    assert all(
+        c["source_available"] is True
+        and c["status"] != "unavailable"
+        and c["transcript"]["reason"] == READ_ON_OPEN
+        for c in deferred_cases
+    )
+    if goal == EvidenceImport.Goal.VARIANTS:
+        first_source_case_ids = {
+            str(one)
+            for one in made.cases.filter(source_id=ids[0]).values_list("id", flat=True)
+        }
+        finding_case_ids = {f["case_id"] for f in body["redaction"]["findings"]}
+        assert first_source_case_ids <= finding_case_ids
+
+    observed_batches.clear()
+    pii_chars.clear()
+
+    with (
+        _certifies(),
+        patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=spy_observe,
+        ),
+        patch(
+            "simulate.selectors.evidence_import.find_pii",
+            side_effect=spy_find_pii,
+        ),
+    ):
+        add_response = client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+            f"{made.id}/add/",
+            {
+                "case_ids": [str(drafted.id)],
+                "expected_drafts": {
+                    "environment": {"id": None, "revision": 0},
+                    "suite": {"id": None, "revision": 0},
+                },
+                "idempotency_key": f"add-large-{goal}",
+            },
+            format="json",
+            **headers,
+        )
+
+    assert add_response.status_code == 200, add_response.content
+    assert len(observed_batches) == 1
+    assert len(observed_batches[0]) == DRAFT_BATCH
+    assert 0 < sum(pii_chars) <= MAX_IMPORT_CHARS
+    add_body = add_response.json()
+    assert add_body["saved"] is True
+    added_case = next(
+        c for c in add_body["evidence_import"]["cases"] if c["id"] == str(drafted.id)
+    )
+    assert (
+        added_case["status"],
+        added_case["scenario_key"],
+        added_case["source_available"],
+    ) == ("added", drafted.scenario_key, True)
+
+
+def test_evidence_document_deduplicates_variant_sources_within_budget(cases, user):
+    """A 20-case variants batch shares 7 sources: evidence_document analyses
+    each unique source once (within MAX_IMPORT_CHARS) and redacts every case."""
+    ids = [str(uuid.uuid4()) for _ in range(7)]
+    found = {one: _sized_evidence(one, 8500, i) for i, one in enumerate(ids)}
+
+    def observe_subset(_project, _kind, source_ids):
+        return {one: found[one] for one in source_ids if one in found}
+
+    with (
+        patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=observe_subset,
+        ),
+        patch("simulate.selectors.evidence_import.find_pii", return_value=None),
+    ):
+        made = _imported(cases, user, found, goal=EvidenceImport.Goal.VARIANTS)
+
+    ordered = made.cases.order_by("position", "variant").values_list("id", flat=True)
+    batch_ids = [str(one) for one in ordered[:DRAFT_BATCH]]
+    observed_batches: list[list[str]] = []
+    pii_chars: list[int] = []
+
+    def spy_observe(_project, _kind, source_ids):
+        observed_batches.append(list(source_ids))
+        return {one: found[one] for one in source_ids if one in found}
+
+    def spy_find_pii(texts):
+        pii_chars.append(sum(len(text) for text in texts))
+        return None
+
+    with (
+        patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=spy_observe,
+        ),
+        patch(
+            "simulate.selectors.evidence_import.find_pii",
+            side_effect=spy_find_pii,
+        ),
+    ):
+        doc = evidence_document(made, batch_ids)
+
+    assert len(observed_batches) == 1
+    assert len(observed_batches[0]) == 7
+    assert sum(pii_chars) == 7 * 8500
+    assert sum(pii_chars) <= MAX_IMPORT_CHARS
+    assert "jane.doe@example.com" not in doc
+    redacted_turns = [
+        line
+        for line in doc.splitlines()
+        if line.startswith("[turn 1] user: ") and "<EMAIL_ADDRESS>" in line
+    ]
+    assert len(redacted_turns) == DRAFT_BATCH
+    for case_id in batch_ids:
+        assert f"== case {case_id} " in doc

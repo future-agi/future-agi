@@ -91,3 +91,46 @@ func TestRedisStore_CrossReplicaOrgIsolationAndTTL(t *testing.T) {
 		t.Fatalf("expired GetErr = (%v, %v), want (nil, nil)", expired, err)
 	}
 }
+
+func TestRedisStore_SameIDAcrossOrgsIndependent(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"responses-iso:v1:", time.Hour)
+
+	bodyA := []byte(`{"id":"resp_same","org":"alpha"}`)
+	bodyB := []byte(`{"id":"resp_same","org":"beta"}`)
+	if err := store.PutErr("resp_same", "org-alpha", bodyA); err != nil {
+		t.Fatalf("PutErr alpha: %v", err)
+	}
+	if err := store.PutErr("resp_same", "org-beta", bodyB); err != nil {
+		t.Fatalf("PutErr beta: %v", err)
+	}
+
+	gotA, err := store.GetErr("resp_same", "org-alpha")
+	if err != nil || gotA == nil || string(gotA.Body) != string(bodyA) {
+		t.Fatalf("GetErr alpha = (%+v, %v), want %s", gotA, err, bodyA)
+	}
+	gotB, err := store.GetErr("resp_same", "org-beta")
+	if err != nil || gotB == nil || string(gotB.Body) != string(bodyB) {
+		t.Fatalf("GetErr beta = (%+v, %v), want %s", gotB, err, bodyB)
+	}
+	if unscoped, err := store.GetErr("resp_same", ""); err != nil || unscoped != nil {
+		t.Fatalf("GetErr unscoped = (%v, %v), want (nil, nil)", unscoped, err)
+	}
+
+	// Deleting org-beta leaves org-alpha intact.
+	if deleted, err := store.DeleteErr("resp_same", "org-beta"); err != nil || !deleted {
+		t.Fatalf("DeleteErr beta = (%v, %v), want (true, nil)", deleted, err)
+	}
+	if afterB, err := store.GetErr("resp_same", "org-beta"); err != nil || afterB != nil {
+		t.Fatalf("GetErr beta after delete = (%v, %v), want (nil, nil)", afterB, err)
+	}
+	stillA, err := store.GetErr("resp_same", "org-alpha")
+	if err != nil || stillA == nil || string(stillA.Body) != string(bodyA) {
+		t.Fatalf("GetErr alpha after beta delete = (%+v, %v), want %s", stillA, err, bodyA)
+	}
+}

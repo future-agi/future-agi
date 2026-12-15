@@ -125,13 +125,22 @@ func (s *Store) PutBound(id, orgID, binding string, body []byte) bool {
 // PutWithRefresh stores a bound snapshot with an optional background retrieval
 // call. Published snapshots are immutable, including their refresh function.
 func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh func(context.Context) ([]byte, error)) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	ok, _ := s.PutWithRefreshErr(id, orgID, binding, body, refresh)
+	return ok
+}
+
+// PutWithRefreshErr stores a bound snapshot with an optional background retrieval
+// call and returns any shared-store write error instead of swallowing it.
+func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
 	now := time.Now()
 	key := storeKey{orgID: orgID, id: id}
+	s.mu.RLock()
 	if current := s.responses[key]; current != nil && current.deleted && !now.After(current.ExpiresAt) {
-		return false
+		s.mu.RUnlock()
+		return false, nil
 	}
+	s.mu.RUnlock()
+
 	rec := &StoredResponse{
 		ContinuationBinding: binding,
 		ID:                  id,
@@ -141,11 +150,19 @@ func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh f
 		ExpiresAt:           now.Add(s.ttl),
 		Refresh:             refresh,
 	}
-	s.responses[key] = rec
 	if s.redis != nil && len(body) > 0 {
-		_ = s.redis.put(rec)
+		if err := s.redis.put(rec); err != nil {
+			return false, err
+		}
 	}
-	return true
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current := s.responses[key]; current != nil && current.deleted && !time.Now().After(current.ExpiresAt) {
+		return false, nil
+	}
+	s.responses[key] = rec
+	return true, nil
 }
 
 // Get retrieves a response by ID. Returns nil if not found, expired, or not

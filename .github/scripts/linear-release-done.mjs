@@ -12,7 +12,8 @@
 // The goal is that shipped tickets end up closed: what can be closed safely is
 // closed automatically; the rest are surfaced in #tech so their owners close them.
 //
-// Ticket discovery: diff the previous stable tag against this one, harvest PR
+// Ticket discovery: diff the previous stable tag against this one (paged: a big
+// release has thousands of commits), harvest PR
 // numbers from the commit messages (squash `(#123)` and `Merge pull request #123`),
 // and union TH- ids from the release body, commit messages, and each PR's title +
 // body — so a ticket referenced only in a PR description is still caught, and one
@@ -85,25 +86,60 @@ async function linearQuery(query, variables = {}, { notFoundIsNull = false } = {
   return json.data
 }
 
-// Linear's issue(id:) accepts the human identifier (e.g. "TH-123") as well as
-// the UUID. Returns null when the ticket doesn't exist, so one bad id is listed
-// in the Slack message instead of stopping the whole sync.
-async function resolveIssue(identifier) {
-  const data = await linearQuery(`
-    query($id: String!) {
-      issue(id: $id) {
-        id
-        identifier
-        title
-        url
-        state { id name type }
-        assignee { displayName }
-        team { key states { nodes { id name type } } }
-      }
+// Look up tickets in batches: one query per team and LINEAR_BATCH numbers, not one
+// per ticket (a big release references hundreds). An id Linear doesn't have
+// (deleted, mistyped) is simply absent from the answer, so it maps to null and is
+// listed in the Slack message instead of stopping the whole sync.
+const LINEAR_BATCH = 50
+async function resolveIssues(identifiers) {
+  const out = new Map(identifiers.map(id => [id, null]))
+  const byTeam = new Map()
+  for (const id of identifiers) {
+    const [key, num] = id.split('-')
+    if (!byTeam.has(key)) byTeam.set(key, [])
+    byTeam.get(key).push(Number(num))
+  }
+  for (const [key, numbers] of byTeam) {
+    for (let i = 0; i < numbers.length; i += LINEAR_BATCH) {
+      const batch = numbers.slice(i, i + LINEAR_BATCH)
+      const data = await linearQuery(`
+        query($key: String!, $numbers: [Float!]) {
+          issues(first: ${LINEAR_BATCH}, includeArchived: true, filter: { team: { key: { eq: $key } }, number: { in: $numbers } }) {
+            nodes {
+              id
+              identifier
+              title
+              url
+              state { id name type }
+              assignee { displayName }
+              team { key states { nodes { id name type } } }
+            }
+          }
+        }
+      `, { key, numbers: batch })
+      for (const issue of data?.issues?.nodes ?? []) out.set(issue.identifier.toUpperCase(), toIssue(issue))
     }
-  `, { id: identifier }, { notFoundIsNull: true })
-  const issue = data?.issue
-  if (!issue) return null
+  }
+  // A ticket moved to another team answers to its old identifier only through
+  // issue(id:), so look up the few the batch missed one by one.
+  for (const [id, found] of out) {
+    if (found) continue
+    const data = await linearQuery(`
+      query($id: String!) {
+        issue(id: $id) {
+          id identifier title url
+          state { id name type }
+          assignee { displayName }
+          team { key states { nodes { id name type } } }
+        }
+      }
+    `, { id }, { notFoundIsNull: true })
+    if (data?.issue) out.set(id, toIssue(data.issue))
+  }
+  return out
+}
+
+function toIssue(issue) {
   const states = issue.team?.states?.nodes ?? []
   const done =
     states.find(s => s.type === 'completed' && s.name === 'Done') ??
@@ -160,18 +196,54 @@ async function getReleaseBody(version) {
   return rel?.body ?? ''
 }
 
-async function getPrText(number) {
-  const pr = await gh(`/repos/${OWNER}/${REPO}/pulls/${number}`)
-  if (!pr) return ''
-  return `${pr.title ?? ''}\n${pr.body ?? ''}`
+async function ghGraphql(query, variables = {}) {
+  const res = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: {
+      Authorization: `bearer ${GITHUB_TOKEN}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'linear-release-done',
+    },
+    body: JSON.stringify({ query, variables }),
+  })
+  if (!res.ok) throw new Error(`GitHub GraphQL ${res.status}: ${await res.text()}`)
+  const json = await res.json()
+  // A number that is an issue, not a PR, comes back as a NOT_FOUND error for its
+  // alias with the rest of the batch intact; anything else is a real failure.
+  const real = (json.errors ?? []).filter(e => e.type !== 'NOT_FOUND')
+  if (real.length) throw new Error(`GitHub GraphQL error: ${JSON.stringify(real)}`)
+  return json.data
+}
+
+// Title + body of each PR, GH_BATCH per GraphQL query instead of one REST call
+// per PR (a big release merges hundreds). A number that isn't a PR maps to ''.
+const GH_BATCH = 50
+async function getPrTexts(allNumbers) {
+  const out = new Map(allNumbers.map(n => [n, '']))
+  // GraphQL's Int is 32-bit; a stray "#99999999999" in the release body is no PR.
+  const numbers = allNumbers.filter(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
+  for (let i = 0; i < numbers.length; i += GH_BATCH) {
+    const batch = numbers.slice(i, i + GH_BATCH)
+    const fields = batch.map(n => `p${n}: pullRequest(number: ${n}) { title body }`).join('\n')
+    const data = await ghGraphql(`query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`, { owner: OWNER, repo: REPO })
+    for (const n of batch) {
+      const pr = data?.repository?.[`p${n}`]
+      if (pr) out.set(n, `${pr.title ?? ''}\n${pr.body ?? ''}`)
+    }
+  }
+  return out
 }
 
 async function previousStableTag(version) {
-  const tags = await gh(`/repos/${OWNER}/${REPO}/tags?per_page=100`)
-  const stable = (tags ?? [])
-    .map(t => t.name)
-    .filter(n => /^v\d+\.\d+\.\d+$/.test(n))
-    .sort(cmpSemverDesc)
+  // Every tag, not just the first page: past 100 tags this version or the one
+  // before it can sit on a later page, and the sync would then scan nothing.
+  const names = []
+  for (let page = 1; page <= 20; page++) {
+    const batch = await gh(`/repos/${OWNER}/${REPO}/tags?per_page=100&page=${page}`) ?? []
+    names.push(...batch.map(t => t.name))
+    if (batch.length < 100) break
+  }
+  const stable = names.filter(n => /^v\d+\.\d+\.\d+$/.test(n)).sort(cmpSemverDesc)
   const idx = stable.indexOf(version)
   return idx >= 0 && idx + 1 < stable.length ? stable[idx + 1] : null
 }
@@ -183,10 +255,10 @@ async function previousStableTag(version) {
 async function compareData(version) {
   const prev = await previousStableTag(version)
   if (!prev) return { prev: null, prNumbers: [], seen: [] }
-  const cmp = await gh(`/repos/${OWNER}/${REPO}/compare/${prev}...${version}`)
+  const commits = await compareCommits(prev, version)
   const prNumbers = new Set()
   const seen = []   // [id, where it was mentioned]
-  for (const c of cmp?.commits ?? []) {
+  for (const c of commits) {
     const msg = c.commit?.message ?? ''
     // Only the two real merge formats — squash `(#123)` and merge-commit
     // `Merge pull request #123` — so stray `#123` mentions in prose don't drag
@@ -201,6 +273,21 @@ async function compareData(version) {
     for (const id of extractIds(msg)) seen.push([id, where])
   }
   return { prev, prNumbers: [...prNumbers], seen }
+}
+
+// Every commit between two tags. Without paging the compare API stops at 250
+// commits, and a dev→main promotion can carry thousands, so most of a big
+// release's PRs (and their tickets) were never seen.
+async function compareCommits(prev, version) {
+  const base = `/repos/${OWNER}/${REPO}/compare/${encodeURIComponent(prev)}...${encodeURIComponent(version)}`
+  const commits = []
+  for (let page = 1; ; page++) {
+    const cmp = await gh(`${base}?per_page=100&page=${page}`)
+    if (!cmp) { log(`⚠  compare ${prev}...${version} not found: using the release body only`); break }
+    commits.push(...(cmp.commits ?? []))
+    if (!cmp.commits?.length || commits.length >= (cmp.total_commits ?? 0)) break
+  }
+  return commits
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -298,16 +385,17 @@ async function main() {
   for (const id of extractIds(body)) note(id, 'the release notes')
   for (const [id, where] of seen) note(id, where)
   const prList = [...prNumbers]
-  const prTexts = await mapWithConcurrency(prList, CONCURRENCY, getPrText)
-  prTexts.forEach((t, i) => { for (const id of extractIds(t)) note(id, prLink(prList[i])) })
+  const prTexts = await getPrTexts(prList)
+  for (const [n, t] of prTexts) for (const id of extractIds(t)) note(id, prLink(n))
 
   const identifiers = [...ids.keys()].sort()
   log(`[linear-release-done] ${identifiers.length} ticket reference(s): ${identifiers.join(', ') || '(none)'}`)
 
   const moved = [], nudged = [], skipped = [], notFound = []
 
+  const issues = await resolveIssues(identifiers)
   await mapWithConcurrency(identifiers, CONCURRENCY, async (identifier) => {
-    const issue = await resolveIssue(identifier)
+    const issue = issues.get(identifier)
     if (!issue) {
       const where = [...ids.get(identifier)]
       log(`  ❓ ${identifier}: not found in Linear (mentioned in ${where.join(', ')})`)

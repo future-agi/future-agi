@@ -339,7 +339,7 @@ class TestRefusedEvalIsNotMeasured:
 
         assert refusing_eval_class.runs == 1
 
-    def test_other_errors_still_fall_back_and_score_zero(self, monkeypatch):
+    def test_runner_errors_do_not_fall_back_to_direct_eval(self, monkeypatch):
         import agentic_eval.core_evals.fi_evals as fi_evals
 
         fallback = MagicMock()
@@ -350,12 +350,18 @@ class TestRefusedEvalIsNotMeasured:
             [_NamedEvalConfig("measured_eval"), _NamedEvalConfig("broken_eval")]
         )
 
-        assert result.score == 0.5
-        assert result.reason == "good; fallback boom"
+        expected_reason = "Judge unavailable: organization judge credential is missing"
+        not_measured = f"Not measured: broken_eval ({expected_reason})"
+        assert result.measured is True
+        assert result.score == 1.0
+        assert result.reason == f"good; {not_measured}"
         assert result.metadata["individual_scores"] == [
             (1.0, "good"),
-            (0.0, "fallback boom"),
+            (None, not_measured),
         ]
-        assert "not_measured" not in result.metadata
+        assert result.metadata["not_measured"] == [
+            {"eval": "broken_eval", "reason": expected_reason, "position": 1}
+        ]
         assert runner.call_count == 2
-        assert fallback.return_value.run.call_count == 1
+        fallback.assert_not_called()
+        assert fallback.return_value.run.call_count == 0

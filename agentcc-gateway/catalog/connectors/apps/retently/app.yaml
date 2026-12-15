@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "retently"
+version: "1.0.0"
+name: "Retently"
+description: "Automated CX survey platform managing B2B NPS, CSAT, and CES campaigns and feedback workflows."
+vendor:
+  name: "Retently"
+  domains:
+    - "retently.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-surveys"
+  - "nps"
+  - "csat"
+tags:
+  - "nps"
+  - "csat"
+  - "ces"
+  - "transactional-surveys"
+docsUrl: "https://www.retently.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.retently.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

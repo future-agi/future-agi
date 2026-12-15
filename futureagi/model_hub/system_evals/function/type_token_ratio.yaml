@@ -1,5 +1,6 @@
 eval_id: 195
 name: type_token_ratio
+display_name: "Type Token Ratio"
 description: "Computes Type-Token Ratio (TTR): unique tokens divided by total tokens. Measures lexical diversity."
 eval_tags:
 - NLP Metrics

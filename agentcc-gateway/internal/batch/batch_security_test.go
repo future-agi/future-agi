@@ -122,7 +122,7 @@ func TestSharedBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
 	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		p := fastReplica(t, successHandler, store)
 		const id = "batch-ownerless"
-		if err := store.Create(ctx, Meta{ID: id, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now()}, namedRequests(1), time.Hour); err != nil {
+		if err := store.Create(ctx, Meta{ID: id, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now(), CallerKind: callerKindInternal}, namedRequests(1), time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.Register(ctx, id, time.Hour); err != nil {
@@ -195,7 +195,7 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 
 			calls := map[string]func() error{
 				"Create": func() error {
-					return s.Create(ctx, Meta{ID: keyMarker, Owner: "org-SECRET", Status: "processing"}, reqs, time.Hour)
+					return s.Create(ctx, Meta{ID: keyMarker, Owner: "org-SECRET", Status: "processing", CallerKind: callerKindInternal}, reqs, time.Hour)
 				},
 				"Meta":        func() error { _, err := s.Meta(ctx, keyMarker); return err },
 				"Results":     func() error { _, err := s.Results(ctx, keyMarker); return err },

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fedex"
+version: "1.0.0"
+name: "FedEx"
+description: "Create FedEx shipping labels, fetch transit rates, schedule pickups, and track parcels globally."
+vendor:
+  name: "FedEx"
+  domains:
+    - "fedex.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "parcel"
+  - "carriers"
+tags:
+  - "fedex"
+  - "labels"
+  - "tracking"
+  - "freight"
+docsUrl: "https://developer.fedex.com/api/en-us/home.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fedex.com/api/en-us/home.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

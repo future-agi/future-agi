@@ -1,20 +1,16 @@
 import PropTypes from "prop-types";
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import { useSearchParams } from "react-router-dom";
 import PanelHostedPlatform from "../../panels/PanelHostedPlatform";
-import { buildDraftKey } from "../buildDraft";
-
-const PLATFORM_BY_TYPE = {
-  vapi: { [AGENT_TYPES.VOICE]: "vapi" },
-  retell: { [AGENT_TYPES.VOICE]: "retell", [AGENT_TYPES.CHAT]: "retell_chat" },
-  livekit: { [AGENT_TYPES.VOICE]: "livekit" },
-  phone: { [AGENT_TYPES.VOICE]: "other" },
-};
+import { PLATFORM_BY_TYPE } from "../../hostedPlatforms";
+import { BUILD_AGENT_TYPE_PARAM, buildDraftKey } from "../buildDraft";
 
 export default function HostedPlatformForm({ item, onBusyChange }) {
+  const [params] = useSearchParams();
   return (
     <PanelHostedPlatform
       key={item?.id}
       platformByType={PLATFORM_BY_TYPE[item?.id]}
+      initialAgentType={params.get(BUILD_AGENT_TYPE_PARAM)}
       onBusyChange={onBusyChange}
       draftKey={item?.id ? buildDraftKey(item.id, "form") : undefined}
     />

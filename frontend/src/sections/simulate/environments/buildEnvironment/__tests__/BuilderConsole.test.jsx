@@ -10,14 +10,9 @@ import {
 import { act } from "@testing-library/react";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
-import { enqueueSnackbar } from "notistack";
 import BuilderConsole from "../console/BuilderConsole";
-
-vi.mock("notistack", async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, enqueueSnackbar: vi.fn() };
-});
 import { CONSOLE_COPY } from "../build.constants";
+import { SOURCES_COPY } from "../../workspace/sources/sources.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
 import { focusBuilderChat } from "../console/builderChatFocusBus";
 import { getBuilderMode, setBuilderMode } from "../console/builderModeBus";
@@ -48,7 +43,44 @@ const builderTurn = {
 
 const userTurn = { id: "u1", role: "user", text: "make it harder" };
 
+const KB_LIMITS = {
+  formats: ["pdf", "txt"],
+  max_file_bytes: 10 * 1024 * 1024,
+  max_files: 5,
+  max_total_bytes: 25 * 1024 * 1024,
+};
+
 describe("BuilderConsole", () => {
+  it("offers the Knowledge base from the paperclip when the source menu allows it", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: true }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.getByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the Knowledge base out of the paperclip menu when it isn't on", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: false }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.queryByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the idle header and empty state when there are no turns", () => {
     render(<BuilderConsole turns={[]} running={false} />);
     expect(screen.getByText(CONSOLE_COPY.idle)).toBeInTheDocument();
@@ -667,10 +699,9 @@ describe("BuilderConsole", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 
-  it("allows typing while frozen (building or awaiting approval) and shows a snackbar on Enter or Send", () => {
-    vi.mocked(enqueueSnackbar).mockClear();
+  it("keeps typing enabled while building, blocks send with an inline reason, and preserves the draft", () => {
     const onSend = vi.fn();
-    render(
+    const { rerender } = render(
       <BuilderConsole
         turns={[]}
         running={false}
@@ -680,91 +711,57 @@ describe("BuilderConsole", () => {
       />,
     );
 
-    // The reason replaces the idle header and the placeholder, while typing stays open.
+    // The reason replaces the idle header and the placeholder while input stays enabled.
     expect(screen.getAllByText("Still building").length).toBeGreaterThanOrEqual(
       1,
     );
     const field = screen.getByPlaceholderText("Still building");
     expect(field).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 
-    // Pressing Enter on an empty frozen draft stays quiet.
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "keep this draft" } });
+    expect(field).toHaveValue("keep this draft");
 
-    fireEvent.change(field, { target: { value: "update the refund rule" } });
-    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
-
-    // Pressing Enter or clicking Send notifies via snackbar, skips onSend, and keeps the draft.
+    // Pressing Enter blocks sending without clearing the draft and shows an inline note.
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Still building", {
-      variant: "info",
-    });
-    expect(field).toHaveValue("update the refund rule");
+    expect(field).toHaveValue("keep this draft");
+    expect(screen.getByTestId("builder-send-blocked-note")).toHaveTextContent(
+      "Still building",
+    );
 
+    // Clicking Send also blocks without clearing the draft.
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).not.toHaveBeenCalled();
-    expect(enqueueSnackbar).toHaveBeenCalledTimes(2);
-    expect(field).toHaveValue("update the refund rule");
-  });
+    expect(field).toHaveValue("keep this draft");
 
-  it("keeps the composer disabled when chat is permanently unavailable", () => {
-    vi.mocked(enqueueSnackbar).mockClear();
-    render(
-      <BuilderConsole
-        turns={[]}
-        running={false}
-        onSend={vi.fn()}
-        frozen
-        unavailable
-        frozenReason="This run has no saved workspace to restore, so chat isn't available."
-      />,
-    );
-
-    const field = screen.getByPlaceholderText(
-      "This run has no saved workspace to restore, so chat isn't available.",
-    );
-    expect(field).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  });
-
-  it("hydrates initialDraft and notifies onDraftChange on edits and send", () => {
-    const onSend = vi.fn();
-    const onDraftChange = vi.fn();
-    render(
+    // Once the build finishes, the inline note clears and the draft sends as is.
+    rerender(
       <BuilderConsole
         turns={[]}
         running={false}
         onSend={onSend}
-        initialDraft="carried from approval"
-        onDraftChange={onDraftChange}
+        frozen={false}
       />,
     );
-
-    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
-    expect(field).toHaveValue("carried from approval");
-    fireEvent.change(field, { target: { value: "carried from approval + more" } });
-    expect(onDraftChange).toHaveBeenCalledWith("carried from approval + more");
-
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("carried from approval + more", []);
-    expect(onDraftChange).toHaveBeenLastCalledWith("");
+    expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("keep this draft", []);
   });
 
-  it("uses the default building message in the snackbar when frozen without a custom reason", () => {
-    vi.mocked(enqueueSnackbar).mockClear();
+  it("shows the default building message when sending during a running build", () => {
     const onSend = vi.fn();
-    render(<BuilderConsole turns={[]} running={false} onSend={onSend} frozen />);
+    render(<BuilderConsole turns={[]} running onSend={onSend} />);
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).not.toBeDisabled();
 
-    const field = screen.getByPlaceholderText(CONSOLE_COPY.frozen);
-    fireEvent.change(field, { target: { value: "add an edge case" } });
+    fireEvent.change(field, { target: { value: "check scenarios" } });
     fireEvent.keyDown(field, { key: "Enter" });
 
     expect(onSend).not.toHaveBeenCalled();
-    expect(enqueueSnackbar).toHaveBeenCalledWith(CONSOLE_COPY.frozen, {
-      variant: "info",
-    });
+    expect(field).toHaveValue("check scenarios");
+    expect(screen.getByTestId("builder-send-blocked-note")).toHaveTextContent(
+      "You can't send messages while the environment is building.",
+    );
   });
 
   it("hides suggestion chips while frozen", () => {

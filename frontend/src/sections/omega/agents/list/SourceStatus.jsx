@@ -8,6 +8,11 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
+import {
+  DEPLOYMENTS_OFF_TEXT,
+  deploymentsOffHint,
+  isDeploymentsOff,
+} from "../../deployments/lib/engineHint";
 import { LOCAL_PROBLEM, LocalRegistryError } from "../api/localRegistry";
 import { studioConnectPath } from "../lib/links";
 
@@ -26,10 +31,19 @@ export const originRefusedSentence = (origin = hostOrigin()) =>
 
 /**
  * What a source needs the user to know, or null when it is fine.
- * { source, text, retry?: true, studio?: true, origin?: string }
+ * { source, text, hint?: node, retry?: true, studio?: true, origin?: string }
+ * `canManage`: a workspace owner or admin, who is shown the set-up step when
+ * Deployments are off (deployments/lib/engineHint.jsx).
  */
-export function hostedStatus(query) {
+export function hostedStatus(query, { canManage = false } = {}) {
   if (!query.isError) return null;
+  if (isDeploymentsOff(query.error))
+    return {
+      source: "hosted",
+      text: DEPLOYMENTS_OFF_TEXT,
+      hint: deploymentsOffHint(query.error, { canManage }),
+      retry: true,
+    };
   return {
     source: "hosted",
     text: "Hosted agents couldn't load.",
@@ -115,6 +129,17 @@ function StatusBody({ status, onRetry }) {
         >
           Open Studio
         </Link>
+      )}
+      {status.hint && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          component="p"
+          data-testid={`source-hint-${status.source}`}
+          sx={{ flexBasis: "100%", overflowWrap: "anywhere" }}
+        >
+          {status.hint}
+        </Typography>
       )}
     </Box>
   );

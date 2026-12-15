@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "qlik-cloud"
+version: "1.0.0"
+name: "Qlik Cloud"
+description: "Associative cloud BI analytics apps, spaces, and scheduled reload automation."
+vendor:
+  name: "Qlik"
+  domains:
+    - "qlik.com"
+    - "qlikcloud.com"
+    - "qlik.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "analytics"
+  - "visualizations"
+tags:
+  - "qlik"
+  - "associative"
+  - "reloads"
+  - "bi"
+docsUrl: "https://qlik.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://qlik.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

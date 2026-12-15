@@ -3,14 +3,14 @@ import { z } from "zod";
 export const AddFeedbackValidationSchema = z.object({
   value: z
     .string({
-      required_error: "Value is required",
+      error: "Value is required",
     })
     .min(1, {
       message: "Value is required",
     }),
   explanation: z
     .string({
-      required_error: "Explanation is required",
+      error: "Explanation is required",
     })
     .min(1, {
       message: "Explanation is required",
@@ -20,7 +20,7 @@ export const AddFeedbackValidationSchema = z.object({
 export const feedbackSubmittedValidationSchema = z.object({
   value: z
     .string({
-      required_error: "Value is required",
+      error: "Value is required",
     })
     .min(1, {
       message: "Value is required",
@@ -43,10 +43,10 @@ export const feedbackFormSchema = z.object({
     message: "Please select or enter a right value.",
   }),
   explanation: z
-    .string({ required_error: "Please tell us what you'd like to improve." })
+    .string({ error: "Please tell us what you'd like to improve." })
     .trim()
     .min(1, { message: "Please tell us what you'd like to improve." }),
   actionType: z.enum(["retune", "recalculate_row", "recalculate_dataset"], {
-    errorMap: () => ({ message: "Please select one of the options." }),
+    error: "Please select one of the options.",
   }),
 });

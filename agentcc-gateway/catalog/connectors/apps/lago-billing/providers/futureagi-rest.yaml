@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lago-billing"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lago-billing/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Lago API key"
+      help: "API credential from your Lago developer settings."
+      helpUrl: "https://doc.getlago.com/api-reference/intro"
+  verify:
+    tool: "list_lago_bill_metrics"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://doc.getlago.com/api-reference/intro"
+    format: "openapi-3"
+    sha256: "a3cd81e41c5c784322970ce5980d8bbef092792919a6cb8eb1461d8656793c71"
+    licence: "Vendor API specification at getlago.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://doc.getlago.com/api-reference/intro"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

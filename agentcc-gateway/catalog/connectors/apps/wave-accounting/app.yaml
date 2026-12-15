@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wave-accounting"
+version: "1.0.0"
+name: "Wave Accounting"
+description: "Small business accounting and invoicing platform tracking income, expenses, and customer statements."
+vendor:
+  name: "H&R Block"
+  domains:
+    - "waveapps.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "smb"
+  - "invoicing"
+tags:
+  - "wave"
+  - "bookkeeping"
+  - "invoices"
+  - "ledger"
+docsUrl: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

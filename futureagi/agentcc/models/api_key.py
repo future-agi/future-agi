@@ -66,7 +66,10 @@ class AgentccAPIKey(BaseModel):
         ("reject", "Reject"),
     ]
     metadata_enforcement = models.CharField(
-        max_length=10, choices=METADATA_ENFORCEMENT_CHOICES, default="off"
+        max_length=10,
+        choices=METADATA_ENFORCEMENT_CHOICES,
+        default="off",
+        db_default="off",
     )
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -86,6 +89,12 @@ class AgentccAPIKey(BaseModel):
             models.Index(fields=["gateway_key_id"]),
             models.Index(fields=["key_hash"]),
             models.Index(fields=["status"]),
+            models.Index(
+                fields=["id"],
+                include=["expires_at", "key_hash"],
+                condition=models.Q(status="active", deleted=False),
+                name="agentcc_apikey_live_id_idx",
+            ),
         ]
 
     def __str__(self):

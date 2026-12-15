@@ -389,9 +389,10 @@ def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[s
     if pvc is None:
         return failed  # existingClaim: not ours to check
     rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
-    if "ReadWriteMany" not in pvc["spec"].get("accessModes", []) and rolling.get(
-        "maxSurge"
-    ) != 0:
+    if (
+        "ReadWriteMany" not in pvc["spec"].get("accessModes", [])
+        and rolling.get("maxSurge") != 0
+    ):
         failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
     annotations = pvc["metadata"].get("annotations") or {}
     if annotations.get("helm.sh/resource-policy") != "keep":
@@ -431,7 +432,9 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                 r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
             )
             if not drain:
-                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+                failed.append(
+                    f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds"
+                )
             elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
                 failed.append(
                     f"{where}: grace {grace} leaves under 10s after the preStop "
@@ -770,7 +773,9 @@ def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
         addr = values.get("FI_AUTH_REDIS_ADDR") or ""
         explicit_db = values.get("FI_AUTH_REDIS_DB")
         if explicit_db is None:
-            failed.append(f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})")
+            failed.append(
+                f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})"
+            )
             continue
         if addr.startswith(("redis://", "rediss://")):
             url_path = (urlparse(addr).path or "").lstrip("/")
@@ -960,6 +965,40 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         failed.append(
             f"{name}: the gateway and the backend do not share AGENTCC_WEBHOOK_SECRET"
         )
+    # code-executor runs only calls that carry its bearer token: every Python
+    # pod that calls it reads the token from the Secret key code-executor does,
+    # and a Secret the chart renders holds it (secrets.existingSecret aside).
+    token_refs = {}
+    for doc in workloads:
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    token_refs[doc["metadata"]["name"]] = (ref.get("name"), ref.get("key"))
+    executors = [d["metadata"]["name"] for d in workloads if component(d) == "code-executor"]
+    for executor in executors:
+        expected = token_refs.get(executor)
+        if not expected or None in expected:
+            failed.append(f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret")
+            continue
+        for doc in workloads:
+            calls = any(
+                env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc)
+            )
+            if calls and token_refs.get(doc["metadata"]["name"]) != expected:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} calls code-executor without "
+                    f"its CODE_EXECUTOR_API_TOKEN {expected}"
+                )
+    rendered = {
+        (d["metadata"]["name"], key)
+        for d in docs
+        if d["kind"] == "Secret"
+        for key in d.get("data") or {}
+    }
+    for ref in set(token_refs.values()):
+        if ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} and ref not in rendered:
+            failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
@@ -1546,9 +1585,13 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
                 failed.append(f"{render}: the collector claim {claim} does not render")
         else:
             if "emptyDir" not in data:
-                failed.append(f"{render}: the collector's data volume is not an emptyDir")
+                failed.append(
+                    f"{render}: the collector's data volume is not an emptyDir"
+                )
             if claim in pvcs:
-                failed.append(f"{render}: a collector claim renders with persistence off")
+                failed.append(
+                    f"{render}: a collector claim renders with persistence off"
+                )
             if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
                 failed.append(
                     f"{render}: the collector without a volume does not roll out with surge 1/0"
@@ -1591,6 +1634,14 @@ def check_gitops(docs: list[dict]) -> list[str]:
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} reads "
                         f"{entry['name']} from {ref}, not secrets.existingSecret"
+                    )
+                if (
+                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    and ref.get("optional") is not True
+                ):
+                    failed.append(
+                        f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
+                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
         for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
