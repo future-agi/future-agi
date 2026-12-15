@@ -23,10 +23,12 @@ import {
 import { resetTraceGridStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
+import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
 import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { paths } from "src/routes/paths";
 import TabErrorBoundary from "src/components/tab-error-boundary";
+import { OldPageMovedNotice } from "src/sections/insights-hub/MovedToInsightsNotice";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
@@ -237,10 +239,17 @@ const ObservePage = React.memo(() => {
 
       // Set config + navigate together so React batches them into one render — a
       // deferred config set left the URL naming a view while config was null.
+      if (navTo && tabKey !== activeTab) {
+        if (tabKey.startsWith("view-")) {
+          startObserveTabTimer("saved_view", viewTabType);
+        } else {
+          startObserveTabTimer(tabKey);
+        }
+      }
       setActiveViewConfig(activeConfig);
       if (navTo) navigate(navTo, { replace: true });
     },
-    [observeId, navigate, queryClient, setActiveViewConfig],
+    [observeId, navigate, queryClient, setActiveViewConfig, activeTab],
   );
 
   // Memoized styles
@@ -361,6 +370,12 @@ const ObservePage = React.memo(() => {
       <Box
         id="observe-filter-chips-slot"
         sx={{ px: 2, flexShrink: 0, bgcolor: "background.paper" }}
+      />
+
+      {/* The old Insights and Ask pages point to their Insights hub tabs. */}
+      <OldPageMovedNotice
+        segment={currentRouteSegment}
+        projectId={observeId}
       />
 
       {/* Content Section */}

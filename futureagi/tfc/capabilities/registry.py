@@ -31,8 +31,9 @@ class FeatureDefinition:
     # Two-tier gating: requires_license=True features are cloud-plan products
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
-    # license off-cloud — reserved for managed compute, the error feed, Instant
-    # eval, Insights and Topics.
+    # license off-cloud — reserved for managed compute, the error feed,
+    # Instant eval, Insights, Topics, Epoch (fix_my_agent), and Enterprise
+    # security / governance / retention / privacy features.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
@@ -203,6 +204,7 @@ FEATURE_TOPICS = FeatureDefinition(
 
 FEATURE_FIX_MY_AGENT = FeatureDefinition(
     id="fix_my_agent",
+    oss_locked=True,
     display_name="Epoch",
     oss_baseline=False,
     requires_license=True,
@@ -219,7 +221,16 @@ FEATURE_OPTIMIZATION = FeatureDefinition(
 
 FEATURE_SCIM = FeatureDefinition(
     id="scim",
+    oss_locked=True,
     display_name="SCIM",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_SAML_SSO = FeatureDefinition(
+    id="saml_sso",
+    display_name="SAML SSO",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -227,6 +238,7 @@ FEATURE_SCIM = FeatureDefinition(
 
 FEATURE_PROJECT_RBAC = FeatureDefinition(
     id="project_rbac",
+    oss_locked=True,
     display_name="Project RBAC",
     oss_baseline=False,
     requires_license=True,
@@ -235,6 +247,7 @@ FEATURE_PROJECT_RBAC = FeatureDefinition(
 
 FEATURE_CUSTOM_ROLES = FeatureDefinition(
     id="custom_roles",
+    oss_locked=True,
     display_name="Custom Roles",
     oss_baseline=False,
     requires_license=True,
@@ -243,6 +256,7 @@ FEATURE_CUSTOM_ROLES = FeatureDefinition(
 
 FEATURE_AUDIT_LOGS = FeatureDefinition(
     id="audit_logs",
+    oss_locked=True,
     display_name="Audit Logs",
     oss_baseline=False,
     requires_license=True,
@@ -251,6 +265,7 @@ FEATURE_AUDIT_LOGS = FeatureDefinition(
 
 FEATURE_DATA_MASKING = FeatureDefinition(
     id="data_masking",
+    oss_locked=True,
     display_name="Data Masking",
     oss_baseline=False,
     requires_license=True,
@@ -259,6 +274,7 @@ FEATURE_DATA_MASKING = FeatureDefinition(
 
 FEATURE_CUSTOM_BRAND = FeatureDefinition(
     id="custom_brand",
+    oss_locked=True,
     display_name="Custom Branding",
     oss_baseline=False,
     requires_license=True,
@@ -267,6 +283,7 @@ FEATURE_CUSTOM_BRAND = FeatureDefinition(
 
 FEATURE_EXTENDED_RETENTION = FeatureDefinition(
     id="extended_retention",
+    oss_locked=True,
     display_name="Extended Retention",
     oss_baseline=False,
     requires_license=True,
@@ -275,6 +292,7 @@ FEATURE_EXTENDED_RETENTION = FeatureDefinition(
 
 FEATURE_DEDICATED_SUPPORT = FeatureDefinition(
     id="dedicated_support",
+    oss_locked=True,
     display_name="Dedicated Support",
     oss_baseline=False,
     requires_license=True,
@@ -318,6 +336,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
+    FEATURE_SAML_SSO,
     FEATURE_PROJECT_RBAC,
     FEATURE_CUSTOM_ROLES,
     FEATURE_AUDIT_LOGS,
@@ -342,9 +361,10 @@ PAID_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.requires_license
 )
 
-# Paid features that stay license-gated even off-cloud (managed compute, the
-# error feed, Instant eval, Insights and Topics). Everything else in PAID_FEATURES,
-# Jev included, is free on self-hosted.
+# Paid features that stay license-gated even off-cloud (managed compute,
+# Error Feed, Instant eval, Insights, Topics, Epoch, and Enterprise security /
+# governance / retention / privacy features). Everything else in
+# PAID_FEATURES, Jev included, is free on self-hosted.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.oss_locked
 )

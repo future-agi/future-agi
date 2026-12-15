@@ -568,13 +568,7 @@ const ManageMonitorSettings = ({
                   onClick={handleAddEmail}
                   variant="contained"
                   color="primary"
-                  sx={{
-                    width: "90px",
-                    "&:disabled": {
-                      color: "common.white",
-                      backgroundColor: "action.hover",
-                    },
-                  }}
+                  sx={{ width: "90px" }}
                   disabled={isAddDisabled}
                 >
                   Add
@@ -650,20 +644,8 @@ const ManageMonitorSettings = ({
             variant="contained"
             color="primary"
             disabled={!isValid}
-            sx={{
-              "&:disabled": {
-                color: "common.white",
-                backgroundColor: "action.hover",
-              },
-            }}
           >
-            <Typography
-              variant="s1"
-              color="background.paper"
-              fontWeight={"fontWeightMedium"}
-            >
-              {updateForm ? "Update" : "Create"} Alert
-            </Typography>
+            {updateForm ? "Update" : "Create"} Alert
           </LoadingButton>
         </Box>
       </form>

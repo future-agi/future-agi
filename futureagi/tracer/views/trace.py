@@ -11,7 +11,13 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import DatabaseError, InterfaceError, models, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    OperationalError,
+    models,
+    transaction,
+)
 from django.db.models import (
     Avg,
     BooleanField,
@@ -2255,6 +2261,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             scrub_pii_in_trace_rows([row])
             serializer.save(**row)
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
@@ -2435,7 +2443,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         query = getattr(request, "validated_query_data", {})
         try:
-            trace_id = kwargs.get("pk")
+            raw_trace_id = kwargs.get("pk")
+            trace_id = raw_trace_id
+            if isinstance(raw_trace_id, str):
+                candidate = raw_trace_id.strip()
+                if len(candidate) == 32 and all(
+                    ch in "0123456789abcdefABCDEF" for ch in candidate
+                ):
+                    try:
+                        trace_id = str(UUID(hex=candidate))
+                    except ValueError:
+                        trace_id = candidate
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2510,7 +2528,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace details could not be loaded")
+            return self._gm.internal_server_error_response(
+                "Trace details could not be loaded"
+            )
 
     # Keys to strip from the list response (heavy / detail-only fields).
     _VOICE_CALL_HEAVY_KEYS = frozenset(
@@ -2960,6 +2980,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
@@ -3493,6 +3515,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
@@ -4449,9 +4473,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 eval_configs_by_project[str(selected_project_id)] = eval_configs
                 return eval_config_ids
 
+            analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            analytics = V2AnalyticsQueryService()
             detail = read_trace_detail(
-                analytics=V2AnalyticsQueryService(),
+                analytics=analytics,
                 project_ids=project_ids,
                 trace_id=str(trace_id),
                 eval_config_ids_resolver=resolve_eval_config_ids,
@@ -4469,6 +4495,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 detail,
                 eval_configs,
                 read_deadline=read_deadline,
+                analytics=analytics,
             )
         except TraceDetailNotFound:
             return self._gm.not_found("trace_id not found")
@@ -4508,13 +4535,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
 
     def _voice_call_detail_clickhouse(
-        self, request, trace_id, detail, eval_configs, *, read_deadline=None
+        self,
+        request,
+        trace_id,
+        detail,
+        eval_configs,
+        *,
+        read_deadline=None,
+        analytics=None,
     ):
         """Return heavy voice-call detail fields from ClickHouse.
 
-        ``read_deadline`` is the wall the detail read started; the recording
-        evidence read runs under what is left of it (a wall of its own where
-        none is given)."""
+        ``read_deadline`` is the wall the detail read started, and
+        ``analytics`` the service it read with. The recording evidence read
+        and its candidate probe run under what is left of that wall, the
+        probe through that service; where no wall is given, one of their own
+        starts only where a statement (the probe or the read) is sent, and
+        where no service is given, the probe gets one of its own only where
+        the trace has a stored row the detail does not serve."""
         # Eval navigation must prove its evaluated span in the exact snapshot
         # rendered below, on every load/retry. An earlier readiness read cannot
         # authorize a changed tree, and this payload omits some root ancestry.
@@ -4950,27 +4988,35 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does. A read that fails leaves the detail unavailable.
-        span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
-        evidence_strict = False
-        if getattr(detail, "has_unserved_span_rows", False):
-            key = simulation_recordings.trace_evidence_key(project_id, trace_id)
-            if read_deadline is None:
-                read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
-            try:
-                evidence = simulation_recordings.read_trace_evidence(
-                    [key],
-                    execute=simulation_recordings.evidence_execute,
-                    deadline=read_deadline,
-                )
-            except simulation_recordings.TraceEvidenceUnavailable as exc:
-                raise TraceDetailReadUnavailable(
-                    "recording_evidence_unavailable"
-                ) from exc
-            evidence_strict = key in evidence.strict
-            if not evidence_strict:
-                span_evidence = tuple(evidence.elements.get(key, ()))
+        # detail does, where the rows served, the organization or one probe
+        # of every stored row start the read (the same gate as the trace
+        # detail and the span detail, ``read_detail_trace_evidence``). Where
+        # no wall is given, one starts only where a statement, the probe or
+        # the read, is sent. A read or a probe that fails leaves the detail
+        # unavailable. A detail read that does not say whether every stored
+        # row was served is treated as one that left some unserved.
         organization = request_organization(request)
+        unserved_rows = not hasattr(detail, "has_unserved_span_rows") or bool(
+            detail.has_unserved_span_rows
+        )
+        if analytics is None and unserved_rows:
+            analytics = V2AnalyticsQueryService()
+        trace_evidence = simulation_recordings.read_detail_trace_evidence(
+            organization,
+            list(zip(gate_attributes, gate_metadata, gate_resources, strict=True)),
+            project_id,
+            trace_id,
+            unserved_rows=unserved_rows,
+            deadline=(
+                read_deadline
+                if read_deadline is not None
+                else lambda: ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            ),
+            analytics=analytics,
+            memo=simulation_recordings.request_recording_memo(request),
+        )
+        evidence_strict = trace_evidence.strict
+        span_evidence = trace_evidence.elements
         recording_gate = PageRecordingGate(
             organization,
             gate_attributes,
@@ -5513,6 +5559,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         # Phase 1: Paginated traces (light columns only — no input/output)
         bounded_page = None
+        count_result = None
         bounded_error_code = builder.bounded_filter_degraded_error_code()
         if bounded_error_code == "unsupported_filter_shape":
             raise UnsupportedFilterShapeError(
@@ -5578,23 +5625,32 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                 result.data = [by_trace[row["trace_id"]] for row in ranked]
         elif list_sort:
-            query, params = builder.build_usage_sorted_query(list_sort)
+            query, params = builder.build_usage_sorted_query(
+                list_sort, include_total=True
+            )
             result = analytics.execute_ch_query(
                 query,
                 params,
                 timeout_ms=read_deadline.remaining_ms(),
                 settings=page_read_settings,
             )
-            count_query, count_params = builder.build_usage_sorted_query(
-                list_sort, count_only=True
-            )
-            count_result = analytics.execute_ch_query(
-                count_query,
-                count_params,
-                timeout_ms=read_deadline.remaining_ms(),
-                settings=page_read_settings,
-            )
-            total_count = count_result.data[0]["total"]
+            if result.data and "_total_rows" in result.data[0]:
+                total_count = int(result.data[0]["_total_rows"])
+                for row in result.data:
+                    row.pop("_total_rows", None)
+            elif not result.data and page_number == 0:
+                total_count = 0
+            else:
+                count_query, count_params = builder.build_usage_sorted_query(
+                    list_sort, count_only=True
+                )
+                count_result = analytics.execute_ch_query(
+                    count_query,
+                    count_params,
+                    timeout_ms=read_deadline.remaining_ms(),
+                    settings=page_read_settings,
+                )
+                total_count = count_result.data[0]["total"]
         elif builder.supports_bounded_filter_scan():
             from tracer.selectors.trace_filter_reads import read_bounded_filter_page
             from tracer.services.clickhouse.query_service import QueryResult
@@ -5776,18 +5832,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
-        query_count = bounded_page.query_count if bounded_page is not None else 2
+        count_rows = count_result.data if count_result is not None else []
+        query_count = (
+            bounded_page.query_count
+            if bounded_page is not None
+            else (1 if count_result is None else 2)
+        )
         query_rows_returned = (
             bounded_page.rows_returned
             if bounded_page is not None
-            else len(result.data) + len(count_result.data or [])
+            else len(result.data) + len(count_rows or [])
         )
         query_result_payload_bytes = (
             bounded_page.result_payload_bytes
             if bounded_page is not None
             else len(
                 json.dumps(
-                    [result.data, count_result.data],
+                    [result.data, count_rows],
                     default=str,
                     ensure_ascii=False,
                     separators=(",", ":"),
@@ -8353,7 +8414,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         response = {
             "column_config": column_config,
             "metadata": metadata,
-            "table": table_data,
+            "table": _sanitize_nonfinite_floats(table_data),
         }
 
         return self._gm.success_response(response)

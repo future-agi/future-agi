@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "tawk-to"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tawk-to/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "tawk.to API key"
+      help: "API credential from your tawk.to developer settings."
+      helpUrl: "https://developer.tawk.to/"
+  verify:
+    tool: "list_tawk_properties"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.tawk.to/"
+    format: "openapi-3"
+    sha256: "868a64c6a8ab367bb186bf6fdadf4e80c69c29c5af5484eb15d498c451204cab"
+    licence: "Vendor API specification at tawk.to"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.tawk.to/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

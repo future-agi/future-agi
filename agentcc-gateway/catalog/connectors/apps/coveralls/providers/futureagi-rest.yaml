@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "coveralls"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/coveralls/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "Coveralls API key"
+      help: "API credential from your Coveralls developer settings."
+      helpUrl: "https://docs.coveralls.io/api-introduction"
+  verify:
+    tool: "list_cov_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.coveralls.io/api-introduction"
+    format: "openapi-3"
+    sha256: "9cdb704bb067e80952bb373d4331ca590df9b0d8728d2940533047d7afd73585"
+    licence: "Vendor API specification at coveralls.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.coveralls.io/api-introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

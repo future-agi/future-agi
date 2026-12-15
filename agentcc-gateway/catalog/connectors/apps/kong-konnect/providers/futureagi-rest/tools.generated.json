@@ -1,0 +1,790 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.konghq.com/konnect/api/",
+    "sha256": "439166fa37e99ace2dd546103b3addfc965fd51b96a640f5ac9b9ab04a0ed9f6"
+  },
+  "tools": [
+    {
+      "name": "list_kong_control_planes",
+      "title": "List Kong Konnect kong control planes",
+      "description": "Retrieve a paginated list of kong control planes from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kong control planes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kong_control_plane",
+      "title": "Get Kong Konnect kong control plane",
+      "description": "Fetch full details for one Kong Konnect kong control plane by cp_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Kong Konnect kong control plane identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kong_control_plane",
+      "title": "Create Kong Konnect kong control plane",
+      "description": "Create a new kong control plane record in Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/control-planes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Control plane name"
+          },
+          "cluster_type": {
+            "type": "string",
+            "description": "CLUSTER_TYPE_HYBRID or SERVERLESS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "name",
+          "cluster_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kong_control_plane",
+      "title": "Update Kong Konnect kong control plane",
+      "description": "Update fields on an existing Kong Konnect kong control plane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/control-planes/{cp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Kong Konnect kong control plane identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Control plane name"
+          },
+          "cluster_type": {
+            "type": "string",
+            "description": "CLUSTER_TYPE_HYBRID or SERVERLESS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kong_control_plane",
+      "title": "Delete Kong Konnect kong control plane",
+      "description": "Permanently delete a kong control plane from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/control-planes/{cp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Kong Konnect kong control plane identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kong_services",
+      "title": "List Kong Konnect kong services",
+      "description": "Retrieve a paginated list of kong services from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kong services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kong_service",
+      "title": "Get Kong Konnect kong service",
+      "description": "Fetch full details for one Kong Konnect kong service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Kong Konnect kong service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kong_service",
+      "title": "Create Kong Konnect kong service",
+      "description": "Create a new kong service record in Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/control-planes/{cp_id}/core-entities/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Upstream service name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Upstream target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kong_service",
+      "title": "Update Kong Konnect kong service",
+      "description": "Update fields on an existing Kong Konnect kong service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/control-planes/{cp_id}/core-entities/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Kong Konnect kong service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Upstream service name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Upstream target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kong_service",
+      "title": "Delete Kong Konnect kong service",
+      "description": "Permanently delete a kong service from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/control-planes/{cp_id}/core-entities/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Kong Konnect kong service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kong_routes",
+      "title": "List Kong Konnect kong routes",
+      "description": "Retrieve a paginated list of kong routes from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kong routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kong_route",
+      "title": "Get Kong Konnect kong route",
+      "description": "Fetch full details for one Kong Konnect kong route by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Kong Konnect kong route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kong_route",
+      "title": "Create Kong Konnect kong route",
+      "description": "Create a new kong route record in Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/control-planes/{cp_id}/core-entities/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Route name"
+          },
+          "paths": {
+            "type": "array",
+            "description": "Matched URI paths",
+            "items": {
+              "type": "string"
+            }
+          },
+          "service": {
+            "type": "object",
+            "description": "Target service ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "name",
+          "paths",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kong_route",
+      "title": "Delete Kong Konnect kong route",
+      "description": "Permanently delete a kong route from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/control-planes/{cp_id}/core-entities/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Kong Konnect kong route identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kong_plugins",
+      "title": "List Kong Konnect kong plugins",
+      "description": "Retrieve a paginated list of kong plugins from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/plugins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kong plugins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kong_plugin",
+      "title": "Get Kong Konnect kong plugin",
+      "description": "Fetch full details for one Kong Konnect kong plugin by plugin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/core-entities/plugins/{plugin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "plugin_id": {
+            "type": "string",
+            "description": "Kong Konnect kong plugin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "plugin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kong_plugin",
+      "title": "Create Kong Konnect kong plugin",
+      "description": "Create a new kong plugin record in Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/control-planes/{cp_id}/core-entities/plugins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Plugin name (e.g. rate-limiting)"
+          },
+          "config": {
+            "type": "object",
+            "description": "Plugin settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "name",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kong_plugin",
+      "title": "Delete Kong Konnect kong plugin",
+      "description": "Permanently delete a kong plugin from Kong Konnect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/control-planes/{cp_id}/core-entities/plugins/{plugin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          },
+          "plugin_id": {
+            "type": "string",
+            "description": "Kong Konnect kong plugin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id",
+          "plugin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kong_dp_nodes",
+      "title": "List Kong data plane nodes",
+      "description": "Inspect connected gateway runtime nodes, versions, and config sync hash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/control-planes/{cp_id}/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cp_id": {
+            "type": "string",
+            "description": "Control plane UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "cp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_kong_portal_api",
+      "title": "Publish API to Kong Dev Portal",
+      "description": "Publish an OpenAPI product version onto a Kong Konnect Developer Portal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api-products/{product_id}/product-versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "API product UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Version label"
+          },
+          "publish_status": {
+            "type": "string",
+            "description": "published or unpublished"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.api.konghq.com",
+        "required": [
+          "product_id",
+          "name",
+          "publish_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

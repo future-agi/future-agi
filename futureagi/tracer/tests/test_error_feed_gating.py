@@ -138,7 +138,7 @@ class TestTwoTierGating:
 
     @pytest.mark.parametrize(
         "feature",
-        ["optimization", "scim", "custom_roles", "synthetic_data", "jev_models"],
+        ["optimization", "synthetic_data", "jev_models", "scenarios"],
     )
     def test_unlocked_paid_features_open_on_oss(self, feature):
         _configure_oss()
@@ -158,6 +158,15 @@ class TestTwoTierGating:
             "instant_eval",
             "insights",
             "topics",
+            "fix_my_agent",
+            "audit_logs",
+            "scim",
+            "project_rbac",
+            "custom_roles",
+            "data_masking",
+            "extended_retention",
+            "custom_brand",
+            "dedicated_support",
         ],
     )
     def test_locked_features_deny_on_oss(self, feature):
@@ -168,10 +177,12 @@ class TestTwoTierGating:
     def test_locked_set_is_exactly_the_reserved_features(self):
         from tfc.capabilities.registry import OSS_LOCKED_FEATURES, PAID_FEATURES
 
-        # Jev is Community (open off-cloud); Instant eval and Insights are
-        # Enterprise-only like the error feed. Topics is entitled as part of
-        # Insights, so it is Enterprise-only too: unlocked, it would run free
-        # off-cloud while the Insights grant that opens it stays locked.
+        # Jev is Community (open off-cloud); Error Feed, Instant eval,
+        # Insights, Epoch, managed AI, and Enterprise security/governance/
+        # privacy/retention features are Enterprise-only off-cloud. Topics is
+        # entitled as part of Insights, so it is Enterprise-only too: unlocked,
+        # it would run free off-cloud while the Insights grant that opens it
+        # stays locked.
         assert OSS_LOCKED_FEATURES == frozenset(
             {
                 "falcon_ai",
@@ -181,6 +192,15 @@ class TestTwoTierGating:
                 "instant_eval",
                 "insights",
                 "topics",
+                "fix_my_agent",
+                "audit_logs",
+                "scim",
+                "project_rbac",
+                "custom_roles",
+                "data_masking",
+                "extended_retention",
+                "custom_brand",
+                "dedicated_support",
             }
         )
         assert OSS_LOCKED_FEATURES <= PAID_FEATURES

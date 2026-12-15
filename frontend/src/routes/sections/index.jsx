@@ -2,7 +2,8 @@ import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
-import { Navigate, useRoutes } from "react-router-dom";
+import { Navigate, useLocation, useRoutes } from "react-router-dom";
+import * as Sentry from "@sentry/react";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
@@ -20,16 +21,36 @@ import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
+// Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
+// on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
+// have run, and main.jsx imports this module before calling it.
+let useSentryRoutes;
+
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
 
+function ConsoleAliasRedirect() {
+  const location = useLocation();
+  const suffix = location.pathname.replace(/^\/console/, "");
+  return (
+    <Navigate
+      to={{
+        pathname: `/dashboard/console${suffix}`,
+        search: location.search,
+        hash: location.hash,
+      }}
+      replace
+    />
+  );
+}
+
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user } = useAuthContext();
+  const { user, authenticated } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const {
     isOSS,
@@ -50,8 +71,14 @@ export default function Router() {
   registerPreloadRoutes(dashboardRoutesArray);
 
   // Confirmed read required, or a failed probe sends cloud users to /setup.
+  // Signed-in users already completed authentication and must go to the app.
   let rootTarget = postLoginPath;
-  if (isDeploymentModeConfirmed && isOSS && !isValidationDone()) {
+  if (
+    !authenticated &&
+    isDeploymentModeConfirmed &&
+    isOSS &&
+    !isValidationDone()
+  ) {
     rootTarget = paths.ossSetup;
   }
 
@@ -74,6 +101,18 @@ export default function Router() {
       {
         path: "/sos",
         element: <SOSLoginPage />,
+      },
+      {
+        path: "/setup-org",
+        element: <Navigate to={paths.auth.jwt.setup_org} replace />,
+      },
+      {
+        path: "/console",
+        element: <ConsoleAliasRedirect />,
+      },
+      {
+        path: "/console/*",
+        element: <ConsoleAliasRedirect />,
       },
 
       // MCP OAuth consent (standalone, no dashboard layout, requires auth)
@@ -112,7 +151,8 @@ export default function Router() {
     ],
     [rootTarget, dashboardRoutesArray],
   );
-  const element = useRoutes(routes);
+  useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
+  const element = useSentryRoutes(routes);
 
   // Publish exactly the tree useRoutes committed, before passive redirects.
   // Abandoned renders and the provisional deployment-mode tree never start GA.

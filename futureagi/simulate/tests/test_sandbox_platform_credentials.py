@@ -83,6 +83,10 @@ SENTINELS = {
     # Never in any sandbox, on any deployment.
     "FI_API_KEY": "sentinel-fi-api-key",
     "FI_SECRET_KEY": "sentinel-fi-secret-key",
+    "HARNESS_OBSERVABILITY_API_KEY": "sentinel-harness-obs-api-key",
+    "HARNESS_OBSERVABILITY_SECRET_KEY": "sentinel-harness-obs-secret-key",
+    "HARNESS_PLATFORM_API_KEY": "sentinel-harness-platform-api-key",
+    "HARNESS_PLATFORM_SECRET_KEY": "sentinel-harness-platform-secret-key",
     "INTERNAL_API_SECRET": "sentinel-internal-api-secret",
     # Never in a sandbox on a hosted deployment; see NEVER_HOSTED.
     "AGENTCC_INTERNAL_API_KEY": "sentinel-agentcc-internal-api-key",
@@ -98,7 +102,15 @@ SENTINELS = {
     "AGENTCC_HARNESS_API_KEY": "sentinel-agentcc-harness-api-key",
 }
 # Never in any sandbox, on any deployment.
-NEVER = ("FI_API_KEY", "FI_SECRET_KEY", "INTERNAL_API_SECRET")
+NEVER = (
+    "FI_API_KEY",
+    "FI_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_PLATFORM_API_KEY",
+    "HARNESS_PLATFORM_SECRET_KEY",
+    "INTERNAL_API_SECRET",
+)
 # Never in a sandbox on a hosted deployment (CLOUD_DEPLOYMENT set). With it unset a
 # sandbox may still fall back to the internal key; see
 # test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key.
@@ -292,6 +304,10 @@ class _Files:
     def download_file(self, path, timeout=None):
         del path, timeout
         return self.download
+
+    def download_file_stream(self, path, timeout=None):
+        del path, timeout
+        yield self.download
 
 
 class _Process:
@@ -519,21 +535,19 @@ def test_a_hosted_sandbox_never_gets_the_internal_gateway_key(monkeypatch):
 
 
 @pytest.mark.parametrize("deployment", [""], ids=_deployment_id)
-def test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key(
+def test_a_self_hosted_sandbox_refuses_to_fall_back_to_the_internal_key(
     settings, monkeypatch, deployment
 ):
-    # INTERIM: with CLOUD_DEPLOYMENT unset and no harness key, a sandbox still gets
-    # the internal key as its gateway key. The fallback is removed together with
-    # per-attempt gateway keys; this test then flips to a refusal, as on a hosted
-    # deployment.
+    # Even when CLOUD_DEPLOYMENT is unset, a sandbox must never receive
+    # AGENTCC_INTERNAL_API_KEY; without AGENTCC_HARNESS_API_KEY it refuses.
     settings.CLOUD_DEPLOYMENT = deployment
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as refused:
+        _platform_simulator_material()
 
-    internal = SENTINELS["AGENTCC_INTERNAL_API_KEY"]
-    assert values["AGENTCC_API_KEY"] == internal
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == internal
+    assert refused.value.code == "agentcc_not_configured"
+    assert SENTINELS["AGENTCC_INTERNAL_API_KEY"] not in str(refused.value)
 
 
 @pytest.mark.parametrize("kind", sorted(_AGENTS))
@@ -1062,7 +1076,14 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
 def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
-    client = _Client(handed, _Sandbox(handed, download=archives.pack_archive(files)))
+
+    def read_whole(path, timeout=None):
+        raise AssertionError(f"{path} read whole")
+
+    sandbox = _Sandbox(handed, download=archives.pack_archive(files))
+    # The guest decides the additions' size, so the writer only streams them.
+    sandbox.fs.download_file = read_whole
+    client = _Client(handed, sandbox)
     monkeypatch.setattr(
         hosted_harness_gateway,
         "HostedHarnessGateway",

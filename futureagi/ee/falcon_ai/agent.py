@@ -4,6 +4,7 @@ import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from contextlib import aclosing
 from typing import Any
 
 import structlog
@@ -11,17 +12,19 @@ from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
+from ee.falcon_ai._compat import acts_in_organization
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
+    drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
-from tfc.middleware.workspace_context import workspace_context
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +52,41 @@ def _extract_primary_entity_id(result_text: str) -> str | None:
     return match.group(1) if match else None
 
 
+class _MalformedToolArgumentsError(ValueError):
+    """Streamed tool-call arguments did not decode to a JSON object."""
+
+
+def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
+    """Parse streamed tool-call arguments into a JSON object.
+
+    Empty arguments (for parameterless tools) return ``{}``. Any malformed
+    JSON or non-object JSON value raises ``_MalformedToolArgumentsError``
+    instead of coercing to ``{}`` so defaulted parameters cannot run
+    unintended actions.
+    """
+    if raw_arguments is None or raw_arguments == "":
+        return {}
+    if not isinstance(raw_arguments, str):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object. "
+            "Please resend the complete JSON object."
+        )
+    try:
+        parsed = json.loads(raw_arguments)
+    except json.JSONDecodeError as e:
+        raise _MalformedToolArgumentsError(
+            f"Invalid JSON in tool arguments ({e.msg} at position {e.pos}). "
+            "Please resend the complete JSON object."
+        ) from e
+    if not isinstance(parsed, dict):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object, "
+            f"got {type(parsed).__name__}. "
+            "Please resend the complete JSON object."
+        )
+    return parsed
+
+
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
     # The token budget warning (at 80% of MAX_TURN_TOKENS) is the real stopping mechanism.
@@ -71,10 +109,12 @@ class AgentLoop:
         # Set once the check refuses a tool call: the reply ends there, with no
         # further model call.
         self.workspace_ended = False
+        self.model_used = ""
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []
+        self._all_tools: list[Any] = []
         self.mode = "general"
         self.total_input_tokens = 0
         self.total_output_tokens = 0
@@ -82,7 +122,6 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
-        self.model_used = ""
         # Text of the last turn alone; ``partial_content`` joins all turns.
         self.final_turn_content = ""
         self.partial_tool_calls = []
@@ -137,6 +176,7 @@ class AgentLoop:
         or when the user cannot access it.
         """
         from ee.falcon_ai.models import FalconMemory
+        from ee.falcon_ai.tool_scope import authenticated_tool_scope
 
         user = self.tool_context.user
         workspace = self.tool_context.workspace
@@ -145,11 +185,12 @@ class AgentLoop:
                 return []
             if not user.can_access_workspace(workspace):
                 return []
-            memories = FalconMemory.no_workspace_objects.filter(
-                organization=self.tool_context.organization,
-                workspace=workspace,
-            ).values("key", "value")[:20]
-            return list(memories)
+            with authenticated_tool_scope(self.tool_context):
+                memories = FalconMemory.objects.filter(
+                    organization=self.tool_context.organization,
+                    workspace=workspace,
+                ).values("key", "value")[:20]
+                return list(memories)
         except Exception:
             return []
 
@@ -158,10 +199,12 @@ class AgentLoop:
         """Load MCP connector tools (sync, called via database_sync_to_async)."""
         from ee.falcon_ai.mcp_tools import load_mcp_tools
 
-        return load_mcp_tools(
-            organization=self.tool_context.organization,
-            workspace=self.tool_context.workspace,
-        )
+        with authenticated_tool_scope(self.tool_context):
+            return load_mcp_tools(
+                organization=self.tool_context.organization,
+                workspace=self.tool_context.workspace,
+                user=self.tool_context.user,
+            )
 
     async def _load_mcp_tools(self):
         """Load external MCP connector tools for this org/workspace."""
@@ -187,6 +230,42 @@ class AgentLoop:
         one_time_callback=None,
         pending_updates=None,
     ):
+        from ee.falcon_ai._compat import analysis_transport_scope
+
+        guard = getattr(self.tool_context, "background_analysis", None)
+        with analysis_transport_scope(guard):
+            return await self._run(
+                user_message,
+                history_messages,
+                send_callback,
+                context_page,
+                context_info,
+                file_images,
+                precontent_blocks,
+                skill,
+                system_prompt_override,
+                tools_override,
+                raise_on_stream_error=raise_on_stream_error,
+                one_time_callback=one_time_callback,
+                pending_updates=pending_updates,
+            )
+
+    async def _run(
+        self,
+        user_message,
+        history_messages,
+        send_callback,
+        context_page="",
+        context_info=None,
+        file_images=None,
+        precontent_blocks=None,
+        skill=None,
+        system_prompt_override=None,
+        tools_override=None,
+        raise_on_stream_error: bool = False,
+        one_time_callback=None,
+        pending_updates=None,
+    ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
@@ -196,16 +275,21 @@ class AgentLoop:
                 the returned tool call log. Without it the text is dropped.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
-            raise_on_stream_error: Evaluation callers propagate failures instead of
-                returning partial content. Chat keeps its error callback behavior.
-            tools_override: If provided, only these tools may run. An empty list
-                permits no tool calls.
+            tools_override: If provided, replaces the mode-detected tools list.
+                Used by AgentEvaluator to restrict available tools.
         """
 
+        from ee.falcon_ai._compat import current_guard
+
+        background_guard = (
+            getattr(self.tool_context, "background_analysis", None) or current_guard()
+        )
+        if background_guard is not None:
+            self.tool_context = await background_guard.checkpoint()
         self.tool_context.require_foreground_execution()
 
-        # 0. Cluster-RCA delegation. Without a tool override, the cluster-rca skill
-        # hands the first turn to the dedicated cluster-analysis agent: it streams
+        # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
+        # first turn, hand off to the dedicated cluster-analysis agent: it streams
         # its own investigation over this socket and caches the synthesis. Falcon
         # answers the follow-up turns (which arrive without the skill) against that
         # synthesis. Falls through to the normal loop if no cluster is in context.
@@ -216,7 +300,8 @@ class AgentLoop:
             m.get("role") == "assistant" for m in (history_messages or [])
         )
         if (
-            tools_override is None
+            background_guard is None
+            and tools_override is None
             and skill is not None
             and getattr(skill, "slug", None) == "cluster-rca"
             and _is_first_turn
@@ -237,13 +322,24 @@ class AgentLoop:
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
-        if tools_override is not None:
-            self.tools = list(tools_override)
-        else:
-            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
+        # Plan verdicts for tools the model calls by name, kept for this run only.
+        self._entitlement_verdicts: dict[str, bool] = {}
+        if background_guard is not None:
+            from ee.falcon_ai._compat import background_tools
 
-        # 1b. Load external MCP connector tools (skip when tools are overridden)
-        if tools_override is None:
+            # Neither a mode, a skill nor tools_override may broaden this job.
+            self.tools = list(background_tools(tool_registry, self.tool_context))
+        elif tools_override is not None:
+            self.tools = tools_override
+        else:
+            # Entitlement checks may query the database, so run them off the loop.
+            self.tools = await database_sync_to_async(drop_unentitled_tools)(
+                load_tools_for_mode(self.mode, active_skill=skill),
+                self.tool_context.organization,
+            )
+
+        # Background analysis never discovers connectors or acquires OAuth state.
+        if tools_override is None and background_guard is None:
             mcp_tools = await self._load_mcp_tools()
             if mcp_tools:
                 seen = {t.name for t in self.tools}
@@ -256,7 +352,8 @@ class AgentLoop:
         # Tier 1: Always-loaded tools — sent to API in every request
         # Tier 2: Deferred tools — only names in system prompt, loaded via tool_search
         total_tools_available = len(self.tools)
-        self._all_tools = list(self.tools)  # Keep full list for tool_search
+        if background_guard is None:
+            self._all_tools = list(self.tools)  # Interactive tool_search only
 
         # Extract recent tool names for continuity
         recent_tool_names = set()
@@ -266,9 +363,10 @@ class AgentLoop:
                     recent_tool_names.add(tc["tool_name"])
 
         # Filter to ~40 active tools (sent to API with full schemas)
-        self.tools = filter_tools_for_message(
-            self.tools, user_message, recent_tool_names, max_tools=40
-        )
+        if background_guard is None:
+            self.tools = filter_tools_for_message(
+                self.tools, user_message, recent_tool_names, max_tools=40
+            )
         self._cached_openai_tools = None
 
         # Send mode_detected event
@@ -354,11 +452,14 @@ class AgentLoop:
         full_content = ""
         all_tool_calls_log = []
         completion_card = None
+        model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
+            if background_guard is not None:
+                self.tool_context = await background_guard.checkpoint()
             # Force wrap-up when approaching the limit
             # Token-budget-based warning — more natural than iteration count
             turn_tokens = self.total_input_tokens + self.total_output_tokens
@@ -424,70 +525,77 @@ class AgentLoop:
                 )
 
             try:
-                async for chunk in self.llm_client.stream_with_retry(
-                    messages, openai_tools if openai_tools else None
-                ):
-                    self.model_used = chunk.get("model") or self.model_used
-                    choices = chunk.get("choices", [])
-                    if not choices:
-                        # Track token usage from chunk
+                # Close the stream in this task on any early exit.
+                async with aclosing(
+                    self.llm_client.stream_with_retry(
+                        messages, openai_tools if openai_tools else None
+                    )
+                ) as stream:
+                    async for chunk in stream:
+                        choices = chunk.get("choices", [])
+                        if not choices:
+                            # Track token usage from chunk
+                            usage = chunk.get("usage")
+                            if usage:
+                                self.total_input_tokens += usage.get("prompt_tokens", 0)
+                                self.total_output_tokens += usage.get(
+                                    "completion_tokens", 0
+                                )
+                            continue
+                        delta = choices[0].get("delta", {})
+                        finish_reason = choices[0].get("finish_reason")
+                        model_used = chunk.get("model", model_used)
+                        self.model_used = model_used
+
+                        # Track usage if present in chunk
                         usage = chunk.get("usage")
                         if usage:
                             self.total_input_tokens += usage.get("prompt_tokens", 0)
                             self.total_output_tokens += usage.get(
                                 "completion_tokens", 0
                             )
-                        continue
-                    delta = choices[0].get("delta", {})
-                    finish_reason = choices[0].get("finish_reason")
 
-                    # Track usage if present in chunk
-                    usage = chunk.get("usage")
-                    if usage:
-                        self.total_input_tokens += usage.get("prompt_tokens", 0)
-                        self.total_output_tokens += usage.get("completion_tokens", 0)
-
-                    # Handle text content
-                    if delta.get("content"):
-                        text = delta["content"]
-                        current_content += text
-                        await send_callback(
-                            {
-                                "type": "text_delta",
-                                "data": {
-                                    "delta": text,
-                                    "message_id": assistant_message_id,
-                                },
-                            }
-                        )
-
-                    # Handle tool calls
-                    if delta.get("tool_calls"):
-                        for tc in delta["tool_calls"]:
-                            idx = tc.get("index", 0)
-                            if idx not in tool_calls_accumulator:
-                                tool_calls_accumulator[idx] = {
-                                    "id": tc.get("id", ""),
-                                    "name": "",
-                                    "arguments": "",
+                        # Handle text content
+                        if delta.get("content"):
+                            text = delta["content"]
+                            current_content += text
+                            await send_callback(
+                                {
+                                    "type": "text_delta",
+                                    "data": {
+                                        "delta": text,
+                                        "message_id": assistant_message_id,
+                                    },
                                 }
-                            if tc.get("function", {}).get("name"):
-                                tool_calls_accumulator[idx]["name"] = tc["function"][
-                                    "name"
-                                ]
-                            if tc.get("function", {}).get("arguments"):
-                                tool_calls_accumulator[idx]["arguments"] += tc[
-                                    "function"
-                                ]["arguments"]
+                            )
 
-                    # Drain trailing usage chunks before starting tool execution.
-                    if finish_reason == "tool_calls":
-                        continue
-                    # stop / end_turn / max_tokens — continue draining
-                    # the stream so we capture the trailing usage chunk
-                    # (sent by stream_options.include_usage).
-                    if finish_reason in ("stop", "end_turn", "max_tokens"):
-                        continue
+                        # Handle tool calls
+                        if delta.get("tool_calls"):
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_accumulator:
+                                    tool_calls_accumulator[idx] = {
+                                        "id": tc.get("id", ""),
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                if tc.get("function", {}).get("name"):
+                                    tool_calls_accumulator[idx]["name"] = tc[
+                                        "function"
+                                    ]["name"]
+                                if tc.get("function", {}).get("arguments"):
+                                    tool_calls_accumulator[idx]["arguments"] += tc[
+                                        "function"
+                                    ]["arguments"]
+
+                        # Drain trailing usage chunks before starting tool execution.
+                        if finish_reason == "tool_calls":
+                            continue
+                        # stop / end_turn / max_tokens — continue draining
+                        # the stream so we capture the trailing usage chunk
+                        # (sent by stream_options.include_usage).
+                        if finish_reason in ("stop", "end_turn", "max_tokens"):
+                            continue
             except ManagedServiceError:
                 raise
             except Exception as e:
@@ -516,6 +624,8 @@ class AgentLoop:
                 )
                 break
 
+            if background_guard is not None:
+                self.tool_context = await background_guard.checkpoint()
             full_content += current_content
             self.partial_content = full_content
             self.final_turn_content = current_content
@@ -553,26 +663,69 @@ class AgentLoop:
             # Execute tool calls in parallel
             tool_call_items = list(tool_calls_accumulator.items())
             tool_executions = []
+            malformed_calls: list[dict[str, Any]] = []
 
             for idx, tc in tool_call_items:
                 tool_name = tc["name"]
                 try:
-                    args = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                except json.JSONDecodeError:
-                    args = {}
-
-                # With an override, both active and deferred tools come from
-                # the caller. Only ordinary runs consult the shared registry.
-                tool = tool_registry.get(tool_name) if tools_override is None else None
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
-                    tool = next((t for t in self.tools if t.name == tool_name), None)
-                # Deferred tool loading: if not in active tools, check full list
-                if not tool and hasattr(self, "_all_tools"):
-                    tool = next(
-                        (t for t in self._all_tools if t.name == tool_name), None
+                    args = _parse_tool_arguments(tc["arguments"])
+                except _MalformedToolArgumentsError as e:
+                    error_text = str(e)
+                    logger.warning(
+                        "falcon_malformed_tool_arguments",
+                        tool=tool_name,
+                        error=error_text,
                     )
-                    if tool:
+                    malformed_calls.append(
+                        {
+                            "idx": idx,
+                            "tc": tc,
+                            "tool_name": tool_name,
+                            "error": error_text,
+                        }
+                    )
+                    continue
+
+                unentitled_or_unknown = False
+                if tools_override is not None:
+                    # With an override, both active and deferred tools come from
+                    # the caller's allowlist (never the global tool_registry).
+                    tool = next((t for t in self.tools if t.name == tool_name), None)
+                    if (
+                        background_guard is None
+                        and not tool
+                        and hasattr(self, "_all_tools")
+                    ):
+                        tool = next(
+                            (t for t in self._all_tools if t.name == tool_name), None
+                        )
+                        if tool:
+                            self.tools.append(tool)
+                            self._cached_openai_tools = None
+                else:
+                    # Resolve tool calls strictly from this turn's allowed active
+                    # and deferred tools (the current mode), never from the global
+                    # registry, so calls outside the allowlist cannot run.
+                    tool = next((t for t in self.tools if t.name == tool_name), None)
+                    # Deferred tool loading: if not in active tools, check full list
+                    deferred = False
+                    if (
+                        background_guard is None
+                        and not tool
+                        and hasattr(self, "_all_tools")
+                    ):
+                        tool = next(
+                            (t for t in self._all_tools if t.name == tool_name), None
+                        )
+                        deferred = tool is not None
+                    if tool and not await self._entitled(tool):
+                        tool = None
+                        unentitled_or_unknown = True
+                    elif not tool:
+                        reg_tool = tool_registry.get(tool_name)
+                        if reg_tool is None or not await self._entitled(reg_tool):
+                            unentitled_or_unknown = True
+                    if tool and deferred:
                         # Auto-load the deferred tool into active list
                         self.tools.append(tool)
                         self._cached_openai_tools = None
@@ -583,6 +736,54 @@ class AgentLoop:
                         "tool_name": tool_name,
                         "tool": tool,
                         "args": args,
+                        "unentitled_or_unknown": unentitled_or_unknown,
+                    }
+                )
+
+            # Reject malformed tool calls before queuing or dispatching tools
+            iteration_errors = 0
+            for bad_call in malformed_calls:
+                tool_call_counter += 1
+                call_id = f"tc_{tool_call_counter}"
+                step = tool_call_counter
+                error_text = bad_call["error"]
+                iteration_errors += 1
+                result_summary = self._build_result_summary(
+                    bad_call["tool_name"], error_text, True
+                )
+                await send_callback(
+                    {
+                        "type": "tool_call_result",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "call_id": call_id,
+                            "tool_name": bad_call["tool_name"],
+                            "status": "error",
+                            "result_summary": result_summary,
+                            "result_full": error_text[:2000],
+                            "step": step,
+                        },
+                    }
+                )
+                all_tool_calls_log.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": bad_call["tool_name"],
+                        "tool_description": f"Execute {bad_call['tool_name']}",
+                        "params": {},
+                        "status": "error",
+                        "result_summary": result_summary,
+                        "result_full": error_text[:2000],
+                        "step": step,
+                    }
+                )
+                content_for_llm = self._clean_error_message(error_text)
+                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": bad_call["tc"]["id"],
+                        "content": truncated_result,
                     }
                 )
 
@@ -614,6 +815,8 @@ class AgentLoop:
 
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
+                if background_guard is not None:
+                    self.tool_context = await background_guard.checkpoint()
                 if exec_info["tool"]:
                     refusal = await self._workspace_refusal()
                     if refusal is not None:
@@ -621,10 +824,13 @@ class AgentLoop:
                         return refusal.content, True
                     try:
                         tool = exec_info["tool"]
+                        from ee.falcon_ai._compat import background_tool_denial
+
+                        denial = background_tool_denial(tool, self.tool_context)
+                        if denial is not None:
+                            return denial.content, denial.is_error
                         # MCP tools: use async path directly (no thread pool blocking)
                         if hasattr(tool, "async_execute"):
-                            from ai_tools.base import ToolResult as _TR
-
                             try:
                                 params = tool.input_model.model_validate(
                                     exec_info["args"] or {}
@@ -641,7 +847,7 @@ class AgentLoop:
                                 self._execute_tool(tool, exec_info["args"]),
                                 timeout=30,
                             )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         return (
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
@@ -660,21 +866,34 @@ class AgentLoop:
                     )
                     return refusal.content, refusal.is_error
                 else:
-                    # Suggest similar tools to help the model self-correct
+                    # Suggest similar tools from the current mode to help the
+                    # model self-correct.
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
-                    hint = f"Tool '{exec_info['tool_name']}' not found."
+                    if exec_info.get("unentitled_or_unknown"):
+                        hint = f"Tool '{exec_info['tool_name']}' not found."
+                    else:
+                        hint = (
+                            f"Tool '{exec_info['tool_name']}' is not available in "
+                            f"'{self.mode}' mode."
+                        )
                     if suggestions:
                         hint += f" Did you mean: {', '.join(suggestions)}?"
                     return hint, True
 
-            results = await asyncio.gather(
-                *[_run_tool(ei) for ei in tool_executions],
-                return_exceptions=True,
-            )
+            if background_guard is not None:
+                # A revoked background job must not launch remaining siblings or
+                # feed a terminal authorization outcome back to the model.
+                results = []
+                for ei in tool_executions:
+                    results.append(await _run_tool(ei))
+            else:
+                results = await asyncio.gather(
+                    *[_run_tool(ei) for ei in tool_executions],
+                    return_exceptions=True,
+                )
 
             # Process results and send tool_call_result events
-            iteration_errors = 0
-            for exec_info, result in zip(tool_executions, results):
+            for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(
                         "tool_execution_exception",
@@ -800,7 +1019,7 @@ class AgentLoop:
                 break
 
             # Self-correction: track consecutive errors
-            if iteration_errors == len(tool_executions):
+            if iteration_errors == len(tool_call_items):
                 consecutive_errors += 1
             else:
                 consecutive_errors = 0
@@ -894,7 +1113,7 @@ class AgentLoop:
             "content": full_content,
             "tool_calls": all_tool_calls_log,
             "completion_card": completion_card,
-            "model_used": self.model_used,
+            "model_used": model_used,
             "mode": self.mode,
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
@@ -925,19 +1144,22 @@ class AgentLoop:
                 },
             ]
             title_parts = []
-            async for chunk in self.llm_client.stream_with_retry(
-                title_messages, tools=None, max_retries=1
-            ):
-                usage = chunk.get("usage")
-                if usage:
-                    self.total_input_tokens += usage.get("prompt_tokens", 0)
-                    self.total_output_tokens += usage.get("completion_tokens", 0)
+            async with aclosing(
+                self.llm_client.stream_with_retry(
+                    title_messages, tools=None, max_retries=1
+                )
+            ) as stream:
+                async for chunk in stream:
+                    usage = chunk.get("usage")
+                    if usage:
+                        self.total_input_tokens += usage.get("prompt_tokens", 0)
+                        self.total_output_tokens += usage.get("completion_tokens", 0)
 
-                choices = chunk.get("choices", [])
-                if choices:
-                    delta = choices[0].get("delta", {})
-                    if delta.get("content"):
-                        title_parts.append(delta["content"])
+                    choices = chunk.get("choices", [])
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        if delta.get("content"):
+                            title_parts.append(delta["content"])
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:
@@ -1043,21 +1265,153 @@ class AgentLoop:
             "Access denied to this workspace", error_code="PERMISSION_DENIED"
         )
 
+    async def _entitled(self, tool) -> bool:
+        """Whether the plan covers a tool the model called by name.
+
+        The load step's check on this one tool, off the event loop as there.
+        The verdict is kept by tool name for the rest of the run.
+        """
+        if tool.name not in self._entitlement_verdicts:
+            kept = await database_sync_to_async(drop_unentitled_tools)(
+                [tool], self.tool_context.organization
+            )
+            self._entitlement_verdicts[tool.name] = bool(kept)
+        return self._entitlement_verdicts[tool.name]
+
     @database_sync_to_async
     def _execute_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
-        try:
-            with workspace_context(
-                self.tool_context.workspace,
-                organization=self.tool_context.organization,
-                user=self.tool_context.user,
-            ):
-                return tool.run(params, self.tool_context)
-        except Exception as e:
-            logger.error("tool_execution_error", tool=tool.name, error=str(e))
-            return ToolResult.error(str(e))
+        from accounts.models.user import User
+        from ee.falcon_ai.mcp_tools import MCPToolWrapper
 
-    def _clean_error_message(self, error_text):
+        context = self.tool_context
+        background_guard = getattr(context, "background_analysis", None)
+        if background_guard is not None:
+            # Check inside the executing thread, not before queueing it. Keep
+            # terminal failures outside the tool-error catch/retry path below.
+            context = background_guard.check()
+        from ee.falcon_ai._compat import background_tool_denial
+
+        denial = background_tool_denial(tool, context)
+        if denial is not None:
+            return denial
+        try:
+            dispatch_context = context
+            if (
+                not getattr(context, "interactive_falcon_socket", False)
+                and not isinstance(tool, MCPToolWrapper)
+                and context.workspace is not None
+                and not workspace_access_allowed(context, context.workspace)
+            ):
+                from dataclasses import replace
+
+                dispatch_context = replace(context, workspace=None)
+            with authenticated_tool_scope(dispatch_context):
+                # Cached socket contexts are not proof of current access. MCP
+                # wrappers retain their own live connector gate and error shape.
+                # Background jobs can carry a user without acting as that user.
+                if getattr(
+                    dispatch_context, "interactive_falcon_socket", False
+                ) and not isinstance(tool, MCPToolWrapper):
+                    # Recheck after turn admission: a tool can deactivate the
+                    # cached user while leaving their memberships active.
+                    active_user = (
+                        dispatch_context.user is not None
+                        and User.objects.filter(
+                            pk=dispatch_context.user.pk, is_active=True
+                        ).exists()
+                    )
+                    allowed = active_user and (
+                        workspace_access_allowed(
+                            dispatch_context, dispatch_context.workspace
+                        )
+                        if dispatch_context.workspace is not None
+                        else acts_in_organization(
+                            dispatch_context.user, dispatch_context.organization
+                        )
+                    )
+                    if not allowed:
+                        return ToolResult.error(
+                            "Access to this workspace has been revoked.",
+                            error_code="workspace_access_revoked",
+                        )
+                return tool.run(params, dispatch_context)
+        except Exception as e:
+            if background_guard is not None:
+                background_guard.check()
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                error_type=type(e).__name__,
+                exc_info=True,
+            )
+            return AgentLoop._sanitize_tool_exception(e)
+
+    @staticmethod
+    def _sanitize_tool_exception(exc: Exception) -> ToolResult:
+        """Return a safe, user-facing ToolResult for unhandled tool exceptions.
+
+        Full exception details are logged server-side; raw DB/SQL errors,
+        stack traces, and unexpected internal failures are never leaked into
+        Falcon replies. Safe validation / schema-hint errors remain actionable.
+        """
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.db import DatabaseError
+
+        validation_types: list[type[BaseException]] = [DjangoValidationError]
+        try:
+            from pydantic import ValidationError as _PydanticValidationError
+
+            validation_types.append(_PydanticValidationError)
+        except ImportError:
+            pass
+
+        try:
+            from rest_framework.exceptions import ValidationError as _DRFValidationError
+
+            validation_types.append(_DRFValidationError)
+        except ImportError:
+            pass
+
+        if isinstance(exc, DatabaseError):
+            return ToolResult.error(
+                "A database error occurred while executing this tool. Please try again.",
+                error_code="DATABASE_ERROR",
+            )
+
+        raw_message = str(exc) or ""
+        _internal_leak_pattern = re.compile(
+            r"(Traceback \(most recent call last\)|"
+            r"\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)\b|"
+            r"\bpsycopg\d?\b|\bOperationalError\b|\bProgrammingError\b|"
+            r"LINE\s+\d+:|DETAIL:\s|relation\s+\"[^\"]+\")",
+            re.IGNORECASE,
+        )
+
+        is_validation = isinstance(
+            exc,
+            (ValueError, *validation_types),
+        )
+        has_schema_hint = "Expected schema:" in raw_message
+
+        if (
+            (is_validation or has_schema_hint)
+            and raw_message
+            and not _internal_leak_pattern.search(raw_message)
+        ):
+            return ToolResult.error(
+                AgentLoop._clean_error_message(raw_message),
+                error_code="VALIDATION_ERROR",
+            )
+
+        return ToolResult.error(
+            "An internal error occurred while executing this tool. Please try again.",
+            error_code="TOOL_EXECUTION_ERROR",
+        )
+
+    @staticmethod
+    def _clean_error_message(error_text):
         """Simplify verbose error messages while keeping actionable info."""
         import re
 
@@ -1175,11 +1529,6 @@ class AgentLoop:
                 "title": "Error Feed alert created",
                 "action_label": "Go to Error Feed alerts",
                 "path_prefix": "/dashboard/error-feed/alerts",
-            },
-            "create_api_key": {
-                "title": "API key created",
-                "action_label": "Go to keys",
-                "path_prefix": "/dashboard/keys/",
             },
             "create_workspace": {
                 "title": "Workspace created",

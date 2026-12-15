@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fathom-analytics"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fathom-analytics/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Fathom Analytics API key"
+      help: "API credential from your Fathom Analytics developer settings."
+      helpUrl: "https://usefathom.com/api"
+  verify:
+    tool: "list_fathom_sites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://usefathom.com/api"
+    format: "openapi-3"
+    sha256: "14918bacd86c8040fe9cb14ff1b7107d0c13bdc0f85704d3f1d96e8bdd46e5d6"
+    licence: "Vendor API specification at usefathom.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://usefathom.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -5,6 +5,7 @@ import {
   Button,
   CircularProgress,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -417,28 +418,30 @@ export default function ParityCheckStep({
             >
               <Box component="thead">
                 <Box component="tr">
-                  {["Task", "Upstream grader", "Hosted here", "Match"].map(
-                    (heading, index) => (
-                      <Box
-                        component="th"
-                        key={heading}
-                        sx={{
-                          ...cellSx,
-                          typography: "s3",
-                          color: "text.tertiary",
-                          fontWeight: 500,
-                          textAlign: index === 3 ? "right" : "left",
-                        }}
-                      >
-                        {heading}
-                      </Box>
-                    ),
-                  )}
+                  {["Task", "Parity"].map((heading, index) => (
+                    <Box
+                      component="th"
+                      key={heading}
+                      sx={{
+                        ...cellSx,
+                        typography: "s3",
+                        color: "text.tertiary",
+                        fontWeight: 500,
+                        textAlign: index === 1 ? "right" : "left",
+                      }}
+                    >
+                      {heading}
+                    </Box>
+                  ))}
                 </Box>
               </Box>
               <Box component="tbody">
                 {rows.map((row) => {
                   const off = !row.match;
+                  const upstreamLabel =
+                    RESULT_LABEL[row.upstream] || row.upstream;
+                  const hostedLabel = RESULT_LABEL[row.hosted] || row.hosted;
+                  const parityTooltip = `Upstream: ${upstreamLabel} · Hosted here: ${hostedLabel}`;
                   return (
                     <Box component="tr" key={row.task}>
                       <Box
@@ -465,29 +468,74 @@ export default function ParityCheckStep({
                       </Box>
                       <Box
                         component="td"
-                        sx={{ ...cellSx, color: "text.secondary" }}
-                      >
-                        {RESULT_LABEL[row.upstream] || row.upstream}
-                      </Box>
-                      <Box
-                        component="td"
                         sx={{
                           ...cellSx,
-                          color: off ? "status.danger.fg" : "text.secondary",
+                          textAlign: "right",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {RESULT_LABEL[row.hosted] || row.hosted}
-                      </Box>
-                      <Box
-                        component="td"
-                        sx={{ ...cellSx, textAlign: "right" }}
-                      >
-                        <StatusBadge
-                          role={off ? "danger" : "success"}
-                          label={off ? "No" : "Yes"}
-                          variant="badge"
-                          size="sm"
-                        />
+                        <Tooltip
+                          title={parityTooltip}
+                          describeChild
+                          arrow
+                          placement="top"
+                        >
+                          {off ? (
+                            <Stack
+                              component="span"
+                              direction="row"
+                              alignItems="center"
+                              justifyContent="flex-end"
+                              spacing={0.5}
+                              aria-label={`Mismatch (${parityTooltip})`}
+                              sx={{
+                                display: "inline-flex",
+                                color: "status.danger.fg",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              <Iconify
+                                icon="solar:close-circle-linear"
+                                width={16}
+                                sx={{
+                                  color: "status.danger.fg",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <Typography
+                                component="span"
+                                sx={{
+                                  typography: "s3",
+                                  color: "status.danger.fg",
+                                }}
+                              >
+                                {`${upstreamLabel} → ${hostedLabel}`}
+                              </Typography>
+                            </Stack>
+                          ) : (
+                            <Box
+                              component="span"
+                              role="img"
+                              aria-label={`Matched (${parityTooltip})`}
+                              sx={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "flex-end",
+                                color: "status.success.fg",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              <Iconify
+                                icon="solar:check-circle-linear"
+                                width={16}
+                                sx={{
+                                  color: "status.success.fg",
+                                  display: "block",
+                                }}
+                              />
+                            </Box>
+                          )}
+                        </Tooltip>
                       </Box>
                     </Box>
                   );
