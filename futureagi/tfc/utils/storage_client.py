@@ -563,7 +563,13 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
         }
         try:
             client.set_bucket_policy(bucket_name, json.dumps(policy))
-        except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+        except (
+            S3Error,
+            urllib3.exceptions.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:  # noqa: BLE001
             logger.warning(
                 "storage_bucket_policy_create_failed",
                 bucket=bucket_name,
@@ -598,7 +604,13 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
         if _tighten_existing_bucket_policy(client, target_bucket):
             _checked_bucket_policies.add(target_bucket)
             return True
-    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+    except (
+        S3Error,
+        urllib3.exceptions.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:  # noqa: BLE001
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
             bucket=target_bucket,

@@ -62,6 +62,7 @@ test('OBS-E2E-024: tagging a project persists the tag and makes it filterable', 
       .filter({ hasText: project })
       .locator('[role="button"][aria-haspopup="dialog"]')
       .click();
+    await page.getByRole('button', { name: /^(Add|Edit) tags$/ }).click();
     await expect(page.getByPlaceholder(NEW_TAG_PLACEHOLDER)).toBeVisible({ timeout: UI_READY });
   };
 

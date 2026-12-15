@@ -72,6 +72,14 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(resolver.choose_ref("", "fix/tracing", "dev", probe), (SHA, "fix/tracing"))
         self.assertEqual(seen, ["fix/tracing"])
 
+    def test_pre_prod_into_main_prefers_pre_prod_then_dev_over_main(self):
+        probe, seen = self.probe({"dev": (SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe), (SHA, "dev"))
+        self.assertEqual(seen, ["pre-prod", "dev"])
+        probe2, seen2 = self.probe({"pre-prod": (SHA, []), "dev": (OTHER_SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe2), (SHA, "pre-prod"))
+        self.assertEqual(seen2, ["pre-prod"])
+
     def test_main_bound_queue_prefers_main_to_dev_and_ignores_synthetic_ref(self):
         queue = "gh-readonly-queue/main/pr-42"
         probe, seen = self.probe({queue: (SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})

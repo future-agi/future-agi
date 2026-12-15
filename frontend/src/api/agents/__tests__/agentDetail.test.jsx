@@ -171,6 +171,7 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      noCodeChangesFrom: null,
       readingEnvironment: null,
       source: null,
       librarySkills: [],

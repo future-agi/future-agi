@@ -65,3 +65,44 @@ def test_startup_tighten_protects_existing_bundled_bucket(monkeypatch):
     )
     assert "startup-bucket" in storage_client._checked_bucket_policies
     client.set_bucket_policy.assert_called_once()
+
+
+def test_startup_tighten_swallows_urllib3_max_retry_error(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import urllib3
+    from tfc.utils import storage_client
+
+    storage_client._checked_bucket_policies.discard("offline-bucket")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = urllib3.exceptions.MaxRetryError(
+        None, "/", reason=ConnectionRefusedError("offline")
+    )
+    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("offline-bucket")
+        is False
+    )
+    assert "offline-bucket" not in storage_client._checked_bucket_policies
+
+
+def test_app_config_skips_storage_policy_tighten_for_python_c(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+
+    from tfc.apps import TfcConfig
+    from tfc.utils import storage_client
+
+    tighten = MagicMock()
+    monkeypatch.setattr(
+        storage_client, "tighten_bundled_bucket_policy_on_startup", tighten
+    )
+    monkeypatch.setattr(sys, "argv", ["-c"])
+
+    TfcConfig._tighten_bundled_storage_policy()
+
+    tighten.assert_not_called()

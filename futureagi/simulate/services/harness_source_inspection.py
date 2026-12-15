@@ -30,6 +30,8 @@ from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _is_agent_key_source,
+    _is_test_file_name,
     _relative_source_path,
     _source_texts,
 )
@@ -699,6 +701,7 @@ def inspect_source(
     ancestor_extras: set[str] = set()
     archive_corrupt = False
     files_read = 0
+    entry_path = _relative_source_path(entry) if isinstance(entry, str) else ""
 
     def observe_member(rel_path: str, _size: int) -> None:
         nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
@@ -800,14 +803,18 @@ def inspect_source(
                         if len(secret_evidence) >= MAX_EVIDENCE_ITEMS:
                             break
 
-            # 2. General env-var reads scan.
-            for var_name, ev_path, line_no in _scan_env_reads_in_text(
-                rel_path, basename_lower, text
+            # 2. General env-var reads scan (skipping sample/doc/test paths so
+            # preflight warnings stay aligned with agent credential detection).
+            if not _is_test_file_name(basename_lower) and _is_agent_key_source(
+                rel_path, folder, entry_path
             ):
-                locations = env_reads_map.setdefault(var_name, [])
-                loc = (ev_path, line_no)
-                if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
-                    locations.append(loc)
+                for var_name, ev_path, line_no in _scan_env_reads_in_text(
+                    rel_path, basename_lower, text
+                ):
+                    locations = env_reads_map.setdefault(var_name, [])
+                    loc = (ev_path, line_no)
+                    if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
+                        locations.append(loc)
 
             # 3. pyproject.toml extras & [project.scripts].
             if basename_lower == "pyproject.toml":

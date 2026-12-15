@@ -317,7 +317,8 @@ def test_nsjail_blocks_user_created_network_namespaces(monkeypatch, allow_networ
     policy = jail_args[jail_args.index("--seccomp_string") + 1]
     assert "unshare" in policy
     assert "setns" in policy
-    assert "clone3" in policy
+    assert "clone_flags" in policy
+    assert "SYSCALL[435]" in policy
     assert "0x50000000" in policy
     assert "DEFAULT ALLOW" in policy
 

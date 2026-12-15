@@ -74,7 +74,8 @@ def automatic_candidates(head: str, base: str, pointer: str) -> list[tuple[str, 
         return [(pointer, "explicit")]
     if pointer:
         raise ResolutionError("A release pointer applies only to a release-please pull request into main")
-    named = [ref for ref in (head, base, "dev", "main") if ref and not RELEASE_HEAD.fullmatch(ref)]
+    order = (head, "dev", base, "main") if (head == "pre-prod" and base == "main") else (head, base, "dev", "main")
+    named = [ref for ref in order if ref and not RELEASE_HEAD.fullmatch(ref)]
     return [(ref, "named") for ref in named] + [(BOOTSTRAP_REF, "pinned")]
 
 

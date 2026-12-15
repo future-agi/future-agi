@@ -214,6 +214,15 @@ class MemoryClient:
 
     def command(self, sql):
         self.events.append(("command", sql))
+        upgrade_stmts = native.native_spans_upgrade_statements(DATABASE)
+        if sql in upgrade_stmts:
+            assert "spans" in self.tables
+            if sql == upgrade_stmts[1]:
+                full_cols, _, _ = cdc._table(self.definitions["spans"])
+                for col in ("environment", "release"):
+                    t, k, e = full_cols[col]
+                    self.columns["spans"][col] = (" ".join(t), k, " ".join(e))
+            return
         name = next(n for n, ddl in self.definitions.items() if ddl == sql)
         assert sql.startswith(
             (
@@ -347,6 +356,26 @@ def test_retained_pre_039_spans_with_028_defaults_is_inspect_only():
     assert native.inspect_native(client, database=DATABASE) == ()
     assert native.bootstrap_native(client, database=DATABASE) == ()
     assert not client.writes
+
+
+def test_retained_pre_028_spans_upgrades_environment_and_release_with_039():
+    client = MemoryClient(complete=True)
+    del client.columns["spans"]["environment"]
+    del client.columns["spans"]["release"]
+    client.data["spans"] = True
+
+    assert native.inspect_native(client, database=DATABASE) == (
+        "spans.environment",
+        "spans.release",
+    )
+    assert not client.writes
+
+    created = native.bootstrap_native(client, database=DATABASE)
+    assert created == ("spans.environment", "spans.release")
+    assert client.writes == list(native.native_spans_upgrade_statements(DATABASE))
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert len(client.writes) == 4
 
 
 @pytest.mark.parametrize(

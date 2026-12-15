@@ -478,3 +478,22 @@ def test_env_reads_leave_out_names_the_platform_supplies():
 
     assert finding.status == "warn"
     assert finding.fields["names"] == ["WEATHER_API_KEY"]
+
+
+def test_env_reads_skips_examples_docs_and_test_files():
+    archive = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "agent"\n',
+            "agent.py": 'import os\nKEY = os.environ["ACME_API_KEY"]\n',
+            "examples/other_agent.py": 'import os\nKEY = os.environ["GROQ_API_KEY"]\n',
+            "docs/quickstart.py": 'import os\nKEY = os.environ["MISTRAL_API_KEY"]\n',
+            "tests/test_agent.py": 'import os\nKEY = os.environ["TEST_ONLY_KEY"]\n',
+        }
+    )
+
+    res = inspect_source(archive)
+
+    assert list(res.env_reads) == ["ACME_API_KEY"]
+    finding = _finding(res, "source.env_reads")
+    assert finding.status == "warn"
+    assert finding.fields["names"] == ["ACME_API_KEY"]

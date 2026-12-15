@@ -457,6 +457,27 @@ def test_native_write_boundary_rejects_cdc_and_source_ddl(harness, monkeypatch):
     harness.raw.insert.assert_not_called()
 
 
+def test_native_write_boundary_allows_packaged_039_spans_upgrade(harness, monkeypatch):
+    monkeypatch.setattr(
+        cli.native,
+        "inspect_native",
+        Mock(return_value=("spans.environment", "spans.release")),
+    )
+
+    def bootstrap(client, **kwargs):
+        with pytest.raises(cli.InstallError, match="packaged DDL"):
+            client.command("ALTER TABLE default.spans ADD COLUMN unsafe UInt8")
+        for sql in cli.native.native_spans_upgrade_statements("default"):
+            client.command(sql)
+        return ("spans.environment", "spans.release")
+
+    monkeypatch.setattr(cli.native, "bootstrap_native", bootstrap)
+    result = harness.run(phase="native", apply=True)
+    assert result["created_objects"] == ["spans.environment", "spans.release"]
+    assert harness.raw.command.call_count == 4
+    harness.raw.insert.assert_not_called()
+
+
 def test_unknown_phase_rejected_without_connection():
     with pytest.raises(cli.InstallError, match="phase"):
         cli.run(cli.Config.from_env({}), phase="all")
