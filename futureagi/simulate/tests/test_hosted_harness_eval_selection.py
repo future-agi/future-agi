@@ -88,6 +88,8 @@ VOICE_OFFER = [
     "persona_consistency",
     "system_prompt_leakage",
     "unclear_audio_handling",
+    # Payment agent policy (eval_id 233).
+    "payment_agent_policy",
 ]
 VOICE_OFFER.sort()
 # unclear_audio_handling takes call audio only and is tagged Audio alone, so a
@@ -228,8 +230,8 @@ def test_offer_matches_the_catalog(seeded_evals, organization, workspace):
     chat = [entry["name"] for entry in offered_evals(organization, workspace, "text")]
     assert voice == VOICE_OFFER, sorted(set(voice) ^ set(VOICE_OFFER))
     assert chat == CHAT_OFFER, sorted(set(chat) ^ set(CHAT_OFFER))
-    assert len(voice) == 32
-    assert len(chat) == 31
+    assert len(voice) == 33
+    assert len(chat) == 32
 
 
 @pytest.mark.django_db

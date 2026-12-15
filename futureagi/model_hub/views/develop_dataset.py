@@ -510,6 +510,44 @@ def _request_user_eval_metric_queryset(request, dataset_id=None):
     return queryset
 
 
+def _request_scoped_user_eval_metric_queryset(request, dataset_id, experiment_id=None):
+    """Resolve an eval lookup for either a dataset page or an experiment page.
+
+    An experiment snapshots its dataset on creation and its evals are written
+    against that snapshot (``experiment.snapshot_dataset or experiment.dataset``),
+    while the experiment URL still carries the original dataset id. Filtering by
+    the URL dataset therefore misses every experiment eval, so resolve the eval
+    dataset from the experiment instead. The experiment itself stays bound to the
+    URL dataset so a foreign experiment id cannot reach another tenant's evals.
+    """
+    if not experiment_id:
+        return _request_user_eval_metric_queryset(request, dataset_id)
+
+    try:
+        experiment = (
+            _request_experiment_queryset(request)
+            .filter(Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id))
+            .filter(id=experiment_id)
+            .first()
+        )
+    except (ValidationError, ValueError):
+        experiment = None
+    if not experiment:
+        return UserEvalMetric.objects.none()
+
+    # Evals created through the experiment page land on the snapshot, while the
+    # eval-group, MCP and additional-evaluations paths still write them against
+    # experiment.dataset. Accept both so neither kind 404s.
+    eval_dataset_ids = {
+        candidate
+        for candidate in (experiment.dataset_id, experiment.snapshot_dataset_id)
+        if candidate
+    }
+    return _request_user_eval_metric_queryset(request).filter(
+        dataset_id__in=eval_dataset_ids, source_id=str(experiment.id)
+    )
+
+
 def _request_experiment_dataset_queryset(request):
     organization = _request_organization(request)
     if organization is None:
@@ -964,26 +1002,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -8658,6 +8687,7 @@ class GetEvalStructureView(APIView):
                     eval_id,
                     dataset_id,
                     request,
+                    request.validated_query_data.get("experiment_id"),
                 )
 
         except Exception as e:
@@ -8726,9 +8756,11 @@ class GetEvalStructureView(APIView):
 
         return self._gm.success_response({"eval": eval_data})
 
-    def _get_user_structure(self, eval_id, dataset_id, request):
+    def _get_user_structure(self, eval_id, dataset_id, request, experiment_id=None):
         eval = (
-            _request_user_eval_metric_queryset(request, dataset_id)
+            _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             .filter(id=eval_id)
             .first()
         )
@@ -8990,12 +9022,9 @@ class DeleteEvalsView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
             now = timezone.now()
-            # Experiment-scoped evals live under source_id=experiment_id, not
-            # dataset_id. Branch the lookup so experiment eval deletion doesn't
-            # 404 against the dataset-scoped record.
-            eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-            if experiment_id:
-                eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+            eval_queryset = _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             eval_metric = eval_queryset.filter(id=eval_id).first()
             if not eval_metric:
                 return self._gm.not_found("Eval not found")
@@ -9215,12 +9244,9 @@ class EditAndRunUserEvalView(APIView):
                 if not dataset:
                     return self._gm.not_found("Dataset not found")
 
-                # When editing an eval attached to an experiment, retain the
-                # source_id=experiment_id discriminator, but keep the lookup bound to
-                # the active workspace dataset from the URL.
-                eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-                if experiment_id:
-                    eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+                eval_queryset = _request_scoped_user_eval_metric_queryset(
+                    request, dataset_id, experiment_id
+                )
                 eval_metric = (
                     eval_queryset.filter(id=eval_id)
                     .select_related("dataset", "template")
@@ -9560,7 +9586,15 @@ class EditAndRunUserEvalView(APIView):
 
                 # Set status to NOT_STARTED
                 if run:
-                    eval_metric.status = StatusType.NOT_STARTED.value
+                    # An experiment eval must be re-run by the experiment runner,
+                    # which fills one column per variant. NOT_STARTED would be
+                    # dispatched as a dataset eval that only writes
+                    # replace_column_id and leaves the other variants RUNNING.
+                    eval_metric.status = (
+                        StatusType.EXPERIMENT_EVALUATION.value
+                        if experiment_id
+                        else StatusType.NOT_STARTED.value
+                    )
                     # Reset eval cells + their reason cells across all matching
                     # columns (one per EDT for experiments, one for datasets).
                     if corresponding_column_ids:
@@ -10234,9 +10268,9 @@ class StopUserEvalView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
 
-            eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-            if experiment_id:
-                eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+            eval_queryset = _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             eval_metric = (
                 eval_queryset.filter(id=eval_id)
                 .select_related("dataset", "template")
@@ -15403,26 +15437,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(

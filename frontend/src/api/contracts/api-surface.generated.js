@@ -1125,7 +1125,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
+      "/simulate/agent-definitions/{agent_id}/versions/changelog/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
+      "/simulate/agent-definitions/{agent_id}/versions/diff/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/activate/":
         ["post"],
@@ -1149,6 +1151,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/": [
         "delete",
       ],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/diff/{target_version_id}/":
+        ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/": [
         "post",
       ],
@@ -1731,6 +1735,27 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
+        "get",
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/":
+        ["delete", "get"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/":
+        ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/":
+        ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
+        ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
@@ -3181,7 +3206,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
+  "/simulate/agent-definitions/{agent_id}/versions/changelog/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
+  "/simulate/agent-definitions/{agent_id}/versions/diff/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/activate/": [
     "post",
@@ -3208,6 +3235,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/": [
     "delete",
   ],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/diff/{target_version_id}/":
+    ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/": [
     "post",
   ],
@@ -3743,6 +3772,26 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
+    "get",
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/":
+    ["delete", "get"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": [
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": [
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/": [
+    "get",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/":
+    ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
+    ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],

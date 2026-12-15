@@ -26969,6 +26969,53 @@ export interface AgentVersionChangeResponseApi {
   readonly followers_to_rebuild?: number;
 }
 
+export interface AgentChangelogItemApi {
+  /**
+   * Version UUID
+   * @minLength 1
+   */
+  id: string;
+  /** Version number */
+  version_number: number;
+  /**
+   * Display version name
+   * @minLength 1
+   */
+  version_name: string;
+  /**
+   * Version status
+   * @minLength 1
+   */
+  status: string;
+  /**
+   * Commit message
+   * @minLength 1
+   */
+  commit_message: string;
+  /**
+   * Release notes
+   * @minLength 1
+   */
+  release_notes: string;
+  /** Performance score */
+  score: number;
+  /** Test pass rate */
+  pass_rate: number;
+  /** Test count */
+  test_count: number;
+  /** Summary of changes from prior version */
+  changes_summary: string[];
+  /**
+   * ISO timestamp
+   * @minLength 1
+   */
+  created_at: string;
+  /** True if currently active version */
+  is_active: boolean;
+  /** True if latest version */
+  is_latest: boolean;
+}
+
 export type AgentVersionCreateRequestApiAgentType =
   (typeof AgentVersionCreateRequestApiAgentType)[keyof typeof AgentVersionCreateRequestApiAgentType];
 
@@ -27028,6 +27075,190 @@ export interface AgentVersionCreateResponseApi {
   /** @minLength 1 */
   readonly message?: string;
   version?: AgentVersionResponseApi;
+}
+
+/**
+ * Base version metadata
+ */
+export interface VersionMetaApi {
+  /**
+   * Version UUID
+   * @minLength 1
+   */
+  id: string;
+  /** Version number */
+  version_number: number;
+  /**
+   * Display version name
+   * @minLength 1
+   */
+  version_name: string;
+  /**
+   * Version status (active, draft, etc.)
+   * @minLength 1
+   */
+  status: string;
+  /** Overall score */
+  score: number;
+  /** Pass rate percentage */
+  pass_rate: number;
+  /** Number of tests run */
+  test_count: number;
+  /**
+   * Commit message
+   * @minLength 1
+   */
+  commit_message: string;
+  /**
+   * ISO timestamp
+   * @minLength 1
+   */
+  created_at: string;
+}
+
+/**
+ * Diff chunk line type
+ */
+export type PromptChunkApiType =
+  (typeof PromptChunkApiType)[keyof typeof PromptChunkApiType];
+
+export const PromptChunkApiType = {
+  unchanged: "unchanged",
+  added: "added",
+  removed: "removed",
+} as const;
+
+/**
+ * Structured line-by-line diff chunks
+ */
+export interface PromptChunkApi {
+  /** Diff chunk line type */
+  type: PromptChunkApiType;
+  /**
+   * Content of the line
+   * @minLength 1
+   */
+  line: string;
+}
+
+/**
+ * Prompt text difference
+ */
+export interface PromptDiffApi {
+  /** True if any prompt differences exist */
+  has_changes: boolean;
+  /** Total lines added */
+  added_lines: number;
+  /** Total lines removed */
+  removed_lines: number;
+  /**
+   * Standard unified diff representation
+   * @minLength 1
+   */
+  unified_diff: string;
+  /** Structured line-by-line diff chunks */
+  chunks: PromptChunkApi[];
+}
+
+/**
+ * Type of change
+ */
+export type ParameterDiffApiChangeType =
+  (typeof ParameterDiffApiChangeType)[keyof typeof ParameterDiffApiChangeType];
+
+export const ParameterDiffApiChangeType = {
+  added: "added",
+  removed: "removed",
+  modified: "modified",
+} as const;
+
+/**
+ * Value in base version
+ */
+export type ParameterDiffApiBaseValue = { [key: string]: unknown };
+
+/**
+ * Value in target version
+ */
+export type ParameterDiffApiTargetValue = { [key: string]: unknown };
+
+/**
+ * Configuration parameter changes
+ */
+export interface ParameterDiffApi {
+  /**
+   * Configuration attribute name
+   * @minLength 1
+   */
+  key: string;
+  /** Type of change */
+  change_type: ParameterDiffApiChangeType;
+  /** Value in base version */
+  base_value?: ParameterDiffApiBaseValue;
+  /** Value in target version */
+  target_value?: ParameterDiffApiTargetValue;
+}
+
+/**
+ * Overall score comparison
+ */
+export interface MetricDeltaItemApi {
+  /** Value in base version */
+  base: number;
+  /** Value in target version */
+  target: number;
+  /** Difference (target - base) */
+  delta: number;
+}
+
+/**
+ * Per-template metric score deltas
+ */
+export interface TemplateDeltaApi {
+  /**
+   * Evaluation template ID
+   * @minLength 1
+   */
+  template_id: string;
+  /**
+   * Evaluation template name
+   * @minLength 1
+   */
+  template_name: string;
+  /** Base average score */
+  base_average_score: number;
+  /** Target average score */
+  target_average_score: number;
+  /** Score delta */
+  score_delta: number;
+}
+
+/**
+ * Test count comparison
+ */
+export type PerformanceDeltaApiTestCount = { [key: string]: string };
+
+/**
+ * Performance metric deltas
+ */
+export interface PerformanceDeltaApi {
+  score: MetricDeltaItemApi;
+  pass_rate: MetricDeltaItemApi;
+  /** Test count comparison */
+  test_count: PerformanceDeltaApiTestCount;
+  /** Per-template metric score deltas */
+  template_deltas?: TemplateDeltaApi[];
+}
+
+export interface AgentVersionDiffResponseApi {
+  base_version: VersionMetaApi;
+  target_version: VersionMetaApi;
+  prompt_diff: PromptDiffApi;
+  /** Configuration parameter changes */
+  parameter_diffs: ParameterDiffApi[];
+  performance_delta: PerformanceDeltaApi;
+  /** High-level human-readable change bullet points */
+  summary: string[];
 }
 
 /**
@@ -51023,6 +51254,309 @@ export interface RunExportV3RequestApi {
   include_unmeasured?: boolean;
 }
 
+export type InsightRunSummaryApiDistributionItem = { [key: string]: unknown };
+
+export type InsightRunSummaryApiScope = { [key: string]: unknown };
+
+export interface InsightRunSummaryApi {
+  id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  stage: string;
+  created_at: string;
+  finished_at: string;
+  population_size: number;
+  sample_size: number;
+  analysed_count: number;
+  excluded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  /** @minLength 1 */
+  taxonomy_mode: string;
+  distribution: InsightRunSummaryApiDistributionItem[];
+  error: string;
+  error_code: string;
+  scope: InsightRunSummaryApiScope;
+}
+
+export type InsightConfigItemApiAttributesItem = { [key: string]: unknown };
+
+export type InsightConfigItemApiScope = { [key: string]: unknown };
+
+export type InsightConfigItemApiTaxonomy = { [key: string]: unknown };
+
+export interface InsightConfigItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  unit: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  question: string;
+  agent_description: string;
+  instructions: string;
+  attributes: InsightConfigItemApiAttributesItem[];
+  sample_size: number;
+  scope: InsightConfigItemApiScope;
+  has_taxonomy: boolean;
+  taxonomy: InsightConfigItemApiTaxonomy;
+  created_at: string;
+  latest_run: InsightRunSummaryApi;
+  runs?: InsightRunSummaryApi[];
+}
+
+export interface InsightConfigListResultApi {
+  configs: InsightConfigItemApi[];
+}
+
+export interface InsightConfigListResponseApi {
+  status?: boolean;
+  result: InsightConfigListResultApi;
+}
+
+export type RunInsightConfigApiLens =
+  (typeof RunInsightConfigApiLens)[keyof typeof RunInsightConfigApiLens];
+
+export const RunInsightConfigApiLens = {
+  usage: "usage",
+  failures: "failures",
+  experience: "experience",
+  personas: "personas",
+  custom: "custom",
+} as const;
+
+export type InsightAttributeApiType =
+  (typeof InsightAttributeApiType)[keyof typeof InsightAttributeApiType];
+
+export const InsightAttributeApiType = {
+  boolean: "boolean",
+  number: "number",
+  string: "string",
+} as const;
+
+export interface InsightAttributeApi {
+  /**
+   * @minLength 1
+   * @maxLength 60
+   */
+  key: string;
+  type: InsightAttributeApiType;
+  /** @maxLength 300 */
+  description?: string;
+  filter_by?: boolean;
+}
+
+export interface RunInsightConfigApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  lens: RunInsightConfigApiLens;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  /** @maxLength 500 */
+  agent_description?: string;
+  /** @maxLength 1000 */
+  instructions?: string;
+  attributes?: InsightAttributeApi[];
+}
+
+export interface InsightConfigResponseApi {
+  status?: boolean;
+  result: InsightConfigItemApi;
+}
+
+export interface RunInsightEstimateResultApi {
+  calls: number;
+  max_calls: number;
+  credits_estimate: number;
+  credit_limited: boolean;
+  credits_left: number;
+  /** @minLength 1 */
+  credit_message: string;
+}
+
+export interface RunInsightEstimateResponseApi {
+  status?: boolean;
+  result: RunInsightEstimateResultApi;
+}
+
+export interface RunInsightPreviewApi {
+  config: RunInsightConfigApi;
+  /**
+   * @minItems 1
+   * @maxItems 3
+   */
+  call_ids?: string[];
+}
+
+export type InsightPreviewResultApiUnitsItem = { [key: string]: unknown };
+
+export interface InsightPreviewResultApi {
+  units: InsightPreviewResultApiUnitsItem[];
+}
+
+export interface InsightPreviewResponseApi {
+  status?: boolean;
+  result: InsightPreviewResultApi;
+}
+
+export interface RunInsightLaunchApi {
+  config_id?: string;
+  config?: RunInsightConfigApi;
+  reset_taxonomy?: boolean;
+}
+
+export interface InsightRunCreatedResultApi {
+  run_id: string;
+  config_id: string;
+}
+
+export interface InsightRunCreatedResponseApi {
+  status?: boolean;
+  result: InsightRunCreatedResultApi;
+}
+
+export type RunInsightRunDetailApiProgress = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiScope = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiSettings = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiResult = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiModelsUsed = { [key: string]: unknown };
+
+export interface RunInsightRunDetailApi {
+  id: string;
+  config_id: string;
+  project_id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  stage: string;
+  progress: RunInsightRunDetailApiProgress;
+  /** @minLength 1 */
+  unit: string;
+  scope: RunInsightRunDetailApiScope;
+  settings: RunInsightRunDetailApiSettings;
+  population_size: number;
+  sample_size: number;
+  analysed_count: number;
+  excluded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  /** @minLength 1 */
+  taxonomy_mode: string;
+  result: RunInsightRunDetailApiResult;
+  models_used: RunInsightRunDetailApiModelsUsed;
+  cost_usd: number;
+  error: string;
+  error_code: string;
+  created_at: string;
+  started_at: string;
+  finished_at: string;
+  previous_run_id: string;
+  next_run_id: string;
+  unread_count: number;
+}
+
+export interface RunInsightRunResponseApi {
+  status?: boolean;
+  result: RunInsightRunDetailApi;
+}
+
+export type InsightAskMessageApiRole =
+  (typeof InsightAskMessageApiRole)[keyof typeof InsightAskMessageApiRole];
+
+export const InsightAskMessageApiRole = {
+  user: "user",
+  assistant: "assistant",
+} as const;
+
+export interface InsightAskMessageApi {
+  role: InsightAskMessageApiRole;
+  /** @maxLength 4000 */
+  content: string;
+}
+
+export interface InsightAskApi {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  history?: InsightAskMessageApi[];
+}
+
+export interface InsightAskEvidenceApi {
+  /** @minLength 1 */
+  unit_id: string;
+  quote: string;
+  evidence_id?: string;
+}
+
+export interface InsightAskParagraphApi {
+  /** @minLength 1 */
+  text: string;
+  unit_ids: string[];
+  category_ids: string[];
+  evidence: InsightAskEvidenceApi[];
+}
+
+export type InsightAskResultApiVerification = { [key: string]: unknown };
+
+export interface InsightAskResultApi {
+  answer: InsightAskParagraphApi[];
+  follow_ups: string[];
+  dropped: number;
+  unverified_answer?: InsightAskParagraphApi[];
+  verification?: InsightAskResultApiVerification;
+}
+
+export interface InsightAskResponseApi {
+  status?: boolean;
+  result: InsightAskResultApi;
+}
+
+export type InsightUnitItemApiFacets = { [key: string]: unknown };
+
+export type InsightUnitItemApiMetrics = { [key: string]: unknown };
+
+export interface InsightUnitItemApi {
+  /** @minLength 1 */
+  unit_id: string;
+  label: string;
+  user_id: string;
+  session_id: string;
+  time: string;
+  excerpt: string;
+  summary: string;
+  lens_answer: string;
+  facets: InsightUnitItemApiFacets;
+  metrics: InsightUnitItemApiMetrics;
+  category_id: string;
+  sub_category_id: string;
+  content?: string;
+}
+
+export interface InsightUnitsResultApi {
+  units: InsightUnitItemApi[];
+  total: number;
+}
+
+export interface InsightUnitsResponseApi {
+  status?: boolean;
+  result: InsightUnitsResultApi;
+}
+
 export interface RunTraceApi {
   /** @minLength 1 */
   trace_id: string;
@@ -57358,74 +57892,6 @@ export interface TriggerAnalysisApi {
   widgets: WidgetAnalysisApi[];
 }
 
-export type InsightRunSummaryApiDistributionItem = { [key: string]: unknown };
-
-export type InsightRunSummaryApiScope = { [key: string]: unknown };
-
-export interface InsightRunSummaryApi {
-  id: string;
-  /** @minLength 1 */
-  status: string;
-  /** @minLength 1 */
-  stage: string;
-  created_at: string;
-  finished_at: string;
-  population_size: number;
-  sample_size: number;
-  analysed_count: number;
-  excluded_count: number;
-  failed_count: number;
-  skipped_count: number;
-  /** @minLength 1 */
-  taxonomy_mode: string;
-  distribution: InsightRunSummaryApiDistributionItem[];
-  error: string;
-  error_code: string;
-  scope: InsightRunSummaryApiScope;
-}
-
-export type InsightConfigItemApiAttributesItem = { [key: string]: unknown };
-
-export type InsightConfigItemApiScope = { [key: string]: unknown };
-
-export type InsightConfigItemApiTaxonomy = { [key: string]: unknown };
-
-export interface InsightConfigItemApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  unit: string;
-  /** @minLength 1 */
-  lens: string;
-  /** @minLength 1 */
-  question: string;
-  agent_description: string;
-  instructions: string;
-  attributes: InsightConfigItemApiAttributesItem[];
-  sample_size: number;
-  scope: InsightConfigItemApiScope;
-  has_taxonomy: boolean;
-  taxonomy: InsightConfigItemApiTaxonomy;
-  created_at: string;
-  latest_run: InsightRunSummaryApi;
-  runs?: InsightRunSummaryApi[];
-}
-
-export interface InsightConfigListResultApi {
-  configs: InsightConfigItemApi[];
-}
-
-export interface InsightConfigListResponseApi {
-  status?: boolean;
-  result: InsightConfigListResultApi;
-}
-
-export interface InsightConfigResponseApi {
-  status?: boolean;
-  result: InsightConfigItemApi;
-}
-
 export type InsightConfigPatchApiLens =
   (typeof InsightConfigPatchApiLens)[keyof typeof InsightConfigPatchApiLens];
 
@@ -57436,27 +57902,6 @@ export const InsightConfigPatchApiLens = {
   personas: "personas",
   custom: "custom",
 } as const;
-
-export type InsightAttributeApiType =
-  (typeof InsightAttributeApiType)[keyof typeof InsightAttributeApiType];
-
-export const InsightAttributeApiType = {
-  boolean: "boolean",
-  number: "number",
-  string: "string",
-} as const;
-
-export interface InsightAttributeApi {
-  /**
-   * @minLength 1
-   * @maxLength 60
-   */
-  key: string;
-  type: InsightAttributeApiType;
-  /** @maxLength 300 */
-  description?: string;
-  filter_by?: boolean;
-}
 
 export type InsightScopeApiFiltersItem = { [key: string]: unknown };
 
@@ -57661,17 +58106,6 @@ export interface InsightPreviewApi {
   unit_ids: string[];
 }
 
-export type InsightPreviewResultApiUnitsItem = { [key: string]: unknown };
-
-export interface InsightPreviewResultApi {
-  units: InsightPreviewResultApiUnitsItem[];
-}
-
-export interface InsightPreviewResponseApi {
-  status?: boolean;
-  result: InsightPreviewResultApi;
-}
-
 export interface InsightPopulationItemApi {
   /**
    * @minLength 1
@@ -57696,16 +58130,6 @@ export interface InsightRunCreateApi {
    */
   sample_size?: number;
   reset_taxonomy?: boolean;
-}
-
-export interface InsightRunCreatedResultApi {
-  run_id: string;
-  config_id: string;
-}
-
-export interface InsightRunCreatedResponseApi {
-  status?: boolean;
-  result: InsightRunCreatedResultApi;
 }
 
 export type InsightRunDetailApiProgress = { [key: string]: unknown };
@@ -57756,59 +58180,6 @@ export interface InsightRunResponseApi {
   result: InsightRunDetailApi;
 }
 
-export type InsightAskMessageApiRole =
-  (typeof InsightAskMessageApiRole)[keyof typeof InsightAskMessageApiRole];
-
-export const InsightAskMessageApiRole = {
-  user: "user",
-  assistant: "assistant",
-} as const;
-
-export interface InsightAskMessageApi {
-  role: InsightAskMessageApiRole;
-  /** @maxLength 4000 */
-  content: string;
-}
-
-export interface InsightAskApi {
-  /**
-   * @minLength 1
-   * @maxLength 500
-   */
-  question: string;
-  history?: InsightAskMessageApi[];
-}
-
-export interface InsightAskEvidenceApi {
-  /** @minLength 1 */
-  unit_id: string;
-  quote: string;
-  evidence_id?: string;
-}
-
-export interface InsightAskParagraphApi {
-  /** @minLength 1 */
-  text: string;
-  unit_ids: string[];
-  category_ids: string[];
-  evidence: InsightAskEvidenceApi[];
-}
-
-export type InsightAskResultApiVerification = { [key: string]: unknown };
-
-export interface InsightAskResultApi {
-  answer: InsightAskParagraphApi[];
-  follow_ups: string[];
-  dropped: number;
-  unverified_answer?: InsightAskParagraphApi[];
-  verification?: InsightAskResultApiVerification;
-}
-
-export interface InsightAskResponseApi {
-  status?: boolean;
-  result: InsightAskResultApi;
-}
-
 export interface InsightRunStopResultApi {
   id: string;
   /** @minLength 1 */
@@ -57820,37 +58191,6 @@ export interface InsightRunStopResultApi {
 export interface InsightRunStopResponseApi {
   status?: boolean;
   result: InsightRunStopResultApi;
-}
-
-export type InsightUnitItemApiFacets = { [key: string]: unknown };
-
-export type InsightUnitItemApiMetrics = { [key: string]: unknown };
-
-export interface InsightUnitItemApi {
-  /** @minLength 1 */
-  unit_id: string;
-  label: string;
-  user_id: string;
-  session_id: string;
-  time: string;
-  excerpt: string;
-  summary: string;
-  lens_answer: string;
-  facets: InsightUnitItemApiFacets;
-  metrics: InsightUnitItemApiMetrics;
-  category_id: string;
-  sub_category_id: string;
-  content?: string;
-}
-
-export interface InsightUnitsResultApi {
-  units: InsightUnitItemApi[];
-  total: number;
-}
-
-export interface InsightUnitsResponseApi {
-  status?: boolean;
-  result: InsightUnitsResultApi;
 }
 
 export type InstantEvalControlRequestApiAction =
@@ -68698,6 +69038,7 @@ export type ModelHubDevelopsGetDatasetTableListParams = {
 
 export type ModelHubDevelopsGetEvalStructureReadParams = {
   eval_type: ModelHubDevelopsGetEvalStructureReadEvalType;
+  experiment_id?: string;
 };
 
 export type ModelHubDevelopsGetEvalStructureReadEvalType =
@@ -71324,6 +71665,17 @@ export type SimulateAgentDefinitionsRunsListParams = {
   limit?: number;
 };
 
+export type SimulateAgentDefinitionsVersionsDiffListParams = {
+  /**
+   * UUID of the baseline version (e.g. prior version)
+   */
+  base_version_id?: string;
+  /**
+   * UUID of the target version to compare against baseline
+   */
+  target_version_id?: string;
+};
+
 export type SimulateAgentDefinitionsVersionsCodeChangesListParams = {
   against?: string;
 };
@@ -71350,6 +71702,17 @@ export type SimulateAgentDefinitionsVersionsCodeFileListParams = {
 
 export type SimulateAgentDefinitionsVersionsCompatibilityListParams = {
   environment_id: string;
+};
+
+export type SimulateAgentDefinitionsVersionsDiffReadParams = {
+  /**
+   * UUID of the baseline version (e.g. prior version)
+   */
+  base_version_id?: string;
+  /**
+   * UUID of the target version to compare against baseline
+   */
+  target_version_id?: string;
 };
 
 export type SimulateAgentVersionPreflightLogsParams = {
@@ -73269,6 +73632,32 @@ export const SimulateV3TestExecutionCallsGroupBy = {
   status: "status",
   actor: "actor",
 } as const;
+
+export type SimulateV3TestExecutionsInsightsRunsUnitsListParams = {
+  /**
+   * @maxLength 64
+   */
+  category_id?: string;
+  /**
+   * @maxLength 64
+   */
+  sub_category_id?: string;
+  /**
+   * @maxLength 4000
+   */
+  unit_ids?: string;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  include_content?: boolean;
+};
 
 export type SimulateV3TestExecutionReliabilityParams = {
   failing_only?: boolean;

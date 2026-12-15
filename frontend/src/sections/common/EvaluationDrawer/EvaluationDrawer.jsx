@@ -35,6 +35,7 @@ import {
 } from "./context/EvaluationContext";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import CreateEvaluationGroupDrawer from "./CreateEvaluationGroupDrawer";
@@ -663,6 +664,75 @@ const EvaluationDrawerChild = ({
           // shape than the dataset/task/experiment endpoints.
           let payload;
           if ((module || "dataset") === "workbench") {
+            // Version creation — same as experiment wizard.
+            let resolvedVersionId = evalConfig.versionId || null;
+            if (evalConfig.isDirty && evalConfig.templateId) {
+              try {
+                if (isComposite) {
+                  const patchPayload = {};
+                  if (evalConfig.composite_weight_overrides) {
+                    const weights = {};
+                    for (const [childId, w] of Object.entries(evalConfig.composite_weight_overrides)) {
+                      if (w != null) weights[childId] = w;
+                    }
+                    if (Object.keys(weights).length) patchPayload.child_weights = weights;
+                  }
+                  await axios.patch(
+                    endpoints.develop.eval.getCompositeDetail(evalConfig.templateId),
+                    patchPayload,
+                  );
+                  const { data: versionsData } = await axios.get(
+                    endpoints.develop.eval.getEvalVersions(evalConfig.templateId),
+                  );
+                  const latest = versionsData?.result?.versions?.[0];
+                  if (latest?.id) resolvedVersionId = latest.id;
+                } else {
+                  const isCodeEval = evalConfig.evalType === "code";
+                  const updatePayload = Object.fromEntries(
+                    Object.entries({
+                      instructions: isCodeEval ? undefined : evalConfig.instructions,
+                      code: isCodeEval ? evalConfig.instructions : undefined,
+                      code_language: isCodeEval ? (evalConfig.codeLanguage || "python") : undefined,
+                      model: evalConfig.model,
+                      pass_threshold: evalConfig.pass_threshold,
+                      choice_scores: evalConfig.choice_scores,
+                      multi_choice: evalConfig.multi_choice,
+                      messages: evalConfig.messages,
+                      mode: evalConfig.agent_mode,
+                      check_internet: evalConfig.check_internet,
+                      summary: evalConfig.summary,
+                      tools: evalConfig.tools,
+                      knowledge_bases: evalConfig.knowledge_bases,
+                      data_injection: evalConfig.data_injection,
+                      error_localizer_enabled: evalConfig.error_localizer_enabled,
+                    }).filter(([, v]) => v !== undefined),
+                  );
+                  await axios.put(
+                    endpoints.develop.eval.updateEvalTemplate(evalConfig.templateId),
+                    updatePayload,
+                  );
+                  const { data: versionData } = await axios.post(
+                    endpoints.develop.eval.createEvalVersion(evalConfig.templateId),
+                    {},
+                  );
+                  if (versionData?.result?.id) resolvedVersionId = versionData.result.id;
+                }
+                queryClient.invalidateQueries({ queryKey: ["evals", "versions", evalConfig.templateId] });
+                queryClient.invalidateQueries({ queryKey: ["evals", "composite", evalConfig.templateId] });
+              } catch (versionError) {
+                // Don't silently pin the previously selected version: the
+                // user's edits would be dropped without notice. Surface the
+                // failure and abort so the picker stays open.
+                enqueueSnackbar(
+                  getSafeActionErrorMessage(
+                    versionError,
+                    "Failed to save a new eval version",
+                  ),
+                  { variant: "error" },
+                );
+                throw versionError;
+              }
+            }
             payload = {
               id: evalConfig.templateId,
               name: evalConfig.name,
@@ -677,6 +747,7 @@ const EvaluationDrawerChild = ({
               error_localizer: runConfig.error_localizer_enabled || false,
               is_run: true,
               version_to_run: workbenchVersions || [],
+              ...(resolvedVersionId ? { pinned_version_id: resolvedVersionId } : {}),
             };
           } else {
             payload = {
@@ -788,6 +859,11 @@ const EvaluationDrawerChild = ({
           const addedName = payload.name;
           await handleRun(payload, () => {
             requestAutoSelect(addedName);
+            if (evalConfig.templateId) {
+              queryClient.invalidateQueries({
+                queryKey: ["evals", "versions", evalConfig.templateId],
+              });
+            }
             setEvalPickerOpen(false);
             setVisibleSection("list");
           });

@@ -440,6 +440,14 @@ const EvalPickerConfigFull = ({
     childInputs.retry?.();
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
+  const hydrateCompositeWeights = useCallback((children) => {
+    if (!Array.isArray(children)) return;
+    const weights = {};
+    children.forEach((c) => {
+      if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
+    });
+    setCompositeChildWeights(weights);
+  }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -680,6 +688,8 @@ const EvalPickerConfigFull = ({
       setErrorLocalizerEnabled(!!config.error_localizer_enabled);
     }
 
+    if (versionSelectionChanged) hydrateCompositeWeights(config.children);
+
     if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
     setIsDirty(false);
     setDataReady(true);
@@ -694,6 +704,7 @@ const EvalPickerConfigFull = ({
     isEditMode,
     evalData,
     versionSelectionChanged,
+    hydrateCompositeWeights,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1082,10 +1093,17 @@ const EvalPickerConfigFull = ({
             : ["variables_only"],
         );
         setUseInternet(config.check_internet ?? false);
+        hydrateCompositeWeights(config.children);
         setIsDirty(false);
       }
     },
-    [versions, fullEval, normalizedFullEval, normalizedEvalData],
+    [
+      versions,
+      fullEval,
+      normalizedFullEval,
+      normalizedEvalData,
+      hydrateCompositeWeights,
+    ],
   );
 
   // ── Save as new version (user evals only) ──
@@ -1370,6 +1388,7 @@ const EvalPickerConfigFull = ({
         templateType,
         config: fullEval?.config || evalData?.config,
         versionId: selectedVersionId,
+        isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
@@ -1391,6 +1410,7 @@ const EvalPickerConfigFull = ({
       config: resolvedConfig,
       ...decision.payload,
       versionId: selectedVersionId,
+      isDirty,
       instructions,
       messages,
       pass_threshold: passThreshold,
@@ -1458,6 +1478,7 @@ const EvalPickerConfigFull = ({
     decision.payload,
     decision.blockedReason,
     decisionRunConfig,
+    isDirty,
   ]);
 
   if (isLoading || (refreshingInputs && !hasUsableSchema && !childInputsFailed)) {

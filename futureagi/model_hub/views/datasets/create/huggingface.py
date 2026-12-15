@@ -40,6 +40,7 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_limit_reached_response,
 )
 from model_hub.views.utils.hugginface import (
+    HuggingFaceDatasetInfoError,
     get_huggingface_dataset_info,
     process_huggingface_dataset,
 )
@@ -101,6 +102,26 @@ class GetHuggingFaceDatasetConfigView(APIView):
                         "message": "Dataset configuration retrieved successfully",
                         "dataset_info": dataset_info,
                     }
+                )
+            except HuggingFaceDatasetInfoError as e:
+                if 400 <= e.status_code < 500 or e.status_code == 501:
+                    logger.warning(
+                        "huggingface_dataset_config_fetch_failed",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
+                    )
+                else:
+                    logger.exception(
+                        "huggingface_dataset_config_fetch_failed",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
+                    )
+                if e.status_code == 501:
+                    return self._gm.bad_request(
+                        get_error_message("CONTAINS_ARBITRARY_CODE")
+                    )
+                return self._gm.bad_request(
+                    get_error_message("FAILED_TO_FETCH_DATASET")
                 )
             except Exception as e:
                 logger.exception(
