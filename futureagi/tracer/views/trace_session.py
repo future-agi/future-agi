@@ -4667,4 +4667,4 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
 
 
-setattr(TraceSessionView.get_session_graph_data, "_read_query_post", True)
+TraceSessionView.get_session_graph_data._read_query_post = True  # type: ignore[attr-defined]

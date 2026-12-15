@@ -1244,4 +1244,4 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
 
 
-setattr(UserAlertMonitorView.preview_graph, "_read_query_post", True)
+UserAlertMonitorView.preview_graph._read_query_post = True  # type: ignore[attr-defined]
