@@ -100,5 +100,104 @@ class ServicesRunTag(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
 
 
+# A stand-in `curl` for /readyz: each call answers the next line of
+# $FAKE_CURL_ANSWERS ("refused", "503", "503 retry" or "200"); the last line
+# repeats.
+FAKE_CURL = textwrap.dedent(
+    """\
+    #!/bin/sh
+    hdr=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -D) hdr="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    n=$(cat "$FAKE_CURL_COUNT" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "$FAKE_CURL_COUNT"
+    total=$(wc -l < "$FAKE_CURL_ANSWERS")
+    [ "$n" -le "$total" ] || n=$total
+    answer=$(sed -n "${n}p" "$FAKE_CURL_ANSWERS")
+    case "$answer" in
+      refused) echo "curl: (7) Failed to connect" >&2; printf 000; exit 7 ;;
+      "503 retry") printf 'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n\r\n' > "$hdr"; printf 503 ;;
+      *) printf 'HTTP/1.1 %s X\r\n\r\n' "$answer" > "$hdr"; printf '%s' "$answer" ;;
+    esac
+    """
+)
+
+
+class GatewayStartupBudget(unittest.TestCase):
+    """smoke_gateway_startup_budget: the Standalone CI check that a restarted
+    gateway answers 503 with Retry-After, never a reset, and is ready within
+    its budget (OME-1643)."""
+
+    def run_check(self, answers, budget=10, grace=2):
+        with tempfile.TemporaryDirectory() as tmp:
+            curl = Path(tmp) / "curl"
+            curl.write_text(FAKE_CURL)
+            curl.chmod(0o755)
+            answers_file = Path(tmp) / "answers"
+            answers_file.write_text("\n".join(answers) + "\n")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+                "FAKE_CURL_ANSWERS": str(answers_file),
+                "FAKE_CURL_COUNT": str(Path(tmp) / "count"),
+            }
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    '. "$0"; smoke_gateway_startup_budget http://127.0.0.1:8090 "$1" "$2"',
+                    SMOKE,
+                    str(budget),
+                    str(grace),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_503_with_retry_after_then_ready_passes(self):
+        result = self.run_check(["503 retry", "200"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gateway ready in", result.stdout)
+
+    def test_refused_before_the_port_is_bound_is_tolerated(self):
+        result = self.run_check(["refused", "503 retry", "200"], grace=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 refused before it bound its port", result.stdout)
+
+    def test_503_without_retry_after_fails(self):
+        result = self.run_check(["503"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("without Retry-After", result.stderr)
+
+    def test_a_reset_after_the_gateway_answered_fails(self):
+        result = self.run_check(["503 retry", "refused"], grace=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("connection failed", result.stderr)
+
+    def test_a_port_still_closed_after_the_bind_grace_fails(self):
+        # The listener opening only after the connector catalog loads.
+        result = self.run_check(["refused"], grace=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("connection failed", result.stderr)
+
+    def test_any_other_status_while_starting_fails(self):
+        result = self.run_check(["502"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("answered 502", result.stderr)
+
+    def test_not_ready_within_the_budget_fails(self):
+        result = self.run_check(["503 retry"], budget=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not ready within 1 s", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

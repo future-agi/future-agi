@@ -105,3 +105,47 @@ smoke_services_run_tag() {
     done
   done
 }
+
+# gateway URL [budget seconds] [bind grace seconds]: after a gateway (re)start,
+# /readyz must turn 200 within the budget (default 15 s), and every answer
+# before that must be a 503 with Retry-After: the port answers while the
+# connector catalog loads instead of resetting connections (OME-1643). Only
+# in the first seconds after a restart (the bind grace, default 5 s), before
+# the process has bound its port, may a connection fail; one that fails later,
+# or after the gateway has answered, fails the check.
+smoke_gateway_startup_budget() {
+  local url=${1:-http://127.0.0.1:${AGENTCC_GATEWAY_PORT:-8090}} budget=${2:-15} grace=${3:-5}
+  local start=$SECONDS hdr="$RUNNER_TEMP/gateway-readyz.hdr" code answered=0 refused=0
+  while true; do
+    if ! code=$(curl -sS --max-time 5 -D "$hdr" -o /dev/null -w '%{http_code}' "$url/readyz" 2>/dev/null); then
+      if (( answered )) || (( SECONDS - start >= grace )); then
+        echo "gateway $url/readyz: connection failed $((SECONDS - start)) s after the restart (reset or refused, not a 503)" >&2
+        return 1
+      fi
+      refused=$((refused + 1))
+    else
+      answered=1
+      case $code in
+        200)
+          echo "gateway ready in $((SECONDS - start)) s (budget ${budget} s; $refused refused before it bound its port)"
+          return 0
+          ;;
+        503)
+          if ! grep -qi '^retry-after:' "$hdr"; then
+            echo "gateway $url/readyz answered 503 without Retry-After" >&2
+            return 1
+          fi
+          ;;
+        *)
+          echo "gateway $url/readyz answered $code while starting (want 503 with Retry-After, then 200)" >&2
+          return 1
+          ;;
+      esac
+    fi
+    if (( SECONDS - start >= budget )); then
+      echo "gateway $url/readyz not ready within ${budget} s" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}

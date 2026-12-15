@@ -410,10 +410,10 @@ def test_the_gateway_loads_keys_from_the_app_and_sends_it_request_logs() -> None
     # And every minute, so a gateway that started before the app catches up.
     assert app["AGENTCC_SYNC_INTERVAL"] == "${AGENTCC_SYNC_INTERVAL:-60s}"
     assert app["AGENTCC_WEBHOOK_SECRET"] == "${AGENTCC_WEBHOOK_SECRET:-}"
-    # It loads the keys once the API is up, not during a long bootstrap.
-    assert _programs()["gateway"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap agentcc-gateway "
-    )
+    # It starts at once, not after the bootstrap, so its port answers 503 with
+    # Retry-After instead of resetting connections while the app starts; the
+    # startup key sync retries until the API answers (OME-1643).
+    assert _programs()["gateway"]["command"].startswith("agentcc-gateway ")
 
     distributed = _compose(DISTRIBUTED_COMPOSE)
     gateway = distributed["services"]["agentcc-gateway"]["environment"]
