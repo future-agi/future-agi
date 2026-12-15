@@ -498,10 +498,10 @@ def _is_verify_change(fix_run: AgentFixRun) -> bool:
 
 def _source_gone(source_run: HostedHarnessJob | None) -> bool:
     # Deleting a run is a soft delete, so the link stays; the epoch read hides it the same way.
-    if source_run is None or source_run.deleted:
+    if source_run is None or bool(getattr(source_run, "deleted", False)):
         return True
-    execution = source_run.test_execution
-    return execution is not None and bool(execution.deleted)
+    execution = getattr(source_run, "test_execution", None)
+    return execution is not None and bool(getattr(execution, "deleted", False))
 
 
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:

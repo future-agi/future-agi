@@ -3,6 +3,7 @@ lifetime limit, as the guest does, whether or not the operator set the variable.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from types import SimpleNamespace
@@ -99,6 +100,22 @@ def test_a_chat_sandbox_of_its_own_carries_the_derived_duration(
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash", **operator_copy},
     )
     monkeypatch.setattr(f"{_GATEWAY}._alk_source_overlay", lambda: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.get_waiting_slot_enqueued_at", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.acquire_platform_slot",
+        lambda *_a, **_k: SimpleNamespace(id=uuid.uuid4()),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat",
+        lambda *_a, **_k: contextlib.nullcontext(),
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.activate_slot", lambda *_a, **_k: None)
+    monkeypatch.setattr(f"{_GATEWAY}.release_slot", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._mint_ephemeral_sandbox_key", lambda env, **_k: (env, None)
+    )
     monkeypatch.setattr(f"{_GATEWAY}.record_runtime_started", lambda _c: None)
     monkeypatch.setattr(
         "simulate.services.evidence_drafts.sandbox_evidence", lambda _c: None

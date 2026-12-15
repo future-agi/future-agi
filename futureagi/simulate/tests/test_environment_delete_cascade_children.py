@@ -187,7 +187,9 @@ def _canonical_binding(version, connection, environment) -> dict:
     )
 
 
-def _env_job(organization, workspace, *, run_test=None, state=None, **fields):
+def _env_job(
+    organization, workspace, *, run_test=None, state=None, payload=None, **fields
+):
     return HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
@@ -195,7 +197,7 @@ def _env_job(organization, workspace, *, run_test=None, state=None, **fields):
         idempotency_key=f"env-cascade-{uuid.uuid4()}",
         request_digest=_sha("0"),
         schema_version="1.4",
-        payload={},
+        payload={} if payload is None else payload,
         state=state or HostedHarnessJob.State.COMPLETED,
         seed=1,
         scenario_count=1,
