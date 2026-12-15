@@ -471,14 +471,6 @@ def test_oauth_callback_refuses_an_oversized_or_encoded_token_reply(
     oauth = OAuthServer(refuse="token", kind=kind)
     server.handler = oauth
 
-    from ee.falcon_ai.views_connectors import (
-        bind_oauth_browser,
-        oauth_browser_cookie_name,
-    )
-
-    auth_client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
-        connector.id, STATE
-    )
     response = auth_client.get(
         f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/",
         {"code": "synthetic-code", "state": STATE},

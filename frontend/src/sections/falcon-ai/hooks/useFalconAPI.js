@@ -232,8 +232,6 @@ export async function authenticateConnector(id) {
   const { data } = await axiosInstance.post(
     endpoints.falconAI.connectorAuth?.(id) ||
       `${endpoints.falconAI.connector(id)}authenticate/`,
-    undefined,
-    { withCredentials: true },
   );
   return data;
 }
