@@ -1116,7 +1116,8 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
             f"harness-conversations/{conversation.organization_id}/{conversation.id}/"
         )
         for stored in list_private_objects(prefix, recursive=True, client=client):
-            remove_private_object(stored.object_name, client=client)
+            if stored.object_name:
+                remove_private_object(stored.object_name, client=client)
         with transaction.atomic():
             environment = HostedHarnessJob._base_manager.select_for_update().get(
                 id=evidence_import.environment_id
