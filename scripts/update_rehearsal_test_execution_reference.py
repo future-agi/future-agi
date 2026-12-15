@@ -324,7 +324,6 @@ CALL_EXECUTION_FIELDS = [
     "phone_number",
     "service_provider_call_id",
     "status",
-    "surface_measurement_status",
     "started_at",
     "completed_at",
     "duration_seconds",
@@ -376,6 +375,9 @@ CALL_EXECUTION_FIELDS = [
     "avg_stop_time_after_interruption_ms",
     "conversation_metrics_data",
 ]
+# Added by simulate.0171: absent on v1.67.0 sources, present on post-0171
+# sources and in the live database test against HEAD.
+CALL_EXECUTION_OPTIONAL_FIELDS = ("surface_measurement_status",)
 CALL_COHORTS = tuple(
     f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
 )
@@ -534,6 +536,8 @@ CALL_PREPARE = (
     CALL_COMMON
     + "\nCALL_EXECUTION_FIELDS = "
     + repr(CALL_EXECUTION_FIELDS)
+    + "\nCALL_EXECUTION_OPTIONAL_FIELDS = "
+    + repr(CALL_EXECUTION_OPTIONAL_FIELDS)
     + """
 # Refuse a mismatched model, schema or missing parent fixture. Unlike the test
 # execution PREPARE, this program writes nothing.
@@ -550,7 +554,10 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
         if kind=='Call':
-            assert {f.name for f in fields}==set(CALL_EXECUTION_FIELDS) and mapped==columns, 'call_execution_reference: call source inventory drift'
+            actual_fields={f.name for f in fields}
+            assert (set(CALL_EXECUTION_FIELDS)<=actual_fields
+                <=set(CALL_EXECUTION_FIELDS)|set(CALL_EXECUTION_OPTIONAL_FIELDS)
+                and mapped==columns), 'call_execution_reference: call source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind
 for name,target in [('test_execution','Test'),('scenario','Scenario')]:

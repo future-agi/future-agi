@@ -382,10 +382,18 @@ expected_fields={
         'output_float output_str output_str_list eval_id eval_task_id custom_eval_config error error_message '
         'skipped_reason status config_hash attempts',
 }
+optional_fields={
+    Group: 'status_origin status_changed_at status_changed_by status_revision '
+        'escalation_state escalation_next_evaluation_at',
+    Member: 'occurred_at occurrence_time_source',
+    Log: '',
+}
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
 for model,names in expected_fields.items():
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(names.split()), 'error_feed_reference: field inventory drift '+model.__name__
+    required=set(names.split())
+    allowed=required|set(optional_fields[model].split())
+    assert required<={f.name for f in model._meta.concrete_fields}<=allowed, 'error_feed_reference: field inventory drift '+model.__name__
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
