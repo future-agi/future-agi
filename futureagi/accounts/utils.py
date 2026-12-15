@@ -517,8 +517,8 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
                         organization=organization,
                         mcp={"enabled": True},
                     )
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - MCP default seeding must not block signup
+            logger.warning("selfhost_mcp_signup_seed_failed", exc_info=True)
     else:
         raise DRFValidationError(serializer.errors)
 
