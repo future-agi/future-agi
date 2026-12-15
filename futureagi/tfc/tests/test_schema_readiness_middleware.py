@@ -1,8 +1,9 @@
+import json
 import logging
 from unittest.mock import Mock, patch
 
 import pytest
-from django.db import connection
+from django.db import OperationalError, connection
 from django.http import HttpResponse
 from django.test import Client, RequestFactory, override_settings
 
@@ -13,6 +14,7 @@ from tfc.settings.settings import STARTUP_SCHEMA_GUARD_ENABLED
 
 CHECK = "tfc.middleware.schema_readiness.schema_readiness.check"
 GUARD = "tfc.middleware.schema_readiness.SchemaReadinessMiddleware"
+KEY_TABLE_MISSING = "tfc.middleware.schema_readiness._gateway_key_table_missing"
 
 
 @pytest.fixture
@@ -62,6 +64,9 @@ def test_pending_returns_retryable_envelope_before_session_or_auth(
 ):
     with (
         patch(CHECK, return_value=SchemaState.PENDING),
+        # A pending schema that has the gateway key table (see below for one
+        # that does not).
+        patch(KEY_TABLE_MISSING, return_value=False),
         patch(
             "django.contrib.sessions.middleware.SessionMiddleware.process_request",
             side_effect=AssertionError(
@@ -140,6 +145,7 @@ def test_pending_responses_are_not_logged_as_errors(deployed_client):
     request_logger = logging.getLogger("django.request")
     with (
         patch(CHECK, return_value=SchemaState.PENDING),
+        patch(KEY_TABLE_MISSING, return_value=False),
         patch.object(request_logger, "error") as error,
         patch.object(request_logger, "warning") as warning,
         patch.object(request_logger, "debug") as debug,
@@ -200,6 +206,83 @@ def test_real_missing_recorder_blocks_bulk_then_recovers_in_the_same_process(
     assert recovered.status_code == 403
     assert recovered.json()["code"] == "permission_denied"
     assert "Retry-After" not in recovered
+
+
+@pytest.mark.django_db
+def test_gateway_key_sync_reads_migrations_pending_while_the_key_table_is_missing(
+    deployed_client,
+):
+    # A new install with bundled datastores: the Helm chart's post-install
+    # bootstrap job runs only once the gateway is ready, and the gateway is
+    # ready once its key sync loads a list or is told 503 migrations_pending
+    # (agentcc-gateway internal/auth/sync.go). "initializing" would hold the
+    # gateway, and so the install, forever.
+    with (
+        patch(CHECK, return_value=SchemaState.PENDING),
+        patch(
+            "django.contrib.sessions.middleware.SessionMiddleware.process_request",
+            side_effect=AssertionError(
+                "Session middleware reached before schema readiness"
+            ),
+        ) as session,
+    ):
+        with connection.cursor() as cursor:
+            # Rolls back with the test transaction, even if an assertion fails.
+            cursor.execute("ALTER TABLE agentcc_api_key RENAME TO guard_saved_api_key")
+        missing = deployed_client.get("/agentcc/api-keys/bulk/?limit=500")
+        org_configs = deployed_client.get("/agentcc/org-configs/bulk/")
+        post = deployed_client.post("/agentcc/api-keys/bulk/")
+        with connection.cursor() as cursor:
+            cursor.execute("ALTER TABLE guard_saved_api_key RENAME TO agentcc_api_key")
+        present = deployed_client.get("/agentcc/api-keys/bulk/?limit=500")
+
+    assert missing.status_code == 503
+    assert missing["Retry-After"] == "5"
+    # The gateway reads the first 1024 bytes of a failed sync's body.
+    assert len(missing.content) <= 1024
+    assert json.loads(missing.content[:1024])["code"] == "migrations_pending"
+    assert missing.json() == {
+        "status": False,
+        "type": "service_unavailable",
+        "code": "migrations_pending",
+        "detail": "The database has no gateway key table yet: its migrations have not run.",
+        "message": "The database has no gateway key table yet: its migrations have not run.",
+        "error": "The database has no gateway key table yet: its migrations have not run.",
+        "result": "The database has no gateway key table yet: its migrations have not run.",
+    }
+    # Only the gateway's key list says so; every other request waits as before.
+    assert org_configs.status_code == 503
+    assert org_configs.json()["code"] == "initializing"
+    assert post.status_code == 503
+    assert post.json()["code"] == "initializing"
+    # A pending schema that has the key table may hold keys: not "no key".
+    assert present.status_code == 503
+    assert present.json()["code"] == "initializing"
+    session.assert_not_called()
+
+
+@override_settings(STARTUP_SCHEMA_GUARD_ENABLED=True)
+def test_gateway_key_sync_stays_initializing_when_the_database_cannot_say():
+    downstream = Mock(return_value=HttpResponse("normal response"))
+    request = RequestFactory().get("/agentcc/api-keys/bulk/")
+    with (
+        patch(CHECK, return_value=SchemaState.PENDING),
+        patch(
+            "tfc.middleware.schema_readiness.connections",
+            {
+                "default": Mock(
+                    introspection=Mock(
+                        table_names=Mock(side_effect=OperationalError("down"))
+                    )
+                )
+            },
+        ),
+    ):
+        response = SchemaReadinessMiddleware(downstream)(request)
+
+    assert response.status_code == 503
+    assert json.loads(response.content)["code"] == "initializing"
+    downstream.assert_not_called()
 
 
 @pytest.mark.parametrize("state", [SchemaState.READY, SchemaState.UNAVAILABLE])

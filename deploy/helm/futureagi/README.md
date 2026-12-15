@@ -640,6 +640,10 @@ resources (`post-install`) because it has to reach them. Pod Ready and
 `STARTUP_SCHEMA_GUARD_ENABLED=true` makes Django application requests return a
 retryable HTTP 503 with `Retry-After` until this image's migrations are applied
 on the default database; health probes and OPTIONS preflight remain available.
+The AI gateway's key sync (`GET /agentcc/api-keys/bulk/`) is told
+`migrations_pending` instead while the database has no gateway key table: the
+gateway counts that as a key list (the app has made no key yet) and reports
+ready, so Helm can start the post-install bootstrap job.
 The check is read-only and does not cover replica lag or non-Django routes
 (MCP and WebSockets). Database connection errors pass through to existing
 diagnostics, including setup-checks. The guard defaults off outside Helm and,
