@@ -1,10 +1,8 @@
 """Regression tests for pending-invite outrank rules and stale workspace tolerance."""
 
 import uuid
-from datetime import timedelta
 
 import pytest
-from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -55,7 +53,6 @@ def _make_pending_invite(org, inviter, target_user, *, level: int, workspace_acc
         level=level,
         workspace_access=workspace_access,
         status=InviteStatus.PENDING,
-        expires_at=timezone.now() + timedelta(days=7),
     )
 
 
@@ -95,7 +92,7 @@ def test_pending_invite_outrank_refuses_sub_admin_and_peer_admin_edits(
     # 1. Sub-admin cannot change pending invite org level.
     member_invitee, _ = _make_org_member(
         organization,
-        role=OrganizationRoles.VIEWER,
+        role=OrganizationRoles.MEMBER_VIEW_ONLY,
         level=Level.VIEWER,
         is_active=False,
         prefix="inv-viewer",
