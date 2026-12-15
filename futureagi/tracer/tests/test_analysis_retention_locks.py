@@ -29,7 +29,7 @@ def test_project_fence_permits_fk_insert_but_serializes_epoch_and_delete(
         project_deletion, "_pause_eval_task_workflows", lambda ids: None
     )
     monkeypatch.setattr(
-        project_deletion, "publish_project_invalidation", lambda ids: None
+        project_deletion, "publish_project_invalidation", lambda ids, **_kw: None
     )
     now = timezone.now()
     _, run, unit = report(observe_project, now, status="pending")
@@ -210,7 +210,11 @@ def test_late_live_child_cannot_materialize_under_deleted_project(
         )
         with pytest.raises(pipeline.InsightRunNotRunning):
             pipeline.prepare(str(run.id))
-        assert not InsightUnit.objects.filter(run_id=run.id).exists()
+        # Soft delete only: the run is marked deleted and its pre-existing unit
+        # stays, but the late text never materializes into it.
+        assert not InsightUnit.objects.filter(
+            run_id=run.id, content="late private text"
+        ).exists()
         assert InsightRun._base_manager.get(pk=run.id).deleted
     else:
         task, _, row = instant(observe_project, timezone.now())

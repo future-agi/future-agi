@@ -75,6 +75,27 @@ describe("checkFix", () => {
     });
   });
 
+  it("says an unchecked version has no checked settings", () => {
+    expect(checkFix(blocked, ctx({ check: null }))).toEqual({
+      text: "v2 has no checked settings to build from, so it can't be built. Make a new version.",
+      action: FIX.NEW_VERSION,
+    });
+  });
+
+  it("waits on a version an environment outside the workspace is still reading", () => {
+    const fix = checkFix(
+      { name: "version", status: "in_progress", message: "x" },
+      ctx({
+        check: "passed",
+        readingEnvironment: { id: null, name: null },
+      }),
+    );
+    expect(fix).toEqual({
+      text: "v2 is still being read for another environment in your organization. This updates on its own.",
+      action: null,
+    });
+  });
+
   it("only points below when the keys form is shown", () => {
     const failure = {
       code: "credentials_missing",
@@ -103,5 +124,19 @@ describe("checkFix", () => {
       text: "Broke. If this keeps happening, contact support.",
       action: null,
     });
+  });
+
+  it.each([
+    ["passed", FIX.CONFIRM],
+    ["pending", null],
+    ["failed", null],
+    [null, null],
+  ])("for the found check on a version that is %s", (check, action) => {
+    const found = {
+      name: "found_check",
+      status: "pending",
+      message: "check what we found",
+    };
+    expect(checkFix(found, ctx({ check })).action).toBe(action);
   });
 });

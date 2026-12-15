@@ -269,7 +269,7 @@ def test_the_run_plan_holds_back_a_production_only_run_only_while_actors_are_on(
 
 @pytest.mark.parametrize(
     ("enabled", "listed", "notify"),
-    [(False, [], "in_process"), (True, ["notify"], "unsupported")],
+    [(False, [], "simulated"), (True, ["notify"], "unsupported")],
 )
 def test_the_contract_names_production_only_tools_only_while_actors_are_on(
     organization, workspace, settings, enabled, listed, notify

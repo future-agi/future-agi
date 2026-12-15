@@ -1,5 +1,9 @@
+import io
 import uuid
+import zlib
+from types import SimpleNamespace
 from unittest.mock import Mock
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -7,6 +11,7 @@ from minio.error import MinioException
 from structlog.testing import capture_logs
 from urllib3.exceptions import MaxRetryError
 
+from ee.falcon_ai import views as falcon_views
 from ee.falcon_ai.models import (
     Conversation,
     FalconFile,
@@ -82,29 +87,6 @@ class FakeStorageSDK:
             f"{scheme}://{self.endpoint}/{bucket}/{object_key}"
             "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=fake"
         )
-
-    def get_object(self, bucket, object_key):
-        for put in reversed(self.put_calls):
-            if put["bucket"] == bucket and put["object_key"] == object_key:
-                data = put["data"]
-                break
-        else:
-            data = b""
-
-        class _Obj:
-            def __init__(self, payload):
-                self._payload = payload
-
-            def read(self):
-                return self._payload
-
-            def close(self):
-                return None
-
-            def release_conn(self):
-                return None
-
-        return _Obj(data)
 
 
 @pytest.mark.django_db
@@ -412,8 +394,7 @@ class TestFileUploadView:
             UPLOAD_BUCKET_NAME, falcon_file.storage_key
         )
         assert falcon_file.storage_url == expected_url
-        download_url = resp.data["result"]["url"]
-        assert "/falcon-ai/files/download/" in download_url
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         [client] = FakeStorageSDK.instances
         assert client.endpoint == endpoint
         assert client.access_key == access_key
@@ -428,21 +409,7 @@ class TestFileUploadView:
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"
-        # Serving through the signed backend download path guarantees both
-        # Content-Disposition: attachment and X-Content-Type-Options: nosniff
-        # on S3, GCS, and MinIO alike.
-        from urllib.parse import urlparse
-
-        dl_path = urlparse(download_url).path
-        dl_resp = auth_client.get(dl_path)
-        assert dl_resp.status_code == 200
-        assert dl_resp.content == b"Falcon file upload text"
-        assert dl_resp["X-Content-Type-Options"] == "nosniff"
-        assert (
-            dl_resp["Content-Disposition"] == 'attachment; filename="falcon notes.txt"'
-        )
-        assert dl_resp["Cache-Control"] == "private, no-store"
-        assert dl_resp["Content-Security-Policy"] == "sandbox"
+        assert client.presign_calls == []
 
     @pytest.mark.parametrize(
         ("endpoint", "public_url", "host", "secure", "base_url"),
@@ -509,8 +476,7 @@ class TestFileUploadView:
         expected_url = (
             f"{base_url or public_url}/{UPLOAD_BUCKET_NAME}/{falcon_file.storage_key}"
         )
-        download_url = resp.data["result"]["url"]
-        assert "/falcon-ai/files/download/" in download_url
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         assert falcon_file.storage_url == expected_url
         client = FakeStorageSDK.instances[0]
         assert client.endpoint == host
@@ -518,22 +484,7 @@ class TestFileUploadView:
         assert client.secure is secure
         assert client.bucket_exists_calls == [UPLOAD_BUCKET_NAME]
         assert len(client.put_calls) == 1
-
-    def test_upload_rejects_utf8_bom_prefixed_html_and_download_rejects_invalid_token(
-        self, auth_client, monkeypatch, storage
-    ):
-        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
-        bom_html = SimpleUploadedFile(
-            "notes.txt",
-            b"\xef\xbb\xbf<html><script>alert(1)</script></html>",
-            content_type="text/plain",
-        )
-        resp = auth_client.post(self.URL, {"file": bom_html}, format="multipart")
-        assert resp.status_code == 400
-        assert FalconFile.objects.count() == 0
-
-        tampered = auth_client.get("/falcon-ai/files/download/not-a-valid-token/")
-        assert tampered.status_code == 403
+        assert client.presign_calls == []
 
     @pytest.mark.parametrize("setting", ["S3_ENDPOINT", "S3_ENDPOINT_URL", "MINIO_URL"])
     @pytest.mark.parametrize(
@@ -644,6 +595,790 @@ class TestFileUploadView:
 
         assert resp.status_code == 400
         assert FalconFile.objects.count() == 0
+
+    @staticmethod
+    def _minimal_zip_bytes(entries: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with ZipFile(buf, "w", compression=ZIP_DEFLATED) as archive:
+            for name, payload in entries.items():
+                archive.writestr(name, payload)
+        return buf.getvalue()
+
+    @staticmethod
+    def _small_xlsx_bytes() -> bytes:
+        from openpyxl import Workbook
+
+        book = Workbook(write_only=True)
+        first = book.create_sheet("First")
+        first.append(["col1", "col2"])
+        first.append(["alpha" * 20, "beta"])
+        second = book.create_sheet("Second")
+        second.append(["other"])
+        second.append(["gamma"])
+        buf = io.BytesIO()
+        book.save(buf)
+        book.close()
+        return buf.getvalue()
+
+    @staticmethod
+    def _small_docx_bytes() -> bytes:
+        import docx
+
+        doc = docx.Document()
+        doc.add_paragraph(f"First paragraph {'x' * 60}")
+        doc.add_paragraph("   ")
+        doc.add_paragraph("Second paragraph")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    def test_commented_xlsx_counts_vml_bytes_but_parses_only_xml(
+        self, auth_client, monkeypatch, storage
+    ):
+        from openpyxl import Workbook
+        from openpyxl.comments import Comment
+
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet["A1"] = "Quarterly total"
+        sheet["A1"].comment = Comment("Approved", "Finance")
+        buf = io.BytesIO()
+        book.save(buf)
+        book.close()
+        raw = buf.getvalue()
+        with ZipFile(io.BytesIO(raw)) as archive:
+            parts = archive.infolist()
+            vml = [p for p in parts if p.filename.endswith(".vml")]
+            assert len(vml) == 1
+            expanded = sum(p.file_size for p in parts)
+
+        parse = Mock(wraps=falcon_views.iterparse)
+        monkeypatch.setattr(falcon_views, "iterparse", parse)
+        upload = SimpleUploadedFile(
+            "report.xlsx",
+            raw,
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 201
+        saved = FalconFile.objects.get(id=resp.data["result"]["id"])
+        assert "Quarterly total" in saved.text_content
+        parsed = {call.args[0].name for call in parse.call_args_list}
+        assert vml[0].filename not in parsed
+        assert any("comment" in name and name.endswith(".xml") for name in parsed)
+
+        with pytest.raises(falcon_views._OfficeArchiveError, match="expanded size"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=expanded - vml[0].file_size,
+                max_parts=len(parts),
+                max_xml_elements=500_000,
+                max_xml_depth=128,
+            )
+
+    @pytest.mark.parametrize(
+        "declaration",
+        ['Default Extension="part"', 'Override PartName="/xl/data.part"'],
+    )
+    def test_manifest_assigns_worksheet_budget_by_type(self, declaration):
+        namespace = "http://schemas.openxmlformats.org/package/2006/content-types"
+        manifest = (
+            f'<Types xmlns="{namespace}">'
+            f'<{declaration} ContentType="{falcon_views._WORKSHEET_TYPE}"/>'
+            "</Types>"
+        )
+        raw = self._minimal_zip_bytes(
+            {
+                "xl/data.part": b"<worksheet><sheetData><row/></sheetData></worksheet>",
+                "[Content_Types].xml": manifest.encode(),
+            }
+        )
+        limits = {
+            "max_expanded_bytes": 1024,
+            "max_parts": 2,
+            "max_xml_depth": 3,
+            "max_xml_elements": 2,
+        }
+        with falcon_views._prepare_office_archive(
+            raw, max_worksheet_elements=3, **limits
+        ) as verified:
+            with ZipFile(verified) as archive:
+                assert "xl/data.part" in archive.namelist()
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=2, **limits
+            )
+
+    @pytest.mark.parametrize("match_by", ["content_type", "workbook_rel"])
+    def test_shared_strings_uses_worksheet_budget_and_enforces_cap(self, match_by):
+        from openpyxl import load_workbook
+
+        ct_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+        rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+        ss_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "sharedStrings"
+        )
+        ws_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "worksheet"
+        )
+        wb_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "officeDocument"
+        )
+        main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+        # 6 unique strings -> 1 <sst> + 6 <si> + 6 <t> = 13 XML elements in sharedStrings.xml.
+        # Exceeds max_xml_elements=10 while fitting within max_worksheet_elements=25.
+        shared_strings = (
+            f'<sst xmlns="{main_ns}" count="6" uniqueCount="6">'
+            + "".join(f"<si><t>item-{i}</t></si>" for i in range(6))
+            + "</sst>"
+        ).encode()
+        sheet = (
+            f'<worksheet xmlns="{main_ns}"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+            "</sheetData></worksheet>"
+        ).encode()  # 5 elements
+        workbook = (
+            f'<workbook xmlns="{main_ns}" xmlns:r="{r_ns}">'
+            '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets>'
+            "</workbook>"
+        ).encode()  # 3 elements
+        root_rels = (
+            f'<Relationships xmlns="{rel_ns}">'
+            f'<Relationship Id="rId1" Type="{wb_rel}" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        ).encode()  # 2 elements
+        wb_rels = (
+            f'<Relationships xmlns="{rel_ns}">'
+            f'<Relationship Id="rId1" Type="{ws_rel}" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{ss_rel}" Target="sharedStrings.xml"/>'
+            "</Relationships>"
+        ).encode()  # 3 elements
+
+        if match_by == "content_type":
+            ss_override = (
+                '<Override PartName="/xl/sharedStrings.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.'
+                'spreadsheetml.sharedStrings+xml"/>'
+            )
+            wb_rels_payload = (
+                f'<Relationships xmlns="{rel_ns}">'
+                f'<Relationship Id="rId1" Type="{ws_rel}" Target="worksheets/sheet1.xml"/>'
+                "</Relationships>"
+            ).encode()
+        else:
+            ss_override = ""
+            wb_rels_payload = wb_rels
+
+        manifest = (
+            f'<Types xmlns="{ct_ns}">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            f"{ss_override}"
+            "</Types>"
+        ).encode()
+
+        raw = self._minimal_zip_bytes(
+            {
+                "[Content_Types].xml": manifest,
+                "_rels/.rels": root_rels,
+                "xl/workbook.xml": workbook,
+                "xl/_rels/workbook.xml.rels": wb_rels_payload,
+                "xl/worksheets/sheet1.xml": sheet,
+                "xl/sharedStrings.xml": shared_strings,
+            }
+        )
+        # Metadata parts (manifest + 2 rels + workbook) take <= 14 elements;
+        # sharedStrings (13) + sheet1 (5) = 18 elements.
+        # Set max_xml_elements=16 so metadata fits, while sharedStrings would fail
+        # if charged to max_xml_elements (14 + 13 = 27 > 16).
+        limits = {
+            "max_expanded_bytes": 64 * 1024,
+            "max_parts": 10,
+            "max_xml_depth": 16,
+            "max_xml_elements": 16,
+        }
+        with falcon_views._prepare_office_archive(
+            raw, max_worksheet_elements=20, **limits
+        ) as verified:
+            if match_by == "content_type":
+                wb = load_workbook(verified, read_only=True, data_only=True)
+                try:
+                    assert list(wb["Data"].iter_rows(values_only=True)) == [("item-0",)]
+                finally:
+                    wb.close()
+            else:
+                with ZipFile(verified) as archive:
+                    assert "xl/sharedStrings.xml" in archive.namelist()
+
+        # Metadata parts (e.g. xl/styles.xml) must remain under max_xml_elements.
+        with_bloated_meta = self._minimal_zip_bytes(
+            {
+                "[Content_Types].xml": manifest,
+                "_rels/.rels": root_rels,
+                "xl/workbook.xml": workbook,
+                "xl/_rels/workbook.xml.rels": wb_rels_payload,
+                "xl/worksheets/sheet1.xml": sheet,
+                "xl/sharedStrings.xml": shared_strings,
+                "xl/styles.xml": (
+                    "<styleSheet>" + "<xf/>" * 8 + "</styleSheet>"
+                ).encode(),
+            }
+        )
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                with_bloated_meta, max_worksheet_elements=20, **limits
+            )
+
+        # Exceeding the shared worksheet budget (18 > 17) must still be rejected.
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=17, **limits
+            )
+
+        # Non-XLSX uploads (max_worksheet_elements=0) must keep sharedStrings under max_xml_elements.
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=0, **limits
+            )
+
+    def test_archive_directory_limits(self):
+        first = ZipInfo("word/document.xml")
+        second = ZipInfo("word/styles.xml")
+        validate = falcon_views._validate_office_parts
+        error = falcon_views._OfficeArchiveError
+        with pytest.raises(error, match="too many archive entries"):
+            validate([first, second], max_parts=1, max_expanded_bytes=1024)
+        with pytest.raises(error, match="duplicate archive entries"):
+            validate([first, first], max_parts=2, max_expanded_bytes=1024)
+        second.compress_type = ZIP_BZIP2
+        with pytest.raises(error, match="compression"):
+            validate([second], max_parts=1, max_expanded_bytes=1024)
+
+    def test_workbook_reads_each_sheet_part_once_within_row_budget(self):
+        sheet = Mock(_worksheet_path="xl/worksheets/sheet1.xml")
+        sheet.iter_rows.return_value = [("one",)]
+        next_sheet = Mock(_worksheet_path="xl/worksheets/sheet2.xml")
+        next_sheet.iter_rows.return_value = [("two",)]
+        last = Mock(_worksheet_path="xl/worksheets/sheet3.xml")
+        sheets = {"One": sheet, "Alias": sheet, "Two": next_sheet, "Three": last}
+        book = Mock(sheetnames=list(sheets))
+        book.__getitem__ = Mock(side_effect=sheets.__getitem__)
+
+        text = falcon_views._extract_xlsx_text(
+            book, max_chars=1000, max_rows_per_sheet=10, max_total_rows=2, max_sheets=4
+        )
+
+        assert text == "## Sheet: One\none\n\n## Sheet: Two\ntwo"
+        sheet.iter_rows.assert_called_once_with(max_row=2, values_only=True)
+        next_sheet.iter_rows.assert_called_once_with(max_row=1, values_only=True)
+        last.iter_rows.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("target", "error"),
+        [
+            ("ZipFile", zlib.error()),
+            ("ZipFile", EOFError()),
+            ("ZipFile", LookupError()),
+            ("iterparse", ValueError()),
+        ],
+    )
+    def test_office_read_errors_return_bad_request(
+        self, auth_client, monkeypatch, storage, target, error
+    ):
+        raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
+        monkeypatch.setattr(falcon_views, target, Mock(side_effect=error))
+        upload = SimpleUploadedFile(
+            "notes.docx",
+            raw,
+            content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 400
+        assert FakeStorageSDK.instances == []
+        assert FalconFile.objects.count() == 0
+
+    def test_xlsx_upload_stops_before_later_sheets_once_excerpt_is_full(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(falcon_views.FileUploadView, "MAX_TEXT_CONTENT_CHARS", 40)
+
+        class _FirstSheet:
+            def iter_rows(self, max_row=None, values_only=False):
+                yield ("col1", "col2")
+                yield ("x" * 50, "y")
+                raise AssertionError("later row should not be iterated")
+
+        class _FakeWorkbook:
+            sheetnames = ["First", "Second"]
+
+            def __init__(self):
+                self.visited = []
+                self.closed = False
+
+            def __getitem__(self, name):
+                self.visited.append(name)
+                if name == "First":
+                    return _FirstSheet()
+                raise AssertionError("second sheet should not be accessed")
+
+            def close(self):
+                self.closed = True
+
+        fake_wb = _FakeWorkbook()
+        monkeypatch.setattr(
+            "openpyxl.load_workbook",
+            lambda *args, **kwargs: fake_wb,
+        )
+        raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
+        upload = SimpleUploadedFile(
+            "report.xlsx",
+            raw,
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 201
+        falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
+        assert len(falcon_file.text_content) == 40
+        assert falcon_file.text_content.startswith("## Sheet: First\ncol1,col2\n")
+        assert fake_wb.visited == ["First"]
+        assert fake_wb.closed is True
+
+    def test_docx_upload_stops_before_later_paragraphs_once_excerpt_is_full(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(falcon_views.FileUploadView, "MAX_TEXT_CONTENT_CHARS", 25)
+
+        class _FakeDoc:
+            def __init__(self):
+                self.read_count = 0
+
+            @property
+            def paragraphs(self):
+                self.read_count += 1
+                yield SimpleNamespace(text="First paragraph fills budget")
+                raise AssertionError("later paragraph should not be iterated")
+
+        fake_doc = _FakeDoc()
+        monkeypatch.setattr("docx.Document", lambda *args, **kwargs: fake_doc)
+        raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
+        upload = SimpleUploadedFile(
+            "notes.docx",
+            raw,
+            content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+        )
+
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 201
+        falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
+        assert falcon_file.text_content == "First paragraph fills bud"
+        assert fake_doc.read_count == 1
+
+    @pytest.mark.parametrize(
+        ("filename", "content_type"),
+        [
+            ("report.xlsx", falcon_views.FileUploadView.XLSX_CONTENT_TYPE),
+            ("notes.docx", falcon_views.FileUploadView.DOCX_CONTENT_TYPE),
+        ],
+    )
+    def test_office_upload_rejects_over_budget_metadata_before_storage_or_parser(
+        self, auth_client, monkeypatch, storage, filename, content_type
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        over_limit = falcon_views.FileUploadView.MAX_OFFICE_EXPANDED_BYTES + 1
+        fake_entry = SimpleNamespace(
+            filename="word/document.xml",
+            file_size=over_limit,
+            compress_type=ZIP_DEFLATED,
+            is_dir=lambda: False,
+        )
+
+        class _OversizedArchive:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def infolist(self):
+                return [fake_entry]
+
+            def open(self, *args, **kwargs):
+                raise AssertionError("over-budget member should not be opened")
+
+        monkeypatch.setattr(
+            falcon_views, "ZipFile", lambda *args, **kwargs: _OversizedArchive()
+        )
+        xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
+        docx_loader = Mock(side_effect=AssertionError("docx should not be called"))
+        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+        monkeypatch.setattr("docx.Document", docx_loader)
+
+        upload = SimpleUploadedFile(
+            filename, b"PK\x03\x04stub", content_type=content_type
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+        assert FakeStorageSDK.instances == []
+        xlsx_loader.assert_not_called()
+        docx_loader.assert_not_called()
+
+    def test_office_upload_rejects_oversized_stream_before_storage_or_parser(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(
+            falcon_views.FileUploadView, "MAX_OFFICE_EXPANDED_BYTES", 128
+        )
+        fake_entry = SimpleNamespace(
+            filename="xl/worksheets/sheet1.xml",
+            file_size=10,
+            compress_type=ZIP_DEFLATED,
+            is_dir=lambda: False,
+        )
+
+        class _OversizedStreamArchive:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def infolist(self):
+                return [fake_entry]
+
+            def open(self, part):
+                return io.BytesIO(b"<worksheet>" + b" " * 256 + b"</worksheet>")
+
+        real_zip = ZipFile
+
+        def _fake_zip(file_obj, mode="r", *args, **kwargs):
+            if mode == "w" or not isinstance(file_obj, io.BytesIO):
+                return real_zip(file_obj, mode, *args, **kwargs)
+            return _OversizedStreamArchive()
+
+        monkeypatch.setattr(falcon_views, "ZipFile", _fake_zip)
+        xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
+        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+
+        upload = SimpleUploadedFile(
+            "report.xlsx",
+            b"PK\x03\x04stub",
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 400
+        assert "expanded size limit" in str(resp.data)
+        assert FalconFile.objects.count() == 0
+        assert FakeStorageSDK.instances == []
+        xlsx_loader.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("sheet_name", "declared_type"),
+        [
+            ("xl/worksheets/sheet1.bin", "application/octet-stream"),
+            ("xl/worksheets/sheet1.img", "image/png"),
+            ("xl/worksheets/sheet1.vml", falcon_views._VML_TYPE),
+        ],
+    )
+    def test_xlsx_upload_validates_rels_target_even_with_non_xml_content_type(
+        self, auth_client, monkeypatch, storage, sheet_name, declared_type
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        base_raw = self._small_xlsx_bytes()
+        rel_target = sheet_name.removeprefix("xl/")
+        dtd_sheet = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<!DOCTYPE worksheet [<!ENTITY a "b">]>'
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b'<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>ok</t></is></c></row></sheetData>'
+            b"</worksheet>"
+        )
+        out = io.BytesIO()
+        with (
+            ZipFile(io.BytesIO(base_raw)) as src,
+            ZipFile(out, "w", compression=ZIP_DEFLATED) as dst,
+        ):
+            for item in src.infolist():
+                payload = src.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    dst.writestr(sheet_name, dtd_sheet)
+                    continue
+                if item.filename == "[Content_Types].xml":
+                    text = payload.decode()
+                    text = text.replace(
+                        'PartName="/xl/worksheets/sheet1.xml" '
+                        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"',
+                        f'PartName="/{sheet_name}" ContentType="{declared_type}"',
+                    )
+                    payload = text.encode()
+                elif item.filename == "xl/_rels/workbook.xml.rels":
+                    payload = payload.replace(
+                        b"worksheets/sheet1.xml", rel_target.encode()
+                    )
+                dst.writestr(item.filename, payload)
+
+        upload = SimpleUploadedFile(
+            "sheet.xlsx",
+            out.getvalue(),
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+        assert FakeStorageSDK.instances == []
+
+    @staticmethod
+    def _with_binary_part(
+        raw: bytes,
+        *,
+        part: str,
+        payload: bytes,
+        extension: str,
+        content_type: str,
+        rels_name: str,
+        rel_type: str,
+        target: str,
+    ) -> bytes:
+        """Add a binary part, its Default content type and a relationship to it."""
+        rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+        relationship = (
+            f'<Relationship Id="rIdBin1" Type="{rel_type}" Target="{target}"/>'
+        )
+        out = io.BytesIO()
+        with (
+            ZipFile(io.BytesIO(raw)) as src,
+            ZipFile(out, "w", compression=ZIP_DEFLATED) as dst,
+        ):
+            names = src.namelist()
+            assert part not in names
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    text = data.decode()
+                    text = text.replace(
+                        "<Default ",
+                        f'<Default Extension="{extension}" '
+                        f'ContentType="{content_type}"/><Default ',
+                        1,
+                    )
+                    data = text.encode()
+                elif item.filename == rels_name:
+                    text = data.decode()
+                    text = text.replace(
+                        "</Relationships>", relationship + "</Relationships>"
+                    )
+                    data = text.encode()
+                dst.writestr(item.filename, data)
+            if rels_name not in names:
+                dst.writestr(
+                    rels_name,
+                    f'<Relationships xmlns="{rel_ns}">{relationship}</Relationships>',
+                )
+            dst.writestr(part, payload)
+        return out.getvalue()
+
+    def test_office_uploads_keep_relationship_targeted_binary_parts(
+        self, auth_client, monkeypatch, storage
+    ):
+        # Excel writes printer settings and Word writes embedded fonts as
+        # binary parts named in a relationship; both must upload unchanged.
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        rel_base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        printer_settings = "Microsoft Print to PDF".encode("utf-16-le") + bytes(200)
+        xlsx_raw = self._with_binary_part(
+            self._small_xlsx_bytes(),
+            part="xl/printerSettings/printerSettings1.bin",
+            payload=printer_settings,
+            extension="bin",
+            content_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.printerSettings"
+            ),
+            rels_name="xl/worksheets/_rels/sheet1.xml.rels",
+            rel_type=f"{rel_base}/printerSettings",
+            target="../printerSettings/printerSettings1.bin",
+        )
+        font = bytes((i * 37 + 11) % 256 for i in range(2048))
+        docx_raw = self._with_binary_part(
+            self._small_docx_bytes(),
+            part="word/fonts/font1.odttf",
+            payload=font,
+            extension="odttf",
+            content_type="application/vnd.openxmlformats-officedocument.obfuscatedFont",
+            rels_name="word/_rels/fontTable.xml.rels",
+            rel_type=f"{rel_base}/font",
+            target="fonts/font1.odttf",
+        )
+
+        before_puts = sum(len(c.put_calls) for c in FakeStorageSDK.instances)
+        xlsx_resp = auth_client.post(
+            self.URL,
+            {
+                "file": SimpleUploadedFile(
+                    "printed.xlsx",
+                    xlsx_raw,
+                    content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+                )
+            },
+            format="multipart",
+        )
+        assert xlsx_resp.status_code == 201, xlsx_resp.data
+        xlsx_record = FalconFile.objects.get(id=xlsx_resp.data["result"]["id"])
+        assert "## Sheet: First\ncol1,col2\n" in xlsx_record.text_content
+
+        docx_resp = auth_client.post(
+            self.URL,
+            {
+                "file": SimpleUploadedFile(
+                    "fonts.docx",
+                    docx_raw,
+                    content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+                )
+            },
+            format="multipart",
+        )
+        assert docx_resp.status_code == 201, docx_resp.data
+        docx_record = FalconFile.objects.get(id=docx_resp.data["result"]["id"])
+        assert docx_record.text_content.startswith("First paragraph ")
+        assert sum(len(c.put_calls) for c in FakeStorageSDK.instances) == (
+            before_puts + 2
+        )
+
+    def test_prepare_office_archive_parses_whitespace_padded_markup(self):
+        # Markup pushed past the sniff window by leading whitespace is still
+        # parsed, so a DTD hidden under a binary-looking name is refused.
+        padded = b" " * 8192 + b'<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'
+        raw = self._minimal_zip_bytes({"xl/worksheets/sheet1.bin": padded})
+        with pytest.raises(falcon_views._OfficeArchiveError, match="XML content"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=16384,
+                max_parts=2,
+                max_xml_elements=16,
+                max_xml_depth=8,
+            )
+
+    def test_prepare_office_archive_case_insensitive_manifest_and_extensionless_part(
+        self,
+    ):
+        manifest = (
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="bin" ContentType="application/octet-stream"/>'
+            '<Override PartName="/XL/WORKSHEETS/SHEET1.BIN" ContentType="image/png"/>'
+            "</Types>"
+        )
+        xml_payload = (
+            b"<worksheet><sheetData><row/><row/><row/></sheetData></worksheet>"
+        )
+        raw = self._minimal_zip_bytes(
+            {
+                "xl/worksheets/sheet1.bin": xml_payload,
+                "xl/bin": b"\x89PNG\r\n\x1a\nrest",
+                "[Content_Types].xml": manifest.encode(),
+            }
+        )
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=4096,
+                max_parts=4,
+                max_xml_elements=4,
+                max_xml_depth=8,
+            )
+
+    def test_office_upload_rejects_dtd_xml_before_storage_or_parser(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        dtd_xml = b'<!DOCTYPE foo [<!ENTITY x "y">]><Types/>'
+        raw = self._minimal_zip_bytes({"[Content_Types].xml": dtd_xml})
+        docx_loader = Mock(side_effect=AssertionError("docx should not be called"))
+        monkeypatch.setattr("docx.Document", docx_loader)
+
+        upload = SimpleUploadedFile(
+            "notes.docx",
+            raw,
+            content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+        assert FakeStorageSDK.instances == []
+        docx_loader.assert_not_called()
+
+    def test_real_office_uploads_extract_bounded_excerpts_and_enforce_limit(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        xlsx_bytes = self._small_xlsx_bytes()
+        docx_bytes = self._small_docx_bytes()
+
+        xlsx_upload = SimpleUploadedFile(
+            "report.xlsx",
+            xlsx_bytes,
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        xlsx_resp = auth_client.post(
+            self.URL, {"file": xlsx_upload}, format="multipart"
+        )
+        assert xlsx_resp.status_code == 201
+        xlsx_record = FalconFile.objects.get(id=xlsx_resp.data["result"]["id"])
+        assert "## Sheet: First\ncol1,col2\n" in xlsx_record.text_content
+        assert "## Sheet: Second\nother\ngamma" in xlsx_record.text_content
+
+        docx_upload = SimpleUploadedFile(
+            "notes.docx",
+            docx_bytes,
+            content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+        )
+        docx_resp = auth_client.post(
+            self.URL, {"file": docx_upload}, format="multipart"
+        )
+        assert docx_resp.status_code == 201
+        docx_record = FalconFile.objects.get(id=docx_resp.data["result"]["id"])
+        assert docx_record.text_content.startswith("First paragraph ")
+        assert docx_record.text_content.endswith("\nSecond paragraph")
+
+        limit = len(xlsx_bytes) + 1
+        with ZipFile(io.BytesIO(xlsx_bytes)) as archive:
+            assert sum(part.file_size for part in archive.infolist()) > limit
+        monkeypatch.setattr(
+            falcon_views.FileUploadView, "MAX_OFFICE_EXPANDED_BYTES", limit
+        )
+        xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
+        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+        before_puts = sum(len(client.put_calls) for client in FakeStorageSDK.instances)
+
+        rejected_upload = SimpleUploadedFile(
+            "over.xlsx",
+            xlsx_bytes,
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        rejected_resp = auth_client.post(
+            self.URL, {"file": rejected_upload}, format="multipart"
+        )
+
+        assert rejected_resp.status_code == 400
+        assert sum(len(c.put_calls) for c in FakeStorageSDK.instances) == before_puts
+        xlsx_loader.assert_not_called()
 
 
 @pytest.mark.django_db

@@ -761,6 +761,70 @@ docker volume rm futureagi_rabbitmq-data
 docker volume rm futureagi_property-catalog-sequencer-data
 ```
 
+## Omega gateway (`--profile omega`, optional)
+
+By default, neither `docker-compose.yml` nor `docker-compose.distributed.yml`
+starts an Omega gateway. With no upstream configured, nginx answers
+`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}` and `/omega/api/*`
+with HTTP 404 JSON.
+
+> **Not usable end to end on this release yet.** This release ships the nginx
+> routes, the Compose overlays, the runtime `VITE_OMEGA_CONSOLE` /
+> `VITE_OMEGA_CONSOLE_URL` injection and the Omega pages (the **Agent
+> infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`). It does not
+> ship the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
+> published `omega-gateway` image, or Omega EE. Until those ship, the overlay
+> below only starts a gateway you built yourself. Without a gateway that
+> answers, the sidebar group stays hidden and the Omega pages say they aren't
+> turned on for this deployment.
+
+To run an Omega gateway alongside a self-hosted install, layer the matching
+Compose overlay and enable the `omega` profile:
+
+- **Standalone:**
+  ```bash
+  docker compose -f docker-compose.yml -f deploy/docker-compose.omega.standalone.yml --profile omega up -d
+  ```
+- **Distributed:**
+  ```bash
+  docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.omega.distributed.yml --profile omega up -d
+  ```
+
+Both overlays start `omega-gateway` (bound to `127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}`
+and `127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}`) and default `OMEGA_GATEWAY_UPSTREAM`
+and `OMEGA_CONSOLE_UPSTREAM` on `app` / `frontend` so nginx proxies
+`/omega/api/` and `/omega/console/`. nginx resolves `omega-gateway` per
+request, so if the gateway is not running (for example it is stopped, or
+`COMPOSE_PROFILES=omega` is set in `.env` without the overlay) `/omega/*`
+answers 502 and the rest of the UI keeps working. Both upstreams take
+`http(s)://host[:port]` with no path.
+
+### Required settings (`.env`)
+
+Compose refuses to start the overlay until each of these is set:
+
+| Setting | What it is |
+| --- | --- |
+| `OMEGA_GATEWAY_IMAGE` | An `omega-gateway` image you built or can pull. None is published yet, so there is no default. |
+| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
+| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
+| `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
+
+The gateway runs with a read-only root filesystem, so the four files are
+bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
+Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
+`http://host.docker.internal:8787`).
+
+### Runtime frontend toggle
+
+`VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are written into
+`/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
+them needs a restart of `app` or `frontend`, not an image rebuild. Leave
+`VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
+(on) or `0`/`false` (off). They turn the Omega pages and the **Agent
+infrastructure** sidebar group on or off.
+
 ## Resource sizing
 
 | Service         | RAM        | CPU           |
@@ -795,3 +859,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 - [ ] The rest of the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist) holds: `ENV_TYPE=production`, public URLs, locked-down origins, email or share-by-link invites
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
 - [ ] Telemetry decided: off by default (`FUTURE_AGI_TELEMETRY_DISABLED=true`), or explicitly opt in with `FUTURE_AGI_ANALYTICS=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))
+
+### External object-storage bucket privacy
+
+When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, and `environment-contracts/`.

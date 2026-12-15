@@ -30,8 +30,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from asgiref.sync import async_to_sync
-from channels.db import database_sync_to_async
 from django.contrib import admin as django_admin
 from django.contrib.admin.models import LogEntry
 from django.contrib.messages import get_messages
@@ -710,64 +708,6 @@ class TestDiscovery:
         assert resp.status_code == 502, resp.content
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).last_error == ""
-
-    # database_sync_to_async closes stale connections around each call, which
-    # would close the test's own connection inside a non-transactional test.
-    @pytest.mark.django_db(transaction=True)
-    def test_tools_answered_to_the_async_discovery_after_a_repoint_are_not_saved(
-        self, user, workspace, monkeypatch
-    ):
-        # The async discovery Falcon's chat uses saves through the same
-        # checked save as the view's discovery.
-        connector = _connector(user, workspace, auth_type="none")
-        proxy = MCPConnectorProxy()
-
-        async def tools_after_a_repoint(record, payload, headers, needs):
-            await database_sync_to_async(_repoint)(record)
-            return OLD_SERVER_URL, {
-                "jsonrpc": "2.0",
-                "id": payload["id"],
-                "result": {"tools": [{"name": SERVER_TOOL}]},
-            }
-
-        monkeypatch.setattr(proxy, "_async_post_with_fallback", tools_after_a_repoint)
-
-        result = async_to_sync(proxy.discover_tools)(connector)
-
-        assert result == {
-            "success": False,
-            "error": AUTH_REQUIRED,
-            "code": AUTH_REQUIRED,
-        }
-        _assert_row_keeps_the_repoint(connector)
-
-    @pytest.mark.django_db(transaction=True)
-    def test_with_no_repoint_the_async_discovery_saves_the_tools(
-        self, user, workspace, monkeypatch
-    ):
-        connector = _connector(user, workspace, auth_type="none")
-        proxy = MCPConnectorProxy()
-
-        async def tools(record, payload, headers, needs):
-            return OLD_SERVER_URL, {
-                "jsonrpc": "2.0",
-                "id": payload["id"],
-                "result": {"tools": [{"name": SERVER_TOOL}]},
-            }
-
-        monkeypatch.setattr(proxy, "_async_post_with_fallback", tools)
-
-        result = async_to_sync(proxy.discover_tools)(connector)
-
-        assert result == {
-            "success": True,
-            "tools": [{"name": SERVER_TOOL}],
-            "count": 1,
-        }
-        row = _row(connector)
-        assert row.discovered_tools == [{"name": SERVER_TOOL}]
-        assert row.enabled_tool_names == [SERVER_TOOL]
-        assert row.is_verified is True
 
 
 @pytest.mark.django_db

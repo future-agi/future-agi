@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -235,7 +236,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -244,7 +245,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	var out models.OCRResponse
@@ -287,16 +288,16 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	var result models.CompletionResponse
@@ -358,17 +359,17 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1)) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	var result models.ChatCompletionResponse
@@ -451,19 +452,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("provider request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 			if readErr != nil {
 				errs <- models.ErrUpstreamProvider(resp.StatusCode,
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+			errs <- p.chatProviderError(actualModel, resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 			return
 		}
 
@@ -488,7 +489,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -517,7 +518,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if err := scanner.Err(); err != nil {
 			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "stream read")
+				if errors.Is(err, bufio.ErrTooLong) {
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
+				} else {
+					errs <- common.ReadError(err, 0, "stream read")
+				}
 			}
 		}
 	}()
@@ -584,17 +589,17 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("image request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	var result models.ImageResponse
@@ -638,18 +643,21 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+		if len(respBody) > 1024*1024 {
+			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
+		}
 		if readErr != nil {
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, "", p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -736,17 +744,17 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("transcription request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -778,17 +786,17 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -819,18 +827,21 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+		if len(respBody) > 1024*1024 {
+			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
+		}
 		if readErr != nil {
 			return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("responses error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -893,17 +904,17 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("translation request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -943,17 +954,17 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("embedding request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	var result models.EmbeddingResponse
@@ -1107,13 +1118,13 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1180,12 +1191,15 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+		if len(respBody) > 1024*1024 {
+			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
+		}
 		if readErr != nil {
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.RelayReadFailure(readErr)))
 		}
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1227,13 +1241,13 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody)
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1249,15 +1263,15 @@ func (p *Provider) Close() error {
 	return nil
 }
 
-func parseProviderErrorWithHeaders(status int, header http.Header, body []byte, secrets ...string) *models.APIError {
-	e := parseProviderError(status, body, secrets...)
+func parseProviderErrorWithHeaders(status int, header http.Header, body []byte) *models.APIError {
+	e := parseProviderError(status, body)
 	if e != nil && header != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
 		e.RetryAfter = strings.TrimSpace(header.Get("Retry-After"))
 	}
 	return e
 }
 
-func parseProviderError(status int, body []byte, secrets ...string) (result *models.APIError) {
+func parseProviderError(status int, body []byte) (result *models.APIError) {
 	// HTTP failures can carry paid generation evidence too. Decode only the
 	// known fields; never keep the raw error body in billing records.
 	defer func() {
@@ -1271,6 +1285,11 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			}
 		}
 	}()
+	if len(body) > 10*1024*1024 {
+		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
+		e.ProviderStatus = status
+		return e
+	}
 	// Try to parse as OpenAI / OpenRouter error format (accepting string or numeric code).
 	var errResp struct {
 		Error struct {
@@ -1293,9 +1312,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 				}
 			}
 		}
-		// The provider's own key is removed exactly first: it may not have a
-		// shape the pattern redaction recognises.
-		errType := privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Type, secrets...), common.ProviderRedacted)
+		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
 		synthesizedType := false
 		if errType == "" {
 			switch status {
@@ -1307,7 +1324,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 				synthesizedType = true
 			}
 		}
-		errCode := privacy.RedactCredentials(models.RemoveNamedSecrets(codeStr, secrets...), common.ProviderRedacted)
+		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
 		synthesizedCode := false
 		if errCode == "" && status == http.StatusForbidden {
 			errCode = "permission_denied"
@@ -1321,7 +1338,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			Code:            errCode,
 			SynthesizedType: synthesizedType,
 			SynthesizedCode: synthesizedCode,
-			Message:         privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Message, secrets...), common.ProviderRedacted),
+			Message:         privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}
@@ -1330,11 +1347,18 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		return e
 	}
 
-	// Fallback: use redacted raw body excerpt as message.
-	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one. The provider's own key goes
-	// first, exactly, then the patterns.
-	msg := common.ErrorExcerpt([]byte(privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)), common.DefaultErrorExcerptLength, secrets...)
+	// Fallback: use raw body as message.
+	// When the raw body will be cut at 500 bytes, withhold it if it contains a
+	// registered credential so cutting at byte 500 cannot leave an unmatched prefix.
+	if len(body) > 500 && models.ContainsRegisteredValue(body) {
+		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
+		e.ProviderStatus = status
+		return e
+	}
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
+	if len(msg) > 500 {
+		msg = msg[:500] + "..."
+	}
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
 	if msg == "" {
 		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)

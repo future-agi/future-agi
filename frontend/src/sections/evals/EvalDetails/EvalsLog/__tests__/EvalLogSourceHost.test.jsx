@@ -564,16 +564,14 @@ describe("eval-owned source host", () => {
     },
   );
 
-  it.each(
-    [400, 404].flatMap((statusCode) =>
-      ["unavailable", "ambiguous_reference", "ready"].map((status) => [
-        statusCode,
-        status,
-      ]),
-    ),
-  )(
-    "S05 revalidates trace %s and renders %s correctly",
-    async (statusCode, status) => {
+  // A missing trace answers 404; older servers answered 400.
+  const missingTraceCases = [404, 400].flatMap((code) =>
+    ["unavailable", "ambiguous_reference", "ready"].map((s) => [code, s]),
+  );
+
+  it.each(missingTraceCases)(
+    "S05 revalidates a missing trace (%i) and renders %s correctly",
+    async (code, status) => {
       axios.get.mockImplementation(async (url) => {
         if (url === endpoints.develop.eval.getEvalLogs)
           return enriched(
@@ -581,7 +579,7 @@ describe("eval-owned source host", () => {
               ? { status }
               : ready,
           );
-        throw { statusCode };
+        throw { statusCode: code };
       });
       mount();
       await activate();
@@ -835,22 +833,19 @@ describe("eval-owned source host", () => {
     "S3 keeps the host's own failed %s read in its row, with no toast",
     async (kind) => {
       nav = { ...ready, kind };
-      destination = { statusCode: 404, result: "Trace not found." };
+      // A trace read's 404 means the source moved and is revalidated (S05),
+      // so the trace's own failure here is a refused read.
+      destination =
+        kind === "trace"
+          ? { statusCode: 403, result: "You do not have access." }
+          : { statusCode: 404, result: "Trace not found." };
       mount();
       await activate(kind);
-      const expected =
-        kind === "trace"
-          ? "Source details could not be loaded. Try again."
-          : unavailable;
-      expect(await screen.findByText(expected)).toBeInTheDocument();
-      if (kind === "trace") {
-        expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
-        expect(enrichmentCalls()).toHaveLength(3);
-      }
+      expect(await screen.findByText(unavailable)).toBeInTheDocument();
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      expect(screen.queryByText("Trace not found.")).not.toBeInTheDocument();
+      expect(screen.queryByText(destination.result)).not.toBeInTheDocument();
       expect(
         screen.queryByText("Something went wrong"),
       ).not.toBeInTheDocument();

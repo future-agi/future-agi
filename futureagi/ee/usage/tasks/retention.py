@@ -1,13 +1,9 @@
-"""Compatibility alias for the cloud data-retention tasks.
+"""Compatibility alias for the optional cloud data-retention tasks.
 
-When ``ee.cloud.tasks.retention`` is installed (cloud deployments), aliasing
-the module instead of copying exports ensures patches through either the legacy
-or canonical path affect the same module globals.
-
-In OSS / self-hosted builds without the optional ``ee.cloud`` package, importing
-this module remains safe (no unguarded ``ModuleNotFoundError``), logs a warning
-that scheduled retention deletion will not run, and exposes ``None`` callables
-so Temporal schedule wrappers skip cleanly.
+Cloud deployments retain the module alias so patches through either the legacy
+or canonical path affect the same module globals. Open/self-hosted builds do
+not ship ``ee.cloud``; they import safely and expose unavailable task
+sentinels so callers can report that deletion is not running.
 """
 
 from __future__ import annotations
@@ -19,7 +15,7 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-RETENTION_DELETION_AVAILABLE: bool = False
+RETENTION_DELETION_AVAILABLE = False
 soft_delete_expired_data: Callable[[], dict[str, dict[str, int]]] | None = None
 hard_delete_expired_data: Callable[[], dict[str, int]] | None = None
 

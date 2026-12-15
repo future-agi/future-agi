@@ -45,8 +45,8 @@ export const useDevelopDatasetList = (
   return useQuery({
     ...options,
     queryKey,
-    queryFn: ({ signal }) =>
-      axios.get(endpoints.develop.getDatasetList(), { params: payload, signal }),
+    queryFn: () =>
+      axios.get(endpoints.develop.getDatasetList(), { params: payload }),
     select: (d) =>
       (d.data?.result?.datasets ?? []).map(normalizeDatasetListItem),
     staleTime: 30 * 1000, // 30 seconds stale time (reduced from 1 min)

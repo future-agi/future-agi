@@ -1246,7 +1246,10 @@ def test_m10_budget_tolerates_one_warm_spike_but_not_a_slowdown():
     assert over(cold + warm + [0.317]) == []
     assert over(cold + warm[:8] + [0.4, 0.4]) == ["warm_p90_s"]
     assert over(cold + warm + [1.2]) == ["warm_max_s"]
-    assert over([0.4, 0.2] + warm + [0.1]) == ["cold_max_s"]
+    # A cold read follows dropped caches, so one runner spike up to two
+    # budgets passes; a cold read past that is still a slowdown.
+    assert over([0.55, 0.2] + warm + [0.1]) == []
+    assert over([0.7, 0.2] + warm + [0.1]) == ["cold_max_s"]
 
 
 def _assert_m10_service_budget(
@@ -1317,6 +1320,8 @@ def _m10_summary(samples, budget_s):
     """Two cold then ten warm reads. Ten samples give no p95 apart from the max,
     so the budget gates the nearest-rank p90 (one runner spike is tolerated)
     and the warm max gets three budgets, which a genuine slowdown still breaks.
+    The cold reads run straight after the caches are dropped, where a busy
+    runner's disk spike lands, so their max gets two budgets.
     """
     warm = sorted(samples[2:])
     return {
@@ -1330,7 +1335,9 @@ def _m10_summary(samples, budget_s):
 
 def _m10_over_budget(measurement):
     budget = measurement["budget_s"]
-    # Cold reads can include runner CPU/cache jitter; allow 2x budget on cold_max_s
-    # while keeping warm_p90_s strict at 1x budget.
-    limits = {"cold_max_s": 2 * budget, "warm_p90_s": budget, "warm_max_s": 3 * budget}
+    limits = {
+        "cold_max_s": 2 * budget,
+        "warm_p90_s": budget,
+        "warm_max_s": 3 * budget,
+    }
     return [key for key, limit in limits.items() if measurement[key] > limit]

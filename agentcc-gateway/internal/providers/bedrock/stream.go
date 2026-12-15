@@ -34,17 +34,13 @@ type bedrockStreamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
-	// secrets are the provider's own credentials, removed exactly from an
-	// exception's text before it reaches the caller.
-	secrets []string
 }
 
-func newBedrockStreamState(model string, secrets ...string) *bedrockStreamState {
+func newBedrockStreamState(model string) *bedrockStreamState {
 	return &bedrockStreamState{
 		model:                     model,
 		created:                   time.Now().Unix(),
 		blockIndexToToolCallIndex: make(map[int]int),
-		secrets:                   secrets,
 	}
 }
 
@@ -188,7 +184,7 @@ type bedrockStreamChunk struct {
 func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	messageType := msg.Headers[":message-type"]
 	if messageType == "exception" {
-		errMsg := privacy.RedactCredentials(models.RemoveNamedSecrets(string(msg.Payload), s.secrets...), common.ProviderRedacted)
+		errMsg := privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted)
 		if len(errMsg) > 500 {
 			errMsg = errMsg[:500] + "..."
 		}

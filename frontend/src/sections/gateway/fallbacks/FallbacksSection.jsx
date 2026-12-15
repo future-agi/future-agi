@@ -859,7 +859,7 @@ const FallbacksSection = () => {
         <ConfigSection
           title="Circuit Breaker"
           subtitle="Temporarily remove unhealthy providers from the routing pool"
-          icon="solar:routing-2-linear"
+          icon="mdi:electric-switch"
           enabled={circuitBreaker.enabled ?? false}
           onToggle={(v) => updateNested("circuit_breaker", "enabled", v)}
         >

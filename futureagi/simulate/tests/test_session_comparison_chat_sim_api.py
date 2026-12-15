@@ -214,8 +214,7 @@ def completed_text_call_execution(
         row_id=dataset_row.id,
         conversation_metrics_data={
             "avg_latency_ms": 5000,
-            "output_tokens": 30,
-            "total_tokens": 50,
+            "output_tokens": 50,
             "turn_count": 1,
         },
     )
@@ -904,12 +903,15 @@ def _assert_out_of_scope(session_id, **scope):
     reader.assert_not_called()
 
 
-def _compare_without_workspace(call_execution, session_id, organization, user):
+def _compare_without_workspace(
+    call_execution, session_id, organization, user, *, expect_resolve=True
+):
     """Call the comparison view with a request that names no workspace."""
     request = APIRequestFactory().get(
         f"/simulate/call-executions/{call_execution.pk}/session-comparison/"
     )
     request.organization = organization
+    request.workspace = None
     force_authenticate(request, user=user)
     with patch(
         "simulate.views.session_comparison_chat_sim.resolve_session_project_id",
@@ -918,13 +920,16 @@ def _compare_without_workspace(call_execution, session_id, organization, user):
         response = SessionComparisonChatSimView.as_view()(
             request, call_execution_id=call_execution.pk
         )
-    resolve.assert_called_once_with(
-        session_id,
-        organization=organization,
-        workspace=None,
-        user=user,
-        scenario_id=call_execution.scenario_id,
-    )
+    if expect_resolve:
+        resolve.assert_called_once_with(
+            session_id,
+            organization=organization,
+            workspace=None,
+            user=user,
+            scenario_id=call_execution.scenario_id,
+        )
+    else:
+        resolve.assert_not_called()
     return response
 
 
@@ -1006,10 +1011,10 @@ def test_comparison_without_workspace_reads_no_session_data_for_member(
         ) as transcripts,
     ):
         response = _compare_without_workspace(
-            call_execution, session_id, organization, user
+            call_execution, session_id, organization, user, expect_resolve=False
         )
 
-    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.status_code == status.HTTP_404_NOT_FOUND
     assert response.data["status"] is False
     get_reader.assert_not_called()
     transcripts.assert_not_called()

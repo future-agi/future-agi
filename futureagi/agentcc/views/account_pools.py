@@ -110,8 +110,6 @@ def _proxy_headers(org_id, user_id, role):
         "X-Org-ID": str(org_id),
         "X-User-ID": str(user_id),
         "X-User-Role": str(role),
-        "X-Account-Pool-User-Id": str(user_id),
-        "X-Account-Pool-Role": str(role),
     }
 
 

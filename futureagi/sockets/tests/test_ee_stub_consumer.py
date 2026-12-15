@@ -19,6 +19,9 @@ def process_channel_layer(settings):
     }
 
 
+# The consumer itself reads nothing, but Channels closes stale database
+# connections around each handler, which pytest-django blocks without a mark.
+# The sibling socket tests are marked the same way.
 @pytest.mark.django_db(transaction=True)
 def test_stub_closes_with_4402_and_ignores_later_frames():
     async def run():

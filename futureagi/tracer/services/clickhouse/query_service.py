@@ -918,6 +918,7 @@ class AnalyticsQueryService:
         query = f"""
             SELECT
                 toString(id) AS id,
+                toString(trace_id) AS trace_id,
                 output_float,
                 output_bool,
                 output_str_list,
@@ -929,6 +930,7 @@ class AnalyticsQueryService:
             FROM (
                 SELECT
                     eval_scan.id,
+                    eval_scan.trace_id,
                     eval_scan.observation_span_id,
                     eval_scan.custom_eval_config_id,
                     eval_scan.target_type,

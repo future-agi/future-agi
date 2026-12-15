@@ -84,11 +84,11 @@ export function SummaryViewToggle() {
       sx={SEGMENTED_SX}
     >
       <ToggleButton value="overview">
-        <Iconify icon="solar:widget-linear" width={16} />
+        <Iconify icon="mdi:view-dashboard-outline" width={16} />
         Overview
       </ToggleButton>
       <ToggleButton value="workbench">
-        <Iconify icon="solar:table-linear" width={16} />
+        <Iconify icon="mdi:table-pivot" width={16} />
         Workbench
       </ToggleButton>
     </ToggleButtonGroup>
@@ -117,8 +117,8 @@ function AskFalconButton({ questions, context }) {
     <>
       <Button
         variant="outlined"
-        startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={18} />}
+        startIcon={<Iconify icon="mdi:creation-outline" />}
+        endIcon={<Iconify icon="mdi:chevron-down" width={18} />}
         onClick={(e) => setAnchor(e.currentTarget)}
       >
         Ask Falcon
@@ -141,7 +141,7 @@ function AskFalconButton({ questions, context }) {
         {questions.map((q) => (
           <MenuItem key={q} onClick={() => ask(q)}>
             <ListItemIcon>
-              <Iconify icon="solar:chat-round-dots-linear" width={18} />
+              <Iconify icon="mdi:message-question-outline" width={18} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               {q}
@@ -151,7 +151,7 @@ function AskFalconButton({ questions, context }) {
         <Divider />
         <MenuItem onClick={() => ask("")}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={18} />
+            <Iconify icon="mdi:pencil-outline" width={18} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Ask your own question
@@ -338,7 +338,7 @@ const ExperimentBarSummaryRightSection = ({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:book-bookmark-linear" width={16} />}
+                icon={<Iconify icon="mdi:pin-outline" width={16} />}
                 label={`Compare with dataset baseline ${datasetBaseline.label}`}
                 clickable
                 onClick={() =>

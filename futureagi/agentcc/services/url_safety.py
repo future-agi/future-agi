@@ -13,8 +13,9 @@ from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {22, 25, 2375, 2376, 2379, 3306, 5432, 6379, 9000, 9200, 11211, 27017}
+BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
+SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
 # or vLLM, a service on the Docker network) for model discovery and saving
@@ -122,98 +123,6 @@ def _raise_if_unsafe_url(
     )
 
 
-MCP_A2A_URL_ERROR = (
-    "Upstream URL must be an http(s) URL and cannot point to a private, "
-    "loopback, link-local, or cloud metadata address"
-)
-
-
-def _parse_literal_ip(hostname: str) -> str | None:
-    """Return canonical IP string if hostname is an IP literal (including
-    IPv4-mapped IPv6 or decimal/octal/hex IPv4), else None."""
-    bare = hostname.strip("[]")
-    try:
-        return str(ipaddress.ip_address(bare))
-    except ValueError:
-        pass
-    # Handle integer/decimal/hex/octal IPv4 notations (e.g. 2852039166).
-    try:
-        packed = socket.inet_aton(bare)
-        return socket.inet_ntoa(packed)
-    except OSError:
-        return None
-
-
-def ensure_mcp_or_a2a_upstream_url_allowed(
-    url: str, *, label: str = "Upstream URL"
-) -> None:
-    """Validate an MCP server or A2A agent upstream URL at save time.
-
-    Rejects non-http(s) schemes, blocked internal service ports, cloud metadata
-    hostnames, and any address that is not public: an IP literal (including
-    IPv4-mapped IPv6 and decimal IPv4) or every address a DNS host resolves to
-    (including dual-A-record responses). A private or loopback address is
-    accepted when the operator's ``AGENTCC_MCP_EGRESS_PRIVATE_ALLOW``
-    (``mcp.egress.private_allow``) lists it, the same list the gateway and the
-    MCP fetch dial by; a link-local or metadata address never is. A localhost
-    name that does not resolve is rejected; any other unresolvable host name is
-    accepted at save time, because outbound connections check each address
-    when they dial.
-    """
-    from agentcc.services import mcp_safe_fetch
-
-    suffix = MCP_A2A_URL_ERROR.removeprefix("Upstream URL ")
-    error_message = f"{label} {suffix}"
-    if not isinstance(url, str) or not url.strip():
-        raise ValueError(error_message)
-    try:
-        parsed = urlparse(url)
-        port = parsed.port
-    except ValueError:
-        raise ValueError(error_message) from None
-
-    hostname = (parsed.hostname or "").rstrip(".").lower()
-    scheme = parsed.scheme.lower()
-    if not hostname or scheme not in ("http", "https"):
-        raise ValueError(error_message)
-    if port and port in BLOCKED_PORTS:
-        raise ValueError(error_message)
-    if hostname in METADATA_HOSTNAMES:
-        raise ValueError(error_message)
-    dial_port = port or (80 if scheme == "http" else 443)
-    allow = mcp_safe_fetch.private_allow()
-
-    def check(address: str) -> None:
-        ip = ipaddress.ip_address(address)
-        if mcp_safe_fetch.classify(ip) == mcp_safe_fetch.FORBIDDEN:
-            raise ValueError(error_message)
-        if classify_ip(address) is IPClass.PUBLIC:
-            return
-        if not any(entry.matches(hostname, ip, dial_port) for entry in allow):
-            raise ValueError(error_message)
-
-    literal = _parse_literal_ip(hostname)
-    if literal is not None:
-        check(literal)
-        return
-
-    try:
-        resolved = socket.getaddrinfo(
-            hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
-        )
-    except socket.gaierror:
-        if (
-            hostname == "localhost"
-            or hostname.endswith(".localhost")
-            or hostname == "localhost.localdomain"
-        ):
-            raise ValueError(error_message) from None
-        return
-
-    for _, _, _, _, sockaddr in resolved:
-        check(str(sockaddr[0]).split("%", 1)[0])
-
-
 def ensure_public_http_url(
     url: str,
     error_message: str,
@@ -230,6 +139,89 @@ def ensure_public_http_url(
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
     )
+
+
+def resolve_public_smtp_target(
+    host: Any,
+    port: Any = 587,
+    error_message: str = SMTP_PRIVATE_HOST_ERROR,
+) -> tuple[str, int, list[str]]:
+    """Validate an SMTP host and port under the webhook private-network policy.
+
+    Returns ``(clean_host, port_int, addresses)`` where every resolved IP is
+    public and ``port_int`` is in ``1..65535`` and not in ``BLOCKED_PORTS``.
+    """
+    if not isinstance(host, str):
+        raise ValueError(error_message)
+
+    clean_host = host.strip()
+    if not clean_host:
+        raise ValueError(error_message)
+
+    if clean_host.startswith("[") and clean_host.endswith("]"):
+        clean_host = clean_host[1:-1]
+        try:
+            ipaddress.IPv6Address(clean_host)
+        except ValueError:
+            raise ValueError(error_message) from None
+
+    if any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?#@\\[]%"
+        for ch in clean_host
+    ):
+        raise ValueError(error_message)
+
+    if ":" in clean_host:
+        try:
+            ipaddress.IPv6Address(clean_host)
+        except ValueError:
+            raise ValueError(error_message) from None
+
+    if port is None:
+        port_int = 587
+    elif isinstance(port, bool):
+        raise ValueError(error_message)
+    elif isinstance(port, int):
+        port_int = port
+    elif isinstance(port, str):
+        stripped_port = port.strip()
+        if not stripped_port.isascii() or not stripped_port.isdigit():
+            raise ValueError(error_message)
+        port_int = int(stripped_port)
+    else:
+        raise ValueError(error_message)
+
+    if port_int < 1 or port_int > 65535:
+        raise ValueError(error_message)
+
+    authority = f"[{clean_host}]" if ":" in clean_host else clean_host
+    try:
+        addresses = _checked_addresses(
+            f"http://{authority}:{port_int}",
+            error_message,
+            ValueError,
+            allow_private=False,
+        )
+    except ValueError:
+        raise ValueError(error_message) from None
+
+    if not addresses:
+        raise ValueError(error_message)
+    return clean_host, port_int, addresses
+
+
+def ensure_public_smtp_host_port(
+    host: Any,
+    port: Any = 587,
+    error_message: str = SMTP_PRIVATE_HOST_ERROR,
+) -> tuple[str, int]:
+    """Raise ``ValueError`` unless ``(host, port)`` passes the public SMTP policy."""
+    clean_host, port_int, _ = resolve_public_smtp_target(
+        host,
+        port,
+        error_message=error_message,
+    )
+    return clean_host, port_int
 
 
 def ensure_provider_base_url_allowed(

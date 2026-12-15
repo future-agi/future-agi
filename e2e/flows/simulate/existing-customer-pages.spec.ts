@@ -20,12 +20,12 @@ const SIMULATE = '/dashboard/simulate';
 
 // The Simulate menu of an org created before the cutoff, in order
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const SIMULATE_MENU = ['Environment', 'Epochs', 'Scenarios', 'Run Simulation'];
+const SIMULATE_MENU = ['Environments', 'Epochs', 'Scenarios', 'Run Simulation'];
 
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
   { item: 'Scenarios', path: `${SIMULATE}/scenarios`, title: 'Scenarios', list: '/simulate/scenarios/', key: 'scenario' },
-  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Tests | Dashboard', list: '/simulate/run-tests/', key: 'run' },
+  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Simulation | Future AGI', list: '/simulate/run-tests/', key: 'run' },
 ] as const;
 
 async function checkAgentTypeFilters(
@@ -153,7 +153,7 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
 
   const menu = page.locator('nav a[href^="/dashboard/simulate/"]');
   await test.step('ui: the Simulate menu lists every Simulate page', async () => {
-    await menu.filter({ hasText: 'Environment' }).click({ timeout: UI_READY });
+    await menu.filter({ hasText: 'Environments' }).click({ timeout: UI_READY });
     await expect(menu).toHaveText(SIMULATE_MENU, { timeout: UI_READY });
   }, { timeout: UI_READY });
 

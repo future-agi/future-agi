@@ -41,6 +41,7 @@ import OAuthSignInNotice from "./OAuthSignInNotice";
 import OAuthSignInError from "./OAuthSignInError";
 import {
   LAST_ENABLED_TOOL_HINT,
+  isExplicitlyReadOnlyTool,
   isOnlyEnabledTool,
   resolveEnabledNames,
   toolActionErrorMessage,
@@ -697,6 +698,8 @@ function SkillDetailPanel({
     icon: "solar:star-linear",
     instructions: "",
     trigger_phrases: [],
+    tool_names: [],
+    example_trajectories: [],
   });
   const [phraseInput, setPhraseInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -710,6 +713,10 @@ function SkillDetailPanel({
         icon: skill.icon || "solar:star-linear",
         instructions: skill.instructions || "",
         trigger_phrases: skill.trigger_phrases || [],
+        tool_names: Array.isArray(skill.tool_names) ? skill.tool_names : [],
+        example_trajectories: Array.isArray(skill.example_trajectories)
+          ? skill.example_trajectories
+          : [],
       });
     } else if (isEditing && !skill) {
       setForm({
@@ -718,6 +725,8 @@ function SkillDetailPanel({
         icon: "solar:star-linear",
         instructions: "",
         trigger_phrases: [],
+        tool_names: [],
+        example_trajectories: [],
       });
     }
     setError(null);
@@ -761,7 +770,9 @@ function SkillDetailPanel({
         "../hooks/useFalconAPI"
       );
       if (skill?.id && !skill.is_builtin && !skill.is_system) {
-        await updateSkill(skill.id, form);
+        const { example_trajectories: _omitTrajectories, ...updatePayload } =
+          form;
+        await updateSkill(skill.id, updatePayload);
       } else {
         await createSkill(form);
       }
@@ -1242,6 +1253,8 @@ SkillDetailPanel.propTypes = {
     icon: PropTypes.string,
     instructions: PropTypes.string,
     trigger_phrases: PropTypes.arrayOf(PropTypes.string),
+    tool_names: PropTypes.arrayOf(PropTypes.string),
+    example_trajectories: PropTypes.arrayOf(PropTypes.object),
     is_builtin: PropTypes.bool,
     is_system: PropTypes.bool,
     created_by_display: PropTypes.string,
@@ -1331,17 +1344,11 @@ function ConnectorDetailPanel({
       // pending when onSaved starts the saved connector's detail read.
       const { createConnector, updateConnector, authenticateConnector } =
         await import("../hooks/useFalconAPI");
-      const payload = { name: form.name, server_url: form.server_url };
-      // A token is saved as the connector's bearer credential, so discovery
-      // and tool calls send it and no OAuth sign-in is started. A pasted
-      // "Bearer " prefix is not doubled. Left empty, the stored credential
-      // stays as it is.
-      const token = form.api_key.trim().replace(/^bearer\s+/i, "");
-      if (token) {
-        payload.auth_type = "bearer";
-        payload.auth_header_name = "Authorization";
-        payload.auth_header_value = token;
-      }
+      const payload = { ...form };
+      // Don't send empty optional fields
+      if (!payload.api_key) delete payload.api_key;
+      if (!payload.oauth_client_id) delete payload.oauth_client_id;
+      if (!payload.oauth_client_secret) delete payload.oauth_client_secret;
 
       let result;
       if (connector?.id) {
@@ -1619,22 +1626,10 @@ function ConnectorDetailPanel({
   const lastError = connector.last_error || "";
   const authType = connector.auth_type || "none";
 
-  // Split tools into interactive (write) and read-only
-  const interactiveTools = tools.filter((t) => {
-    const name = (t.name || "").toLowerCase();
-    return (
-      name.startsWith("create") ||
-      name.startsWith("update") ||
-      name.startsWith("delete") ||
-      name.startsWith("send") ||
-      name.startsWith("post") ||
-      name.startsWith("run") ||
-      name.startsWith("execute") ||
-      name.startsWith("write") ||
-      name.startsWith("add")
-    );
-  });
-  const readOnlyTools = tools.filter((t) => !interactiveTools.includes(t));
+  // Split tools using MCP annotations: only explicitly read-only tools without
+  // a destructive hint belong in the read-only group.
+  const readOnlyTools = tools.filter((t) => isExplicitlyReadOnlyTool(t));
+  const interactiveTools = tools.filter((t) => !isExplicitlyReadOnlyTool(t));
 
   const isToolEnabled = (tool) => {
     if (enabledNames.length === 0 && tool.enabled !== false) return true;
@@ -2390,6 +2385,7 @@ export default function CustomizePanel() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -2491,7 +2487,14 @@ export default function CustomizePanel() {
 
   const handleReauth = useCallback(
     async (connectorId) => {
+      cancelPendingSignIn();
       setSignInError(connectorId, null);
+      const existingConnector =
+        connectors.find((c) => c.id === connectorId) ||
+        (selectedItem?.id === connectorId ? selectedItem : null);
+      const alreadyConnected = Boolean(
+        existingConnector?.is_verified && !existingConnector?.last_error,
+      );
       try {
         const { authenticateConnector } = await import("../hooks/useFalconAPI");
         const result = await authenticateConnector(connectorId);
@@ -2519,7 +2522,7 @@ export default function CustomizePanel() {
           // A blocked popup becomes a notice whose Continue button reuses
           // this url; one that closes without reporting back offers a new
           // sign-in.
-          startSignIn(connectorId, safeAuthUrl.href);
+          startSignIn(connectorId, safeAuthUrl.href, { alreadyConnected });
           return; // postMessage handler will refresh when popup completes
         }
         // Non-OAuth: result contains updated connector
@@ -2538,7 +2541,14 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors, startSignIn, setSignInError],
+    [
+      loadConnectors,
+      connectors,
+      selectedItem,
+      startSignIn,
+      cancelPendingSignIn,
+      setSignInError,
+    ],
   );
 
   const handleDisconnect = useCallback(

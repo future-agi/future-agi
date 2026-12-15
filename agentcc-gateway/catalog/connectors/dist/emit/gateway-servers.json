@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.13.1",
-    "sha256": "7f3c64eb725bcf916ce8394aff2c7858b00caed2697b00ca258fa6f29e0560db"
+    "version": "2026.12.15.0",
+    "sha256": "88dc1bf1f09ee7909ad9ca4a6dd9388f4930cde38135daa36d2c76ff8c23354c"
   },
   "servers": [
     {
@@ -9411,7 +9411,7 @@
       }
     },
     {
-      "catalogRef": "coder-workspaces/futureagi-rest@1.0.1",
+      "catalogRef": "coder-workspaces/futureagi-rest@1.0.0",
       "app": "coder-workspaces",
       "provider": "futureagi-rest",
       "default": true,
@@ -9435,7 +9435,7 @@
       "server": {
         "url": "https://{connectorsHost}/coder-workspaces/mcp",
         "transport": "http",
-        "catalog_ref": "coder-workspaces/futureagi-rest@1.0.1"
+        "catalog_ref": "coder-workspaces/futureagi-rest@1.0.0"
       }
     },
     {
@@ -13066,7 +13066,7 @@
       }
     },
     {
-      "catalogRef": "discourse/futureagi-rest@1.0.1",
+      "catalogRef": "discourse/futureagi-rest@1.0.0",
       "app": "discourse",
       "provider": "futureagi-rest",
       "default": true,
@@ -13090,7 +13090,7 @@
       "server": {
         "url": "https://{connectorsHost}/discourse/mcp",
         "transport": "http",
-        "catalog_ref": "discourse/futureagi-rest@1.0.1"
+        "catalog_ref": "discourse/futureagi-rest@1.0.0"
       }
     },
     {
@@ -14588,7 +14588,7 @@
       }
     },
     {
-      "catalogRef": "elasticsearch/futureagi-rest@2.0.1",
+      "catalogRef": "elasticsearch/futureagi-rest@2.0.0",
       "app": "elasticsearch",
       "provider": "futureagi-rest",
       "default": true,
@@ -14612,7 +14612,7 @@
       "server": {
         "url": "https://{connectorsHost}/elasticsearch/mcp",
         "transport": "http",
-        "catalog_ref": "elasticsearch/futureagi-rest@2.0.1"
+        "catalog_ref": "elasticsearch/futureagi-rest@2.0.0"
       }
     },
     {
@@ -17212,7 +17212,7 @@
       }
     },
     {
-      "catalogRef": "forgejo/futureagi-rest@1.0.1",
+      "catalogRef": "forgejo/futureagi-rest@1.0.0",
       "app": "forgejo",
       "provider": "futureagi-rest",
       "default": true,
@@ -17236,7 +17236,7 @@
       "server": {
         "url": "https://{connectorsHost}/forgejo/mcp",
         "transport": "http",
-        "catalog_ref": "forgejo/futureagi-rest@1.0.1"
+        "catalog_ref": "forgejo/futureagi-rest@1.0.0"
       }
     },
     {
@@ -18526,7 +18526,7 @@
       }
     },
     {
-      "catalogRef": "ghost-cms/futureagi-rest@2.0.1",
+      "catalogRef": "ghost-cms/futureagi-rest@2.0.0",
       "app": "ghost-cms",
       "provider": "futureagi-rest",
       "default": true,
@@ -18550,7 +18550,7 @@
       "server": {
         "url": "https://{connectorsHost}/ghost-cms/mcp",
         "transport": "http",
-        "catalog_ref": "ghost-cms/futureagi-rest@2.0.1"
+        "catalog_ref": "ghost-cms/futureagi-rest@2.0.0"
       }
     },
     {
@@ -18954,7 +18954,7 @@
       }
     },
     {
-      "catalogRef": "gmail/futureagi-rest@2.0.0",
+      "catalogRef": "gmail/futureagi-rest@1.1.0",
       "app": "gmail",
       "provider": "futureagi-rest",
       "default": true,
@@ -18973,7 +18973,7 @@
       "server": {
         "url": "https://{connectorsHost}/gmail/mcp",
         "transport": "http",
-        "catalog_ref": "gmail/futureagi-rest@2.0.0"
+        "catalog_ref": "gmail/futureagi-rest@1.1.0"
       }
     },
     {
@@ -23202,7 +23202,7 @@
       }
     },
     {
-      "catalogRef": "jenkins/futureagi-rest@1.0.1",
+      "catalogRef": "jenkins/futureagi-rest@1.0.0",
       "app": "jenkins",
       "provider": "futureagi-rest",
       "default": true,
@@ -23226,7 +23226,7 @@
       "server": {
         "url": "https://{connectorsHost}/jenkins/mcp",
         "transport": "http",
-        "catalog_ref": "jenkins/futureagi-rest@1.0.1"
+        "catalog_ref": "jenkins/futureagi-rest@1.0.0"
       }
     },
     {
@@ -28016,7 +28016,7 @@
       }
     },
     {
-      "catalogRef": "metabase/futureagi-rest@2.0.1",
+      "catalogRef": "metabase/futureagi-rest@2.0.0",
       "app": "metabase",
       "provider": "futureagi-rest",
       "default": true,
@@ -28040,7 +28040,7 @@
       "server": {
         "url": "https://{connectorsHost}/metabase/mcp",
         "transport": "http",
-        "catalog_ref": "metabase/futureagi-rest@2.0.1"
+        "catalog_ref": "metabase/futureagi-rest@2.0.0"
       }
     },
     {
@@ -46555,7 +46555,7 @@
       }
     },
     {
-      "catalogRef": "twilio/futureagi-rest@1.1.0",
+      "catalogRef": "twilio/futureagi-rest@1.0.0",
       "app": "twilio",
       "provider": "futureagi-rest",
       "default": true,
@@ -46573,7 +46573,7 @@
       "server": {
         "url": "https://{connectorsHost}/twilio/mcp",
         "transport": "http",
-        "catalog_ref": "twilio/futureagi-rest@1.1.0"
+        "catalog_ref": "twilio/futureagi-rest@1.0.0"
       }
     },
     {
@@ -49009,7 +49009,7 @@
       }
     },
     {
-      "catalogRef": "woocommerce/futureagi-rest@2.0.1",
+      "catalogRef": "woocommerce/futureagi-rest@2.0.0",
       "app": "woocommerce",
       "provider": "futureagi-rest",
       "default": true,
@@ -49033,7 +49033,7 @@
       "server": {
         "url": "https://{connectorsHost}/woocommerce/mcp",
         "transport": "http",
-        "catalog_ref": "woocommerce/futureagi-rest@2.0.1"
+        "catalog_ref": "woocommerce/futureagi-rest@2.0.0"
       }
     },
     {

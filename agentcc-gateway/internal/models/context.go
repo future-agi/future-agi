@@ -362,10 +362,18 @@ type RequestFlags struct {
 
 	CacheHit           bool
 	GuardrailTriggered bool
-	GuardrailMonitored bool
-	FallbackUsed       bool
-	Timeout            bool
-	ShortCircuited     bool
+	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// GuardrailRefused marks a request a guardrail refused: a block, an
+	// unsupported route or stream, or a policy header it could not apply.
+	// Warn and log actions never set it. Tracing drops caller attributes from
+	// a short-circuited request that carries it.
+	GuardrailRefused bool
+	// StreamGuardrailBlocked marks a stream the streaming guardrail checker
+	// stopped; its results are already stored on the request.
+	StreamGuardrailBlocked bool
+	FallbackUsed           bool
+	Timeout                bool
+	ShortCircuited         bool
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
@@ -1038,15 +1046,10 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
-// ProviderSecrets returns a copy of the provider credentials recorded for this
-// request with AddLogSecrets, such as an org's own provider key, or nil. A
-// handler passes them to the redaction of text it relays to the caller, such
-// as an upstream's error event, so that each is removed exactly, whatever its
-// shape. A nil RequestContext has none.
+// ProviderSecrets returns a copy of the provider credentials recorded on this
+// request so closures that outlive the request context (such as background
+// response refreshers) can still redact them from upstream responses.
 func (rc *RequestContext) ProviderSecrets() []string {
-	if rc == nil {
-		return nil
-	}
 	return rc.secretsForLog()
 }
 

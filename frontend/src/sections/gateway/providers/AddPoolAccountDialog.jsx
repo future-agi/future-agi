@@ -27,7 +27,6 @@ import {
 } from "./providerBrands";
 import {
   extractPoolError,
-  isBrowserOAuthCallbackSupported,
   useCreatePoolAccount,
   useExchangePoolOAuth,
   useSaveOAuthClientConfig,
@@ -102,7 +101,6 @@ export default function AddPoolAccountDialog({
   oauthClientConfigs = [],
   initialProvider = null,
   defaultStrategy = "cache_sticky_balanced",
-  apiBaseOverride = undefined,
 }) {
   const theme = useTheme();
   const [providerId, setProviderId] = useState("openai");
@@ -167,10 +165,8 @@ export default function AddPoolAccountDialog({
   }, [open, providerId, savedClientConfig?.client_id]);
 
   const apiBase = String(
-    apiBaseOverride !== undefined
-      ? apiBaseOverride
-      : HOST_API ||
-          (typeof window !== "undefined" ? window.location.origin : ""),
+    HOST_API ||
+      (typeof window !== "undefined" ? window.location.origin : ""),
   ).replace(/\/+$/, "");
   const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
   const cliCommand =
@@ -205,15 +201,7 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
-  const isOpenRouterProvider = selectedProviderMeta.id === "openrouter";
   const usesCustomClientId = Boolean(oauthClientId.trim());
-  const needsCustomClient =
-    !isCodexProvider &&
-    !isOpenRouterProvider &&
-    !savedClientConfig?.configured &&
-    !usesCustomClientId;
-  const callbackSupported =
-    isCodexProvider || isBrowserOAuthCallbackSupported(callbackUri);
   const isManualCallbackFlow = Boolean(
     oauthSession &&
       (oauthSession.needs_manual_callback ||
@@ -223,21 +211,6 @@ export default function AddPoolAccountDialog({
 
   const handleStartOAuth = async () => {
     setErrorMsg("");
-    if (!callbackSupported) {
-      setErrorMsg(
-        `Browser OAuth sign-in for ${selectedProviderMeta.shortName} requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, use OpenAI Codex manual sign-in, or connect via Terminal / CLI.`,
-      );
-      return;
-    }
-    if (needsCustomClient) {
-      setOauthSession(null);
-      setShowCliConnect(false);
-      setShowClientConfig(true);
-      setErrorMsg(
-        `No OAuth Client ID is configured for ${selectedProviderMeta.shortName} on this deployment. Add a Custom OAuth Client below before signing in.`,
-      );
-      return;
-    }
     try {
       const resp = await startOAuth.mutateAsync({
         provider: selectedProviderMeta.oauthProvider || selectedProviderMeta.id,
@@ -276,7 +249,7 @@ export default function AddPoolAccountDialog({
         setOauthSession(null);
         setShowClientConfig(true);
         setErrorMsg(
-          `No OAuth Client ID is configured for ${selectedProviderMeta.shortName} on this deployment. Add a Custom OAuth Client below before signing in.`,
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         );
         return;
       }
@@ -298,15 +271,7 @@ export default function AddPoolAccountDialog({
     } catch (err) {
       const errCode =
         err?.response?.data?.error?.code || err?.error?.code || "";
-      const rawErrMsg = String(
-        err?.response?.data?.error?.message || err?.error?.message || err?.message || "",
-      ).toLowerCase();
-      if (
-        errCode === "oauth_client_not_configured" ||
-        rawErrMsg.includes("client_id") ||
-        rawErrMsg.includes("oauth client")
-      ) {
-        setShowCliConnect(false);
+      if (errCode === "oauth_client_not_configured") {
         setShowClientConfig(true);
       } else {
         setShowCliConnect(true);
@@ -314,7 +279,7 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI.",
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         ),
       );
     }
@@ -567,24 +532,12 @@ export default function AddPoolAccountDialog({
               )}
             </Stack>
 
-            {!callbackSupported && (
-              <Alert
-                severity="info"
-                data-testid="pool-oauth-https-required-alert"
-              >
-                Browser sign-in for {selectedProviderMeta.shortName} requires a
-                public HTTPS callback URL (or localhost). Configure a public
-                HTTPS HOST_API, sign in with OpenAI Codex (manual callback), or
-                connect via Terminal / CLI below.
-              </Alert>
-            )}
-
             <Button
               variant="contained"
               color="primary"
               fullWidth
               onClick={handleStartOAuth}
-              disabled={busy || !callbackSupported}
+              disabled={busy}
               data-testid="pool-start-oauth-btn"
             >
               {startOAuth.isPending
@@ -981,5 +934,4 @@ AddPoolAccountDialog.propTypes = {
   oauthClientConfigs: PropTypes.array,
   initialProvider: PropTypes.string,
   defaultStrategy: PropTypes.string,
-  apiBaseOverride: PropTypes.string,
 };

@@ -166,7 +166,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf(`{"error":{"message":"No provider for model %q","type":"not_found_error"}}`, model), http.StatusNotFound)
 		return
 	}
-	if apiKey != nil && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(provider.ID()) {
+	if apiKey != nil && !apiKey.CanAccessProvider(provider.ID()) {
 		rh.tracker.Release(orgID)
 		models.WriteError(w, errKeyProviderDenied(provider.ID()))
 		return
@@ -212,7 +212,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 	providerConn, _, err := dialer.DialContext(r.Context(), providerURL, providerHeaders)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		safeErr := models.RedactForCaller(err.Error())
+		safeErr := models.RedactCredentials(err.Error())
 		closeMsg := websocket.FormatCloseMessage(4502, "Unable to connect to upstream provider: "+safeErr)
 		clientConn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(2*time.Second))
 		clientConn.Close()

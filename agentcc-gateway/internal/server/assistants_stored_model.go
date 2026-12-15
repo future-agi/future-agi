@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -23,17 +24,21 @@ func (h *Handlers) keyModelRestricted(rc *models.RequestContext) bool {
 	if rc.Metadata[metaKeyAllowedModels] != "" {
 		return true
 	}
-	return rc.Metadata["key_access_groups"] != "" && h.accessGroupChecker.IsEnabled()
+	if rc.Metadata["key_access_groups"] != "" && h.accessGroupChecker.IsEnabled() {
+		return true
+	}
+	return h.engine != nil && h.engine.HasModelAdmission()
 }
 
 // storedModelACL holds a model-restricted key to the model a run uses when the
 // request names none: the model stored on the assistant or on the run, which
 // lookupPath reads from the provider with the credentials the request is
-// sent with (ap). The key's allowed models and access groups are checked on
-// it as on a model the request names (keyModelACL). A lookup that fails or
-// finds no model refuses the request, since the model it would run on is
-// unknown. A request that names a model (checked already, on that model) and
-// a key with no model list and no access groups pass without a lookup.
+// sent with (ap). The key's allowed models, access groups, and RBAC model
+// admission are checked on it as on a model the request names. A lookup that
+// fails or finds no model refuses the request, since the model it would run on
+// is unknown. A request that names a model (checked already, on that model)
+// and a key with no model list, no access groups, and no RBAC model admission
+// pass without a lookup.
 func (h *Handlers) storedModelACL(ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, lookupPath string) *models.APIError {
 	if rc.Model != "" || !h.keyModelRestricted(rc) {
 		return nil
@@ -42,9 +47,34 @@ func (h *Handlers) storedModelACL(ctx context.Context, rc *models.RequestContext
 	if !ok {
 		return errStoredModelUnchecked()
 	}
-	rc.Model = model
+	// OpenAI stores the model without the provider prefix, while key or RBAC
+	// model lists may name it with one ("openai/gpt-4o-mini"). Try both forms
+	// and accept the first admitted candidate.
+	candidates := []string{model}
+	if !strings.HasPrefix(model, openAIProviderID+"/") {
+		candidates = append(candidates, openAIProviderID+"/"+model)
+	}
 	defer func() { rc.Model = "" }()
-	return h.keyModelACL(rc)
+	var firstErr *models.APIError
+	for _, candidate := range candidates {
+		rc.Model = candidate
+		if apiErr := h.keyModelACL(rc); apiErr != nil {
+			if firstErr == nil {
+				firstErr = apiErr
+			}
+			continue
+		}
+		if h.engine != nil {
+			if apiErr := h.engine.AdmitModel(ctx, rc, candidate); apiErr != nil {
+				if firstErr == nil {
+					firstErr = apiErr
+				}
+				continue
+			}
+		}
+		return nil
+	}
+	return firstErr
 }
 
 // lookupStoredModel reads the "model" of the object at path (an assistant or

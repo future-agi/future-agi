@@ -252,7 +252,31 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
     assert isinstance(execution.metadata, list) and len(execution.metadata) == 1
     assert execution.metadata[0] == {"error": expected_msg}
 
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.ADMIN,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "is_active": True,
+        },
+    )
     api_client.force_authenticate(user=user)
+    api_client.set_workspace(workspace)
     resp = api_client.get(
         f"/model-hub/prompt-templates/{template.id}/get-run-status/",
         {"template_version": "v1"},
@@ -291,6 +315,29 @@ def test_api_key_create_saves_unreachable_provider_as_not_verified(
     """saving a key when the upstream provider probe times out returns
     200 with verification_status='not_verified' instead of rejecting with 400."""
     monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "true")
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.ADMIN,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "is_active": True,
+        },
+    )
     api_client.force_authenticate(user=user)
     with patch(
         "model_hub.utils.provider_key_probe.requests.get",

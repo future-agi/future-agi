@@ -17,7 +17,6 @@ from datetime import timedelta
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
@@ -915,14 +914,10 @@ def _create_job(
     job.suite_version = suite_version
     job.assembled_bundle = bundle
     job.bundle_digest = locked.bundle_digest
-    from simulate.services.harness_releases import world_cache_value
-
-    outputs = overlay_stage_outputs(
+    job.stage_outputs = overlay_stage_outputs(
         list(locked.stage_outputs or []),
         pinned_stage_outputs(environment_version, suite_version),
     )
-    # The copied release samples keep their REAL marker through the save.
-    job.stage_outputs = world_cache_value(outputs)
     job.save(
         update_fields=[
             "environment",
@@ -936,12 +931,12 @@ def _create_job(
             "updated_at",
         ]
     )
-    job.stage_outputs = outputs
     return job
 
 
 def _dispatch(job_id: Any) -> None:
     """Start the job's workflow; if it cannot start, the validation ends at once."""
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
@@ -949,7 +944,7 @@ def _dispatch(job_id: Any) -> None:
     try:
         start_hosted_harness_gateway_workflow(
             str(job.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -983,6 +978,7 @@ def overdue(job: HostedHarnessJob) -> bool:
     return (
         certify_only(job)
         and job.state in _LIVE_STATES
+        and job.state != HostedHarnessJob.State.WAITING_FOR_CAPACITY
         and check_deadline(job) <= timezone.now()
         and (job.cancel_requested_at is None or job.cancel_reason == CHECK_TIMED_OUT)
     )

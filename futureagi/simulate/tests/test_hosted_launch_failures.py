@@ -26,7 +26,10 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
     HostedHarnessLaunchRecoveryOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     HostedHarnessGatewayWorkflow,
@@ -134,7 +137,7 @@ def test_a_stalled_transfer_is_dropped_by_git_itself(tmp_path):
 
 def _launch_raising(error):
     class Gateway:
-        def launch(self, job, *, endpoint_base_url):
+        def launch(self, job, *, endpoint_base_url, **_kwargs):
             raise error
 
     return patch(
@@ -213,6 +216,18 @@ class RefusedSourceActivities:
         self.launch_calls = 0
         self.recorded = None
 
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-1")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(
         self, _input: HostedHarnessGatewayInput
@@ -236,7 +251,12 @@ async def _run_gateway(activities_under_test, job_id, temporal_test_server_optio
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[activities_under_test.launch, activities_under_test.record],
+            activities=[
+                activities_under_test.acquire,
+                activities_under_test.recover,
+                activities_under_test.launch,
+                activities_under_test.record,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             return await env.client.execute_workflow(
@@ -274,7 +294,7 @@ async def test_a_refused_source_fails_on_its_first_launch_with_its_cause(
     assert result.state == "failed"
     assert refused.launch_calls == 1
     assert refused.recorded == HostedHarnessLaunchFailureInput(
-        job_id="job-refused", **cause
+        job_id="job-refused", slot_id="slot-1", **cause
     )
 
 
@@ -296,7 +316,7 @@ async def test_a_transient_launch_failure_is_retried_and_its_last_cause_kept(
 
     assert transient.launch_calls == 3
     assert transient.recorded == HostedHarnessLaunchFailureInput(
-        job_id="job-transient", **cause
+        job_id="job-transient", slot_id="slot-1", **cause
     )
 
 
@@ -872,6 +892,91 @@ def test_before_exec_launch_cancellation_marks_deleted_sandbox_cleaned_and_relea
         )
         assert recovery.attempt_id is None
         assert recovery.state == HostedHarnessJob.State.FAILED
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("delete_fails", [False, True])
+def test_after_create_launch_cancellation_releases_slot_and_semaphore(
+    organization, workspace, monkeypatch, delete_fails
+):
+    import threading
+
+    from simulate.models import SandboxSlot
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        _LaunchCancelled,
+    )
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _payload
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key=f"cancel-after-create-cleanup-{delete_fails}",
+        workspace=workspace,
+    )
+    client = _Daytona()
+    cancel_event = threading.Event()
+    orig_create = client.create
+
+    def _create_and_cancel(*args, **kwargs):
+        sandbox = orig_create(*args, **kwargs)
+        cancel_event.set()
+        return sandbox
+
+    client.create = _create_and_cancel
+    if delete_fails:
+
+        def _fail_delete(*_args, **_kwargs):
+            raise RuntimeError("provider unreachable")
+
+        client.delete = _fail_delete
+
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        lambda _self, _job: (b"archive", "a" * 40),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 2, 4_096, 10, 1)
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway._release_remote_browser_semaphore_best_effort"
+        ) as release_sem,
+        pytest.raises(_LaunchCancelled),
+    ):
+        gateway.launch(
+            job,
+            endpoint_base_url="https://platform.example.com",
+            cancel_event=cancel_event,
+        )
+
+    assert release_sem.call_count == 1
+    assert job.attempts.count() == 0
+    slot = SandboxSlot.no_workspace_objects.get(
+        kind=SandboxSlot.Kind.HOSTED_JOB, owner_id=str(job.id)
+    )
+    if delete_fails:
+        assert slot.state == SandboxSlot.State.ACTIVE
+        assert slot.provider_ref
+    else:
+        assert client.deleted is True
+        assert slot.state == SandboxSlot.State.RELEASED
+        assert slot.release_reason == "launch_cancelled"
 
 
 @pytest.mark.django_db(transaction=True)

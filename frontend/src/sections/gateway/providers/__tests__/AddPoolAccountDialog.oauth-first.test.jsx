@@ -5,10 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import AddPoolAccountDialog from "../AddPoolAccountDialog";
-import {
-  extractPoolError,
-  isBrowserOAuthCallbackSupported,
-} from "../hooks/useAccountPools";
 
 const { mockPost } = vi.hoisted(() => ({
   mockPost: vi.fn(),
@@ -202,135 +198,28 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     openSpy.mockRestore();
   });
 
-  it("disables Continue up front with explanation on non-loopback HTTP HOST_API without firing a request", () => {
-    renderDialog({
-      initialProvider: "google",
-      apiBaseOverride: "http://192.168.1.50:3000",
-    });
-    expect(
-      screen.getByTestId("pool-oauth-https-required-alert"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("pool-start-oauth-btn")).toBeDisabled();
-    expect(mockPost).not.toHaveBeenCalled();
-  });
+  it("uses the same workspace OAuth Client ID subject and next step for both missing-client paths", async () => {
+    const expectedMessage =
+      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below or connect via Terminal / CLI.";
 
-  it("allows loopback HTTP and public HTTPS HOST_API and opens Custom OAuth Client form for unconfigured Google", async () => {
-    expect(
-      isBrowserOAuthCallbackSupported("http://127.0.0.1:3000/agentcc/account-pools/oauth/callback"),
-    ).toBe(true);
-    expect(
-      isBrowserOAuthCallbackSupported("https://app.example.com/agentcc/account-pools/oauth/callback"),
-    ).toBe(true);
-    expect(
-      isBrowserOAuthCallbackSupported("http://10.0.0.5:3000/agentcc/account-pools/oauth/callback"),
-    ).toBe(false);
-
-    renderDialog({
-      initialProvider: "google",
-      apiBaseOverride: "https://app.example.com",
-      oauthClientConfigs: [],
-    });
-    expect(screen.queryByTestId("pool-oauth-https-required-alert")).toBeNull();
-    expect(screen.getByTestId("pool-start-oauth-btn")).not.toBeDisabled();
-
-    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
-
-    // Opens Custom OAuth Client form, never calls broken start without client_id
-    expect(
-      screen.getByTestId("pool-oauth-client-id-input"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/No OAuth Client ID is configured for Google Gemini/i),
-    ).toBeInTheDocument();
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
-  it("reaches Google consent screen when a Custom OAuth Client is configured on HTTPS HOST_API", async () => {
+    // Path 1: authorization_url returned without client_id
     mockPost.mockResolvedValueOnce({
       data: {
-        provider: "google-oauth",
-        state: "google-state-1",
-        authorization_url:
-          "https://accounts.google.com/o/oauth2/v2/auth?client_id=google-cid-1&state=google-state-1",
-        code_challenge_method: "S256",
+        provider: "google",
+        authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
       },
     });
-
-    renderDialog({
-      initialProvider: "google",
-      apiBaseOverride: "https://app.example.com",
-      oauthClientConfigs: [
-        { provider: "google-oauth", client_id: "google-cid-1", configured: true },
-      ],
-    });
-
+    const { unmount } = renderDialog({ initialProvider: "google" });
     fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+    unmount();
 
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        "/agentcc/account-pools/oauth/start",
-        expect.objectContaining({
-          provider: "google-oauth",
-          client_id: "google-cid-1",
-          redirect_uri: "https://app.example.com/agentcc/account-pools/oauth/callback",
-        }),
-        expect.any(Object),
-      );
+    // Path 2: startOAuth rejects with oauth_client_not_configured and no message
+    mockPost.mockRejectedValueOnce({
+      response: { data: { error: { code: "oauth_client_not_configured" } } },
     });
-    expect(await screen.findByTestId("pool-oauth-session-ready")).toBeInTheDocument();
-    expect(
-      screen.getByText(/accounts\.google\.com\/o\/oauth2\/v2\/auth/),
-    ).toBeInTheDocument();
-  });
-
-  it("allows OpenRouter PKCE sign-in without a client_id", async () => {
-    mockPost.mockResolvedValueOnce({
-      data: {
-        provider: "openrouter-oauth",
-        state: "or-state-1",
-        authorization_url:
-          "https://openrouter.ai/auth?callback_url=https%3A%2F%2Fapp.example.com%2Fagentcc%2Faccount-pools%2Foauth%2Fcallback&code_challenge=abc",
-        code_challenge_method: "S256",
-      },
-    });
-
-    renderDialog({
-      initialProvider: "openrouter",
-      apiBaseOverride: "https://app.example.com",
-      oauthClientConfigs: [],
-    });
-
+    renderDialog({ initialProvider: "google" });
     fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        "/agentcc/account-pools/oauth/start",
-        expect.objectContaining({
-          provider: "openrouter-oauth",
-        }),
-        expect.any(Object),
-      );
-    });
-    expect(await screen.findByTestId("pool-oauth-session-ready")).toBeInTheDocument();
-    expect(screen.getByText(/openrouter\.ai\/auth/)).toBeInTheDocument();
-  });
-
-  it("maps raw gateway invalid input errors to readable user-facing copy", () => {
-    const redirectMsg = extractPoolError({
-      response: {
-        data: {
-          error: {
-            message: "invalid input: redirect_uri must use https and a public host",
-          },
-        },
-      },
-    });
-    expect(redirectMsg.toLowerCase()).not.toContain("invalid input:");
-    expect(redirectMsg).toContain("public HTTPS HOST_API");
-
-    const genericMsg = extractPoolError({
-      error: { message: "invalid input: scope must be personal or workspace_pool" },
-    });
-    expect(genericMsg).toBe("Scope must be personal or workspace_pool");
+    expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
   });
 });

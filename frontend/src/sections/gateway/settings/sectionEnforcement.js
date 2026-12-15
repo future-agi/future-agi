@@ -22,20 +22,22 @@ export function sectionEnforcement(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
   if (notEnforcedReason(gatewayConfigQuery, section)) return "not_enforced";
   const data = gatewayConfigQuery?.data;
+  // The node's own cache flag, as Django passes it on under `gateway`, is the
+  // gateway's answer for the cache section: an org config with caching off
+  // does not mark a cache the gateway runs as off.
+  if (
+    section === "cache" &&
+    typeof data?.gateway?.cache_enabled === "boolean"
+  ) {
+    return data.gateway.cache_enabled ? "enforced" : "not_enforced";
+  }
+  if (section === "cache" && data?.cache?.enabled === false) {
+    return "not_enforced";
+  }
   const reported =
     data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced;
-  if (Array.isArray(reported)) {
-    return reported.includes(section) ? "enforced" : "not_enforced";
-  }
-  if (section === "cache") {
-    if (typeof data?.gateway?.cache_enabled === "boolean") {
-      return data.gateway.cache_enabled ? "enforced" : "not_enforced";
-    }
-    if (data?.cache?.enabled === false) {
-      return "not_enforced";
-    }
-  }
-  return "unknown";
+  if (!Array.isArray(reported)) return "unknown";
+  return reported.includes(section) ? "enforced" : "not_enforced";
 }
 
 // Why enforcement is unknown: "read_failed" when the config read failed and

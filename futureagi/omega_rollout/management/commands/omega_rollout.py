@@ -240,14 +240,6 @@ class Command(BaseCommand):
                     product=product, effect=p.EFFECT_DENY
                 ).count(),
             }
-        from accounts.models import Organization
-
-        out["organizations"] = [
-            {"id": str(org["id"]), "name": org["name"]}
-            for org in Organization.objects.order_by("created_at").values("id", "name")[
-                :500
-            ]
-        ]
         self.stdout.write(json.dumps(out, indent=2))
 
     def _actor(self, email):

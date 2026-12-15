@@ -57,6 +57,7 @@ from simulate.services.agent_definition import (
     merge_websocket_secrets,
     resolve_stored_api_key,
     sync_provider_credentials,
+    validate_agent_knowledge_base,
 )
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
@@ -82,6 +83,7 @@ from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
     create_agent_version,
+    environment_owned,
     provider_agent,
     provider_agent_key,
     resnapshot_version,
@@ -95,6 +97,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
     lock_project_row,
+    selection_writes_existing_agent,
 )
 from simulate.services.provider_profile import (
     CONNECTOR_PROVIDERS,
@@ -130,6 +133,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
     observability_is_on,
@@ -159,6 +163,20 @@ def _conflict(exc: HostedHarnessError) -> Response:
         build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
         status=exc.status_code,
     )
+
+
+def _refuse_environment_owned(agent, selection) -> None:
+    # The environment that made this agent decides its production project; linking or
+    # reserving one here would also move its poller's project. A re-connect that keeps
+    # the project it has writes nothing, so it still answers as connected.
+    if selection_writes_existing_agent(agent, selection) and environment_owned(
+        agent.pk
+    ):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
 
 
 def _text(value) -> str:
@@ -408,20 +426,21 @@ class AgentDefinitionView(APIView):
                 except AgentDefinition.DoesNotExist:
                     pass
 
-            # Pinning only reorders rows; every page slices the same ordering so
-            # no agent is dropped between pages.
-            if required_agent:
-                agents = agents.annotate(
-                    pin_rank=models.Case(
-                        models.When(id=required_agent.id, then=models.Value(0)),
-                        default=models.Value(1),
-                        output_field=models.IntegerField(),
-                    )
-                ).order_by("pin_rank", "-created_at", "-id")
+            page = int(request.query_params.get("page", 1))
+            if required_agent and page == 1:
+                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
+                paginator = ExtendedPageNumberPagination()
+                result_page = paginator.paginate_queryset(agents, request)
+                paginator.page.paginator.count += 1
+                result_page = [required_agent] + (result_page or [])[
+                    : paginator.get_page_size(request) - 1
+                ]
             else:
+                if required_agent:
+                    agents = agents.exclude(id=required_agent.id)
                 agents = agents.order_by("-created_at")
-            paginator = ExtendedPageNumberPagination()
-            result_page = paginator.paginate_queryset(agents, request)
+                paginator = ExtendedPageNumberPagination()
+                result_page = paginator.paginate_queryset(agents, request)
 
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
@@ -514,6 +533,11 @@ class CreateAgentDefinitionView(APIView):
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
+            validate_agent_knowledge_base(
+                validated.get("knowledge_base"),
+                organization=organization,
+                workspace=workspace,
+            )
             user_id = str(request.user.id)
             project_selection = extract_project_selection(validated, request.data)
             enable_observability = validated.get("observability_enabled", False)
@@ -564,6 +588,7 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
                         apply_production_project_selection(
                             agent_definition=found,
@@ -604,6 +629,7 @@ class CreateAgentDefinitionView(APIView):
                 if found is None:
                     agent, version = create(document)
                 elif project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     apply_production_project_selection(
                         agent_definition=found,
                         selection=project_selection,
@@ -649,6 +675,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
         except HostedHarnessError as exc:
@@ -663,9 +691,15 @@ class CreateAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("create_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                f"Failed to create agent definition: {error}"
+            )
+        except Exception:
+            logger.exception("create_agent_definition_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create agent definition"
             )
 
     def _create_agent(
@@ -959,16 +993,22 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        # partial_update comes through here too.
+        try:
+            return super().update(request, *args, **kwargs)
+        except HostedHarnessError as exc:
+            return _conflict(exc)
 
     @swagger_auto_schema(
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )
@@ -1206,7 +1246,20 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                # An edit rewrites the active version's provider row in place, which
+                # would change the environment's checked version without a new one.
+                if environment_owned(agent.id):
+                    raise HostedHarnessError(
+                        "managed_by_environment",
+                        "An environment manages this agent; change it from there",
+                        status_code=409,
+                    )
                 validate_agent_edit_changes(agent, validated)
+                if "knowledge_base" in validated:
+                    validate_agent_knowledge_base(
+                        validated["knowledge_base"],
+                        agent=agent,
+                    )
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1303,6 +1356,8 @@ class EditAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except serializers.ValidationError as error:
@@ -1319,9 +1374,19 @@ class EditAgentDefinitionView(APIView):
             first = error.errors()[0] if error.errors() else None
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("update_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                f"Failed to update agent definition: {error}"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                "update_agent_definition_failed",
+                agent_id=str(agent_id),
+                error_type=type(e).__name__,
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to update agent definition"
             )
 
 

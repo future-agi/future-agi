@@ -29,6 +29,7 @@ from simulate.credential_validation import (
     check_variable_values,
     filter_user_environment_names,
     is_runner_reserved_environment,
+    is_sensitive_environment_name,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -56,6 +57,11 @@ from simulate.services.harness_build_overrides import (
 from simulate.services.harness_credentials import (
     agent_version_secret_ref,
     infer_credential_purpose,
+)
+from simulate.services.phone_telephony import (
+    E164_PATTERN,
+    PHONE_DESTINATION_NOT_ALLOWED,
+    dial_destination_error,
 )
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
@@ -374,6 +380,16 @@ class HarnessSourceSerializer(serializers.Serializer):
         problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
+        sensitive = sorted(
+            name for name in values if is_sensitive_environment_name(name)
+        )
+        if sensitive:
+            raise serializers.ValidationError(
+                "credential-looking names are not allowed in inline "
+                "source.environment_values; submit them via secret_values "
+                "(or credential_values / agent.secret_refs): "
+                f"{', '.join(sensitive)}"
+            )
         return values
 
     def validate(self, attrs):
@@ -399,7 +415,12 @@ class HarnessSourceSerializer(serializers.Serializer):
                 )
             if attrs["visibility"] == "private" and not attrs.get("installation_id"):
                 raise serializers.ValidationError(
-                    {"installation_id": "required for private github sources"}
+                    {
+                        "installation_id": (
+                            "This repository is private. Install the Future AGI "
+                            "GitHub App on it and enter its installation ID."
+                        )
+                    }
                 )
         elif kind == "bundle":
             missing = {
@@ -459,6 +480,8 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+# Matches ALK ``ProviderImportSpec.public_capability`` (``fi/alk/harness/provider_import.py``).
+_PUBLIC_CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 
@@ -484,7 +507,6 @@ def names_agent_version(agent, metadata) -> bool:
 
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
 _E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
@@ -515,7 +537,12 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
         error = phone_number_error(value)
         if error:
             raise serializers.ValidationError(error)
-        return value.strip()
+        cleaned = value.strip()
+        if destination_error := dial_destination_error(cleaned):
+            raise serializers.ValidationError(
+                destination_error, code=PHONE_DESTINATION_NOT_ALLOWED
+            )
+        return cleaned
 
 
 def _declared_tools(value: Any) -> bool:
@@ -792,6 +819,16 @@ class HarnessAgentSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         {"config": f"{path_key} must be an absolute safe URL path"}
                     )
+            capability = str(config.get("public_capability") or "").strip()
+            if capability and not _PUBLIC_CAPABILITY_RE.fullmatch(capability):
+                raise serializers.ValidationError(
+                    {
+                        "config": (
+                            "public_capability must be a lowercase identifier "
+                            "(letters, digits, underscores, starting with a letter)"
+                        )
+                    }
+                )
         return attrs
 
     def _validate_code_agent(self, attrs):
@@ -1134,9 +1171,33 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         runtime = attrs["runtime"]
         agent = attrs["agent"]
         source = attrs.get("source")
+        release_context = bool(
+            self.context.get("composition") or self.context.get("adaptation")
+        )
+        # Standalone ``provider_import`` rewires custom tools to an HTTP server
+        # compiled from the submitted repository (ALK never synthesizes tool
+        # implementations without a repo or a release bundle). Only release
+        # compositions and adaptations supply ``release_tool_server.py`` without
+        # a user repository.
+        if (
+            agent.get("mode") == "provider_import"
+            and not release_context
+            and (source is None or source.get("kind") == "provider")
+        ):
+            raise serializers.ValidationError(
+                {
+                    "source": (
+                        "provider_import requires a repository source (github or archive) "
+                        "that implements the agent's tool webhooks; use connect_only "
+                        "without a repository or attach the agent to a ready environment"
+                    )
+                }
+            )
         provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
             "mode"
-        ) in {"connect_only", "provider_import"}
+        ) in (
+            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        )
         no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
@@ -1634,6 +1695,14 @@ class HarnessRunCreateSerializer(serializers.Serializer):
         required=False,
         help_text="The source run's scenarios to re-run, by their result over all trials.",
     )
+    persona_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Saved persona to apply to every call in this run. Its channel "
+            "(chat or voice) must match the environment's agent."
+        ),
+    )
 
     def validate(self, attrs):
         if ("only" in attrs) != ("source_run_id" in attrs):
@@ -2004,6 +2073,17 @@ class HarnessJobInfoSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField(allow_null=True)
 
 
+class CapacityQueueSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(choices=("waiting_for_capacity",))
+    position = serializers.IntegerField(min_value=1)
+    reason = serializers.ChoiceField(
+        choices=("platform_capacity", "org_capacity", "provider_rate_limited"),
+    )
+    queued_at = serializers.DateTimeField()
+    max_wait_seconds = serializers.IntegerField(min_value=1)
+    wait_exceeded = serializers.BooleanField()
+
+
 class HarnessBuildFailureSummarySerializer(serializers.Serializer):
     """Actionable, secret-safe diagnosis of a failed environment build."""
 
@@ -2157,6 +2237,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
+    capacity_queue = CapacityQueueSerializer(allow_null=True, required=False)
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
     attempt_started_at = serializers.CharField(

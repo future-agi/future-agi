@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import OrgConfigEditor from "../OrgConfigEditor";
 import { sectionEnforcement } from "../sectionEnforcement";
+import { CACHE_SETUP_DOCS_URL } from "../../utils/cacheSetup";
 
 vi.mock("../../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default" }),
@@ -51,11 +52,11 @@ describe("OrgConfigEditor Cache tab and sectionEnforcement", () => {
     expect(
       screen.getByRole("checkbox", { name: /Enable Response Cache/i }),
     ).toBeInTheDocument();
-    const docsLink = screen.getByTestId("cache-config-docs-link");
-    expect(docsLink).toHaveAttribute(
-      "href",
-      "https://github.com/future-agi/future-agi/blob/release/2026-12-11/INSTALLATION.md#gateway-response-cache",
-    );
+    expect(screen.getByTestId("gateway-cache-setup-notice")).toBeInTheDocument();
+    const docsLink = screen.getByRole("link", {
+      name: "How to enable the gateway response cache",
+    });
+    expect(docsLink).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
   });
 
   it("reads org_sections_enforced from nested gateway object so enabled cache is never falsely marked off", () => {
