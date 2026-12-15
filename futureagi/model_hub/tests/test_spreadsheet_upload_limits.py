@@ -167,3 +167,106 @@ def test_xlsx_imports_at_row_and_cell_limits(workbook_file, monkeypatch):
     columns, rows = parse_ground_truth_file(workbook_file, workbook_file.name)
     assert columns == ["label", "score"]
     assert rows == [{"label": "sample", "score": 7}, {"label": "other", "score": ""}]
+
+
+@pytest.mark.unit
+def test_xlsx_rejects_too_many_zip_parts_before_loading_directory(monkeypatch):
+    upload = BytesIO()
+    upload.name = "many.xlsx"
+    with ZipFile(upload, "w") as archive:
+        for i in range(6):
+            archive.writestr(f"xl/part_{i}.xml", b"<a/>")
+    upload.seek(0)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_ZIP_PARTS", 4)
+    zip_ctor = Mock(wraps=spreadsheet_reader.ZipFile)
+    monkeypatch.setattr(spreadsheet_reader, "ZipFile", zip_ctor)
+
+    assert_refused(upload, "Excel file contains too many parts.")
+    zip_ctor.assert_not_called()
+
+
+@pytest.mark.unit
+def test_xlsx_counts_worksheet_metadata_against_metadata_byte_cap(monkeypatch):
+    payload = "x" * 200
+    sheet = (
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b"<sheetData/>"
+        + f"<headerFooter><oddHeader>{payload}</oddHeader></headerFooter>".encode()
+        + b"</worksheet>"
+    )
+    upload = BytesIO()
+    upload.name = "ws_meta.xlsx"
+    with ZipFile(upload, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", sheet)
+    upload.seek(0)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_METADATA_BYTES", 100)
+    loader = Mock(wraps=spreadsheet_reader.load_workbook)
+    monkeypatch.setattr(spreadsheet_reader, "load_workbook", loader)
+
+    assert_refused(upload, "Excel file exceeds the metadata limit.")
+    loader.assert_not_called()
+
+
+@pytest.mark.unit
+def test_xlsx_rejects_sparse_row_wider_than_max_columns_before_loading(
+    workbook_file, monkeypatch
+):
+    sheet = (
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<sheetData><row r="1"><c r="XFE1"><v>1</v></c></row></sheetData></worksheet>'
+    )
+    upload = BytesIO()
+    upload.name = workbook_file.name
+    with ZipFile(workbook_file) as source, ZipFile(upload, "w") as target:
+        for part in source.infolist():
+            if part.filename == "xl/worksheets/sheet1.xml":
+                target.writestr(part.filename, sheet)
+            else:
+                target.writestr(part.filename, source.read(part))
+    upload.seek(0)
+    loader = Mock(wraps=spreadsheet_reader.load_workbook)
+    monkeypatch.setattr(spreadsheet_reader, "load_workbook", loader)
+
+    assert_refused(upload, "Excel file exceeds the cell limit.")
+    loader.assert_not_called()
+
+
+@pytest.mark.unit
+def test_xlsx_propagates_temp_storage_oserror_instead_of_invalid_format(
+    workbook_file, monkeypatch
+):
+    def _failing_spool(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(spreadsheet_reader, "SpooledTemporaryFile", _failing_spool)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        with spreadsheet_reader.open_upload_workbook(workbook_file):
+            pass
+
+
+@pytest.mark.unit
+def test_xlsx_accepts_shared_strings_beyond_metadata_caps(workbook_file, monkeypatch):
+    # Inject a realistic xl/sharedStrings.xml larger than MAX_METADATA_BYTES
+    # and MAX_METADATA_ELEMENTS while keeping styles/workbook metadata tiny.
+    entries = "".join(
+        f"<si><t>entry-{i}-" + ("t" * 60) + "</t></si>" for i in range(400)
+    )
+    sst_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        f'count="400" uniqueCount="400">{entries}</sst>'
+    ).encode()
+    upload = BytesIO()
+    upload.name = "shared_strings.xlsx"
+    with ZipFile(workbook_file) as source, ZipFile(upload, "w") as target:
+        for part in source.infolist():
+            target.writestr(part.filename, source.read(part))
+        target.writestr("xl/sharedStrings.xml", sst_xml)
+    upload.seek(0)
+
+    monkeypatch.setattr(spreadsheet_reader, "MAX_METADATA_BYTES", 15_000)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_METADATA_ELEMENTS", 400)
+    frame, error = FileProcessor.process_file(upload)
+    assert error is None
+    assert frame["label"].tolist() == ["sample", "other"]
