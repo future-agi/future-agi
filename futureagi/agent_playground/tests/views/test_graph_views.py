@@ -2439,6 +2439,19 @@ class TestGraphReferenceableGraphs:
 
         api_client.force_authenticate(user=user)
         api_client.set_organization(organization)
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
         url = reverse(
             "graph-referenceable-graphs",
             kwargs={"pk": str(legacy_owner.id)},
@@ -2450,8 +2463,11 @@ class TestGraphReferenceableGraphs:
         assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
         assert str(referenced_graph.id) not in graph_ids
 
-        # The same workspace-less request cannot save a reference on a graph
-        # in a workspace. Its picker should give the same answer as save.
+        # A non-admin workspace-less request cannot read or save a reference on
+        # a graph in a workspace. Its picker should give the same answer as save.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
         other_url = reverse(
             "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
         )

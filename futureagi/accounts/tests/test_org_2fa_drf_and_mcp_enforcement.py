@@ -30,7 +30,7 @@ from mcp_server.api_executor import (
     DjangoAPIExecutor,
     MCPRequestContext,
 )
-from mcp_server.generated_registry import registry
+from mcp_server.generated_registry import GeneratedTool
 
 pytestmark = pytest.mark.django_db
 
@@ -144,8 +144,20 @@ class TestOrg2FAMcpAndFalconExecutorEnforcement:
     def test_mcp_executor_denies_unenrolled_member_before_view_dispatch(self):
         org, ws, _enrolled, unenrolled = _make_2fa_org_and_members(grace_expired=True)
         executor = DjangoAPIExecutor()
-        tool = registry.get("list_datasets")
-        assert tool is not None
+        tool = GeneratedTool(
+            name="list_datasets",
+            group="datasets",
+            description="List datasets",
+            input_schema={"type": "object", "properties": {}},
+            annotations={"readOnlyHint": True},
+            request={
+                "method": "GET",
+                "path": "/model-hub/develops/get-datasets-names/",
+                "parameters": {},
+            },
+            response={},
+            source={},
+        )
         ctx = MCPRequestContext(
             user=unenrolled,
             organization=org,
