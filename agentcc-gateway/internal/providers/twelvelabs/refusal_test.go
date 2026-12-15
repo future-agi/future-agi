@@ -207,10 +207,10 @@ func TestUpstreamErrorMessagesAreBounded(t *testing.T) {
 
 func TestParseErrorSanitizesAndBoundsUpstreamCode(t *testing.T) {
 	cases := map[string]string{
-		"empty":     "",
-		"too long":  strings.Repeat("a", 64+10),
-		"spaces":    "bad code with spaces",
-		"newline":   "bad_code\nsecret=123",
+		"empty":    "",
+		"too long": strings.Repeat("a", 64+10),
+		"spaces":   "bad code with spaces",
+		"newline":  "bad_code\nsecret=123",
 	}
 	for name, badCode := range cases {
 		t.Run(name, func(t *testing.T) {

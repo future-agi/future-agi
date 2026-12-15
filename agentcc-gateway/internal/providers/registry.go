@@ -238,7 +238,7 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	case "twelvelabs":
 		return twelvelabs.New(name, cfg)
 	default:
-		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia)", cfg.APIFormat)
+		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia, twelvelabs)", cfg.APIFormat)
 	}
 }
 

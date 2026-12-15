@@ -76,3 +76,30 @@ func TestGetOrCreate_TwelveLabsReachesItsUpstreamWhenTheDialIsAllowed(t *testing
 		t.Error("the upstream received no request although the dial was allowed")
 	}
 }
+
+// Cold policy inspection of an organization's TwelveLabs provider describes
+// it without building it, as for the other native formats, instead of
+// refusing the format.
+func TestOrgProviderAdmission_TwelveLabsIsInspectedWithoutBuilding(t *testing.T) {
+	cache := NewOrgProviderCache(nil, false)
+	t.Cleanup(cache.EvictAll)
+	pc := &tenant.ProviderConfig{
+		APIKey:    "org-key",
+		BaseURL:   "https://203.0.113.7",
+		APIFormat: "twelvelabs",
+		Enabled:   true,
+	}
+	p, err := cache.GetOrCreateWithTenantConfig("org-1", "twelvelabs-custom", pc.APIKey, pc, true)
+	if err != nil {
+		t.Fatalf("cold inspection of a twelvelabs org provider: %v", err)
+	}
+	if p == nil || !IsOrgInstance(p, "org-1") {
+		t.Fatalf("inspection lost the org provider identity: %v", p)
+	}
+	if cache.Count() != 0 {
+		t.Fatal("inspection populated the provider cache")
+	}
+	if _, err := p.ChatCompletion(context.Background(), twelvelabsVideoRequest()); err == nil {
+		t.Fatal("inspection provider must refuse execution")
+	}
+}

@@ -14,7 +14,7 @@ import (
 
 // videoContext is the TwelveLabs video reference. For public URLs use
 // {"type":"url","url":...}; for previously uploaded assets use
-// {"type":"asset","asset_id":...}.
+// {"type":"asset_id","asset_id":...} (the API's VideoContext discriminator).
 type videoContext struct {
 	Type    string `json:"type"`
 	URL     string `json:"url,omitempty"`
@@ -33,10 +33,12 @@ type analyzeRequest struct {
 }
 
 type analyzeResponse struct {
-	ID    string `json:"id"`
-	Data  string `json:"data"`
-	Usage *struct {
-		OutputTokens int `json:"output_tokens"`
+	ID           string `json:"id"`
+	Data         string `json:"data"`
+	FinishReason string `json:"finish_reason,omitempty"`
+	Usage        *struct {
+		InputTokens  *int `json:"input_tokens"`
+		OutputTokens *int `json:"output_tokens"`
 	} `json:"usage,omitempty"`
 }
 
@@ -144,7 +146,7 @@ func extractVideoAndPrompt(messages []models.Message) (videoContext, string, err
 				}
 			case "input_asset", "asset":
 				if part.AssetID != "" && video.URL == "" && video.AssetID == "" {
-					video = videoContext{Type: "asset", AssetID: part.AssetID}
+					video = videoContext{Type: "asset_id", AssetID: part.AssetID}
 				}
 			}
 		}
@@ -213,6 +215,13 @@ func firstURL(s string) string {
 func translateAnalyzeResponse(resp *analyzeResponse, model string) *models.ChatCompletionResponse {
 	contentJSON, _ := json.Marshal(resp.Data)
 
+	// The analysis stops on "stop" or, when it hit max_tokens or the
+	// context limit, "length"; anything else is reported as "stop".
+	finish := "stop"
+	if resp.FinishReason == "length" {
+		finish = "length"
+	}
+
 	out := &models.ChatCompletionResponse{
 		ID:      chatID(resp.ID),
 		Object:  "chat.completion",
@@ -224,14 +233,13 @@ func translateAnalyzeResponse(resp *analyzeResponse, model string) *models.ChatC
 				Role:    "assistant",
 				Content: contentJSON,
 			},
-			FinishReason: "stop",
+			FinishReason: finish,
 		}},
 	}
 	if resp.Usage != nil {
-		out.Usage = &models.Usage{
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.OutputTokens,
-		}
+		// Both counters keep their reported presence, so an absent one is
+		// not taken for a measured zero.
+		out.Usage = models.NewUsage(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 	}
 	return out
 }

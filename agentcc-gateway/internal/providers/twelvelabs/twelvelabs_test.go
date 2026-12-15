@@ -89,7 +89,7 @@ func TestExtractVideoAndPrompt_AssetID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if video.Type != "asset" || video.AssetID != "asset_123" {
+	if video.Type != "asset_id" || video.AssetID != "asset_123" {
 		t.Errorf("video = %+v", video)
 	}
 }
@@ -209,7 +209,7 @@ func TestChatCompletion_RoundTrip(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"abc","data":"A cat plays.","usage":{"output_tokens":4}}`))
+		_, _ = w.Write([]byte(`{"event_type":"stream_start","id":"abc","data":"A cat plays.","finish_reason":"stop","usage":{"output_tokens":4,"input_tokens":1850}}`))
 	}))
 	defer srv.Close()
 
@@ -229,8 +229,73 @@ func TestChatCompletion_RoundTrip(t *testing.T) {
 	if content != "A cat plays." {
 		t.Errorf("content = %q", content)
 	}
-	if resp.Usage == nil || resp.Usage.CompletionTokens != 4 {
-		t.Errorf("usage = %+v", resp.Usage)
+	if resp.Usage == nil || resp.Usage.CompletionTokens != 4 || resp.Usage.PromptTokens != 1850 || resp.Usage.TotalTokens != 1854 {
+		t.Errorf("usage = %+v, want prompt 1850, completion 4, total 1854", resp.Usage)
+	}
+	if !resp.Usage.HasPromptTokens() || !resp.Usage.HasCompletionTokens() {
+		t.Errorf("usage counters not marked as reported: %+v", resp.Usage)
+	}
+	if resp.Choices[0].FinishReason != "stop" {
+		t.Errorf("finish_reason = %q, want stop", resp.Choices[0].FinishReason)
+	}
+}
+
+// The API's VideoContext takes "url", "asset_id" or "base64_string" as its
+// type; an asset id sent under any other type is refused upstream.
+func TestChatCompletion_AssetIDUsesTheAPIVideoType(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Video map[string]string `json:"video"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if body.Video["type"] != "asset_id" || body.Video["asset_id"] != "asset_123" {
+			t.Errorf("video = %v, want type asset_id with asset_id asset_123", body.Video)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"parameter_invalid","message":"video.type is invalid"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"abc","data":"An asset.","finish_reason":"stop","usage":{"output_tokens":2,"input_tokens":10}}`))
+	}))
+	defer srv.Close()
+
+	p := newTestProvider(t, srv.URL)
+	resp, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+		Model: "pegasus1.5",
+		Messages: []models.Message{userMessage(t, []map[string]any{
+			{"type": "text", "text": "Describe it."},
+			{"type": "input_asset", "asset_id": "asset_123"},
+		})},
+	})
+	if err != nil {
+		t.Fatalf("ChatCompletion error: %v", err)
+	}
+	var content string
+	_ = json.Unmarshal(resp.Choices[0].Message.Content, &content)
+	if content != "An asset." {
+		t.Errorf("content = %q", content)
+	}
+}
+
+// A reply cut at max_tokens or the context limit is reported as "length",
+// and a reply that omits a counter leaves that counter unreported.
+func TestTranslateAnalyzeResponse_LengthAndPartialUsage(t *testing.T) {
+	var ar analyzeResponse
+	if err := json.Unmarshal([]byte(`{"id":"x","data":"cut","finish_reason":"length","usage":{"output_tokens":2048}}`), &ar); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	resp := translateAnalyzeResponse(&ar, "pegasus1.5")
+	if resp.Choices[0].FinishReason != "length" {
+		t.Errorf("finish_reason = %q, want length", resp.Choices[0].FinishReason)
+	}
+	if resp.Usage == nil || resp.Usage.CompletionTokens != 2048 || !resp.Usage.HasCompletionTokens() {
+		t.Errorf("usage = %+v, want 2048 reported completion tokens", resp.Usage)
+	}
+	if resp.Usage.HasPromptTokens() {
+		t.Errorf("absent input_tokens read as a measured prompt count: %+v", resp.Usage)
 	}
 }
 
