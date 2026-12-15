@@ -6275,12 +6275,16 @@ class HostedHarnessProvider:
             if environment_values
             else None
         )
+        from simulate.services.credit_cap_migration import job_dollar_cap
         from simulate.services.harness_usage import is_cloud_billing_active
 
+        # The child run stores its cap in $1.00 credits, so a parent still holding
+        # $0.01 credits passes its cap on converted.
+        parent_cap = job_dollar_cap(job)
         inherited_max_credits: Decimal | int | None = (
-            job.max_credits
+            parent_cap
             if job.environment_id is not None
-            and job.max_credits is not None
+            and parent_cap is not None
             and is_cloud_billing_active()
             else None
         )

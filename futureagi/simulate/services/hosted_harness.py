@@ -3132,10 +3132,12 @@ def rerun_calls_in_run(
                 "this run is still running or grading; re-run its calls once it finishes",
                 status_code=409,
             )
+        from simulate.services.credit_cap_migration import job_dollar_cap
         from simulate.services.harness_usage import is_cloud_billing_active
 
         # An in-run rerun of chosen calls at or over the limit is refused.
-        if job.max_credits is not None and is_cloud_billing_active():
+        run_cap = job_dollar_cap(job)
+        if run_cap is not None and is_cloud_billing_active():
             if job.limit_reached_at is not None:
                 raise HostedHarnessError(
                     "run_limit_reached",
@@ -3143,7 +3145,7 @@ def rerun_calls_in_run(
                     status_code=409,
                 )
             spent_credits = _current_run_spent_credits(job)
-            if spent_credits >= job.max_credits:
+            if spent_credits >= run_cap:
                 raise HostedHarnessError(
                     "run_limit_reached",
                     "This run reached its credit limit. Raise the limit to continue.",
@@ -3327,6 +3329,7 @@ def resume_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.credit_cap_migration import job_dollar_cap
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
@@ -3429,6 +3432,9 @@ def resume_run(
                 voice=_resolve_scenario_modality(job, {}) == "voice",
             )
             job.max_credits = resolved_limit
+            # The raised limit is in $1.00 credits; mark it so the cap migrator
+            # never rescales it as a legacy $0.01 value.
+            job.credit_unit_migrated = True
             job.limit_reached_at = None
         else:
             if stopped_by == "run_limit":
@@ -3437,9 +3443,10 @@ def resume_run(
                     "Raise the limit to continue.",
                     status_code=409,
                 )
-            if job.max_credits is not None and is_cloud_billing_active():
+            run_cap = job_dollar_cap(job)
+            if run_cap is not None and is_cloud_billing_active():
                 spent_credits = _current_run_spent_credits(job)
-                if spent_credits >= job.max_credits:
+                if spent_credits >= run_cap:
                     raise HostedHarnessError(
                         "run_limit_reached",
                         "Raise the limit to continue.",
@@ -3493,6 +3500,7 @@ def resume_run(
                 "cancel_confirmed_at",
                 "cancel_confirmed_by",
                 "max_credits",
+                "credit_unit_migrated",
                 "limit_reached_at",
                 "cost_final_at",
                 "final_usd",
