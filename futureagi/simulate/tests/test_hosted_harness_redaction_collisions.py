@@ -299,8 +299,8 @@ def test_launch_and_guest_crash_reconcile_mask_colliding_livekit_secrets_in_stat
         gateway.reconcile_completed(attempt)
 
         job.refresh_from_db()
-        status_payload = serialize_job(job)
-        failure = status_payload["failure"]
+        status_payload = serialize_job(job, audience="staff")
+        failure = status_payload["status"]["failure"]
         assert failure["code"] == "guest_crashed"
         snapshot = json.loads(gzip.decompress(uploaded[-1]))
         for value in (cust_key, cust_secret, plat_key, plat_secret):

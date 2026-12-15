@@ -466,6 +466,7 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
     from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
 
     del grading_runtime
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     expected_key = f"knowledge-base/{knowledge_base.id}/policy.pdf"
     expected_url = get_object_url(UPLOAD_BUCKET_NAME, expected_key)
     fake_storage = _FakeKBStorageClient([expected_key])
@@ -485,7 +486,10 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
         )
 
     monkeypatch.setattr(DeterministicAgent, "_call_llm", _fake_call_llm)
-    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM._init_client", lambda self: None)
+    monkeypatch.setattr(
+        "agentic_eval.core.llm.llm.LLM._init_client",
+        lambda self, *_args, **_kwargs: None,
+    )
 
     template = EvalTemplate.objects.create(
         name=f"kb-files-deterministic-{runner_name}",
