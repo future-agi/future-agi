@@ -194,7 +194,7 @@ test('SIM-E2E-103: a candidate only its must-pass check refused ships on the dev
     contentType: 'application/json',
   });
   const seen = await stubFixApi(page, fixId);
-  const row = page.getByTestId('trial-2');
+  const row = page.getByTestId('candidate-2');
 
   await test.step('ui: check 1, the candidate lists the must-pass check it broke', async () => {
     await page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${fixId}`);
@@ -203,7 +203,7 @@ test('SIM-E2E-103: a candidate only its must-pass check refused ships on the dev
 
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Make default' }) });
   await test.step('ui: Ship opens on the winner', async () => {
-    await page.getByRole('button', { name: 'Ship', exact: true }).click();
+    await page.getByRole('button', { name: 'Ship Candidate 3', exact: true }).click();
     await expect(dialog.getByRole('combobox', { name: 'Candidate to ship' })).toHaveText('Candidate 3 · Winner', { timeout: UI_READY });
   }, { timeout: UI_READY });
 

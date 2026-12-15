@@ -6,8 +6,8 @@ const CREATE_DRAFT_PATH = '/model-hub/prompt-templates/create-draft/';
 const FOLDERS_PATH = '/model-hub/prompt-folders/';
 const LIST_PATH = '/model-hub/prompt-executions/';
 const UI_READY = 60_000;
-// FolderListView.jsx:31 — the list opens at 10 per page, and the Result-per-page
-// select offers 10/20/30/40/50 (lines 277-281).
+// FolderListView.jsx:25 — the list opens at 10 per page, and its
+// DataTablePagination "Rows per page" select offers 10/20/30/40/50 (line 243).
 const DEFAULT_PAGE_SIZE = 10;
 const WIDE_PAGE_SIZE = 50;
 // Enough seeded prompts that a second page exists whatever else the shared
@@ -99,8 +99,7 @@ test('PROMPT-E2E-005: sorting and paging the prompt list keeps it complete', {
     const widened = page.waitForResponse(
       (r) => r.url().includes(LIST_PATH) && r.url().includes(`page_size=${WIDE_PAGE_SIZE}`) && r.ok(),
       { timeout: UI_READY });
-    await page.locator('#page-size-select').click();
-    await page.getByRole('option', { name: String(WIDE_PAGE_SIZE), exact: true }).click();
+    await page.getByRole('combobox', { name: 'Rows per page' }).selectOption(String(WIDE_PAGE_SIZE));
     await widened;
 
     // ActionBar.jsx:57-68: the first pick of a new field lands on desc, and a
@@ -134,8 +133,7 @@ test('PROMPT-E2E-005: sorting and paging the prompt list keeps it complete', {
     const narrowed = page.waitForResponse(
       (r) => r.url().includes(LIST_PATH) && r.url().includes(`page_size=${DEFAULT_PAGE_SIZE}`) && r.ok(),
       { timeout: UI_READY });
-    await page.locator('#page-size-select').click();
-    await page.getByRole('option', { name: String(DEFAULT_PAGE_SIZE), exact: true }).click();
+    await page.getByRole('combobox', { name: 'Rows per page' }).selectOption(String(DEFAULT_PAGE_SIZE));
     await narrowed;
 
     const allHrefs = () => page.locator('[data-testid="prompt-list"] a')
@@ -147,7 +145,7 @@ test('PROMPT-E2E-005: sorting and paging the prompt list keeps it complete', {
     const paged = page.waitForResponse(
       (r) => r.url().includes(LIST_PATH) && r.url().includes('page=2') && r.ok(),
       { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Go to page 2' }).click();
+    await page.getByRole('button', { name: 'Next page' }).click();
     await paged;
     await expect.poll(async () => (await allHrefs()).some((h) => h !== '' && !first.includes(h)),
       { timeout: UI_READY }).toBe(true);
@@ -180,9 +178,9 @@ test('PROMPT-E2E-005: sorting and paging the prompt list keeps it complete', {
     // (views/prompt_template.py:4166-4175).
     expect(folderRows).toBeGreaterThan(0);
     expect(firstPage.count).toBe(promptRows);
-    // FolderListView.jsx:184 renders it with no space after "No.of".
+    // ActionBar.jsx:132 renders it as "No. of prompts: N".
     await page.goto('/dashboard/workbench/all', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(`No.of prompts: ${firstPage.count}`))
+    await expect(page.getByText(`No. of prompts: ${firstPage.count}`))
       .toBeVisible({ timeout: UI_READY });
   });
 });
