@@ -1826,12 +1826,15 @@ class MemberRemoveAPIView(APIView):
                     return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
 
                 active_rows = list(
-                    WorkspaceMembership._base_manager.filter(
+                    WorkspaceMembership._base_manager.select_for_update(of=("self",))
+                    .filter(
                         user_id=user_id,
                         workspace__organization=organization,
                         is_active=True,
                         deleted=False,
-                    ).only("workspace_id", "level", "role")
+                    )
+                    .order_by("pk")
+                    .only("workspace_id", "level", "role")
                 )
                 active_ws_ids = {row.workspace_id for row in active_rows}
                 managed = set(managed_ws_ids)
