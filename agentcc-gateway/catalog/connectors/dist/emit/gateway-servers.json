@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.11.0",
-    "sha256": "1e23408a2e039c00a85abc9c323f7bc59d100100e57c1e38b77b8d63a70e254e"
+    "version": "2026.12.15.0",
+    "sha256": "cfb9254c41b5d8c86b64682589663c0b1b30b71fa69f13046d3bc618a16c197b"
   },
   "servers": [
     {
@@ -14522,7 +14522,7 @@
       }
     },
     {
-      "catalogRef": "elasticsearch/futureagi-rest@2.0.0",
+      "catalogRef": "elasticsearch/futureagi-rest@2.0.1",
       "app": "elasticsearch",
       "provider": "futureagi-rest",
       "default": true,
@@ -14546,7 +14546,7 @@
       "server": {
         "url": "https://{connectorsHost}/elasticsearch/mcp",
         "transport": "http",
-        "catalog_ref": "elasticsearch/futureagi-rest@2.0.0"
+        "catalog_ref": "elasticsearch/futureagi-rest@2.0.1"
       }
     },
     {
@@ -18460,7 +18460,7 @@
       }
     },
     {
-      "catalogRef": "ghost-cms/futureagi-rest@2.0.0",
+      "catalogRef": "ghost-cms/futureagi-rest@2.0.1",
       "app": "ghost-cms",
       "provider": "futureagi-rest",
       "default": true,
@@ -18484,7 +18484,7 @@
       "server": {
         "url": "https://{connectorsHost}/ghost-cms/mcp",
         "transport": "http",
-        "catalog_ref": "ghost-cms/futureagi-rest@2.0.0"
+        "catalog_ref": "ghost-cms/futureagi-rest@2.0.1"
       }
     },
     {
@@ -27862,7 +27862,7 @@
       }
     },
     {
-      "catalogRef": "metabase/futureagi-rest@2.0.0",
+      "catalogRef": "metabase/futureagi-rest@2.0.1",
       "app": "metabase",
       "provider": "futureagi-rest",
       "default": true,
@@ -27886,7 +27886,7 @@
       "server": {
         "url": "https://{connectorsHost}/metabase/mcp",
         "transport": "http",
-        "catalog_ref": "metabase/futureagi-rest@2.0.0"
+        "catalog_ref": "metabase/futureagi-rest@2.0.1"
       }
     },
     {
@@ -48855,7 +48855,7 @@
       }
     },
     {
-      "catalogRef": "woocommerce/futureagi-rest@2.0.0",
+      "catalogRef": "woocommerce/futureagi-rest@2.0.1",
       "app": "woocommerce",
       "provider": "futureagi-rest",
       "default": true,
@@ -48879,7 +48879,7 @@
       "server": {
         "url": "https://{connectorsHost}/woocommerce/mcp",
         "transport": "http",
-        "catalog_ref": "woocommerce/futureagi-rest@2.0.0"
+        "catalog_ref": "woocommerce/futureagi-rest@2.0.1"
       }
     },
     {

@@ -66,7 +66,7 @@ func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t
 		Auth: Auth{
 			CredentialParts: []CredentialPart{
 				{In: "header", Name: "Authorization", Secret: true},
-				{In: "host", Name: "instance_host", Kind: "host_selector", Source: "customer"},
+				{In: "host", Name: "instance_host", Kind: "host_selector", Source: "customer", HostMatch: "self_hosted"},
 			},
 		},
 	}
@@ -95,5 +95,47 @@ func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t
 	})
 	if errs := checkRestDemoOrigins(saasOK, []Tool{{Name: "create_payment", InputSchema: schemaSaas}}); len(errs) != 0 {
 		t.Fatalf("expected production SaaS origin to pass, got: %v", errs)
+	}
+}
+
+// A store, blog, BI or search cluster on the customer's own domain must be
+// accepted, so the host selector of these self-hosted products cannot fall
+// back to a vendor-domain allowlist.
+func TestCheckRestDemoOriginsRequiresSelfHostedMatchForSelfManagedProducts(t *testing.T) {
+	schema, _ := json.Marshal(map[string]any{"type": "object", "x-origin": "https://your-store.woocommerce.com"})
+	tools := []Tool{{Name: "list_products", InputSchema: schema}}
+	for _, app := range []string{"woocommerce", "ghost-cms", "metabase", "elasticsearch"} {
+		t.Run(app, func(t *testing.T) {
+			p := &Provider{
+				App:  app,
+				ID:   "futureagi-rest",
+				Kind: KindREST,
+				path: "apps/" + app + "/providers/futureagi-rest.yaml",
+				Auth: Auth{
+					CredentialParts: []CredentialPart{
+						{In: "header", Name: "Authorization", Secret: true},
+						{In: "header", Name: "X-Instance-URL", Source: "customer", Kind: "host_selector", Hosts: []string{"vendor.example"}, HostMatch: "subdomain"},
+					},
+				},
+			}
+			errs := checkRestDemoOrigins(p, tools)
+			joined := ""
+			for _, e := range errs {
+				joined += e.Error() + "\n"
+			}
+			if !strings.Contains(joined, `want "self_hosted"`) {
+				t.Fatalf("%s: a subdomain-only host selector must fail the lint, got:\n%s", app, joined)
+			}
+
+			p.Auth.CredentialParts[1].HostMatch = "self_hosted"
+			if errs := checkRestDemoOrigins(p, tools); len(errs) != 0 {
+				t.Fatalf("%s: a self_hosted host selector must pass, got %v", app, errs)
+			}
+
+			p.Auth.CredentialParts = p.Auth.CredentialParts[:1]
+			if errs := checkRestDemoOrigins(p, tools); len(errs) == 0 {
+				t.Fatalf("%s: a provider with no host selector must fail the lint", app)
+			}
+		})
 	}
 }
