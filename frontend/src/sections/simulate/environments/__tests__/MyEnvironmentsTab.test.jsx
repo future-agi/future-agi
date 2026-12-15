@@ -1,13 +1,31 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useConnectAvailability: () => ({
+    data: { readingEnabled: true },
+    isPending: false,
+    isError: false,
+  }),
+}));
+vi.mock("src/api/harness/releases", () => ({
+  useHarnessReleases: () => ({
+    data: [],
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
 
 const useMyEnvironments = vi.fn();
 vi.mock("src/api/simulate-environments/environments", () => ({
   useMyEnvironments: (...args) => useMyEnvironments(...args),
   useDeleteEnvironment: () => ({ mutate: vi.fn() }),
+  myEnvironmentsQueryKey: (...args) => ["simulate-environments", "list", args],
 }));
 
 vi.mock("src/api/agents/connectedAgents", () => ({
@@ -36,13 +54,21 @@ function LocationProbe() {
   return null;
 }
 
-const renderTab = (route = "/dashboard/simulate/environments") =>
-  render(
-    <MemoryRouter initialEntries={[route]}>
-      <MyEnvironmentsTab />
-      <LocationProbe />
-    </MemoryRouter>,
+// The tab reads the query client to refresh the page it steps back to; the
+// list itself is mocked, so the client stays empty.
+const renderTab = (route = "/dashboard/simulate/environments", props = {}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[route]}>
+        <MyEnvironmentsTab {...props} />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 
 const listResult = (over = {}) => ({
   data: {
@@ -76,32 +102,75 @@ const pick = (name) =>
 describe("MyEnvironmentsTab", () => {
   beforeEach(() => useMyEnvironments.mockReset());
 
-  it("shows an error state, not the empty state, when the list request fails", () => {
+  it("shows an automatic adaptation in My environments and opens its Runs tab", () => {
+    useMyEnvironments.mockReturnValue(
+      listResult({
+        data: {
+          rows: [
+            {
+              ...ROWS[0],
+              name: "Banking · Agent",
+              status: "building",
+              adapting: true,
+            },
+          ],
+          total: 1,
+        },
+      }),
+    );
+    renderTab();
+    expect(screen.getByText("Adapting")).toBeVisible();
+    fireEvent.click(screen.getByText("Banking · Agent"));
+    expect(location.pathname + location.search).toBe(
+      "/dashboard/simulate/environments/env-0?tab=runs",
+    );
+  });
+
+  it("shows an error state with a Try again that refetches, when the list request fails", () => {
+    const refetch = vi.fn();
     useMyEnvironments.mockReturnValue({
       data: undefined,
       isLoading: false,
       isPending: false,
       isError: true,
+      refetch,
     });
     renderTab();
     expect(
       screen.getByText(/Couldn't load your environments/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/create your first environment/i)).toBeNull();
+    expect(
+      screen.queryByRole("listitem", { name: "Build from code" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
   });
 
-  it("shows the empty state when the list is genuinely empty", () => {
+  it("shows the inline Build environment catalog when the list is genuinely empty", () => {
+    const onPickWay = vi.fn();
     useMyEnvironments.mockReturnValue({
       data: { rows: [], total: 0 },
       isLoading: false,
       isPending: false,
       isError: false,
     });
-    renderTab();
+    renderTab("/dashboard/simulate/environments", { onPickWay });
+    const fromCodeRow = screen.getByRole("listitem", {
+      name: "Build from code",
+    });
+    expect(fromCodeRow).toBeInTheDocument();
     expect(
-      screen.getByText(/create your first environment/i),
+      screen.getByRole("button", { name: "Build from scratch" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build an environment" }),
+    ).toBeNull();
     expect(screen.queryByText(/Couldn't load your environments/i)).toBeNull();
+
+    fireEvent.click(
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
+    );
+    expect(onPickWay).toHaveBeenCalledWith("from-code");
   });
 
   it("reads the filters from the page URL and sends them", () => {
@@ -173,7 +242,9 @@ describe("MyEnvironmentsTab", () => {
     expect(
       screen.getByText("No environments match these filters"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/create your first environment/i)).toBeNull();
+    expect(
+      screen.queryByRole("listitem", { name: "Build from code" }),
+    ).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: /^Clear/ })[0]);
     expect(location.search).toBe("?tab=my-environments");
   });
@@ -183,9 +254,13 @@ describe("MyEnvironmentsTab", () => {
       listResult({ data: undefined, isLoading: true, isPending: true }),
     );
     renderTab();
-    expect(screen.queryByText("No environments yet")).toBeNull();
     expect(
-      screen.queryByPlaceholderText("Search by name, agent or status"),
+      screen.queryByRole("listitem", { name: "Build from code" }),
+    ).toBeNull();
+    expect(
+      screen.queryByPlaceholderText(
+        "Search by environment name, repository or exact ID",
+      ),
     ).toBeNull();
   });
 
@@ -195,8 +270,11 @@ describe("MyEnvironmentsTab", () => {
       "/dashboard/simulate/environments?tab=my-environments&search=%20%20%20",
     );
     expect(
-      screen.getByText(/create your first environment/i),
+      screen.getByRole("listitem", { name: "Build from code" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build an environment" }),
+    ).toBeNull();
     expect(
       screen.queryByText("No environments match these filters"),
     ).toBeNull();

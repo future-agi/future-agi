@@ -725,3 +725,27 @@ class TestSubAgentEvidence:
             "limited",
             "workers_not_declared",
         )
+
+
+def test_catalogue_index_includes_subject():
+    from simulate.services.harness_environment import _catalogue_index
+
+    indexed = _catalogue_index(
+        {
+            "sub_goals": [
+                {"name": "default_subject", "what": "a"},
+                {"name": "none_subject", "what": "b", "subject": None},
+                {"name": "empty_subject", "what": "c", "subject": ""},
+                {"name": "task_subject", "what": "d", "subject": "task"},
+                {"name": "worker_subject", "what": "e", "subject": "worker:refund"},
+            ]
+        }
+    )
+
+    assert {name: entry["subject"] for name, entry in indexed.items()} == {
+        "default_subject": "task",
+        "none_subject": "task",
+        "empty_subject": "task",
+        "task_subject": "task",
+        "worker_subject": "worker:refund",
+    }

@@ -37,6 +37,7 @@ const {
   useAnswerNudge,
   useStopNudge,
   useDrafts,
+  useDecideChanges,
   useSaveDrafts,
   useSaveCandidates,
   useValidateDrafts,
@@ -52,6 +53,9 @@ const {
   nudgeFromApi,
   toNudges,
   canMakeDefault,
+  isReadinessNotApplicable,
+  lockFromApi,
+  lockedVersionFromApi,
   runPlanKey,
   environmentVersionsKey,
   versionDiffKey,
@@ -68,8 +72,14 @@ const {
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
-const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { harnessScenariosListKey, useHarnessScenarios } = await import(
+  "../scenariosHooks"
+);
 const { sourceSummaryKey } = await import("../sourceImports");
+const { evidenceImportsKey } = await import("../evidenceImports");
+const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
+  "src/config/runtime_limits"
+);
 
 let client;
 const wrapper = ({ children }) => (
@@ -137,6 +147,7 @@ describe("versionFromApi / toVersions", () => {
       label: "v2",
       name: "Refunds 14 days",
       status: "active",
+      candidateState: null,
       isDefault: true,
       createdAt: null,
       createdBy: "Asha",
@@ -147,6 +158,9 @@ describe("versionFromApi / toVersions", () => {
       derivedFromAgentVersionId: "a1",
       scenarioCount: null,
       source: null,
+      sourceKind: null,
+      bundleDigest: null,
+      builtAt: null,
       prompt: null,
       preflightStatus: null,
       preflightReport: null,
@@ -310,6 +324,9 @@ describe("useLockPreview", () => {
       train: 14,
       test: 6,
       testTarget: 6,
+      // Authored: no ready release's split applies.
+      readyRelease: null,
+      comparableWithReady: null,
     });
     expect(lockPreviewKey("env-1")).toEqual([
       ...environmentVersionsKey("env-1"),
@@ -576,6 +593,19 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
     );
   });
 
@@ -859,6 +889,42 @@ describe("canMakeDefault", () => {
     );
     expect(canMakeDefault("agent", version({ status: "draft" }))).toBe(false);
     expect(canMakeDefault("piece", version())).toBe(false);
+  });
+});
+
+describe("a ready release's lock line", () => {
+  it("maps the ready release and whether scores compare with it", () => {
+    const ready = { id: "r-1", name: "Retail returns" };
+
+    expect(
+      lockedVersionFromApi({
+        id: "lv",
+        ready_release: ready,
+        comparable_with_ready: false,
+      }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
+    expect(
+      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
+    expect(lockFromApi({})).toMatchObject({
+      readyRelease: null,
+      comparableWithReady: null,
+    });
+  });
+
+  it("reads readiness_not_applicable as nothing to check", () => {
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "readiness_not_applicable",
+      }),
+    ).toBe(true);
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "versioning_disabled",
+      }),
+    ).toBe(false);
   });
 });
 
@@ -1667,8 +1733,13 @@ describe("drafts", () => {
     axios.get.mockResolvedValue({ data: DRAFTS });
     const { result } = renderHook(() => useDrafts("env-1"), { wrapper });
     await waitFor(() => expect(result.current.data?.any).toBe(true));
+    // A hung read must time out, or every later poll waits behind it.
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/drafts/",
+      {
+        signal: expect.any(AbortSignal),
+        timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+      },
     );
     expect(client.getQueryData(draftsKey("env-1"))).toEqual(DRAFTS);
 
@@ -1693,14 +1764,130 @@ describe("drafts", () => {
     expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
       RESPONSE,
     );
-    // The versions prefix covers the drafts, the run plan and the nudges.
+    // Scenarios refresh first so saved rows land before versions/drafts flip,
+    // and the versions prefix covers drafts, run plan, and nudges.
     expect(invalidated(spy)).toEqual([
+      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
-      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: evidenceImportsKey("env-1") },
     ]);
+  });
+
+  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically", async () => {
+    const unsavedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+        ],
+      },
+    };
+    const savedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            lifecycle: { state: "active" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            lifecycle: { state: "active" },
+          },
+        ],
+      },
+    };
+
+    let resolveRefetch;
+    const deferredRefetch = new Promise((resolve) => {
+      resolveRefetch = resolve;
+    });
+    axios.get
+      .mockResolvedValueOnce(unsavedResponse)
+      .mockReturnValueOnce(deferredRefetch);
+    axios.post.mockResolvedValue({
+      data: { saved: {}, versions: RESPONSE },
+    });
+
+    const { result } = renderHook(
+      () => ({
+        scenarios: useHarnessScenarios({
+          jobId: "env-1",
+          page: 0,
+          pageSize: 25,
+        }),
+        save: useSaveDrafts("env-1"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.scenarios.data?.rows).toHaveLength(2),
+    );
+    expect(result.current.scenarios.data.rows[0].draftChange).toBe("added");
+
+    const callerOnSuccess = vi.fn();
+    act(() => {
+      result.current.save.mutate(
+        { drafts: PIECES },
+        { onSuccess: callerOnSuccess },
+      );
+    });
+
+    // POST /drafts/save/ has succeeded and triggered the scenarios refetch,
+    // but caller onSuccess (toast + drawer close) and the version pill wait
+    // until fresh saved scenarios are in cache.
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(callerOnSuccess).not.toHaveBeenCalled();
+    expect(
+      client.getQueryData(environmentVersionsKey("env-1")),
+    ).toBeUndefined();
+
+    await act(async () => {
+      resolveRefetch(savedResponse);
+      await deferredRefetch;
+    });
+
+    await waitFor(() => expect(callerOnSuccess).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
+      RESPONSE,
+    );
+    expect(result.current.scenarios.data.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "s-1",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+        expect.objectContaining({
+          id: "s-2",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+      ]),
+    );
   });
 
   it("leaves out a revision it doesn't know", async () => {
@@ -2132,5 +2319,122 @@ describe("draft review cache", () => {
     expect(
       queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
     ).toBe(true);
+  });
+});
+
+describe("useDecideChanges", () => {
+  const makeWrapper = (queryClient) => {
+    function Provider({ children }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+    }
+    Provider.propTypes = { children: PropTypes.node };
+    return Provider;
+  };
+
+  // T-F8
+  it("writes the returned review into draftReviewKey and invalidates draftsKey on success", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    const updatedReview = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: "accepted" }],
+      counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      review_digest: "sha256:new",
+      can_save: true,
+    };
+    axios.post.mockResolvedValueOnce({ data: updatedReview });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        expectedRevisions: { environment: 1 },
+        decisions: [{ remaining: true, decision: "accepted" }],
+      }),
+    );
+
+    expect(queryClient.getQueryData(draftReviewKey("env-1"))).toEqual(
+      updatedReview,
+    );
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      true,
+    );
+  });
+
+  // T-F9
+  it("invalidates draftReviewKey and keeps cached counts intact on a network failure", async () => {
+    const queryClient = new QueryClient();
+    const cached = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: null }],
+      counts: { total: 1, accepted: 0, rejected: 0, undecided: 1 },
+    };
+    queryClient.setQueryData(draftReviewKey("env-1"), cached);
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    axios.post.mockRejectedValueOnce({
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current
+        .mutateAsync({
+          expectedRevisions: { environment: 1 },
+          decisions: [{ remaining: true, decision: "accepted" }],
+        })
+        .catch(() => {}),
+    );
+
+    expect(
+      queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+    ).toBe(true);
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      false,
+    );
+    expect(queryClient.getQueryData(draftReviewKey("env-1")).counts).toEqual(
+      cached.counts,
+    );
+  });
+
+  // T-F10
+  it("also invalidates draftsKey on draft_changed and draft_busy failures", async () => {
+    for (const code of ["draft_changed", "draft_busy"]) {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(draftReviewKey("env-1"), { changes: [] });
+      queryClient.setQueryData(draftsKey("env-1"), {
+        environment: { revision: 1 },
+      });
+      axios.post.mockRejectedValueOnce({ statusCode: 409, error: code });
+
+      const { result } = renderHook(() => useDecideChanges("env-1"), {
+        wrapper: makeWrapper(queryClient),
+      });
+
+      await act(() =>
+        result.current
+          .mutateAsync({
+            expectedRevisions: { environment: 1 },
+            decisions: [{ remaining: true, decision: "accepted" }],
+          })
+          .catch(() => {}),
+      );
+
+      expect(
+        queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+      ).toBe(true);
+      expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+        true,
+      );
+    }
   });
 });

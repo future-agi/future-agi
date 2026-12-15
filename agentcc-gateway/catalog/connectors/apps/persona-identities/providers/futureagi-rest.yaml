@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "persona-identities"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/persona-identities/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Persona API key"
+      help: "API credential from your Persona developer settings."
+      helpUrl: "https://docs.withpersona.com/reference/introduction"
+  verify:
+    tool: "list_persona_inquiries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.withpersona.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "da53e5e9283c6b9b093fc627efa63845b7d61fc3403501c0da22f9171f664e7e"
+    licence: "Vendor API specification at withpersona.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.withpersona.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -5,12 +5,47 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"time"
 )
 
+const (
+	// BundledPricingAuditedDate is the ISO date (UTC) when litellm.json and
+	// frontierModelSpecs were last audited against vendor price cards.
+	BundledPricingAuditedDate = "2026-12-10"
+	// BundledPricingMaxAge is the maximum age allowed in CI before bundled
+	// model pricing data must be refreshed via scripts/update-litellm-pricing.sh.
+	BundledPricingMaxAge = 90 * 24 * time.Hour
+)
+
+// CheckBundledPricingFreshness returns an error if the bundled litellm.json
+// audit date is older than BundledPricingMaxAge at now (or malformed).
+func CheckBundledPricingFreshness(now time.Time) error {
+	audited, err := time.Parse(time.DateOnly, BundledPricingAuditedDate)
+	if err != nil {
+		return fmt.Errorf("invalid BundledPricingAuditedDate %q: %w", BundledPricingAuditedDate, err)
+	}
+	age := now.Sub(audited)
+	if age > BundledPricingMaxAge {
+		return fmt.Errorf("bundled litellm.json pricing audited %s is stale (%d days old, max %d days); refresh via scripts/update-litellm-pricing.sh",
+			BundledPricingAuditedDate, int(age/(24*time.Hour)), int(BundledPricingMaxAge/(24*time.Hour)))
+	}
+	return nil
+}
+
 type liteLLMEntry struct {
+	above200kRates
+	Input100k     *float64     `json:"input_cost_per_token_above_100k_tokens"`
+	Output100k    *float64     `json:"output_cost_per_token_above_100k_tokens"`
+	Read100k      *float64     `json:"cache_read_input_token_cost_above_100k_tokens"`
+	Write100k     *float64     `json:"cache_creation_input_token_cost_above_100k_tokens"`
+	HourWrite100k *float64     `json:"cache_creation_input_token_cost_above_1hr_above_100k_tokens"`
+	Tiers         []promptTier `json:"tiered_pricing"`
+
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
-	CacheReadInputTokenCost         float64  `json:"cache_read_input_token_cost"`
+	CacheReadInputTokenCost         *float64 `json:"cache_read_input_token_cost"`
+	CacheWriteInputTokenCost        *float64 `json:"cache_creation_input_token_cost"`
+	HourWriteInputTokenCost         *float64 `json:"cache_creation_input_token_cost_above_1hr"`
 	InputCostPerTokenBatches        float64  `json:"input_cost_per_token_batches"`
 	OutputCostPerTokenBatches       float64  `json:"output_cost_per_token_batches"`
 	OutputCostPerImage              float64  `json:"output_cost_per_image"`
@@ -47,8 +82,9 @@ type liteLLMEntry struct {
 // fetched catalogue, an entry that states no rate the gateway reads is skipped
 // instead of kept at zero: a download of the wrong shape must not price models
 // at zero. An explicit 0 is a stated rate (a free price).
-func parseLiteLLM(data []byte, strict bool) (map[string]*ModelInfo, error) {
-	return loadLiteLLM(data, strict, nil)
+func parseLiteLLM(data []byte, strict ...bool) (map[string]*ModelInfo, error) {
+	isStrict := len(strict) > 0 && strict[0]
+	return loadLiteLLM(data, isStrict, nil)
 }
 
 // loadLiteLLM keeps zero-token declarations separate from the general model table.
@@ -87,7 +123,11 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		mode := mapMode(entry.Mode)
 
 		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
-			zero[key] = priceDeclaration{raw: rawEntry, free: isZeroPricing(mode, entry) && declaresFree(rawEntry, nil)}
+			state := priceNonzero
+			if isZeroPricing(mode, entry) {
+				state = declaredPrice(rawEntry, nil)
+			}
+			zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
 		}
 		if isZeroPricing(mode, entry) {
 			skipped++
@@ -108,7 +148,11 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			Pricing: PricingInfo{
 				InputPerToken:       entry.InputCostPerToken,
 				OutputPerToken:      entry.OutputCostPerToken,
-				CachedInputPerToken: entry.CacheReadInputTokenCost,
+				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
+				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
+				writeRate:           entry.CacheWriteInputTokenCost,
+				hourWriteRate:       entry.HourWriteInputTokenCost,
+				tiers:               entry.promptTiers(),
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
 				OutputPerImage:      entry.OutputCostPerImage,
@@ -198,23 +242,41 @@ func normalizeProvider(p string) string {
 	}
 }
 
+func (e *liteLLMEntry) promptTiers() []promptTier {
+	var tiers []promptTier
+	if e.Input100k != nil || e.Output100k != nil || e.Read100k != nil || e.Write100k != nil || e.HourWrite100k != nil {
+		tiers = append(tiers, promptTier{[2]float64{100_000, math.Inf(1)}, e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k})
+	}
+	if e.Input != nil || e.Output != nil || e.Read != nil || e.Write != nil || e.HourWrite != nil {
+		tiers = append(tiers, promptTier{[2]float64{200_000, math.Inf(1)}, e.Input, e.Output, e.Read, e.Write, e.HourWrite})
+	}
+	return append(tiers, e.Tiers...)
+}
+
 // rates are e's rate fields: every price the gateway reads from an entry.
 func (e *liteLLMEntry) rates() []*float64 {
-	return []*float64{
-		&e.InputCostPerToken, &e.OutputCostPerToken, &e.CacheReadInputTokenCost,
+	rates := []*float64{
+		&e.InputCostPerToken, &e.OutputCostPerToken, e.CacheReadInputTokenCost,
+		e.CacheWriteInputTokenCost, e.HourWriteInputTokenCost,
+		e.Input, e.Output, e.Read, e.Write, e.HourWrite,
 		&e.InputCostPerTokenBatches, &e.OutputCostPerTokenBatches,
 		&e.OutputCostPerImage, &e.InputCostPerImage, &e.InputCostPerSecond,
 		&e.InputCostPerCharacter, &e.InputCostPerQuery, &e.OCRCostPerPage,
 		&e.OutputCostPerSecond, &e.InputCostPerPixel, &e.OutputCostPerPixel,
 		&e.InputCostPerImageToken, &e.OutputCostPerImageToken,
+		e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k,
 	}
+	for _, t := range e.Tiers {
+		rates = append(rates, t.Input, t.Output, t.Read, t.Write, t.HourWrite)
+	}
+	return rates
 }
 
 // badRate reports a negative or non-finite value in any rate the gateway reads.
 // A rate that is absent is 0 and fine; an explicit 0 is a free price.
 func badRate(e liteLLMEntry) bool {
 	for _, r := range e.rates() {
-		if *r < 0 || math.IsNaN(*r) || math.IsInf(*r, 0) {
+		if r != nil && (*r < 0 || math.IsNaN(*r) || math.IsInf(*r, 0)) {
 			return true
 		}
 	}
@@ -225,16 +287,17 @@ func badRate(e liteLLMEntry) bool {
 // explicit 0 counts; an absent or null rate does not.
 func statesRate(raw json.RawMessage) bool {
 	var probe liteLLMEntry
-	rates := probe.rates()
-	// JSON has no NaN, so a rate still NaN after decoding was not stated.
-	for _, r := range rates {
-		*r = math.NaN()
+	// JSON has no NaN, so a scalar rate still NaN after decoding was not stated.
+	for _, r := range probe.rates() {
+		if r != nil {
+			*r = math.NaN()
+		}
 	}
 	if json.Unmarshal(raw, &probe) != nil {
 		return false
 	}
-	for _, r := range rates {
-		if !math.IsNaN(*r) {
+	for _, r := range probe.rates() {
+		if r != nil && !math.IsNaN(*r) {
 			return true
 		}
 	}

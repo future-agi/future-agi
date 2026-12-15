@@ -113,6 +113,25 @@ func TestCopilotSplitBatchAndEqualCalls(t *testing.T) {
 	}
 }
 
+func TestReportedChargeOverridesIncomingEstimatedKind(t *testing.T) {
+	td := copilotFixture(t)
+	spans := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	id := spans.At(1).SpanID()
+	spans.RemoveIf(func(sp ptrace.Span) bool { return sp.SpanID() != id })
+	attrs := spans.At(0).Attributes()
+	attrs.PutDouble("gen_ai.cost.total", 0.25)
+	attrs.PutStr("fi.cost.kind", "estimated")
+	price := &normalizationPricer{}
+	rows, _, err := ConvertWithIdentities(context.Background(), td, price)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("convert: rows=%d err=%v", len(rows), err)
+	}
+	kind := rows[0]["attrs_string"].(map[string]string)["fi.cost.kind"]
+	if price.calls != 0 || rows[0]["cost"] != 0.25 || kind != "provider_reported" {
+		t.Fatalf("pricer calls=%d cost=%v kind=%q", price.calls, rows[0]["cost"], kind)
+	}
+}
+
 func TestNativeDetailedUsagePreservesLegacyPricing(t *testing.T) {
 	usageKeys := []string{
 		"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",

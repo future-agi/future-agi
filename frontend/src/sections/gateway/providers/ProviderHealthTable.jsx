@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import { useNavigate } from "react-router-dom";
+import { providerDisplayName } from "./providerDisplayName";
 
 const CHIP_ROLE = {
   success: "success",
@@ -82,28 +83,28 @@ const ProviderHealthTable = ({ providerHealth, orgConfig }) => {
 
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
-      <TableContainer>
-        <Table>
+      <TableContainer sx={{ overflowX: "auto" }}>
+        <Table size="small" sx={{ minWidth: 680 }}>
           <TableHead>
             <TableRow>
-              <TableCell>Provider</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Models</TableCell>
-              <TableCell>Latency (P50)</TableCell>
-              <TableCell>Error Rate</TableCell>
-              <TableCell>Circuit Breaker</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Provider</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Status</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Models</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Latency (P50)</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Error Rate</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                Circuit Breaker
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {providerList.map((p, idx) => {
               const status = getProviderStatus(p);
-              const originalName =
-                p.originalName || p.name || p.id || `Provider ${idx + 1}`;
-              const displayName =
-                (p.display_name || "").trim() ||
-                (originalName
-                  ? originalName.charAt(0).toUpperCase() + originalName.slice(1)
-                  : originalName);
+              const originalName = p.originalName || p.name || p.id || "";
+              const displayName = providerDisplayName(
+                { ...p, name: originalName },
+                idx,
+              );
               const models =
                 p.models || orgProviders[originalName]?.models || [];
               const modelCount = Array.isArray(models)
@@ -136,14 +137,18 @@ const ProviderHealthTable = ({ providerHealth, orgConfig }) => {
                 p.circuit_breaker_state ??
                 null;
 
+              // Two providers can share a label, never an ID: the row and its
+              // analytics link go by the ID.
+              const rowId = originalName || displayName;
+
               return (
                 <TableRow
-                  key={displayName}
+                  key={rowId}
                   hover
                   sx={{ cursor: "pointer" }}
                   onClick={() =>
                     navigate(
-                      `/dashboard/gateway/analytics?provider=${encodeURIComponent(displayName)}`,
+                      `/dashboard/gateway/analytics?provider=${encodeURIComponent(rowId)}`,
                     )
                   }
                 >

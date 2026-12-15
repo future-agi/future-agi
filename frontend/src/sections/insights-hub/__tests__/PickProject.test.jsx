@@ -98,6 +98,20 @@ describe("PickProject", () => {
     expect(location()).toBe("/dashboard/insights/p1/ask");
   });
 
+  it("renders the hub and its project menu as blocked boxes for Session Replay", () => {
+    renderAt("/dashboard/insights/ask");
+    const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
+    const root = tabs.closest("[data-sentry-block]");
+    expect(root).not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    // The menu is portalled out of the hub root and blocked on its own.
+    const menu = screen
+      .getByRole("option", { name: "Alpha" })
+      .closest("[data-sentry-block]");
+    expect(root.contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+  });
+
   it("switches to the other tab's pick page", () => {
     renderAt("/dashboard/insights/ask");
     const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
