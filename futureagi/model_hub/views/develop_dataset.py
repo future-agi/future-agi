@@ -5050,6 +5050,8 @@ class AddStaticColumnView(APIView):
 
             return self._gm.success_response("Column added successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding static column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5399,6 +5401,8 @@ class DeleteRowView(APIView):
 
             return self._gm.success_response("Row deleted successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the row: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5491,6 +5495,8 @@ class AddEmptyRowsView(APIView):
                 f"Successfully added {num_rows} empty row(s)"
             )
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding empty rows: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6047,6 +6053,8 @@ class UpdateColumnNameView(APIView):
 
             return self._gm.success_response("Column name updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating column name: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6210,6 +6218,8 @@ class EditDatasetBehaviorView(APIView):
 
             return self._gm.success_response("Dataset behavior updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in editing the dataset behavior: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6666,6 +6676,8 @@ class UpdateCellValueView(APIView):
             # insert_embeddings_task.delay(cell_id=cell.id)
             return self._gm.success_response("Cell value updated successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating the cell value: {str(e)}")
             return self._gm.internal_server_error_response(
