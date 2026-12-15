@@ -2982,7 +2982,7 @@ class AgentEvaluator:
             return None
         try:
             org = Organization.objects.get(id=org_id)
-        except Exception:
+        except (Organization.DoesNotExist, ValueError, TypeError):
             return None
         actor = User.objects.filter(id=actor_id, is_active=True).first()
         if actor is None or not actor.can_access_organization(org):
@@ -3023,6 +3023,7 @@ class AgentEvaluator:
         base_kb_tool = tool_registry.get("search_knowledge_base")
         if base_kb_tool is None:
             return None, []
+        delegate_kb_tool: BaseTool = base_kb_tool
         allowed_ids = frozenset(visible_ids)
         evaluator_ref = self
         binding_snapshot = dict(self.kb_binding)
@@ -3030,24 +3031,23 @@ class AgentEvaluator:
         class _BoundKBSearchTool(BaseTool):
             name = "search_knowledge_base"
             description = getattr(
-                base_kb_tool, "description", "Search an authorized knowledge base."
+                delegate_kb_tool, "description", "Search an authorized knowledge base."
             )
-            category = getattr(base_kb_tool, "category", "web")
+            category = getattr(delegate_kb_tool, "category", "web")
             input_model = KBSearchInput
 
-            def execute(self, params: KBSearchInput, context) -> ToolResult:
-                if str(params.kb_id) not in allowed_ids:
+            def execute(self, params, context) -> ToolResult:
+                kb_id = str(getattr(params, "kb_id", ""))
+                if kb_id not in allowed_ids:
                     return ToolResult.permission_denied(
-                        f"Knowledge base '{params.kb_id}' is not authorized for this evaluation."
+                        f"Knowledge base '{kb_id}' is not authorized for this evaluation."
                     )
                 live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
-                if live_ctx is None or not kb_visible_to_context(
-                    str(params.kb_id), live_ctx
-                ):
+                if live_ctx is None or not kb_visible_to_context(kb_id, live_ctx):
                     return ToolResult.permission_denied(
-                        f"Knowledge base '{params.kb_id}' is not accessible."
+                        f"Knowledge base '{kb_id}' is not accessible."
                     )
-                return base_kb_tool.execute(params, live_ctx)
+                return delegate_kb_tool.execute(params, live_ctx)
 
         return _BoundKBSearchTool(), visible_ids
 
@@ -3063,7 +3063,7 @@ class AgentEvaluator:
 
         try:
             org = Organization.objects.get(id=self.organization_id)
-        except Exception:
+        except (Organization.DoesNotExist, ValueError, TypeError):
             return ToolContext(user=None, organization=None, workspace=None)
 
         user = None

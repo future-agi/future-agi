@@ -159,7 +159,9 @@ class FetchPromptObserveMetricsView(APIView):
         try:
             query = request.validated_query_data
             organization = getattr(request, "organization", None)
-            if not workspace_read_allowed(request, organization):
+            if organization is None or not workspace_read_allowed(
+                request, organization
+            ):
                 return self._gm.not_found("Prompt template not found")
 
             request_data = FetchPromptMetricsRequest(
@@ -213,7 +215,9 @@ class FetchPromptMetricsSpanView(APIView):
         try:
             query = request.validated_query_data
             organization = getattr(request, "organization", None)
-            if not workspace_read_allowed(request, organization):
+            if organization is None or not workspace_read_allowed(
+                request, organization
+            ):
                 return self._gm.not_found("Prompt template not found")
 
             request_data = FetchPromptSpanMetricsRequest(
