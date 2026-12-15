@@ -651,15 +651,15 @@ def ingest_artifact(
         )
     stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=attempt.job_id
+        )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -754,16 +754,18 @@ def ingest_artifact(
         )
         staged = True
 
+        # Keep the DB transaction strictly free of storage network I/O and
+        # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
         with transaction.atomic():
+            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=attempt.job_id
+            )
             locked = (
                 HostedHarnessAttempt.no_workspace_objects.select_for_update()
                 .select_related("job")
                 .get(id=attempt.id)
             )
             _assert_current_attempt(locked)
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=locked.job_id
-            )
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -783,10 +785,20 @@ def ingest_artifact(
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
-            # holding the attempt and job row locks immediately before accounting bytes. Raise
+            # holding the job and attempt row locks immediately before accounting bytes. Raise
             # inside the atomic block so the artifact row is rolled back and never left dangling
             # on budget overflow.
             _check_artifact_budget(locked, job, kind, size)
+            locked.uploaded_artifact_bytes += size
+            locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            job.uploaded_artifact_bytes += size
+            job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            _attach_late_media_artifact(locked, job, artifact)
+
+        # Promote outside the DB transaction so no row locks are held across
+        # object-storage network I/O. Compensate the DB row/counters if the
+        # final write fails.
+        try:
             temporary.seek(0)
             storage_client.put_object(
                 bucket_name=UPLOAD_BUCKET_NAME,
@@ -795,12 +807,36 @@ def ingest_artifact(
                 length=size,
                 content_type=content_type,
             )
-            locked.uploaded_artifact_bytes += size
-            locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            job.uploaded_artifact_bytes += size
-            job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            _attach_late_media_artifact(locked, job, artifact)
-            return artifact, True
+        except Exception:
+            with transaction.atomic():
+                comp_job = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                        id=attempt.job_id
+                    )
+                )
+                comp_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                        id=attempt.id
+                    )
+                )
+                deleted_count, _ = HostedHarnessArtifact.no_workspace_objects.filter(
+                    id=artifact.id
+                ).delete()
+                if deleted_count:
+                    comp_attempt.uploaded_artifact_bytes = max(
+                        0, comp_attempt.uploaded_artifact_bytes - size
+                    )
+                    comp_attempt.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+                    comp_job.uploaded_artifact_bytes = max(
+                        0, comp_job.uploaded_artifact_bytes - size
+                    )
+                    comp_job.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+            raise
+        return artifact, True
     finally:
         temporary.close()
         if staged:

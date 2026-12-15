@@ -173,3 +173,54 @@ def test_accepted_publication_promotes_to_content_address_and_cleans_staging(
     assert "/.staging/" not in artifact.object_key
     assert len(storage.removed_keys) == 1
     assert "/.staging/" in storage.removed_keys[0]
+
+
+def test_promotion_storage_failure_compensates_db_row_bytes_and_cleans_staging(
+    organization, workspace
+):
+    job, attempt = _make_job_and_attempt(
+        organization, workspace, max_artifact_bytes=1024
+    )
+    payload = b'{"messages": [{"role": "user", "content": "fail-promote"}]}'
+    digest = hashlib.sha256(payload).hexdigest()
+
+    class _FailOnPromoteStorage(_InMemoryStorage):
+        def put_object(self, *, bucket_name, object_name, data, length, content_type):
+            if "/.staging/" not in object_name:
+                raise RuntimeError("simulated storage outage during promotion")
+            super().put_object(
+                bucket_name=bucket_name,
+                object_name=object_name,
+                data=data,
+                length=length,
+                content_type=content_type,
+            )
+
+    storage = _FailOnPromoteStorage()
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        pytest.raises(RuntimeError, match="simulated storage outage"),
+    ):
+        ingest_artifact(
+            attempt,
+            digest=digest,
+            kind="transcript",
+            size=len(payload),
+            content_type="application/json",
+            scenario_key="s1",
+            stream=io.BytesIO(payload),
+        )
+
+    job.refresh_from_db()
+    attempt.refresh_from_db()
+    assert storage.objects == {}
+    assert len(storage.removed_keys) == 1
+    assert "/.staging/" in storage.removed_keys[0]
+    assert not HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, sha256=digest
+    ).exists()
+    assert job.uploaded_artifact_bytes == 0
+    assert attempt.uploaded_artifact_bytes == 0
