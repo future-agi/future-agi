@@ -1633,8 +1633,11 @@ if __name__ == "__main__":
 
 class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
     def test_add_field_not_null_without_db_default_flagged_on_low_volume_table(self):
-        from django.db import migrations, models
-        from django.db.migrations.state import ModelState, ProjectState
+        try:
+            from django.db import migrations, models
+            from django.db.migrations.state import ModelState, ProjectState
+        except ModuleNotFoundError:
+            self.skipTest("django not installed in static deploy test environment")
 
         state = ProjectState()
         state.add_model(
@@ -1645,7 +1648,7 @@ class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
                 options={"db_table": "accounts_small_setting"},
             )
         )
-        registry = {"postgres": {}, "clickhouse": {}}
+        registry = {"schema_version": 1, "tables": []}
 
         op_missing = migrations.AddField(
             model_name="smallsetting",
