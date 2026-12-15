@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from django.conf import settings as _settings
+from pydantic import ValidationError
 
 from ee.usage.models.usage import PlanChoices
 from ee.usage.schemas.billing_config import (
@@ -29,8 +31,6 @@ from ee.usage.services.config import BillingConfig, BillingConfigError
 # billing.yaml ships only with the private cloud overlay; this whole module
 # asserts against the real file. The missing-file behavior is covered by
 # test_billing_config_missing.py, which runs everywhere.
-from django.conf import settings as _settings
-
 pytestmark = pytest.mark.skipif(
     not os.path.exists(
         getattr(
@@ -372,13 +372,13 @@ class TestPydanticSchemas:
         assert pc.platform_fee == Decimal("100")
 
     def test_plan_config_rejects_negative_fee(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PlanConfig(
                 display_name="Test", platform_fee=Decimal("-1"), usage_caps="soft"
             )
 
     def test_plan_config_rejects_invalid_caps(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PlanConfig(
                 display_name="Test", platform_fee=Decimal("0"), usage_caps="maybe"
             )
@@ -394,7 +394,7 @@ class TestPydanticSchemas:
         assert dc.display_unit == "GB"
 
     def test_dimension_rejects_invalid_aggregation(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             DimensionConfig(
                 display_name="Test",
                 native_unit="x",
@@ -404,7 +404,7 @@ class TestPydanticSchemas:
             )
 
     def test_dimension_rejects_zero_divisor(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             DimensionConfig(
                 display_name="Test",
                 native_unit="x",
@@ -422,11 +422,11 @@ class TestPydanticSchemas:
         assert pt.up_to is None
 
     def test_pricing_tier_rejects_negative_price(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PricingTier(up_to=Decimal("100"), price_per_unit=Decimal("-0.01"))
 
     def test_api_call_type_requires_amount_source(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             ApiCallTypeConfig(dimension="storage")
 
     def test_api_call_type_with_per_call(self):
@@ -603,7 +603,7 @@ class TestBillingConfigErrors:
         """YAML without plans section should fail validation."""
         raw = load_raw_yaml()
         del raw["plans"]
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             BillingConfigSchema(**raw)
 
     def test_invalid_plan_key(self):

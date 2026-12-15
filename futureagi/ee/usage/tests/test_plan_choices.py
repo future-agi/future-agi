@@ -5,8 +5,6 @@ Tests that all new billing enums exist with correct values and
 that old enums are preserved for backward compatibility.
 """
 
-import pytest
-
 from ee.usage.models.usage import (
     BillingIntervalChoices,
     BillingMethodChoices,
