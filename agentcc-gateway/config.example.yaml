@@ -445,6 +445,24 @@ providers:
   #   models:
   #     - MiniMaxAI/MiniMax-M3-MXFP8
 
+  # atlascloud:
+  #   api_key: "${ATLASCLOUD_API_KEY}"
+  #   type: "atlascloud"             # auto-sets base_url, api_format, api_path_prefix
+  #   models:
+  #     - qwen/qwen3.5-flash
+  #     - deepseek-ai/deepseek-v4-pro
+  #   # Pricing: the bundled model database has no Atlas Cloud entries, and
+  #   # lookup strips the vendor prefix, so these ids would be priced at another
+  #   # provider's list price (deepseek-v4-pro) or at $0 (qwen3.5-flash). Set the
+  #   # prices you are actually billed under model_database.overrides (see the
+  #   # "Override model metadata" block below) before relying on budgets/credits.
+
+  # orcarouter:
+  #   api_key: "${ORCAROUTER_API_KEY}"
+  #   type: "orcarouter"
+  #   models:
+  #     - orcarouter/auto
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
@@ -509,24 +527,6 @@ managed:
 #     new_org_daily_cap_usd: 25  # each UTC day, for an org's first 7 days
 #     alert_usd_per_hour: 25     # managed_spend.anomaly alert past it (or on a 10x spike)
 #     auto_pause: false          # true: an anomaly also pauses the org (402 managed_spend_paused)
-
-  # atlascloud:
-  #   api_key: "${ATLASCLOUD_API_KEY}"
-  #   type: "atlascloud"             # auto-sets base_url, api_format, api_path_prefix
-  #   models:
-  #     - qwen/qwen3.5-flash
-  #     - deepseek-ai/deepseek-v4-pro
-  #   # Pricing: the bundled model database has no Atlas Cloud entries, and
-  #   # lookup strips the vendor prefix, so these ids would be priced at another
-  #   # provider's list price (deepseek-v4-pro) or at $0 (qwen3.5-flash). Set the
-  #   # prices you are actually billed under model_database.overrides (see the
-  #   # "Override model metadata" block below) before relying on budgets/credits.
-
-  # orcarouter:
-  #   api_key: "${ORCAROUTER_API_KEY}"
-  #   type: "orcarouter"
-  #   models:
-  #     - orcarouter/auto
 
 # Explicit model-to-provider mapping (overrides provider-level models).
 # model_map:
