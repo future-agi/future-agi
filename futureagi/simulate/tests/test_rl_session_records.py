@@ -697,7 +697,7 @@ class TestRlAccessScreen:
         )
         voice = read()
         assert voice["rl_available"] is False
-        assert "voice" in (voice["reason"] or "").lower()
+        assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
         monkeypatch.undo()
 
         # Computer-use / live-site environment refused with cua_rl_refusal reason.
@@ -712,6 +712,15 @@ class TestRlAccessScreen:
         cua = read()
         assert cua["rl_available"] is False
         assert cua["reason"] == cua_msg
+        monkeypatch.undo()
+
+        # Built-lock refusal (e.g. not built) surfaced when no published release exists.
+        not_built = rl_sessions.rl_built.not_built()
+        monkeypatch.setattr(rl_sessions, "served_releases", lambda _lock: (None, None))
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: not_built)
+        unbuilt = read()
+        assert unbuilt["rl_available"] is False
+        assert unbuilt["reason"] == not_built.message
         monkeypatch.undo()
 
         # Nullable serializer contracts accept null values.

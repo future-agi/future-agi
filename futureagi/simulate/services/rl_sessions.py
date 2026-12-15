@@ -3775,14 +3775,38 @@ _VOICE_RL_REFUSAL = (
 )
 
 
-def rl_availability(environment: HostedHarnessJob) -> tuple[bool, str | None]:
-    """Whether ``environment`` can be trained with RL, and a plain reason when not."""
+_UNSET = object()
+
+
+def rl_availability(
+    environment: HostedHarnessJob,
+    lock: HarnessLockedVersion | None = None,
+    *,
+    cua_refusal: Any = _UNSET,
+) -> tuple[bool, str | None]:
+    """Whether ``environment`` can be trained with RL, and a plain reason when not.
+
+    Checks voice modality, CUA refusal, and—for an active lock with no published
+    release—``rl_built.refusal(lock)`` (not built, compose-unsupported, or bundle
+    unavailable). Does not predict runtime ``create_session`` refusals (not
+    servable, org usage cap, or admissions closed).
+    """
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if _resolve_scenario_modality(environment, {}) == "voice":
         return False, _VOICE_RL_REFUSAL
-    if (refusal := rl_built.cua_rl_refusal(environment)) is not None:
-        return False, refusal.message
+    if cua_refusal is _UNSET:
+        cua_refusal = rl_built.cua_rl_refusal(environment)
+    if cua_refusal is not None:
+        return False, cua_refusal.message
+    if lock is not None:
+        env_release, suite_release = served_releases(lock)
+        if (
+            env_release is None
+            and suite_release is None
+            and (refusal := rl_built.refusal(lock)) is not None
+        ):
+            return False, refusal.message
     return True, None
 
 
@@ -4123,7 +4147,8 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
-    available, reason = rl_availability(environment)
+    cua_refusal = rl_built.cua_rl_refusal(environment)
+    available, reason = rl_availability(environment, lock=lock, cua_refusal=cua_refusal)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
@@ -4139,11 +4164,7 @@ def rl_access(
     playable = Playable.of(lock)
     splits = list(playable.roster.values())
     train_tasks = playable.train_tasks()
-    served = (
-        playable.servable
-        and len(train_tasks) > 0
-        and rl_built.cua_rl_refusal(environment) is None
-    )
+    served = playable.servable and len(train_tasks) > 0 and cua_refusal is None
     body["lock"] = {
         "id": str(lock.id),
         "label": lock.label,
