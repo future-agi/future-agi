@@ -728,7 +728,7 @@ def ingest_artifact(
             get_storage_client().put_object(
                 bucket_name=UPLOAD_BUCKET_NAME,
                 object_name=object_key,
-                data=temporary,
+                data=cast(BinaryIO, temporary),
                 length=size,
                 content_type=content_type,
             )
@@ -748,7 +748,7 @@ def ingest_artifact(
         storage_client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=staging_key,
-            data=temporary,
+            data=cast(BinaryIO, temporary),
             length=size,
             content_type=content_type,
         )
@@ -803,7 +803,7 @@ def ingest_artifact(
             storage_client.put_object(
                 bucket_name=UPLOAD_BUCKET_NAME,
                 object_name=object_key,
-                data=temporary,
+                data=cast(BinaryIO, temporary),
                 length=size,
                 content_type=content_type,
             )
