@@ -53,6 +53,7 @@
     "@emotion/cache": "^11.11.0",
     "@emotion/react": "^11.11.1",
     "@emotion/styled": "^11.11.0",
+    "@fontsource/ibm-plex-sans": "5.3.0",
     "@fontsource/inter": "^5.2.8",
     "@hookform/resolvers": "^5.2.2",
     "@iconify/react": "^4.1.1",
@@ -91,6 +92,7 @@
     "lodash": "^4.18.0",
     "lodash-uuid": "^0.0.3",
     "media-chrome": "^4.12.0",
+    "monaco-editor": "0.43.0",
     "mui-one-time-password-input": "^2.0.1",
     "notistack": "^3.0.1",
     "numeral": "^2.0.6",
@@ -174,6 +176,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@iconify/json": "2.2.548",
     "@sentry/vite-plugin": "^3.5.0",
     "@storybook/addon-docs": "^9.1.20",
     "@storybook/addon-mcp": "^0.4.1",

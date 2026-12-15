@@ -8,6 +8,8 @@ import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 vi.mock("../styles", async () => {
   const { forwardRef } = await import("react");
   return {
+    SNACKBAR_AUTO_HIDE_MS: 4000,
+    EXIT_TRANSITION_MS: 200,
     StyledNotistack: forwardRef(function StyledNotistack(
       { message, className },
       ref,

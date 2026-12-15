@@ -20,6 +20,12 @@ const TryOutFeatures = React.lazy(
 );
 const _GetStartedDemoVideo = React.lazy(() => import("./GetStartedDemoVideo"));
 
+const STEPS_WITH_MODEL_ROUTES = [
+  "addKeys",
+  "createFirstDataset",
+  "createFirstEvaluation",
+  "RunFirstExperiment",
+];
 const ORG_NOT_READY_TIMEOUT_MS = 10_000;
 const RETRYABLE_CLIENT_STATUSES = [401, 408, 429];
 
@@ -257,7 +263,12 @@ const GetStartedView = () => {
           setCurrentLabel={setCurrentLabel}
         />
         <Suspense>
-          <TryOutFeatures />
+          <TryOutFeatures
+            showModelRoutes={!STEPS_WITH_MODEL_ROUTES.includes(currentLabel.tab)}
+            onAddProviderKey={() =>
+              setQueryParamState({ tab: "addKeys" })
+            }
+          />
         </Suspense>
       </ShowComponent>
       {/* <Suspense>

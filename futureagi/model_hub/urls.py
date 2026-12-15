@@ -18,7 +18,12 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_audit import DatasetAuditView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+from model_hub.views.dataset_share import (
+    DatasetAccessView,
+    WorkspaceSharingPolicyView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -1370,5 +1375,16 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
+    path(
+        "datasets/<uuid:dataset_id>/access/",
+        DatasetAccessView.as_view(),
+        name="dataset-access",
+    ),
+    path(
+        "workspaces/<uuid:workspace_id>/sharing-policy/",
+        WorkspaceSharingPolicyView.as_view(),
+        name="workspace-sharing-policy",
     ),
 ]

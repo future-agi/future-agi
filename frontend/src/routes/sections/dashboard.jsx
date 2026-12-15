@@ -5,9 +5,9 @@ import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 import { AuthGuard } from "src/auth/guard";
-import DashboardLayout from "src/layouts/dashboard";
+const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 
-import { LoadingScreen } from "src/components/loading-screen";
+import RouteSkeleton from "src/layouts/dashboard/RouteSkeleton";
 import EmptyContent from "src/components/empty-content";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
@@ -22,6 +22,7 @@ import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -461,6 +462,10 @@ const WorkspaceMembers = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceMembers"),
 );
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const WorkspaceIntegrations = lazyWithRetry(
   () =>
     import(
@@ -640,7 +645,7 @@ const DashboardRoutes = () => {
   return (
     <AuthGuard>
       <DashboardLayout>
-        <Suspense fallback={<LoadingScreen sx={undefined} />}>
+        <Suspense fallback={<RouteSkeleton />}>
           <Outlet />
         </Suspense>
       </DashboardLayout>
@@ -982,6 +987,14 @@ export const dashboardRoutes = (
               element: (
                 <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
                   <WorkspaceMembers />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "audit-log",
+              element: (
+                <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
+                  <WorkspaceAuditLog />
                 </WorkspaceRoleProtection>
               ),
             },
@@ -1338,7 +1351,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the

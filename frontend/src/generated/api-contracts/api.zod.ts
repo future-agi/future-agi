@@ -20399,6 +20399,104 @@ export const ModelHubApiModelsListListResponse = zod.object({
 });
 
 /**
+ * Read saved-version, label, deleted-row and run-start history. Versions, label changes, row deletions and run starts retain snapshots. Workspace history also includes scoped membership audit records and requires an active workspace or organization admin. Opaque cursors are tenant/scope/filter-bound and expire after 24 hours. Coverage is incomplete; each page names unrecorded actions.
+ */
+export const datasetAuditListQueryScopeMax = 100;
+
+export const datasetAuditListQueryActionMax = 2000;
+
+export const datasetAuditListQueryActorMax = 64;
+
+export const datasetAuditListQueryCursorMax = 8192;
+
+export const datasetAuditListQueryPageSizeDefault = 50;
+export const datasetAuditListQueryPageSizeMax = 200;
+
+export const DatasetAuditListQueryParams = zod.object({
+  scope: zod.string().min(1).max(datasetAuditListQueryScopeMax),
+  action: zod.string().max(datasetAuditListQueryActionMax).optional(),
+  actor: zod.string().max(datasetAuditListQueryActorMax).optional(),
+  since: zod.iso.datetime({ offset: true }).optional(),
+  until: zod.iso.datetime({ offset: true }).optional(),
+  cursor: zod.string().min(1).max(datasetAuditListQueryCursorMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(datasetAuditListQueryPageSizeMax)
+    .default(datasetAuditListQueryPageSizeDefault),
+});
+
+export const datasetAuditListResponseTotalMin = 0;
+
+export const datasetAuditListResponsePageSizeMax = 200;
+
+export const datasetAuditListResponseGroupsItemCountMin = 0;
+
+export const DatasetAuditListResponse = zod.object({
+  coverage: zod.object({
+    complete: zod.boolean(),
+    unrecorded_actions: zod.array(zod.string().min(1)),
+    notice: zod.string().min(1),
+  }),
+  entries: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      at: zod.iso.datetime({ offset: true }),
+      action: zod.string().min(1),
+      action_label: zod.string().min(1),
+      actor: zod.object({
+        id: zod.string().min(1),
+        name: zod.string(),
+        kind: zod.string().min(1),
+      }),
+      scope: zod.object({
+        kind: zod.enum(["dataset", "experiment", "workspace", "organization"]),
+        id: zod.string().min(1),
+        name: zod.string(),
+      }),
+      target: zod.object({
+        kind: zod.string().min(1),
+        id: zod.string().min(1),
+        label: zod.string(),
+      }),
+      summary: zod.string(),
+      changes: zod.looseObject({}),
+      diff: zod.array(
+        zod.object({
+          field: zod.string().min(1),
+          before: zod.string(),
+          after: zod.string(),
+        }),
+      ),
+      note: zod.string(),
+      source: zod.enum(["record", "log"]),
+    }),
+  ),
+  next_cursor: zod.string().min(1),
+  total: zod.number().min(datasetAuditListResponseTotalMin),
+  page_size: zod.number().min(1).max(datasetAuditListResponsePageSizeMax),
+  scope: zod.object({
+    kind: zod.enum(["dataset", "experiment", "workspace", "organization"]),
+    id: zod.string().min(1),
+    name: zod.string(),
+  }),
+  groups: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      actions: zod.array(zod.string().min(1)),
+      count: zod.number().min(datasetAuditListResponseGroupsItemCountMin),
+    }),
+  ),
+  actors: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+  ),
+});
+
+/**
  * Poll endpoint — returns the current state of the localizer task
 for a given cell, including the analysis once completed.
  */
@@ -21872,6 +21970,207 @@ export const ModelHubDatasetsHuggingfaceListCreateResponse = zod.object({
       }),
     ),
   }),
+});
+
+export const ModelHubDatasetsAccessListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsAccessListResponse = zod.object({
+  dataset_id: zod.guid(),
+  dataset_name: zod.string(),
+  workspace: zod.object({
+    id: zod.guid(),
+    name: zod.string(),
+  }),
+  workspace_level: zod.string().min(1),
+  levels: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      perms: zod.array(zod.string().min(1)),
+    }),
+  ),
+  grant_levels: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      perms: zod.array(zod.string().min(1)),
+    }),
+  ),
+  grants: zod.array(
+    zod.object({
+      user: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email(),
+      }),
+      level: zod.string().min(1),
+      granted_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      granted_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  requests: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      user: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email(),
+      }),
+      perm: zod.string().min(1),
+      at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  me: zod.object({
+    user_id: zod.guid(),
+    name: zod.string(),
+    role: zod.string().min(1),
+    level: zod.string().min(1),
+    via: zod.string().min(1),
+    perms: zod.object({
+      view: zod.boolean(),
+      download: zod.boolean(),
+      edit: zod.boolean(),
+      run: zod.boolean(),
+      manage: zod.boolean(),
+    }),
+    requestable: zod.array(zod.string().min(1)),
+  }),
+  can_manage: zod.boolean(),
+  ask: zod.array(
+    zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+    }),
+  ),
+});
+
+export const ModelHubDatasetsAccessCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsAccessCreateBody = zod.object({
+  request: zod.enum(["view", "download", "edit", "run"]),
+});
+
+export const ModelHubDatasetsAccessCreateResponse = zod.object({
+  requested: zod.boolean(),
+  request_id: zod.string().min(1),
+});
+
+export const ModelHubDatasetsAccessUpdateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsAccessUpdateBodyDismissRequestsItemMax = 100;
+
+export const modelHubDatasetsAccessUpdateBodyDismissRequestsMax = 1000;
+
+export const ModelHubDatasetsAccessUpdateBody = zod.object({
+  workspace_level: zod
+    .enum(["none", "view", "view_download", "edit", "edit_run"])
+    .optional(),
+  grants: zod
+    .array(
+      zod.object({
+        user_id: zod.guid(),
+        level: zod.enum([
+          "none",
+          "view",
+          "view_download",
+          "edit",
+          "edit_run",
+          "manage",
+        ]),
+      }),
+    )
+    .optional(),
+  dismiss_requests: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(modelHubDatasetsAccessUpdateBodyDismissRequestsItemMax),
+    )
+    .max(modelHubDatasetsAccessUpdateBodyDismissRequestsMax)
+    .optional(),
+});
+
+export const ModelHubDatasetsAccessUpdateResponse = zod.object({
+  dataset_id: zod.guid(),
+  dataset_name: zod.string(),
+  workspace: zod.object({
+    id: zod.guid(),
+    name: zod.string(),
+  }),
+  workspace_level: zod.string().min(1),
+  levels: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      perms: zod.array(zod.string().min(1)),
+    }),
+  ),
+  grant_levels: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      perms: zod.array(zod.string().min(1)),
+    }),
+  ),
+  grants: zod.array(
+    zod.object({
+      user: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email(),
+      }),
+      level: zod.string().min(1),
+      granted_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      granted_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  requests: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      user: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email(),
+      }),
+      perm: zod.string().min(1),
+      at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  me: zod.object({
+    user_id: zod.guid(),
+    name: zod.string(),
+    role: zod.string().min(1),
+    level: zod.string().min(1),
+    via: zod.string().min(1),
+    perms: zod.object({
+      view: zod.boolean(),
+      download: zod.boolean(),
+      edit: zod.boolean(),
+      run: zod.boolean(),
+      manage: zod.boolean(),
+    }),
+    requestable: zod.array(zod.string().min(1)),
+  }),
+  can_manage: zod.boolean(),
+  ask: zod.array(
+    zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+    }),
+  ),
 });
 
 export const ModelHubDatasetsAddApiColumnCreateParams = zod.object({
@@ -55309,6 +55608,59 @@ export const ModelHubUploadFileCreateResponse = zod.object({
       error: zod.string().optional(),
     }),
   ),
+});
+
+export const ModelHubWorkspacesSharingPolicyListParams = zod.object({
+  workspace_id: zod.string(),
+});
+
+export const ModelHubWorkspacesSharingPolicyListResponse = zod.object({
+  workspace_id: zod.guid(),
+  workspace_name: zod.string().min(1),
+  public_links: zod.boolean(),
+  max_days: zod.number(),
+  max_days_limit: zod.number(),
+  expiry_choices: zod.array(zod.number()),
+  default_expiry_days: zod.number(),
+  active_links: zod.number().optional(),
+  can_edit: zod.boolean(),
+  updated_by: zod.object({
+    id: zod.guid(),
+    name: zod.string(),
+  }),
+  updated_at: zod.iso.datetime({ offset: true }),
+});
+
+export const ModelHubWorkspacesSharingPolicyUpdateParams = zod.object({
+  workspace_id: zod.string(),
+});
+
+export const modelHubWorkspacesSharingPolicyUpdateBodyMaxDaysMax = 30;
+
+export const ModelHubWorkspacesSharingPolicyUpdateBody = zod.object({
+  public_links: zod.boolean().optional(),
+  max_days: zod
+    .number()
+    .min(1)
+    .max(modelHubWorkspacesSharingPolicyUpdateBodyMaxDaysMax)
+    .optional(),
+});
+
+export const ModelHubWorkspacesSharingPolicyUpdateResponse = zod.object({
+  workspace_id: zod.guid(),
+  workspace_name: zod.string().min(1),
+  public_links: zod.boolean(),
+  max_days: zod.number(),
+  max_days_limit: zod.number(),
+  expiry_choices: zod.array(zod.number()),
+  default_expiry_days: zod.number(),
+  active_links: zod.number().optional(),
+  can_edit: zod.boolean(),
+  updated_by: zod.object({
+    id: zod.guid(),
+    name: zod.string(),
+  }),
+  updated_at: zod.iso.datetime({ offset: true }),
 });
 
 export const OmegaHubInternalCheckerClaimCreateBody = zod

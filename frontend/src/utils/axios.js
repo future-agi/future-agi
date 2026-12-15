@@ -1,4 +1,9 @@
 import axios, { AxiosHeaders } from "axios";
+import { WORKSPACE_UNAVAILABLE_EVENT } from "src/contexts/workspaceUnavailableEvent";
+import {
+  claimWorkspaceRefusal,
+  WORKSPACE_RECOVERY_HANDLED,
+} from "src/contexts/workspaceRefusalHold";
 import { enqueueSnackbar } from "notistack";
 import {
   addToQueue,
@@ -27,12 +32,28 @@ import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
+import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 
 // ----------------------------------------------------------------------
 //
 const axiosInstance = axios.create({ baseURL: HOST_API });
 const MAX_PICKER_GET_URL_LENGTH = 8192;
+// Shared with queryErrorHandler without a dependency on the Axios client.
+const AXIOS_ERROR_REQUEST = Symbol.for("futureagi.axios.errorRequest");
+// The request path relative to the configured API base (`/api` on a
+// single-origin deploy), so endpoint provenance reads the same everywhere.
+const apiRelativePath = (path) => {
+  try {
+    const base = new URL(
+      HOST_API || "/",
+      window.location.href,
+    ).pathname.replace(/\/+$/, "");
+    return base && path.startsWith(`${base}/`) ? path.slice(base.length) : path;
+  } catch {
+    return path;
+  }
+};
 
 /**
  * Only source-declared read aliases use POST; unrelated reads remain GET.
@@ -188,11 +209,42 @@ axiosInstance.interceptors.response.use(
     // human JWT, refresh that session, or log the human out as a side effect.
     if (usesContextCredential(error?.config)) return Promise.reject(error);
 
+    // The gateway's operator credential failed, not the user's FA session.
+    // Keep the original error/response for the caller's administrator remedy,
+    // before either shared-link recovery or session refresh can mutate state.
+    if (
+      error?.response?.status === RESPONSE_CODES.UNAUTHORIZED &&
+      error?.response?.data?.code === "gateway_request_rejected"
+    ) {
+      return Promise.reject(error);
+    }
+
     const currentPath = window.location.href;
     const avoid = avoidRedirect.some((item) => currentPath.includes(item));
     const originalRequest = error?.config;
     const status = error?.response?.status;
     const url = error.config?.url;
+    const isWorkspaceUnavailable =
+      error?.response?.data?.code === "workspace_unavailable";
+    if (isWorkspaceUnavailable) {
+      const headers = originalRequest?.headers;
+      window.dispatchEvent(
+        new CustomEvent(WORKSPACE_UNAVAILABLE_EVENT, {
+          detail: {
+            // Only the create request's own typed 403 may claim its draft.
+            submissionId:
+              status === RESPONSE_CODES.FORBIDDEN
+                ? originalRequest?.falconSubmissionId
+                : undefined,
+            workspaceId:
+              headers?.get?.("X-Workspace-Id") ?? headers?.["X-Workspace-Id"],
+            organizationId:
+              headers?.get?.("X-Organization-Id") ??
+              headers?.["X-Organization-Id"],
+          },
+        }),
+      );
+    }
     const authEndpoints = [
       "/accounts/user-info/",
       "/accounts/token/",
@@ -223,6 +275,19 @@ axiosInstance.interceptors.response.use(
       );
     }
 
+    // Handle 403 with no_active_organization — the account has no active
+    // organization membership (for example, an administrator removed it
+    // while this tab was open). Requests that need an organization answer
+    // this way, so open the org-removed screen, which offers creating or
+    // joining an organization, instead of an error on every panel.
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === "no_active_organization" &&
+      !avoid
+    ) {
+      window.location.href = "/auth/jwt/org-removed";
+    }
+
     // Handle 402 Payment Required — EE feature unavailable on OSS. Surface
     // the backend-provided message via the shared snackbar so every EE
     // endpoint gets consistent UX without each caller having to handle it.
@@ -230,14 +295,20 @@ axiosInstance.interceptors.response.use(
       status === RESPONSE_CODES.PAYMENT_REQUIRED &&
       error?.response?.data?.upgrade_required
     ) {
+      const upgradeRefusal = parseRefusal(error);
       const upgradeError = error.response.data.error;
-      enqueueSnackbar(
-        (typeof upgradeError === "string"
-          ? upgradeError
-          : upgradeError?.message) ||
-          "Not available on OSS. Upgrade your plan.",
-        { variant: "error" },
-      );
+      if (upgradeRefusal) {
+        enqueueSnackbar(refusalMessage(upgradeRefusal), { variant: "info" });
+      } else {
+        enqueueSnackbar(
+          (typeof upgradeError === "string"
+            ? upgradeError
+            : typeof upgradeError?.message === "string"
+              ? upgradeError.message
+              : "") || "Not available on OSS. Upgrade your plan.",
+          { variant: "error" },
+        );
+      }
     }
 
     // A signed-out viewer of a shared link has no session to refresh or end:
@@ -383,6 +454,7 @@ axiosInstance.interceptors.response.use(
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
+      !isWorkspaceUnavailable &&
       !refusesOnlyTabSelection &&
       !refusesNoWorkspaceAccess;
 
@@ -423,6 +495,11 @@ axiosInstance.interceptors.response.use(
       transportCode:
         error.code ||
         (!error.response && error.request ? "ERR_NETWORK" : undefined),
+      // Only browser-readable transport metadata, never body-supplied headers
+      // or the full request config (which can contain credentials).
+      responseHeaders: {
+        "x-request-id": error.response?.headers?.["x-request-id"],
+      },
       // Preserve only the validated admission wait, not all response headers.
       ...(status === 429 && {
         retryAfterSeconds: retryAfterSeconds(
@@ -432,6 +509,30 @@ axiosInstance.interceptors.response.use(
         ),
       }),
     };
+    if (isWorkspaceUnavailable && claimWorkspaceRefusal(errData)) {
+      customError.handledBy = WORKSPACE_RECOVERY_HANDLED;
+    } else {
+      delete customError.handledBy;
+    }
+
+    if (status === RESPONSE_CODES.BAD_REQUEST && url) {
+      try {
+        const requestUrl = axiosInstance.getUri({
+          ...originalRequest,
+          params: null,
+        });
+        Object.defineProperty(customError, AXIOS_ERROR_REQUEST, {
+          value: {
+            method: originalRequest.method,
+            path: apiRelativePath(
+              new URL(requestUrl, window.location.href).pathname,
+            ),
+          },
+        });
+      } catch {
+        // If the path can't be established, preserve the original rejection.
+      }
+    }
 
     return Promise.reject(customError);
   },
@@ -884,6 +985,15 @@ export const endpoints = {
     downloadDataset: (datasetId) =>
       apiPath("/model-hub/develops/{dataset_id}/download_dataset/", {
         dataset_id: datasetId,
+      }),
+    datasetAccess: (datasetId) =>
+      apiPath("/model-hub/datasets/{dataset_id}/access/", {
+        dataset_id: datasetId,
+      }),
+    auditLog: apiPath("/model-hub/audit/"),
+    workspaceSharingPolicy: (workspaceId) =>
+      apiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
+        workspace_id: workspaceId,
       }),
     updateDataset: (datasetId) =>
       apiPath("/model-hub/develops/{dataset_id}/edit_dataset_behavior/", {

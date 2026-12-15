@@ -2,6 +2,8 @@
 <html lang="en" style="max-height: 100vh;">
   <head>
     <meta charset="utf-8" />
+    <!-- Keep product links clickable without speculative cross-origin DNS. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <!-- Omega connect intake. Keep this the FIRST script on the page.
          `omega dev` prints links such as /dashboard/studio#connect=<url>&t=<token>.
          Take connect and t out of the address bar before GTM or any analytics

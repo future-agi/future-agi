@@ -12,11 +12,17 @@ CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
 VITE_AG_GRID_LICENSE_KEY
+VITE_OMEGA_DEPLOY_CONTROL_PLANE
+VITE_SDK_PRERELEASE_INSTALL
 VITE_OMEGA_CONSOLE
 VITE_OMEGA_CONSOLE_URL
-AGENTCC_GATEWAY_PORT
+VITE_OMEGA_HUB_CONSOLE
+VITE_OMEGA_CONSOLE_REMIX
 VITE_HELP_LINK
 VITE_GOOGLE_SITE_KEY
+VITE_OMEGA_CLI_PACKAGE
+VITE_OMEGA_STUDIO_DOCS_URL
+VITE_MIXPANEL_SESSION_REPLAY_PERCENT
 VITE_INSIGHTS_HUB
 VITE_SKILL_TRACES
 VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES
@@ -88,11 +94,24 @@ if (: > "$CONFIG_PATH") 2>/dev/null; then
     for config_name in $CONFIG_NAMES; do
       write_config_entry "$config_name"
     done
+    printf '  AGENTCC_GATEWAY_PORT: "%s",\n' \
+      "$(escape_js_string "${AGENTCC_GATEWAY_PORT:-}")"
     printf '%s\n' '};'
   } > "$CONFIG_PATH"
   echo "[entrypoint] wrote ${CONFIG_PATH}"
 else
   echo "[entrypoint] warning: cannot write ${CONFIG_PATH}; serving the image's placeholder config (mount it writable on a read-only root filesystem)" >&2
+fi
+
+missing_studio_vars=""
+if [ -z "${VITE_OMEGA_CLI_PACKAGE:-}" ]; then
+  missing_studio_vars="${missing_studio_vars} VITE_OMEGA_CLI_PACKAGE"
+fi
+if [ -z "${VITE_OMEGA_STUDIO_DOCS_URL:-}" ]; then
+  missing_studio_vars="${missing_studio_vars} VITE_OMEGA_STUDIO_DOCS_URL"
+fi
+if [ -n "$missing_studio_vars" ]; then
+  echo "[entrypoint] warning: Studio release config variable(s) empty:${missing_studio_vars}; Studio tab will use fallback CLI install docs and default Studio guide URL" >&2
 fi
 
 # futureagi/standalone runs its own nginx and needs only config.js: with this

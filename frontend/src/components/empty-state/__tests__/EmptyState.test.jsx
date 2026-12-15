@@ -32,7 +32,7 @@ describe("EmptyState Quickstart copy", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("Couldn't copy");
+      expect(screen.getByRole("status")).toHaveTextContent("Could not copy. Press Ctrl+C (Cmd+C on Mac) to copy the selected code.");
     });
   });
 
@@ -56,6 +56,6 @@ describe("EmptyState Quickstart copy", () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith("print('hello')");
     });
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
   });
 });

@@ -36,6 +36,7 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
+      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -44,7 +45,12 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      webhookEndpoint: (id) =>
+        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
+      workspaceWebhookEndpoint: (workspaceId, id) =>
+        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      keys: `${ROOTS.DASHBOARD}/settings/keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -205,7 +211,6 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
-      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,

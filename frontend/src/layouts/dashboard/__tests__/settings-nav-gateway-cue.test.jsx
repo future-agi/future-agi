@@ -34,6 +34,12 @@ vi.mock("src/api/workspaces/list", () => ({
   useWorkspaceFromList: () => ({ workspace: null }),
 }));
 
+
+vi.mock("src/sections/omega/shell/useEarlyAccess", () => ({
+  hasRequestable: () => false,
+  useEarlyAccess: () => ({ data: undefined }),
+}));
+
 vi.mock("src/api/hostUpdates/host-update-status", () => ({
   useHostUpdateAccess: () => ({ allowed: false }),
 }));

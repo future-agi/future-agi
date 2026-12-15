@@ -30,6 +30,7 @@ import type {
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
   AcceptInvitationRequestApi,
+  AccessRequestedResponseApi,
   AccountPoolCreateRequestApi,
   AccountPoolMutationResponseApi,
   AccountPoolOAuthClientConfigRequestApi,
@@ -442,11 +443,16 @@ import type {
   DashboardQueryApiResponseApi,
   DashboardSampleOptInApi,
   DashboardWidgetApi,
+  DatasetAccessRequestApi,
+  DatasetAccessResponseApi,
+  DatasetAccessUpdateApi,
   DatasetAddColumnsRequestApi,
   DatasetAddEmptyColumnsRequestApi,
   DatasetAddEmptyRowsRequestApi,
   DatasetAddRowsFromExistingRequestApi,
   DatasetAddRowsRequestApi,
+  DatasetAuditListParams,
+  DatasetAuditResponseApi,
   DatasetBehaviorRequestApi,
   DatasetCellDataRequestApi,
   DatasetCellDataResponseApi,
@@ -1652,6 +1658,8 @@ import type {
   SharedLinkResolveErrorApi,
   SharedLinkResolveResponseApi,
   SharedLinkUpdateApi,
+  SharingPolicyResponseApi,
+  SharingPolicyUpdateApi,
   SignupRequestApi,
   SignupResponseApi,
   SimulateAgentDefinitionsBuildPreflightListParams,
@@ -31558,6 +31566,92 @@ export const modelHubApiModelsListList = async (
   );
 };
 
+export type datasetAuditListResponse200 = {
+  data: DatasetAuditResponseApi;
+  status: 200;
+};
+
+export type datasetAuditListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAuditListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAuditListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAuditListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAuditListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAuditListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAuditListResponseSuccess = datasetAuditListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type datasetAuditListResponseError = (
+  | datasetAuditListResponse400
+  | datasetAuditListResponse403
+  | datasetAuditListResponse404
+  | datasetAuditListResponse409
+  | datasetAuditListResponse500
+  | datasetAuditListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAuditListResponse =
+  | datasetAuditListResponseSuccess
+  | datasetAuditListResponseError;
+
+export const getDatasetAuditListUrl = (params: DatasetAuditListParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/audit/?${stringifiedParams}`
+    : `/model-hub/audit/`;
+};
+
+/**
+ * Read saved-version, label, deleted-row and run-start history. Versions, label changes, row deletions and run starts retain snapshots. Workspace history also includes scoped membership audit records and requires an active workspace or organization admin. Opaque cursors are tenant/scope/filter-bound and expire after 24 hours. Coverage is incomplete; each page names unrecorded actions.
+ */
+export const datasetAuditList = async (
+  params: DatasetAuditListParams,
+  options?: RequestInit,
+): Promise<datasetAuditListResponse> => {
+  return apiMutator<datasetAuditListResponse>(getDatasetAuditListUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export type modelHubCellsRunErrorLocalizerListResponse200 = {
   data: CellErrorLocalizerResponseApi;
   status: 200;
@@ -34952,6 +35046,232 @@ export const modelHubDatasetsHuggingfaceListCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(huggingFaceDatasetListRequestApi),
+    },
+  );
+};
+
+export type modelHubDatasetsAccessListResponse200 = {
+  data: DatasetAccessResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsAccessListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsAccessListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsAccessListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsAccessListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsAccessListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsAccessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsAccessListResponseSuccess =
+  modelHubDatasetsAccessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsAccessListResponseError = (
+  | modelHubDatasetsAccessListResponse400
+  | modelHubDatasetsAccessListResponse403
+  | modelHubDatasetsAccessListResponse404
+  | modelHubDatasetsAccessListResponse409
+  | modelHubDatasetsAccessListResponse500
+  | modelHubDatasetsAccessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsAccessListResponse =
+  | modelHubDatasetsAccessListResponseSuccess
+  | modelHubDatasetsAccessListResponseError;
+
+export const getModelHubDatasetsAccessListUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/access/`;
+};
+
+export const modelHubDatasetsAccessList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsAccessListResponse> => {
+  return apiMutator<modelHubDatasetsAccessListResponse>(
+    getModelHubDatasetsAccessListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsAccessCreateResponse200 = {
+  data: AccessRequestedResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsAccessCreateResponse201 = {
+  data: AccessRequestedResponseApi;
+  status: 201;
+};
+
+export type modelHubDatasetsAccessCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsAccessCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsAccessCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsAccessCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsAccessCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsAccessCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsAccessCreateResponseSuccess = (
+  | modelHubDatasetsAccessCreateResponse200
+  | modelHubDatasetsAccessCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubDatasetsAccessCreateResponseError = (
+  | modelHubDatasetsAccessCreateResponse400
+  | modelHubDatasetsAccessCreateResponse403
+  | modelHubDatasetsAccessCreateResponse404
+  | modelHubDatasetsAccessCreateResponse409
+  | modelHubDatasetsAccessCreateResponse500
+  | modelHubDatasetsAccessCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsAccessCreateResponse =
+  | modelHubDatasetsAccessCreateResponseSuccess
+  | modelHubDatasetsAccessCreateResponseError;
+
+export const getModelHubDatasetsAccessCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/access/`;
+};
+
+export const modelHubDatasetsAccessCreate = async (
+  datasetId: string,
+  datasetAccessRequestApi: DatasetAccessRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsAccessCreateResponse> => {
+  return apiMutator<modelHubDatasetsAccessCreateResponse>(
+    getModelHubDatasetsAccessCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetAccessRequestApi),
+    },
+  );
+};
+
+export type modelHubDatasetsAccessUpdateResponse200 = {
+  data: DatasetAccessResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsAccessUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsAccessUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsAccessUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsAccessUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsAccessUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsAccessUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsAccessUpdateResponseSuccess =
+  modelHubDatasetsAccessUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsAccessUpdateResponseError = (
+  | modelHubDatasetsAccessUpdateResponse400
+  | modelHubDatasetsAccessUpdateResponse403
+  | modelHubDatasetsAccessUpdateResponse404
+  | modelHubDatasetsAccessUpdateResponse409
+  | modelHubDatasetsAccessUpdateResponse500
+  | modelHubDatasetsAccessUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsAccessUpdateResponse =
+  | modelHubDatasetsAccessUpdateResponseSuccess
+  | modelHubDatasetsAccessUpdateResponseError;
+
+export const getModelHubDatasetsAccessUpdateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/access/`;
+};
+
+export const modelHubDatasetsAccessUpdate = async (
+  datasetId: string,
+  datasetAccessUpdateApi: DatasetAccessUpdateApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsAccessUpdateResponse> => {
+  return apiMutator<modelHubDatasetsAccessUpdateResponse>(
+    getModelHubDatasetsAccessUpdateUrl(datasetId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetAccessUpdateApi),
     },
   );
 };
@@ -78854,6 +79174,155 @@ export const modelHubUploadFileCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(uploadFileApi),
+    },
+  );
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse200 = {
+  data: SharingPolicyResponseApi;
+  status: 200;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponseSuccess =
+  modelHubWorkspacesSharingPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubWorkspacesSharingPolicyListResponseError = (
+  | modelHubWorkspacesSharingPolicyListResponse400
+  | modelHubWorkspacesSharingPolicyListResponse403
+  | modelHubWorkspacesSharingPolicyListResponse404
+  | modelHubWorkspacesSharingPolicyListResponse409
+  | modelHubWorkspacesSharingPolicyListResponse500
+  | modelHubWorkspacesSharingPolicyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubWorkspacesSharingPolicyListResponse =
+  | modelHubWorkspacesSharingPolicyListResponseSuccess
+  | modelHubWorkspacesSharingPolicyListResponseError;
+
+export const getModelHubWorkspacesSharingPolicyListUrl = (
+  workspaceId: string,
+) => {
+  return `/model-hub/workspaces/${workspaceId}/sharing-policy/`;
+};
+
+export const modelHubWorkspacesSharingPolicyList = async (
+  workspaceId: string,
+  options?: RequestInit,
+): Promise<modelHubWorkspacesSharingPolicyListResponse> => {
+  return apiMutator<modelHubWorkspacesSharingPolicyListResponse>(
+    getModelHubWorkspacesSharingPolicyListUrl(workspaceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse200 = {
+  data: SharingPolicyResponseApi;
+  status: 200;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponseSuccess =
+  modelHubWorkspacesSharingPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubWorkspacesSharingPolicyUpdateResponseError = (
+  | modelHubWorkspacesSharingPolicyUpdateResponse400
+  | modelHubWorkspacesSharingPolicyUpdateResponse403
+  | modelHubWorkspacesSharingPolicyUpdateResponse404
+  | modelHubWorkspacesSharingPolicyUpdateResponse409
+  | modelHubWorkspacesSharingPolicyUpdateResponse500
+  | modelHubWorkspacesSharingPolicyUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubWorkspacesSharingPolicyUpdateResponse =
+  | modelHubWorkspacesSharingPolicyUpdateResponseSuccess
+  | modelHubWorkspacesSharingPolicyUpdateResponseError;
+
+export const getModelHubWorkspacesSharingPolicyUpdateUrl = (
+  workspaceId: string,
+) => {
+  return `/model-hub/workspaces/${workspaceId}/sharing-policy/`;
+};
+
+export const modelHubWorkspacesSharingPolicyUpdate = async (
+  workspaceId: string,
+  sharingPolicyUpdateApi: SharingPolicyUpdateApi,
+  options?: RequestInit,
+): Promise<modelHubWorkspacesSharingPolicyUpdateResponse> => {
+  return apiMutator<modelHubWorkspacesSharingPolicyUpdateResponse>(
+    getModelHubWorkspacesSharingPolicyUpdateUrl(workspaceId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sharingPolicyUpdateApi),
     },
   );
 };

@@ -6,6 +6,10 @@ import path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import checker from "vite-plugin-checker";
+import { publicBundleIsolationPlugin } from "./scripts/public-bundle-plugin.mjs";
+import { localMonacoPlugin } from "./scripts/local-monaco-plugin.mjs";
+import { offlineVendorPlugin } from "./scripts/offline-vendor-plugin.mjs";
+import { offlineIconPlugin } from "./scripts/offline-icon-plugin.mjs";
 
 // ----------------------------------------------------------------------
 
@@ -85,6 +89,24 @@ const VENDOR_CHUNK_BY_PACKAGE = Object.fromEntries(
 const NODE_MODULES_PACKAGE_RE =
   /.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/;
 
+
+function notistackGatePlugin() {
+  const gate = path.join(
+    process.cwd(),
+    "src/components/snackbar/notistack-gate.js",
+  );
+  return {
+    name: "fa-notistack-gate",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source !== "notistack") return null;
+      if (importer && path.resolve(importer.split("?")[0]) === gate)
+        return null;
+      return gate;
+    },
+  };
+}
+
 export const vendorChunkFor = (id) => {
   // Vite's lazy-import helper is needed by every page: keep it with React.
   if (id.includes("vite/preload-helper")) return "vendor";
@@ -94,9 +116,15 @@ export const vendorChunkFor = (id) => {
 };
 
 export default defineConfig({
+  define: { __DSX_CENSUS_B_TEST_BUILD__: "false" },
   base: "/",
   plugins: [
+    notistackGatePlugin(),
     react(),
+    publicBundleIsolationPlugin(),
+    localMonacoPlugin(),
+    offlineVendorPlugin(),
+    offlineIconPlugin(),
     // Vitest starts a Vite server per run and Frontend Develop lints separately;
     // keep the ESLint checker on dev serve only so production/E2E builds do not
     // run full-repo ESLint in parallel with Vite bundling.
@@ -119,6 +147,13 @@ export default defineConfig({
   ],
   resolve: {
     alias: [
+      {
+        find: /^@iconify\/react$/,
+        replacement: path.join(
+          process.cwd(),
+          "src/components/iconify/offline.jsx",
+        ),
+      },
       {
         find: /^~(.+)/,
         replacement: path.join(process.cwd(), "node_modules/$1"),

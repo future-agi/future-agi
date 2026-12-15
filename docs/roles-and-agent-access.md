@@ -1,36 +1,42 @@
 # Roles and agent access
 
 Roles are fixed to the built-in set below. You assign one of them when you
-invite a user or edit their role. There is no run-only role: anyone who can run
-agents in a workspace can also create, change and delete them there.
+invite a user or edit their role. Configurable custom or separate run-only role
+assignment is not yet available. Today in Console, `Owner` and `Admin` hold
+full agent management rights, while `Workspace Member` is view-and-run only
+(without create, change or delete rights).
 
 ## Organization roles
 
-Owner and Admin act as Workspace Admin in every workspace. Owner and Admin also
-manage members and settings; the Owner also manages billing and can transfer
-ownership.
-
-For Member and Viewer, the organization role does not decide agent access. What
-they can do with agents depends on their role in each workspace (see below). For
-example, an organization Viewer who is a Workspace Member can run agents in that
-workspace, and an organization Member who is a Workspace Viewer cannot.
+- **Owner** and **Admin** act as `Workspace Admin` in every workspace and can
+  view, run, create, change and delete agents. Owner also manages billing and
+  can transfer ownership; Admin manages settings, members and permissions.
+- **Member** depends on the role assigned in each workspace (see below). A
+  Member with a `Workspace Admin` or `Workspace Member` role can view and run
+  Console agents today (cannot create, change or delete Console agents); a
+  Member with `Workspace Viewer` cannot open Console or run, create, change or
+  delete agents.
+- **Viewer** has read-only access to assigned workspace resources, cannot run,
+  create, change or delete agents, and cannot open Console (even if listed on a
+  workspace).
 
 ## Workspace roles
 
-| Workspace role   | View agents | Run agents | Create, change and delete agents |
-| ---------------- | ----------- | ---------- | -------------------------------- |
-| Workspace Admin  | Yes         | Yes        | Yes                              |
-| Workspace Member | Yes         | Yes        | Yes                              |
-| Workspace Viewer | Yes         | No         | No                               |
+| Organization role | Workspace role   | View agents | Run Console agents | Create, change and delete Console agents | Future AGI workspace write (`can_write_to_workspace`) |
+| ----------------- | ---------------- | ----------- | ------------------ | ---------------------------------------- | ----------------------------------------------------- |
+| Owner / Admin     | Any              | Yes         | Yes                | Yes                                      | Yes                                                   |
+| Member            | Workspace Admin  | Yes         | Yes                | No (Owner/Admin only)                    | Yes                                                   |
+| Member            | Workspace Member | Yes         | Yes                | No (Owner/Admin only)                    | Yes                                                   |
+| Member            | Workspace Viewer | Read-only   | No                 | No                                       | No                                                    |
+| Viewer            | Any              | Read-only   | No                 | No                                       | No                                                    |
 
-The backend applies this through `User.get_workspace_role` and
-`User.can_write_to_workspace` (`futureagi/accounts/models/user.py`) and
-`RolePermissions.WRITE_ACCESS_ROLES` (`futureagi/tfc/constants/roles.py`).
+The Future AGI backend enforces workspace read/write through
+`User.get_workspace_role` and `User.can_write_to_workspace`
+(`futureagi/accounts/models/user.py`) and `RolePermissions.WRITE_ACCESS_ROLES`
+(`futureagi/tfc/constants/roles.py`).
 
 ## Where this is shown
 
-The Invite User and Edit role dialogs (Settings > Members) list each role's
-agent access and state that roles are fixed. The text lives in
-`frontend/src/pages/dashboard/settings/UserManagementV2/constant.js`
-(`ROLE_DESCRIPTIONS`, `FIXED_ROLES_NOTICE`, `WORKSPACE_ROLES_NOTE`); update this
-page and that file together when the role model changes.
+The **Invite new users** and **Edit user** dialogs under **Settings > Users**
+show these same summaries so admins know what each role allows before they
+assign it (`frontend/src/pages/dashboard/settings/UserManagementV2/constant.js`).

@@ -23,6 +23,8 @@ import {
   useUpdateSharingPolicy,
 } from "src/api/develop/dataset-access";
 
+import { routeOffered } from "src/sections/common/Collab/routeOffer";
+
 const errorText = (e, fallback) =>
   e?.error || e?.result || e?.message || fallback;
 
@@ -229,7 +231,9 @@ SharingPolicyCard.propTypes = { workspaceId: PropTypes.string };
 
 export default function WorkspaceSharingCard({
   workspaceId,
-  policyServed = true,
+  policyServed = routeOffered(
+    "/model-hub/workspaces/{workspace_id}/sharing-policy/",
+  ),
 }) {
   if (!policyServed) return <SharingNotInRelease />;
   return <SharingPolicyCard workspaceId={workspaceId} />;

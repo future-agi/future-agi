@@ -9538,6 +9538,114 @@ export interface ModelListResponseApi {
   results: ModelListEntryApi[];
 }
 
+export interface DatasetAuditCoverageApi {
+  complete: boolean;
+  unrecorded_actions: string[];
+  /** @minLength 1 */
+  notice: string;
+}
+
+export interface DatasetAuditEntryActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  kind: string;
+}
+
+export type DatasetAuditScopeApiKind =
+  (typeof DatasetAuditScopeApiKind)[keyof typeof DatasetAuditScopeApiKind];
+
+export const DatasetAuditScopeApiKind = {
+  dataset: "dataset",
+  experiment: "experiment",
+  workspace: "workspace",
+  organization: "organization",
+} as const;
+
+export interface DatasetAuditScopeApi {
+  kind: DatasetAuditScopeApiKind;
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface DatasetAuditTargetApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  label: string;
+}
+
+export interface DatasetAuditDiffApi {
+  /** @minLength 1 */
+  field: string;
+  before: string;
+  after: string;
+}
+
+export type DatasetAuditEntryApiSource =
+  (typeof DatasetAuditEntryApiSource)[keyof typeof DatasetAuditEntryApiSource];
+
+export const DatasetAuditEntryApiSource = {
+  record: "record",
+  log: "log",
+} as const;
+
+export type DatasetAuditEntryApiChanges = { [key: string]: unknown };
+
+export interface DatasetAuditEntryApi {
+  /** @minLength 1 */
+  id: string;
+  at: string;
+  /** @minLength 1 */
+  action: string;
+  /** @minLength 1 */
+  action_label: string;
+  actor: DatasetAuditEntryActorApi;
+  scope: DatasetAuditScopeApi;
+  target: DatasetAuditTargetApi;
+  summary: string;
+  changes: DatasetAuditEntryApiChanges;
+  diff: DatasetAuditDiffApi[];
+  note: string;
+  source: DatasetAuditEntryApiSource;
+}
+
+export interface DatasetAuditGroupApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  actions: string[];
+  /** @minimum 0 */
+  count: number;
+}
+
+export interface DatasetAuditActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface DatasetAuditResponseApi {
+  coverage: DatasetAuditCoverageApi;
+  entries: DatasetAuditEntryApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  /** @minimum 0 */
+  total: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size: number;
+  scope: DatasetAuditScopeApi;
+  groups: DatasetAuditGroupApi[];
+  actors: DatasetAuditActorApi[];
+}
+
 export type CellErrorLocalizerResultApiErrorAnalysis = {
   [key: string]: unknown;
 };
@@ -10398,6 +10506,133 @@ export interface HuggingFaceDatasetListResponseResultApi {
 export interface HuggingFaceDatasetListResponseApi {
   status: boolean;
   result: HuggingFaceDatasetListResponseResultApi;
+}
+
+export interface DatasetSharePersonApi {
+  id: string;
+  name: string;
+}
+
+export interface DatasetShareLevelApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  perms: string[];
+}
+
+export interface DatasetShareMemberApi {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface DatasetShareGrantApi {
+  user: DatasetShareMemberApi;
+  /** @minLength 1 */
+  level: string;
+  granted_by: DatasetSharePersonApi;
+  granted_at: string;
+}
+
+export interface DatasetSharePendingRequestApi {
+  /** @minLength 1 */
+  id: string;
+  user: DatasetShareMemberApi;
+  /** @minLength 1 */
+  perm: string;
+  at: string;
+}
+
+export interface DatasetSharePermissionsApi {
+  view: boolean;
+  download: boolean;
+  edit: boolean;
+  run: boolean;
+  manage: boolean;
+}
+
+export interface DatasetShareMeApi {
+  user_id: string;
+  name: string;
+  /** @minLength 1 */
+  role: string;
+  /** @minLength 1 */
+  level: string;
+  /** @minLength 1 */
+  via: string;
+  perms: DatasetSharePermissionsApi;
+  requestable: string[];
+}
+
+export interface DatasetAccessResponseApi {
+  dataset_id: string;
+  dataset_name: string;
+  workspace: DatasetSharePersonApi;
+  /** @minLength 1 */
+  workspace_level: string;
+  levels: DatasetShareLevelApi[];
+  grant_levels: DatasetShareLevelApi[];
+  grants: DatasetShareGrantApi[];
+  requests: DatasetSharePendingRequestApi[];
+  me: DatasetShareMeApi;
+  can_manage: boolean;
+  ask: DatasetSharePersonApi[];
+}
+
+export type DatasetAccessRequestApiRequest =
+  (typeof DatasetAccessRequestApiRequest)[keyof typeof DatasetAccessRequestApiRequest];
+
+export const DatasetAccessRequestApiRequest = {
+  view: "view",
+  download: "download",
+  edit: "edit",
+  run: "run",
+} as const;
+
+export interface DatasetAccessRequestApi {
+  request: DatasetAccessRequestApiRequest;
+}
+
+export interface AccessRequestedResponseApi {
+  requested: boolean;
+  /** @minLength 1 */
+  request_id: string;
+}
+
+export type DatasetAccessUpdateApiWorkspaceLevel =
+  (typeof DatasetAccessUpdateApiWorkspaceLevel)[keyof typeof DatasetAccessUpdateApiWorkspaceLevel];
+
+export const DatasetAccessUpdateApiWorkspaceLevel = {
+  none: "none",
+  view: "view",
+  view_download: "view_download",
+  edit: "edit",
+  edit_run: "edit_run",
+} as const;
+
+export type DatasetShareGrantInputApiLevel =
+  (typeof DatasetShareGrantInputApiLevel)[keyof typeof DatasetShareGrantInputApiLevel];
+
+export const DatasetShareGrantInputApiLevel = {
+  none: "none",
+  view: "view",
+  view_download: "view_download",
+  edit: "edit",
+  edit_run: "edit_run",
+  manage: "manage",
+} as const;
+
+export interface DatasetShareGrantInputApi {
+  user_id: string;
+  level: DatasetShareGrantInputApiLevel;
+}
+
+export interface DatasetAccessUpdateApi {
+  workspace_level?: DatasetAccessUpdateApiWorkspaceLevel;
+  grants?: DatasetShareGrantInputApi[];
+  /** @maxItems 1000 */
+  dismiss_requests?: string[];
 }
 
 export type AddApiColumnRequestApiConfig = { [key: string]: unknown };
@@ -25014,6 +25249,30 @@ export interface UploadedFileResultApi {
 export interface UploadFileResponseApi {
   status: boolean;
   result: UploadedFileResultApi[];
+}
+
+export interface SharingPolicyResponseApi {
+  workspace_id: string;
+  /** @minLength 1 */
+  workspace_name: string;
+  public_links: boolean;
+  max_days: number;
+  max_days_limit: number;
+  expiry_choices: number[];
+  default_expiry_days: number;
+  active_links?: number;
+  can_edit: boolean;
+  updated_by: DatasetSharePersonApi;
+  updated_at: string;
+}
+
+export interface SharingPolicyUpdateApi {
+  public_links?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  max_days?: number;
 }
 
 export interface SAMLErrorResponseApi {
@@ -68619,6 +68878,34 @@ export type ModelHubApiModelsListListParams = {
    * @minimum 1
    */
   limit?: number;
+};
+
+export type DatasetAuditListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  scope: string;
+  /**
+   * @maxLength 2000
+   */
+  action?: string;
+  /**
+   * @maxLength 64
+   */
+  actor?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
 };
 
 export type ModelHubDatasetOptimizationListParams = {

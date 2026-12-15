@@ -14,12 +14,16 @@ export const wsRoleOptions = [
 
 // What each built-in role can do, shown in the invite and edit-role dialogs.
 // Roles are fixed to the built-in set. Owner and Admin act as Workspace Admin
-// in every workspace; for Member and Viewer, agent access is decided by the
-// role in each workspace (backend: User.get_workspace_role /
-// can_write_to_workspace, tfc/constants/roles.py WRITE_ACCESS_ROLES).
+// in every workspace; for Member, agent access depends on the role in each
+// workspace (Future AGI workspace write access uses User.get_workspace_role /
+// can_write_to_workspace; Console currently grants Workspace Admin and
+// Workspace Member view + run access while restricting create, change and
+// delete to Owner and Admin). Viewers are read-only and cannot open Console.
 const FULL_AGENT_ACCESS = "Can view, run, create, change and delete agents.";
-const WORKSPACE_DECIDES_AGENT_ACCESS =
-  "Agent access is set by their role in each workspace.";
+const MEMBER_AGENT_ACCESS =
+  "Agent access is set by their role in each workspace: Workspace Admin and Workspace Member can view and run Console agents (creating, changing and deleting Console agents requires Owner or Admin), while Workspace Viewer cannot run, create, change or delete agents or open Console.";
+const VIEWER_AGENT_ACCESS =
+  "Read-only access in assigned workspaces; cannot run, create, change or delete agents and cannot open Console.";
 
 export const ROLE_DESCRIPTIONS = [
   {
@@ -37,20 +41,20 @@ export const ROLE_DESCRIPTIONS = [
     role: "Member",
     summary:
       "Collaborate within the space, accessing tools and tasks shared with them.",
-    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
+    agents: MEMBER_AGENT_ACCESS,
   },
   {
     role: "Viewer",
     summary: "Read-only access to shared resources.",
-    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
+    agents: VIEWER_AGENT_ACCESS,
   },
 ];
 
 export const FIXED_ROLES_NOTICE =
-  "Roles are fixed to the built-in set. There is no run-only role: anyone who can run agents in a workspace can also create, change and delete them there.";
+  "Roles are fixed to the built-in set. Custom and separate run-only role assignment are not yet configurable; in Console today, Workspace Member can view and run agents without create, change or delete rights.";
 
 export const WORKSPACE_ROLES_NOTE =
-  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member and Viewer, the role in each workspace applies.";
+  "In each workspace, Owner and Admin act as Workspace Admin everywhere and can view, run, create, change and delete agents. For Member, workspace role applies: Workspace Admin and Workspace Member can view and run Console agents (creating, changing and deleting Console agents is restricted to Owner and Admin, while Future AGI workspace write permissions still allow editing workspace assets). Organization Viewers and Workspace Viewers cannot run, create, change or delete agents or open Console.";
 
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)
