@@ -1122,6 +1122,8 @@ def uncaptured(
     suite_version: HarnessSuiteVersion,
     environment_version: HarnessEnvironmentVersion,
     proofs: Any,
+    *,
+    agent_version_id: Any = None,
 ) -> set[str]:
     """Evidence kinds this pair's readiness reads Blocked or Unavailable for: the agent does not give
     them to the harness. Read only when a proof records what its checks read (the report is cached);
@@ -1140,6 +1142,7 @@ def uncaptured(
             environment,
             environment_version_id=environment_version.id,
             suite_version_id=suite_version.id,
+            agent_version_id=agent_version_id,
         )
         statuses = {
             row["id"]: row["status"] for row in readiness_report(pairing)["rows"]

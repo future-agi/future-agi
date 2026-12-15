@@ -525,6 +525,446 @@ def test_a_calls_only_check_stays_unverified_when_the_run_cannot_see_the_calls(
     assert unverified_checks(job, key) == _RUN4_PROOF["excused"]
 
 
+def test_a_calls_only_check_grades_when_tool_calls_are_captured_despite_unready_tool_routing(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.services import (
+        harness_scenario_lifecycle,
+    )
+    from simulate.services import (
+        hosted_harness_ingestion as ingestion,
+    )
+
+    key = "full_refund_delivered_order_o101"
+    checks = [
+        "customer_lookup",
+        "order_checked_before_refund",
+        "order_lookup",
+        "refund_issued",
+    ]
+    proof = {
+        "format": 2,
+        "proved": False,
+        "excused": checks,
+        "evidence": {name: ["tool_calls"] for name in checks},
+    }
+    rows = SimpleNamespace(
+        values_list=lambda *a, **k: SimpleNamespace(first=lambda: {key: proof})
+    )
+    monkeypatch.setattr(
+        ingestion.HarnessSuiteValidation.no_workspace_objects,
+        "filter",
+        lambda **k: rows,
+    )
+    monkeypatch.setattr(
+        HarnessEnvironmentVersion.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(
+            filter=lambda **k: SimpleNamespace(
+                first=lambda: SimpleNamespace(id="e", job=SimpleNamespace(id="j"))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        HarnessSuiteVersion.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(first=lambda: SimpleNamespace(id="s")),
+    )
+    # Readiness reports tool_routing as blocked/unavailable (tool_calls uncaptured).
+    forwarded: list[dict] = []
+
+    def fake_uncaptured(*args, **kwargs):
+        forwarded.append(kwargs)
+        return {"tool_calls"}
+
+    monkeypatch.setattr(harness_scenario_lifecycle, "uncaptured", fake_uncaptured)
+
+    job = SimpleNamespace(
+        suite_version_id="s",
+        environment_version_id="e",
+        agent_version_id="av-2",
+    )
+
+    # When the call actually captured tool calls, tool_calls-only checks must grade.
+    assert ingestion.unverified_checks(job, key, captured_tool_calls=True) == []
+    # When tool calls were not captured (explicit False or readiness fallback), they stay unmeasured.
+    assert ingestion.unverified_checks(job, key, captured_tool_calls=False) == checks
+    assert ingestion.unverified_checks(job, key) == checks
+    assert forwarded[-1].get("agent_version_id") == "av-2"
+
+
+def test_apply_receipt_uses_non_empty_trace_only_for_calls_seen(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from simulate.models import (
+        CallExecution,
+        HarnessEnvironmentVersion,
+        HarnessSuiteVersion,
+    )
+    from simulate.services import (
+        alk_simulate_ingestion,
+        harness_scenario_lifecycle,
+    )
+    from simulate.services import (
+        hosted_harness_ingestion as ingestion,
+    )
+
+    key = "full_refund_delivered_order_o101"
+    check = "order_lookup"
+    proof = {
+        "format": 2,
+        "proved": False,
+        "excused": [check],
+        "evidence": {check: ["tool_calls"]},
+    }
+    rows = SimpleNamespace(
+        values_list=lambda *a, **k: SimpleNamespace(first=lambda: {key: proof})
+    )
+    monkeypatch.setattr(
+        ingestion.HarnessSuiteValidation.no_workspace_objects,
+        "filter",
+        lambda **k: rows,
+    )
+    monkeypatch.setattr(
+        HarnessEnvironmentVersion.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(
+            filter=lambda **k: SimpleNamespace(
+                first=lambda: SimpleNamespace(id="e", job=SimpleNamespace(id="j"))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        HarnessSuiteVersion.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(first=lambda: SimpleNamespace(id="s")),
+    )
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "uncaptured",
+        lambda *a, **k: {"tool_calls"},
+    )
+    monkeypatch.setattr(
+        ingestion,
+        "_resolve_scenario_modality",
+        lambda *_: CallExecution.SimulationCallType.TEXT,
+    )
+    artifacts = MagicMock()
+    artifacts.order_by.return_value.last.return_value = None
+    monkeypatch.setattr(
+        ingestion.HostedHarnessArtifact.no_workspace_objects,
+        "filter",
+        lambda **_: artifacts,
+    )
+    monkeypatch.setattr(
+        alk_simulate_ingestion, "_apply_harness_evaluation_outputs", lambda _: None
+    )
+    monkeypatch.setattr(ingestion.transaction, "on_commit", lambda *_, **__: None)
+
+    def _run_with_trace(trace_calls):
+        monkeypatch.setattr(
+            ingestion,
+            "_select_and_read_hosted_tool_trace",
+            lambda *a, **k: (None, trace_calls),
+        )
+        call = SimpleNamespace(
+            call_metadata={},
+            conversation_metrics_data={},
+            provider_call_data={},
+            ended_reason="old-reason",
+            completed_at=None,
+            agent_version=None,
+            test_execution=SimpleNamespace(
+                run_test_id=None, agent_version=None, agent_definition=None
+            ),
+            id="call-id",
+            save=MagicMock(),
+        )
+        job = SimpleNamespace(
+            id="job-1",
+            suite_version_id="s",
+            environment_version_id="e",
+            agent_version_id="av-2",
+        )
+        execution = SimpleNamespace(
+            call_execution=call,
+            job=job,
+            execution_key="exec-1",
+            source_scenario=SimpleNamespace(scenario_key=key),
+        )
+        ingestion._apply_receipt_to_call(
+            execution,
+            {
+                "digest": f"digest-{len(trace_calls)}",
+                "scenario_key": "exec-1",
+                "status": "passed",
+                "call": {
+                    "started_at": "2026-09-30T10:00:00Z",
+                    "ended_at": "2026-09-30T10:01:00Z",
+                    "duration_ms": 60000,
+                },
+                "sub_goals": [{"name": check, "held": True, "verdict": "pass"}],
+                "failure": None,
+            },
+        )
+        return call
+
+    graded_call = _run_with_trace([{"name": check, "args": {"order_id": "o101"}}])
+    assert ingestion.UNVERIFIED_KEY not in graded_call.call_metadata
+    assert graded_call.call_metadata["harness_outcome_status"] == "passed"
+
+    empty_trace_call = _run_with_trace([])
+    assert empty_trace_call.call_metadata[ingestion.UNVERIFIED_KEY] == [check]
+    assert empty_trace_call.call_metadata["harness_outcome_status"] == "no_score"
+
+
+def test_run_page_and_epoch_agree_on_stored_tool_calls_with_unready_routing(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.selectors import agent_fix
+    from simulate.services import harness_scenario_lifecycle
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    check = "order_lookup"
+    key_with_calls = "refund_with_calls"
+    key_empty_calls = "refund_without_calls"
+    proof = {
+        "format": 2,
+        "proved": False,
+        "excused": [check],
+        "evidence": {check: ["tool_calls"]},
+    }
+    proof_queries = 0
+
+    def fake_case_proofs(*args, **kwargs):
+        nonlocal proof_queries
+        proof_queries += 1
+        return {key_with_calls: proof, key_empty_calls: proof}
+
+    monkeypatch.setattr(ingestion, "case_proofs_for_versions", fake_case_proofs)
+    monkeypatch.setattr(
+        HarnessEnvironmentVersion.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(
+            filter=lambda **k: SimpleNamespace(
+                first=lambda: SimpleNamespace(id="e", job=SimpleNamespace(id="j"))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        HarnessSuiteVersion.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(first=lambda: SimpleNamespace(id="s")),
+    )
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "uncaptured",
+        lambda *a, **k: {"tool_calls"},
+    )
+
+    receipt = {
+        "status": "passed",
+        "sub_goals": [{"name": check, "held": True, "verdict": "pass"}],
+        "failure": None,
+    }
+    exec_with_calls = SimpleNamespace(
+        source_scenario=SimpleNamespace(
+            scenario_key=key_with_calls, name="With calls", number=1
+        ),
+        call_execution=SimpleNamespace(
+            provider_call_data={"livekit": {"tool_calls": [{"name": check}]}},
+            call_metadata={
+                "hosted_harness_receipt": receipt,
+                "harness_outcome_status": "passed",
+            },
+            eval_outputs=None,
+            status="completed",
+        ),
+        status="completed",
+        trial_index=0,
+    )
+    exec_empty_calls = SimpleNamespace(
+        source_scenario=SimpleNamespace(
+            scenario_key=key_empty_calls, name="Without calls", number=2
+        ),
+        call_execution=SimpleNamespace(
+            provider_call_data={"livekit": {"tool_calls": []}},
+            call_metadata={
+                "hosted_harness_receipt": receipt,
+                "harness_outcome_status": "no_score",
+            },
+            eval_outputs=None,
+            status="completed",
+        ),
+        status="completed",
+        trial_index=0,
+    )
+    rows = SimpleNamespace(
+        select_related=lambda *a: SimpleNamespace(
+            order_by=lambda *b: [exec_with_calls, exec_empty_calls]
+        )
+    )
+    monkeypatch.setattr(
+        agent_fix.HostedHarnessExecution.no_workspace_objects,
+        "filter",
+        lambda **k: rows,
+    )
+
+    job = SimpleNamespace(
+        id="job-1",
+        suite_version_id="s",
+        environment_version_id="e",
+        agent_version_id="av-2",
+        run_test_id=None,
+    )
+    scan = agent_fix.source_run_scan(job)
+    by_key = {one.key: one for one in scan.scenarios}
+
+    # One batched proof lookup covers both calls.
+    assert proof_queries == 1
+    # Call with stored tool calls stays graded (agrees with run page).
+    assert key_with_calls not in scan.excused_by_key
+    assert by_key[key_with_calls].passed is True
+    # Call with empty stored tool calls stays unmeasured (readiness decides).
+    assert scan.excused_by_key[key_empty_calls] == (check,)
+    assert by_key[key_empty_calls].passed is None
+
+
+def test_mixed_trials_use_captured_unverified_across_scan_and_freeze(monkeypatch):
+    from types import SimpleNamespace
+
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.selectors import agent_fix
+    from simulate.services import harness_scenario_lifecycle
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    check = "order_lookup"
+    kept_check = "world_check"
+    key = "refund_mixed_trials"
+    proof = {
+        "format": 2,
+        "proved": False,
+        "excused": [check],
+        "evidence": {check: ["tool_calls"]},
+    }
+    monkeypatch.setattr(
+        ingestion,
+        "case_proofs_for_versions",
+        lambda *args, **kwargs: {key: proof},
+    )
+    monkeypatch.setattr(
+        HarnessEnvironmentVersion.no_workspace_objects,
+        "select_related",
+        lambda *a: SimpleNamespace(
+            filter=lambda **k: SimpleNamespace(
+                first=lambda: SimpleNamespace(id="e", job=SimpleNamespace(id="j"))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        HarnessSuiteVersion.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(first=lambda: SimpleNamespace(id="s")),
+    )
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "uncaptured",
+        lambda *a, **k: {"tool_calls"},
+    )
+    monkeypatch.setattr(
+        agent_fix.HarnessSuiteMember.no_workspace_objects,
+        "filter",
+        lambda **k: SimpleNamespace(values_list=lambda *a, **kw: [key]),
+    )
+
+    failing_receipt = {
+        "status": "failed",
+        "sub_goals": [{"name": check, "held": False, "verdict": "fail"}],
+        "failure": None,
+    }
+    exec_with_calls = SimpleNamespace(
+        source_scenario=SimpleNamespace(
+            scenario_key=key, name="Mixed trials", number=1
+        ),
+        call_execution=SimpleNamespace(
+            provider_call_data={"livekit": {"tool_calls": [{"name": check}]}},
+            call_metadata={
+                "hosted_harness_receipt": failing_receipt,
+                "harness_outcome_status": "failed",
+            },
+            eval_outputs=None,
+            status="completed",
+        ),
+        status="completed",
+        trial_index=0,
+    )
+    exec_empty_calls = SimpleNamespace(
+        source_scenario=SimpleNamespace(
+            scenario_key=key, name="Mixed trials", number=1
+        ),
+        call_execution=SimpleNamespace(
+            provider_call_data={"livekit": {"tool_calls": []}},
+            call_metadata={
+                "hosted_harness_receipt": {
+                    "status": "passed",
+                    "sub_goals": [{"name": check, "held": True, "verdict": "pass"}],
+                    "failure": None,
+                },
+                "harness_outcome_status": "no_score",
+                ingestion.UNVERIFIED_KEY: [check, kept_check],
+            },
+            eval_outputs=None,
+            status="completed",
+        ),
+        status="completed",
+        trial_index=1,
+    )
+    scan_rows = SimpleNamespace(
+        select_related=lambda *a: SimpleNamespace(
+            order_by=lambda *b: [exec_with_calls, exec_empty_calls]
+        ),
+        annotate=lambda **kw: SimpleNamespace(
+            values_list=lambda *a, **kwargs: [
+                (key, None, exec_with_calls.call_execution.provider_call_data),
+                (
+                    key,
+                    [check, kept_check],
+                    exec_empty_calls.call_execution.provider_call_data,
+                ),
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        agent_fix.HostedHarnessExecution.no_workspace_objects,
+        "filter",
+        lambda **k: scan_rows,
+    )
+
+    job = SimpleNamespace(
+        id="job-mixed",
+        suite_version_id="s",
+        environment_version_id="e",
+        agent_version_id="av-2",
+        run_test_id=None,
+    )
+    scan = agent_fix.source_run_scan(job)
+    frozen = agent_fix.suite_excused_sub_goals(job)
+    frozen_from_scan = agent_fix.suite_excused_sub_goals(job, scan=scan)
+
+    # Because trial 0 stored tool calls, both scan and freeze must drop only the
+    # calls-only unverified check while keeping other stored names excused.
+    assert scan.excused_by_key[key] == (kept_check,)
+    assert frozen[key] == [kept_check]
+    assert frozen_from_scan[key] == [kept_check]
+
+
 def test_an_unverified_check_that_held_never_passes_the_trial(monkeypatch):
     from simulate.services.hosted_harness_ingestion import graded_receipt
 

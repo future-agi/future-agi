@@ -20,8 +20,8 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_scenario_lifecycle import (
-    RUNNABLE_STATES,
     lifecycle_counts,
+    runnable,
     scenario_lifecycle,
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
@@ -158,6 +158,7 @@ def _not_measured_warnings(
     """The checks of the cases that run which the run will read Not measured: those their proof never verified, as the
     run's grading reads them (`never_verified`), with the tools the proof could only assume."""
     from simulate.services.hosted_harness_ingestion import (
+        calls_seen,
         case_proofs_for_versions,
         never_verified,
     )
@@ -168,11 +169,17 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
+    seen = calls_seen(
+        suite_version.id,
+        environment_version.id,
+        entries,
+        agent_version_id=agent_version_id,
+    )
     affected: list[str] = []
     checks: set[str] = set()
     tools: set[str] = set()
     for key, entry in entries.items():
-        unverified = never_verified(entry)
+        unverified = never_verified(entry, calls_seen=seen)
         if unverified:
             affected.append(key)
             checks.update(unverified)
@@ -189,8 +196,8 @@ def _not_measured_warnings(
     return [
         _warning(
             "checks_not_measured",
-            f"{_names(sorted(checks))} will read Not measured in {count}"
-            f" scenario{'s' if count != 1 else ''}: {why}",
+            f"{_names(sorted(checks))} may read Not measured in {count}"
+            f" scenario{'s' if count != 1 else ''} if the run does not capture the agent's tool calls: {why}",
             "suite",
             scenario_keys=affected,
         )
@@ -336,7 +343,7 @@ def run_warnings(
         _not_measured_warnings(
             environment_version,
             suite_version,
-            [key for key, view in views.items() if view["state"] in RUNNABLE_STATES],
+            [key for key, view in views.items() if runnable(view)],
             agent_version.id if agent_version is not None else None,
         )
     )

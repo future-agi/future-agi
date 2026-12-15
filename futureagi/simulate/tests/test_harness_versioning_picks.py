@@ -1167,6 +1167,52 @@ class TestWarnings:
             one["code"] for one in self._warnings(environment)
         }
 
+    def test_checks_not_measured_warns_when_calls_are_not_seen(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.models import HarnessSuiteMember
+        from simulate.services import hosted_harness_ingestion as ingestion
+
+        environment = _environment(user, workspace, "pk-w-calls-unseen", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted"],
+            "evidence": {"reply_posted": ["tool_calls"]},
+        }
+        HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        # When tool calls are not seen, the run-plan must warn checks_not_measured.
+        monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: False)
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+        assert warning["piece"] == "suite"
+        assert warning["scenario_keys"] == [keys[0]]
+        assert "reply_posted" in warning["message"]
+
+        # When tool calls are seen, no checks_not_measured warning is emitted.
+        monkeypatch.setattr(ingestion, "calls_seen", lambda *a, **k: True)
+        assert "checks_not_measured" not in {
+            one["code"] for one in self._warnings(environment)
+        }
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):
