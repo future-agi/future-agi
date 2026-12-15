@@ -26,8 +26,16 @@ from mcp_server.oauth_provider import (
     FutureAGIOAuthProvider,
     FutureAGIRefreshToken,
     _revoked_access_key,
+    _revoked_refresh_key,
 )
 from mcp_server.oauth_utils import generate_oauth_token
+
+
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    from mcp_server import oauth_provider
+
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
 
 
 def _token(user, organization, workspace=None, expires_in=3600):
@@ -38,6 +46,7 @@ def _token(user, organization, workspace=None, expires_in=3600):
         client_id="test-client",
         scope=["evaluations"],
         expires_in=expires_in,
+        session_hash=user.get_session_auth_hash(),
     )
     return token
 
@@ -181,6 +190,7 @@ def _issue_pair(provider, user, workspace, code_value):
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         workspace_id=str(workspace.id),
+        session_hash=user.get_session_auth_hash(),
     )
     cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL)
     return async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
@@ -337,7 +347,7 @@ class TestRevokedBearerTokens:
         self, monkeypatch, provider, user, workspace
     ):
         pair = _issue_pair(provider, user, workspace, "code-retry")
-        failing = _FailOnceSetCache(_revoked_access_key(pair.access_token))
+        failing = _FailOnceSetCache(_revoked_refresh_key(pair.refresh_token))
         monkeypatch.setattr(oauth_provider, "cache", failing)
 
         with pytest.raises(ConnectionError, match="cache unavailable"):

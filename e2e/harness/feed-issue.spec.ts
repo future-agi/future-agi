@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../lib/fixtures';
+import { test, expect } from '../lib/licensed-customer';
 
 // Test-image-only E2EIssueRequest; production never registers this endpoint.
 const ISSUE_SEED = '/tracer/e2e/feed-issue/';

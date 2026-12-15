@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import AttributeInventoryControls from "./AttributeInventoryControls";
@@ -177,7 +177,7 @@ const CustomColumnDialog = ({
   }, [checked, existingCustomIds]);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -327,7 +327,7 @@ const CustomColumnDialog = ({
           Apply
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

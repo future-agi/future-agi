@@ -45,7 +45,6 @@ func TestTranslateRequest_ToolChoiceShapes(t *testing.T) {
 		{"native tool names a function", `{"type":"tool","name":"lookup_order"}`, "ANY", []string{"lookup_order"}},
 		{"native auto", `{"type":"auto"}`, "AUTO", nil},
 		{"native none", `{"type":"none"}`, "NONE", nil},
-		{"native any with disable_parallel_tool_use", `{"type":"any","disable_parallel_tool_use":true}`, "ANY", nil},
 		{"flat and nested names that agree", `{"type":"function","name":"lookup_order","function":{"name":"lookup_order"}}`, "ANY", []string{"lookup_order"}},
 	}
 	for _, tc := range cases {
@@ -64,6 +63,14 @@ func TestTranslateRequest_ToolChoiceShapes(t *testing.T) {
 			}
 		})
 	}
+	t.Run("native any with disable_parallel_tool_use is refused 400", func(t *testing.T) {
+		req := toolChoiceRequest(`{"type":"any","disable_parallel_tool_use":true}`)
+		err := validateToolPolicy(req)
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" {
+			t.Fatalf("expected 400 unsupported_tool_policy, got %v", err)
+		}
+	})
 }
 
 func TestToolChoice_UnsetAndNullSendNoConfig(t *testing.T) {

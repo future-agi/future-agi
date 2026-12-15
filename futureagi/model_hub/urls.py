@@ -907,6 +907,11 @@ urlpatterns = [
         name="get-eval-structure",
     ),
     path(
+        "develops/<uuid:dataset_id>/column-runs/status/",
+        DatasetColumnRunsStatusView.as_view(),  # noqa: F405
+        name="dataset-column-runs-status",
+    ),
+    path(
         "develops/<uuid:dataset_id>/get_evals_list/",
         GetEvalsListView.as_view(),  # noqa: F405
         name="get-evals-list",
@@ -1041,6 +1046,16 @@ urlpatterns = [
         "knowledge-base/files/",
         ExistingKnowledgeBaseView.as_view(),  # noqa: F405
         name="knowledge-base-files",
+    ),
+    path(
+        "knowledge-base/readiness/",
+        KnowledgeBaseReadinessView.as_view(),  # noqa: F405
+        name="knowledge-base-readiness",
+    ),
+    path(
+        "knowledge-base/files/retry/",
+        KnowledgeBaseRetryIndexingView.as_view(),  # noqa: F405
+        name="knowledge-base-files-retry",
     ),
     path("eval-playground/", EvalPlayGroundAPIView.as_view(), name="eval-playground"),
     path("eval-sdk-code/", EvalCodeSnippetAPIView.as_view(), name="eval-playground"),

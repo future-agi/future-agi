@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "medium"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/medium/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Medium API key"
+      help: "API credential from your Medium developer settings."
+      helpUrl: "https://github.com/Medium/medium-api-docs"
+  verify:
+    tool: "list_medium_posts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://github.com/Medium/medium-api-docs"
+    format: "openapi-3"
+    sha256: "642abfcaf9a650a4a6b6c750dde81c7cab1e9c1c073b3ed8a97a60ad385978b7"
+    licence: "Vendor API specification at medium.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://github.com/Medium/medium-api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

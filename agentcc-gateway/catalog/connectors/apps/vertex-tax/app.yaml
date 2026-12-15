@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "vertex-tax"
+version: "1.0.0"
+name: "Vertex Indirect Tax"
+description: "Enterprise indirect tax engine (O Series) calculating global VAT, GST, and US sales and use tax."
+vendor:
+  name: "Vertex"
+  domains:
+    - "vertexinc.com"
+    - "vertexsmb.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "tax-compliance"
+  - "enterprise"
+  - "accounting"
+tags:
+  - "vertex"
+  - "o-series"
+  - "sales-tax"
+  - "vat"
+  - "gst"
+docsUrl: "https://developer.vertexinc.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.vertexinc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "patronus-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/patronus-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "Patronus AI API key"
+      help: "API credential from your Patronus AI developer settings."
+      helpUrl: "https://docs.patronus.ai"
+  verify:
+    tool: "list_patronus_criteria"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.patronus.ai"
+    format: "openapi-3"
+    sha256: "f097d8330b9094f6e3ca1aa076ccb91984bc6e9b66ada1b4b64528f88f264e2c"
+    licence: "Vendor API specification at patronus.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.patronus.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

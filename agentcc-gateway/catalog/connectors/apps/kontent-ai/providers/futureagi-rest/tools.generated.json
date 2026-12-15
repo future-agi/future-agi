@@ -1,0 +1,858 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/",
+    "sha256": "b4dd49b684b9ce8e61c34d4cdda03b301b8e3f328a13f0a219c8933aa00903bc"
+  },
+  "tools": [
+    {
+      "name": "list_ka_items",
+      "title": "List Kontent.ai ka items",
+      "description": "Retrieve a paginated list of ka items from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ka items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ka_item",
+      "title": "Get Kontent.ai ka item",
+      "description": "Fetch full details for one Kontent.ai ka item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai ka item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ka_item",
+      "title": "Create Kontent.ai ka item",
+      "description": "Create a new ka item record in Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{environment_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Content item title"
+          },
+          "type": {
+            "type": "object",
+            "description": "Content type reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ka_item",
+      "title": "Update Kontent.ai ka item",
+      "description": "Update fields on an existing Kontent.ai ka item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{environment_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai ka item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Content item title"
+          },
+          "type": {
+            "type": "object",
+            "description": "Content type reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ka_item",
+      "title": "Delete Kontent.ai ka item",
+      "description": "Permanently delete a ka item from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{environment_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai ka item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_language_variants",
+      "title": "List Kontent.ai language variants",
+      "description": "Retrieve a paginated list of language variants from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai item id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum language variants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "item_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_language_variant",
+      "title": "Get Kontent.ai language variant",
+      "description": "Fetch full details for one Kontent.ai language variant by language_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants/{language_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai item id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "language_id": {
+            "type": "string",
+            "description": "Kontent.ai language variant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "item_id",
+          "environment_id",
+          "language_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_language_variant",
+      "title": "Create Kontent.ai language variant",
+      "description": "Create a new language variant record in Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai item id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "elements": {
+            "type": "array",
+            "description": "Localized content elements",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "item_id",
+          "environment_id",
+          "elements"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_language_variant",
+      "title": "Update Kontent.ai language variant",
+      "description": "Update fields on an existing Kontent.ai language variant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants/{language_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Kontent.ai item id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "language_id": {
+            "type": "string",
+            "description": "Kontent.ai language variant identifier"
+          },
+          "elements": {
+            "type": "array",
+            "description": "Localized content elements",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "item_id",
+          "environment_id",
+          "language_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_taxonomy_groups",
+      "title": "List Kontent.ai taxonomy groups",
+      "description": "Retrieve a paginated list of taxonomy groups from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/taxonomies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum taxonomy groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_taxonomy_group",
+      "title": "Get Kontent.ai taxonomy group",
+      "description": "Fetch full details for one Kontent.ai taxonomy group by taxonomy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/taxonomies/{taxonomy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "taxonomy_id": {
+            "type": "string",
+            "description": "Kontent.ai taxonomy group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "taxonomy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_taxonomy_group",
+      "title": "Create Kontent.ai taxonomy group",
+      "description": "Create a new taxonomy group record in Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{environment_id}/taxonomies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Taxonomy hierarchy name"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Nested term tree",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "name",
+          "terms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_taxonomy_group",
+      "title": "Update Kontent.ai taxonomy group",
+      "description": "Update fields on an existing Kontent.ai taxonomy group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{environment_id}/taxonomies/{taxonomy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "taxonomy_id": {
+            "type": "string",
+            "description": "Kontent.ai taxonomy group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Taxonomy hierarchy name"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Nested term tree",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "taxonomy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_taxonomy_group",
+      "title": "Delete Kontent.ai taxonomy group",
+      "description": "Permanently delete a taxonomy group from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{environment_id}/taxonomies/{taxonomy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "taxonomy_id": {
+            "type": "string",
+            "description": "Kontent.ai taxonomy group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "taxonomy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ka_collections",
+      "title": "List Kontent.ai ka collections",
+      "description": "Retrieve a paginated list of ka collections from Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ka collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ka_collection",
+      "title": "Get Kontent.ai ka collection",
+      "description": "Fetch full details for one Kontent.ai ka collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{environment_id}/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Kontent.ai ka collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ka_collection",
+      "title": "Create Kontent.ai ka collection",
+      "description": "Create a new ka collection record in Kontent.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{environment_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Editorial brand collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ka_collection",
+      "title": "Update Kontent.ai ka collection",
+      "description": "Update fields on an existing Kontent.ai ka collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{environment_id}/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Kontent.ai ka collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Editorial brand collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_kontent_variant",
+      "title": "Publish Kontent.ai language variant",
+      "description": "Publish or schedule a language variant of a Kontent.ai content item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants/{language_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Item UUID"
+          },
+          "language_id": {
+            "type": "string",
+            "description": "Language UUID"
+          },
+          "scheduled_to": {
+            "type": "string",
+            "description": "Optional ISO publish time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "item_id",
+          "language_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "advance_kontent_workflow",
+      "title": "Move Kontent.ai workflow step",
+      "description": "Transition an editorial variant into Review, Legal, or Approved workflow step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/projects/{environment_id}/items/{item_id}/variants/{language_id}/change-workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Kontent.ai environment id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Item UUID"
+          },
+          "language_id": {
+            "type": "string",
+            "description": "Language UUID"
+          },
+          "step_identifier": {
+            "type": "object",
+            "description": "Target workflow step ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://manage.kontent.ai",
+        "required": [
+          "environment_id",
+          "item_id",
+          "language_id",
+          "step_identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

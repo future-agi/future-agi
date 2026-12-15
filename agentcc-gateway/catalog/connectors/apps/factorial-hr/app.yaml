@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "factorial-hr"
+version: "1.0.0"
+name: "Factorial"
+description: "All-in-one HRIS for European and global teams managing leaves, shifts, and docs."
+vendor:
+  name: "Factorial HR"
+  domains:
+    - "factorialhr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "time-off"
+  - "shifts"
+tags:
+  - "factorial"
+  - "leaves"
+  - "shifts"
+  - "hris"
+docsUrl: "https://apidoc.factorialhr.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidoc.factorialhr.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fleetio"
+version: "1.0.0"
+name: "Fleetio"
+description: "Manage fleet maintenance schedules, shop work orders, parts inventory, and fuel logs in Fleetio."
+vendor:
+  name: "Fleetio"
+  domains:
+    - "fleetio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "fleet-maintenance"
+  - "assets"
+  - "logistics"
+tags:
+  - "fleetio"
+  - "work-orders"
+  - "pm"
+  - "fuel"
+docsUrl: "https://developer.fleetio.com/docs/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fleetio.com/docs/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,843 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/",
+    "sha256": "f4721cd4b1fd0d348ab4dfde649f6eb5812e4b57c6fde71e200f22b1434f16e7"
+  },
+  "tools": [
+    {
+      "name": "list_shub_apis",
+      "title": "List SmartBear SwaggerHub shub apis",
+      "description": "Retrieve a paginated list of shub apis from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shub apis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shub_api",
+      "title": "Get SmartBear SwaggerHub shub api",
+      "description": "Fetch full details for one SmartBear SwaggerHub shub api by api_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}/{api_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "api_name": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub api identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shub_api",
+      "title": "Create SmartBear SwaggerHub shub api",
+      "description": "Create a new shub api record in SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apis/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "api_name": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "definition": {
+            "type": "string",
+            "description": "OpenAPI YAML/JSON spec"
+          },
+          "isPrivate": {
+            "type": "boolean",
+            "description": "Private visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api_name",
+          "version",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shub_api",
+      "title": "Delete SmartBear SwaggerHub shub api",
+      "description": "Permanently delete a shub api from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apis/{owner}/{api_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "api_name": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub api identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shub_domains",
+      "title": "List SmartBear SwaggerHub shub domains",
+      "description": "Retrieve a paginated list of shub domains from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/domains/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shub domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shub_domain",
+      "title": "Get SmartBear SwaggerHub shub domain",
+      "description": "Fetch full details for one SmartBear SwaggerHub shub domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/domains/{owner}/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shub_domain",
+      "title": "Create SmartBear SwaggerHub shub domain",
+      "description": "Create a new shub domain record in SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/domains/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Reusable schema domain slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Reusable components YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "domain_name",
+          "version",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shub_domain",
+      "title": "Delete SmartBear SwaggerHub shub domain",
+      "description": "Permanently delete a shub domain from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/domains/{owner}/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "SwaggerHub org or user"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shub_integrations",
+      "title": "List SmartBear SwaggerHub shub integrations",
+      "description": "Retrieve a paginated list of shub integrations from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}/{api}/{version}/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shub integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shub_integration",
+      "title": "Get SmartBear SwaggerHub shub integration",
+      "description": "Fetch full details for one SmartBear SwaggerHub shub integration by integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}/{api}/{version}/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shub_integration",
+      "title": "Create SmartBear SwaggerHub shub integration",
+      "description": "Create a new shub integration record in SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apis/{owner}/{api}/{version}/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration name"
+          },
+          "configType": {
+            "type": "string",
+            "description": "GITHUB_SYNC or AMAZON_API_GATEWAY"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "name",
+          "configType",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shub_integration",
+      "title": "Update SmartBear SwaggerHub shub integration",
+      "description": "Update fields on an existing SmartBear SwaggerHub shub integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apis/{owner}/{api}/{version}/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub integration identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration name"
+          },
+          "configType": {
+            "type": "string",
+            "description": "GITHUB_SYNC or AMAZON_API_GATEWAY"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shub_integration",
+      "title": "Delete SmartBear SwaggerHub shub integration",
+      "description": "Permanently delete a shub integration from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apis/{owner}/{api}/{version}/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub integration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shub_comments",
+      "title": "List SmartBear SwaggerHub shub comments",
+      "description": "Retrieve a paginated list of shub comments from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}/{api}/{version}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shub comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shub_comment",
+      "title": "Create SmartBear SwaggerHub shub comment",
+      "description": "Create a new shub comment record in SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apis/{owner}/{api}/{version}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "body": {
+            "type": "string",
+            "description": "Contract review comment"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Spec line number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "body",
+          "position"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shub_comment",
+      "title": "Delete SmartBear SwaggerHub shub comment",
+      "description": "Permanently delete a shub comment from SmartBear SwaggerHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apis/{owner}/{api}/{version}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Spec version"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "SmartBear SwaggerHub shub comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_shub_version",
+      "title": "Publish SwaggerHub API version",
+      "description": "Freeze and mark an OpenAPI version published and immutable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/apis/{owner}/{api}/{version}/settings/lifecycle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Published state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version",
+          "published"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_shub_standard",
+      "title": "Check SwaggerHub standardization",
+      "description": "Run organization Spectral/OpenAPI governance rules against a spec version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apis/{owner}/{api}/{version}/standardization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner"
+          },
+          "api": {
+            "type": "string",
+            "description": "API slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swaggerhub.com",
+        "required": [
+          "owner",
+          "api",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

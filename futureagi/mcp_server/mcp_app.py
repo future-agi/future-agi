@@ -243,18 +243,20 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
+        grant_is_revoked,
     )
     from mcp_server.oauth_revocation import (
         connection_is_usable,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import decrypt_oauth_token
+    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
     # Cache-backed SDK tokens also require their active allowlist entry, so
@@ -273,6 +275,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         return None
     if not user.is_active:
         logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
+        return None
+    if not session_hash_matches(user, payload.get("session_hash")):
+        logger.warning("mcp_oauth_session_hash_mismatch", user_id=str(user.id))
         return None
 
     # Resolve the tenant from the token claim, not from mutable user state: a
@@ -620,18 +625,35 @@ def get_mcp_oauth_app():
             )
             return _oauth_app
 
+        from mcp_server.oauth_routes import (
+            authorization_server_metadata_route,
+            registration_route,
+            revocation_route,
+        )
+
         provider = FutureAGIOAuthProvider()
+        client_registration_options = ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=list(TOOL_GROUPS.keys()),
+            default_scopes=list(TOOL_GROUPS.keys()),
+        )
 
         auth_routes = create_auth_routes(
             provider=provider,
             issuer_url=issuer_url,
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True,
-                valid_scopes=list(TOOL_GROUPS.keys()),
-                default_scopes=list(TOOL_GROUPS.keys()),
-            ),
+            client_registration_options=client_registration_options,
             revocation_options=RevocationOptions(enabled=True),
         )
+        auth_routes = [
+            registration_route(provider, client_registration_options)
+            if route.path == "/register"
+            else revocation_route(provider)
+            if route.path == "/revoke"
+            else authorization_server_metadata_route(route)
+            if route.path == "/.well-known/oauth-authorization-server"
+            else route
+            for route in auth_routes
+        ]
 
         resource_routes = create_protected_resource_routes(
             resource_url=AnyHttpUrl(f"{base_url}/mcp"),

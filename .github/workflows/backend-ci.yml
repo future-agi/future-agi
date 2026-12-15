@@ -910,12 +910,13 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -1348,9 +1349,17 @@ jobs:
 
       - name: Run the races against two workers
         run: |
+          saml_lic=$(mktemp /tmp/saml-license.XXXXXXXX.env)
+          .venv/bin/python -I ../e2e/scripts/create-error-feed-license.py --output "$saml_lic"
+          set -a
+          # shellcheck disable=SC1090
+          source "$saml_lic"
+          set +a
+          rm -f "$saml_lic"
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
+            CLOUD_DEPLOYMENT=DEV \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
               .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
@@ -1450,7 +1459,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1595,7 +1604,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
@@ -1719,6 +1728,12 @@ jobs:
             fresh=${pair#*:}
             if ! diff -u <(grep -v '^#' "$committed") <(grep -v '^#' "$fresh"); then
               echo "::error file=futureagi/${committed}::${committed} is out of date with uv.lock"
+              drift=1
+            fi
+          done
+          for locked_file in requirements.txt ee/requirements.txt uv.lock; do
+            if grep -iEq '(^|name = ")python-jose([^a-z0-9_-]|$)' "$locked_file"; then
+              echo "::error file=futureagi/${locked_file}::banned package python-jose found in ${locked_file}"
               drift=1
             fi
           done

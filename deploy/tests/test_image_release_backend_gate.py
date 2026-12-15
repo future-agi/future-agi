@@ -95,7 +95,8 @@ class ReleaseBackendGateTests(unittest.TestCase):
 
     def test_no_bypass_input(self) -> None:
         inputs = triggers(self.release)["workflow_dispatch"]["inputs"]
-        self.assertEqual(set(inputs), {"version", "components", "bootstrap"})
+        # ee_sha only pins the EE commit dispatch-ee sends, after the gate.
+        self.assertEqual(set(inputs), {"version", "components", "bootstrap", "ee_sha"})
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")

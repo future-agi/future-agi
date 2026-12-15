@@ -1,0 +1,607 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.instantdb.com/docs/backend",
+    "sha256": "154c64bb6f04c1ff16ce68f14c373b16d457f12649b1f34f886696cdff6dacdd"
+  },
+  "tools": [
+    {
+      "name": "list_instant_apps",
+      "title": "List InstantDB instant apps",
+      "description": "Retrieve a paginated list of instant apps from InstantDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/superadmin/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instant apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instant_app",
+      "title": "Get InstantDB instant app",
+      "description": "Fetch full details for one InstantDB instant app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/superadmin/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB instant app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instant_app",
+      "title": "Create InstantDB instant app",
+      "description": "Create a new instant app record in InstantDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "InstantDB app title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instant_app",
+      "title": "Update InstantDB instant app",
+      "description": "Update fields on an existing InstantDB instant app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/superadmin/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB instant app identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "InstantDB app title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instant_app",
+      "title": "Delete InstantDB instant app",
+      "description": "Permanently delete a instant app from InstantDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/superadmin/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB instant app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instant_schema",
+      "title": "Get InstantDB instant schema",
+      "description": "Fetch full details for one InstantDB instant schema by schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/superadmin/apps/{app_id}/schema/{schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "schema_id": {
+            "type": "string",
+            "description": "InstantDB instant schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instant_schema",
+      "title": "Update InstantDB instant schema",
+      "description": "Update fields on an existing InstantDB instant schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/superadmin/apps/{app_id}/schema/{schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "schema_id": {
+            "type": "string",
+            "description": "InstantDB instant schema identifier"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Entities and links schema definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instant_perm",
+      "title": "Get InstantDB instant perm",
+      "description": "Fetch full details for one InstantDB instant perm by perm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/superadmin/apps/{app_id}/perms/{perm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "perm_id": {
+            "type": "string",
+            "description": "InstantDB instant perm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "perm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instant_perm",
+      "title": "Update InstantDB instant perm",
+      "description": "Update fields on an existing InstantDB instant perm.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/superadmin/apps/{app_id}/perms/{perm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "perm_id": {
+            "type": "string",
+            "description": "InstantDB instant perm identifier"
+          },
+          "code": {
+            "type": "object",
+            "description": "CEL permission rules JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "perm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instant_tokens",
+      "title": "List InstantDB instant tokens",
+      "description": "Retrieve a paginated list of instant tokens from InstantDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/superadmin/apps/{app_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instant tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instant_token",
+      "title": "Create InstantDB instant token",
+      "description": "Create a new instant token record in InstantDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/apps/{app_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Admin token label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instant_token",
+      "title": "Delete InstantDB instant token",
+      "description": "Permanently delete a instant token from InstantDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/superadmin/apps/{app_id}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "InstantDB app UUID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "InstantDB instant token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_instant_instaql",
+      "title": "Execute InstantDB InstaQL query",
+      "description": "Query nested relational entities via InstantDB Admin InstaQL API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/admin/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "query": {
+            "type": "object",
+            "description": "InstaQL query object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_instant_transact",
+      "title": "Apply InstantDB transaction",
+      "description": "Atomically apply create, update, link, or delete steps in InstantDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/admin/transact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Transaction step tuples",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_instant_schema_plan",
+      "title": "Plan InstantDB schema push",
+      "description": "Dry-run a schema diff against an InstantDB app before migrating.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/apps/{app_id}/schema/push/plan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Proposed schema JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_instant_user_sessions",
+      "title": "Sign out InstantDB user",
+      "description": "Invalidate all refresh tokens for an InstantDB end user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/superadmin/admin/sign_out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instantdb.com",
+        "required": [
+          "app_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

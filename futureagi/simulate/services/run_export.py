@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db.models import QuerySet
@@ -19,6 +20,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.storage import is_own_storage_url
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -39,11 +41,37 @@ _PRIVATE_URL_QUERY_SIGNATURES = (
 _INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
 
+def _private_object_path(lowered_url: str) -> bool:
+    """True when the URL addresses an object under a private prefix.
+
+    The object key follows the upload bucket (``/<bucket>/<prefix>...``), or
+    starts the path (``/<prefix>...``) on our own bucket's host. App routes and
+    other sites whose path contains a prefix (``/model-hub/knowledge-base/...``
+    or a help page at ``/knowledge-base/...``) are not storage objects and do
+    not match.
+    """
+    try:
+        path = urlsplit(lowered_url).path
+    except ValueError:
+        # A URL that cannot be parsed is matched on its text, as before.
+        return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
+    bucket_path = f"/{UPLOAD_BUCKET_NAME.lower()}/" if UPLOAD_BUCKET_NAME else None
+    # The key starts the path only on our bucket's own host (S3 virtual-hosted).
+    own_bucket_host = is_own_storage_url(lowered_url, UPLOAD_BUCKET_NAME)
+    for private_prefix in PRIVATE_PREFIXES:
+        lowered_prefix = private_prefix.lower()
+        if own_bucket_host and path.startswith(f"/{lowered_prefix}"):
+            return True
+        if bucket_path and path.startswith(f"{bucket_path}{lowered_prefix}"):
+            return True
+    return False
+
+
 def _is_private_storage_url(value: str) -> bool:
     lowered = value.lower()
     if not lowered.startswith(("http://", "https://")):
         return False
-    if any(prefix.lower() in lowered for prefix in PRIVATE_PREFIXES):
+    if _private_object_path(lowered):
         return True
     return any(sig in lowered for sig in _PRIVATE_URL_QUERY_SIGNATURES)
 
