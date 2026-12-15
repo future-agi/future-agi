@@ -335,7 +335,9 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
         previous = metadata if isinstance(metadata, dict) else {}
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
-        if _authorization_server_changed(previous, metadata):
+        # With nothing cached before, this is the first discovery, not a move:
+        # a client the owner entered for this connector is kept.
+        if previous and _authorization_server_changed(previous, metadata):
             # A different authorization server: the client registration and
             # any grant came from the previous one, so start both again.
             connector.oauth_client_id = ""
