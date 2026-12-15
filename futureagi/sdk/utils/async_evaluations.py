@@ -55,11 +55,11 @@ def _start_evaluation_batch_workflow_safely(
         try:
             Evaluation.no_workspace_objects.filter(
                 id__in=evaluation_ids,
-                status=StatusChoices.PENDING.value,
+                status=StatusChoices.PENDING,
             ).update(
-                status=StatusChoices.FAILED.value,
-                error=START_FAILURE_MESSAGE,
-                completed_at=timezone.now(),
+                status=StatusChoices.FAILED,
+                error_message=START_FAILURE_MESSAGE,
+                updated_at=timezone.now(),
             )
         except Exception:
             logger.exception(
