@@ -5141,6 +5141,7 @@ def validate_cancellation_reason(reason: str) -> None:
 
 def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
     validate_cancellation_reason(reason)
+    removed_parked_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
@@ -5178,6 +5179,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             )
             return locked
         cleared_parked = False
+        canceled_parked = False
         if locked.state == HostedHarnessJob.State.PARKED:
             from simulate.models import HostedHarnessConversation
             from simulate.services.harness_build_retry import (
@@ -5218,6 +5220,12 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 )
             else:
                 # A parked copy or build with no live sandbox ends immediately here.
+                parked = metadata.get("customization_parked")
+                if isinstance(parked, dict) and parked.get("object_key"):
+                    removed_parked_key = str(parked["object_key"])
+                    metadata.pop("customization_parked", None)
+                    locked.payload = {**(locked.payload or {}), "metadata": metadata}
+                    cleared_parked = True
                 locked.cancel_requested_at = now
                 locked.cancel_reason = reason
                 locked.state = HostedHarnessJob.State.CANCELED
@@ -5245,8 +5253,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     state=HostedHarnessConversation.State.COLD,
                     updated_at=now,
                 )
-                return locked
-        if locked.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY:
+                canceled_parked = True
+        if (
+            not canceled_parked
+            and locked.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        ):
             from simulate.models import SandboxSlot
             from simulate.services.sandbox_admission import (
                 acquire_admission_advisory_lock,
@@ -5306,32 +5317,37 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 )
                 project_terminal_job_onto_run(locked, now)
                 return locked
-        locked.cancel_requested_at = timezone.now()
-        # Once a delete has claimed the job, later cancellations (such as an Epoch
-        # closing its open check runs) must not clear DELETE_CANCEL_REASON or
-        # finish_deferred_delete will skip hiding the finished child.
-        if locked.cancel_reason != DELETE_CANCEL_REASON:
-            locked.cancel_reason = reason
-        locked.cancel_confirmed_at = None
-        locked.cancel_confirmed_by = ""
-        locked.state = HostedHarnessJob.State.CLEANING_UP
-        # State and stage are both part of the public read model. Leaving the
-        # previous authoring stage here makes a successful cancel request look
-        # like it did nothing until remote sandbox cleanup finishes.
-        locked.current_stage = HostedHarnessJob.State.CLEANING_UP
-        locked.save(
-            update_fields=[
-                "cancel_requested_at",
-                "cancel_reason",
-                "cancel_confirmed_at",
-                "cancel_confirmed_by",
-                "state",
-                "current_stage",
-                "updated_at",
-                *(["payload"] if (closed_review or cleared_parked) else []),
-            ]
-        )
-        return locked
+        if not canceled_parked:
+            locked.cancel_requested_at = timezone.now()
+            # Once a delete has claimed the job, later cancellations (such as an Epoch
+            # closing its open check runs) must not clear DELETE_CANCEL_REASON or
+            # finish_deferred_delete will skip hiding the finished child.
+            if locked.cancel_reason != DELETE_CANCEL_REASON:
+                locked.cancel_reason = reason
+            locked.cancel_confirmed_at = None
+            locked.cancel_confirmed_by = ""
+            locked.state = HostedHarnessJob.State.CLEANING_UP
+            # State and stage are both part of the public read model. Leaving the
+            # previous authoring stage here makes a successful cancel request look
+            # like it did nothing until remote sandbox cleanup finishes.
+            locked.current_stage = HostedHarnessJob.State.CLEANING_UP
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "cancel_confirmed_at",
+                    "cancel_confirmed_by",
+                    "state",
+                    "current_stage",
+                    "updated_at",
+                    *(["payload"] if (closed_review or cleared_parked) else []),
+                ]
+            )
+    if removed_parked_key:
+        from simulate.services import harness_releases
+
+        harness_releases._remove(removed_parked_key)
+    return locked
 
 
 def _is_bare_uuid(value: str) -> bool:
