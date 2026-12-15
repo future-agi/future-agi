@@ -59,7 +59,14 @@ class GetUserTool(BaseTool):
         if (
             inviter is None
             and user.organization_id == org.id
+            and user.invited_by_id is not None
             and org.created_at <= user.created_at
+            and not OrganizationMembership.all_objects.filter(
+                user=user,
+                invited_by_id=user.invited_by_id,
+            )
+            .exclude(organization=org)
+            .exists()
         ):
             inviter = user.invited_by
         if (

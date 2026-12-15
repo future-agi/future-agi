@@ -32,6 +32,7 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -1216,6 +1217,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return Response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -2063,6 +2066,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "placeholders": all_placeholders,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in running template: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_RUN_TEMPLATE"))
@@ -2211,6 +2216,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "executions_result": data,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in getting run status: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_RUN_STATUS"))
@@ -3898,6 +3905,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self.paginator.get_paginated_response(serializer.data)
 
             return self._gm.success_response(serializer.data)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3965,6 +3974,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
             )
+        except (DjangoValidationError, ValueError):
+            return self._gm.bad_request("Invalid template ID.")
         except Exception as e:
             logger.exception(f"Error in bulk_delete method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -4024,6 +4035,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.success_response(
                 f"Commit for {template.name} {version_obj.template_version} has been added"
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in commit method: {e}")
             return self._gm.internal_server_error_response(
@@ -4542,16 +4555,83 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             "generation_type": "prompt"
         }
         """
+        max_variable_count = 10
         try:
             # Validate required fields
             prompt_name = request.data.get("prompt_name")
             variable_names = request.data.get("variable_names")
-            variable_count = request.data.get("variable_count", 1)
+            raw_variable_count = request.data.get("variable_count", 1)
 
-            if not prompt_name or not variable_names:
+            if (
+                not prompt_name
+                or not variable_names
+                or not isinstance(variable_names, list)
+            ):
                 return self._gm.bad_request(
                     get_error_message("MISSING_PROMPT_NAME_AND_VARIABLE_NAME")
                 )
+
+            if (
+                isinstance(raw_variable_count, bool)
+                or not isinstance(raw_variable_count, int)
+                or raw_variable_count < 1
+                or raw_variable_count > max_variable_count
+            ):
+                return self._gm.bad_request(
+                    f"variable_count must be an integer between 1 and {max_variable_count}."
+                )
+            variable_count = raw_variable_count
+
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            _check_usage: Any = None
+            try:
+                from ee.usage.services.metering import check_usage as _check_usage
+            except ImportError:
+                _check_usage = None
+            if callable(_check_usage) and organization is not None:
+                usage_check = _check_usage(
+                    str(organization.id),
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    amount=variable_count,
+                )
+                if not usage_check.allowed:
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
+                        {
+                            "message": usage_check.reason or "Usage limit exceeded",
+                            "error_code": "USAGE_LIMIT_EXCEEDED",
+                        },
+                    )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
+
+            prompt_instructions = request.data.get("prompt_instructions")
+            token_text = f"{prompt_name} {' '.join(str(v) for v in variable_names)}"
+            if prompt_instructions:
+                token_text = f"{token_text} {prompt_instructions}"
+            billing_config = {
+                "input_tokens": (
+                    count_text_tokens(token_text) if callable(count_text_tokens) else 0
+                ),
+                "variable_count": variable_count,
+            }
+            if log_and_deduct_cost_for_api_request is not None:
+                call_log_row = log_and_deduct_cost_for_api_request(
+                    organization,
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    config=billing_config,
+                    source="generate_variables",
+                    workspace=getattr(request, "workspace", None),
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
+                ):
+                    return self._gm.bad_request(
+                        get_error_message("INSUFFICIENT_CREDITS")
+                    )
 
             # Create payload for the agent
             payload = {
@@ -4562,7 +4642,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             }
 
             # Add optional prompt_instructions if provided
-            if prompt_instructions := request.data.get("prompt_instructions"):
+            if prompt_instructions:
                 payload["prompt_instructions"] = str(prompt_instructions)
 
             # Initialize agent and generate data
@@ -4621,6 +4701,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving template name: {str(e)}")
             return self._gm.bad_request(f"Failed to save template name: {str(e)}")
@@ -4649,6 +4731,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving prompt folder: {str(e)}")
             return self._gm.bad_request(f"Failed to save prompt folder: {str(e)}")
@@ -4886,6 +4970,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
                 return self._gm.success_response(serialized_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in list view: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve templates: {str(e)}")

@@ -297,6 +297,31 @@ def _ascii_lower(value: str) -> str:
     return value.translate(_ASCII_LOWER_TABLE)
 
 
+def _creator_has_live_access(user, link) -> bool:
+    """Allow the creator exception only while the creator remains an active org member."""
+    if not user or not getattr(user, "is_active", False):
+        return False
+    if link.created_by_id is None or user.id != link.created_by_id:
+        return False
+    if link.organization_id is None:
+        return False
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.routers import force_primary
+
+    with force_primary():
+        if OrganizationMembership.no_workspace_objects.filter(
+            user_id=user.id,
+            organization_id=link.organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists():
+            return True
+        if OrganizationMembership.all_objects.filter(user_id=user.id).exists():
+            return False
+        return bool(getattr(user, "organization_id", None) == link.organization_id)
+
+
 def _check_shared_link_access(request, token):
     """Load a share token's link and apply its access rules.
 
@@ -338,8 +363,8 @@ def _check_shared_link_access(request, token):
                 "email", flat=True
             )
         )
-        # Also allow the creator
-        if not has_access and request.user != link.created_by:
+        # Allow the creator only while they remain an active member of the link's org
+        if not has_access and not _creator_has_live_access(request.user, link):
             return None, _gm.forbidden_response(
                 "You don't have access to this shared resource"
             )

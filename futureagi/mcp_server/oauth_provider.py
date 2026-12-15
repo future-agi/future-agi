@@ -6,6 +6,7 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from contextvars import ContextVar
@@ -56,6 +57,11 @@ REVOKED_GRANT_PREFIX = "mcp_oauth_revoked_grant:"
 # Records a refresh token consumed by rotation, keyed by its hash, so /revoke
 # can still find an older token of a grant and end the whole family.
 SPENT_REFRESH_PREFIX = "mcp_oauth_spent_refresh:"
+# Per-principal grant indexes written at mint so deactivation/revocation deletes
+# active refresh and access cache entries without scanning keys.
+USER_GRANTS_INDEX_PREFIX = "mcp_oauth_user_grants:"
+USER_ORG_GRANTS_INDEX_PREFIX = "mcp_oauth_user_org_grants:"
+ORG_GRANTS_INDEX_PREFIX = "mcp_oauth_org_grants:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -481,6 +487,132 @@ def _store_token_pair(
     cache.set(
         f"{ACCESS_PREFIX}{access.token}", access.model_dump(mode="json"), ACCESS_TTL
     )
+    _index_token_pair(access, refresh)
+
+
+def _raw_redis_client():
+    client = getattr(cache, "client", None)
+    if client is None or not hasattr(client, "get_client"):
+        return None
+    try:
+        return client.get_client()
+    except (
+        AttributeError,
+        NotImplementedError,
+        RuntimeError,
+        ConnectionError,
+        OSError,
+    ):
+        return None
+
+
+def _grant_index_add(key: str, member: str, ttl: int) -> None:
+    redis_client = _raw_redis_client()
+    if redis_client is not None and hasattr(cache, "make_key"):
+        redis_key = cache.make_key(key)
+        pipe = redis_client.pipeline()
+        pipe.sadd(redis_key, member)
+        pipe.expire(redis_key, ttl)
+        pipe.execute()
+        return
+    existing = cache.get(key)
+    members = set(existing) if isinstance(existing, (list, set, tuple)) else set()
+    members.add(member)
+    cache.set(key, list(members), ttl)
+
+
+def _grant_index_pop_all(key: str) -> list[str]:
+    redis_client = _raw_redis_client()
+    if redis_client is not None and hasattr(cache, "make_key"):
+        redis_key = cache.make_key(key)
+        pipe = redis_client.pipeline()
+        pipe.smembers(redis_key)
+        pipe.delete(redis_key)
+        raw_members, _ = pipe.execute()
+        return [
+            m.decode("utf-8") if isinstance(m, bytes) else str(m)
+            for m in (raw_members or ())
+        ]
+    existing = cache.get(key)
+    cache.delete(key)
+    if isinstance(existing, (list, set, tuple)):
+        return [str(m) for m in existing]
+    return []
+
+
+def _index_token_pair(
+    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken | None
+) -> None:
+    entry = json.dumps(
+        {
+            "grant_id": access.grant_id or (refresh.grant_id if refresh else None),
+            "access_key": f"{ACCESS_PREFIX}{access.token}",
+            "access_hash": _access_token_hash(access.token),
+            "access_expires_at": access.expires_at,
+            "refresh_key": (
+                f"{REFRESH_PREFIX}{refresh.token}" if refresh is not None else None
+            ),
+            "refresh_hash": (
+                _refresh_token_hash(refresh.token) if refresh is not None else None
+            ),
+            "user_id": str(access.user_id),
+            "organization_id": str(access.organization_id),
+        },
+        sort_keys=True,
+    )
+    index_ttl = max(REFRESH_TTL, ACCESS_TTL)
+    _grant_index_add(f"{USER_GRANTS_INDEX_PREFIX}{access.user_id}", entry, index_ttl)
+    _grant_index_add(
+        f"{USER_ORG_GRANTS_INDEX_PREFIX}{access.user_id}:{access.organization_id}",
+        entry,
+        index_ttl,
+    )
+    _grant_index_add(
+        f"{ORG_GRANTS_INDEX_PREFIX}{access.organization_id}", entry, index_ttl
+    )
+
+
+def purge_indexed_oauth_grants(
+    *, user_id: object | None = None, organization_id: object | None = None
+) -> int:
+    """Delete and revoke all indexed SDK OAuth grants for a user and/or org."""
+    if user_id is not None and organization_id is not None:
+        index_key = f"{USER_ORG_GRANTS_INDEX_PREFIX}{user_id}:{organization_id}"
+    elif user_id is not None:
+        index_key = f"{USER_GRANTS_INDEX_PREFIX}{user_id}"
+    elif organization_id is not None:
+        index_key = f"{ORG_GRANTS_INDEX_PREFIX}{organization_id}"
+    else:
+        return 0
+
+    raw_entries = _grant_index_pop_all(index_key)
+    revoked = 0
+    for raw in raw_entries:
+        try:
+            item = json.loads(raw)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            logger.warning("mcp_oauth_grant_index_corrupt_entry", index_key=index_key)
+            continue
+        grant_id = item.get("grant_id")
+        access_key = item.get("access_key")
+        access_hash = item.get("access_hash")
+        access_expires_at = item.get("access_expires_at")
+        refresh_key = item.get("refresh_key")
+        refresh_hash = item.get("refresh_hash")
+
+        if refresh_key:
+            cache.delete(refresh_key)
+        if refresh_hash:
+            _mark_refresh_hash_revoked(refresh_hash)
+        if access_key:
+            cache.delete(access_key)
+        if access_hash:
+            cache.delete(_access_hash_key(access_hash))
+            _mark_access_hash_revoked(access_hash, access_expires_at)
+        if grant_id:
+            _mark_grant_revoked(grant_id, access_expires_at)
+        revoked += 1
+    return revoked
 
 
 def _without_disallowed_redirect_uris(

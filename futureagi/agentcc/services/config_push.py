@@ -40,7 +40,9 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
 )
 from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
     ambiguous_check_names,
+    destination_fingerprint_matches,
     normalize_saved_guardrail_settings,
     same_destination,
 )
@@ -345,6 +347,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     policy_id=str(policy.id),
                 )
 
+    def _strip_sentinels(mapping):
+        stack = [mapping]
+        while stack:
+            current = stack.pop()
+            for key, value in list(current.items()):
+                if isinstance(value, dict):
+                    stack.append(value)
+                elif value == ENCRYPTED_SENTINEL:
+                    del current[key]
+
+    def _lookup_secret(secret_bucket, path):
+        if not isinstance(secret_bucket, dict):
+            return False, None
+        if path in secret_bucket:
+            return True, secret_bucket[path]
+        current = secret_bucket
+        for part in path.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return False, None
+            current = current[part]
+        return True, current
+
+    def _restore_mapping(mapping, secret_bucket, destination_matches):
+        dropped_any = False
+        stack = [(mapping, "")]
+        while stack:
+            current, prefix = stack.pop()
+            for key, value in list(current.items()):
+                path = f"{prefix}.{key}" if prefix else key
+                if isinstance(value, dict):
+                    stack.append((value, path))
+                elif value == ENCRYPTED_SENTINEL:
+                    found, secret_val = _lookup_secret(secret_bucket, path)
+                    if (
+                        destination_matches
+                        and path != DESTINATION_FINGERPRINT_KEY
+                        and found
+                    ):
+                        current[key] = secret_val
+                    else:
+                        del current[key]
+                        dropped_any = dropped_any or any(
+                            k != DESTINATION_FINGERPRINT_KEY for k in secret_bucket
+                        )
+        return dropped_any
+
     # Inject real credentials into each check's config
     if isinstance(checks, list):
         items = [(check.get("name"), check) for check in checks]
@@ -358,9 +406,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         if not isinstance(cfg, dict):
             continue
         if not pid or not check_name:
-            for key, value in list(cfg.items()):
-                if value == ENCRYPTED_SENTINEL:
-                    del cfg[key]
+            _strip_sentinels(cfg)
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
@@ -368,16 +414,10 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
         stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(cfg, stored)
-        dropped = False
-        for key, value in list(cfg.items()):
-            if value == ENCRYPTED_SENTINEL:
-                if destination_matches and key in check_secrets:
-                    cfg[key] = check_secrets[key]
-                else:
-                    # No usable stored value: remove the sentinel.
-                    del cfg[key]
-                    dropped = dropped or bool(check_secrets)
+        destination_matches = same_destination(
+            cfg, stored
+        ) and destination_fingerprint_matches(cfg, check_secrets)
+        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -1777,6 +1817,24 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    version = getattr(config, "version", None)
+    if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+        from django.utils import timezone
+
+        updated_at = getattr(config, "updated_at", None)
+        pushed_at = (
+            updated_at.isoformat()
+            if updated_at is not None and hasattr(updated_at, "isoformat")
+            else timezone.now().isoformat()
+        )
+        meta: dict[str, Any] = {
+            "version": version,
+            "pushed_at": pushed_at,
+        }
+        config_id = getattr(config, "id", None)
+        if config_id:
+            meta["config_id"] = str(config_id)
+        payload["meta"] = meta
     if key_policies:
         return _transport_key_configs(org_id, payload, key_policies)
     return GatewayOrgConfig.model_validate(payload).model_dump(

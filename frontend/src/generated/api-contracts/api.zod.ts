@@ -2113,7 +2113,7 @@ export const AccountsWorkspaceMembersListQueryParams = zod.object({
     .default(accountsWorkspaceMembersListQueryLimitDefault),
   search: zod.string().default(accountsWorkspaceMembersListQuerySearchDefault),
   filter_status: zod
-    .array(zod.enum(["Active", "Pending", "Expired"]))
+    .array(zod.enum(["Active", "Pending", "Expired", "Deactivated"]))
     .default(accountsWorkspaceMembersListQueryFilterStatusDefault),
   filter_role: zod
     .array(zod.string().min(1))
@@ -65844,7 +65844,10 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
         .object({
           id: zod.string().uuid(),
           name: zod.string().min(1),
-          agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
+          agent_type: zod.union([
+            zod.string().min(1).describe("``voice`` or ``chat``."),
+            zod.null(),
+          ]),
         })
         .describe(
           "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",

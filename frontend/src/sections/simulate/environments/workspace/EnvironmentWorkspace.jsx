@@ -31,6 +31,7 @@ import {
 import {
   useEnvironment,
   canRunHeader,
+  isVersioningPending,
   stageOutputsToWorld,
   harnessEnvironmentKey,
   harnessEnvironmentQuery,
@@ -402,6 +403,12 @@ export default function EnvironmentWorkspace() {
   // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
   const [runDialog, setRunDialog] = useState(null);
   const runRequests = useRef(0);
+  // Wait for the harness job read to settle versioning before allowing a run.
+  const versioningPending = isVersioningPending(
+    source,
+    env,
+    jobQuery.isPending,
+  );
   // Where runs go through the run plan.
   const planned = source === "harness" && Boolean(env?.versioning?.enabled);
   // The review of the unsaved changes; WorkspaceDraftBar keeps it in the URL.
@@ -534,6 +541,7 @@ export default function EnvironmentWorkspace() {
       navigate(runSimulationTarget(env));
       return;
     }
+    if (versioningPending) return;
     if (env?.versioning?.enabled) {
       runMutation.reset();
       runRequests.current += 1;
@@ -1365,6 +1373,7 @@ export default function EnvironmentWorkspace() {
       runnableScenarioCount != null
         ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
+      { versioningPending },
     );
   const runReason = (reason) =>
     roleCanRun ? reason : WORKSPACE_COPY.viewer.run;

@@ -6,21 +6,36 @@ import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useInRouterContext } from "react-router-dom";
 
 import Section from "src/components/section";
+import { RouterLink } from "src/routes/components";
+import ConnectedModelSelect from "src/sections/gateway/providers/ConnectedModelSelect";
+import ConnectedAccountTestResult from "src/sections/gateway/providers/ConnectedAccountTestResult";
+import useConnectedAccountModels, {
+  CONNECTED_ACCOUNTS_MANAGE_PATH,
+  useConnectedTestRun,
+} from "src/sections/gateway/providers/hooks/useConnectedAccountModels";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 
 /**
- * Split-pane Live Streaming Playground wired to the real deployment invoke API.
- * Shows a clear disabled state when the deployment is not live/healthy and
- * never fabricates outputs, traceAI spans, or eval scores.
+ * Split-pane Live Streaming Playground wired to the real deployment invoke API
+ * (and optional Connected Accounts direct model test). Shows a clear disabled
+ * state when the deployment is not live/healthy and never fabricates outputs,
+ * traceAI spans, or eval scores.
  */
 export default function LivePlaygroundPanel({ deployment }) {
   const api = useDeploymentsApi();
   const [lane, setLane] = useState("stable");
   const [prompt, setPrompt] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
+  const [connectedKey, setConnectedKey] = useState("");
+  const { connectedModels, groupedByProvider } = useConnectedAccountModels();
+  const connectedRun = useConnectedTestRun();
+  const inRouter = useInRouterContext();
+  const connectedModel =
+    connectedModels.find((m) => m.id === connectedKey) || null;
 
   const [running, setRunning] = useState(false);
   const [invokeError, setInvokeError] = useState("");
@@ -30,7 +45,9 @@ export default function LivePlaygroundPanel({ deployment }) {
   const isHealthy =
     Boolean(deployment?.id) &&
     !deployment?.stopped &&
-    (depStatus === "live" || depStatus === "running" || depStatus === "healthy");
+    (depStatus === "live" ||
+      depStatus === "running" ||
+      depStatus === "healthy");
   const hasCanary = Boolean(
     deployment?.canary && deployment.canary.status === "active",
   );
@@ -56,6 +73,15 @@ export default function LivePlaygroundPanel({ deployment }) {
     event.preventDefault();
     const text = prompt.trim();
     if (!text) return;
+    if (connectedModel) {
+      if (connectedRun.running) return;
+      connectedRun.run({
+        provider: connectedModel.provider,
+        modelId: connectedModel.modelId,
+        prompt: text,
+      });
+      return;
+    }
     if (!isHealthy || running) return;
     setRunning(true);
     setInvokeError("");
@@ -112,7 +138,7 @@ export default function LivePlaygroundPanel({ deployment }) {
         variant="panel"
         title="Live streaming playground & traceAI readout"
       >
-        {!isHealthy && (
+        {!isHealthy && !connectedModel && (
           <Alert
             severity="info"
             variant="outlined"
@@ -135,19 +161,27 @@ export default function LivePlaygroundPanel({ deployment }) {
             onSubmit={handleInvoke}
             sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}
           >
-            <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, flexWrap: "wrap" }}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "flex-end",
+                gap: 1,
+                flexWrap: "wrap",
+              }}
+            >
               <TextField
                 select
                 size="small"
                 label="Target lane"
                 value={lane}
                 onChange={(e) => setLane(e.target.value)}
-                disabled={!isHealthy}
+                disabled={!isHealthy || Boolean(connectedModel)}
                 sx={{ minWidth: 150 }}
                 inputProps={{ "data-testid": "playground-lane-select" }}
               >
                 <MenuItem value="stable">
-                  Stable ({deployment?.liveRevision || deployment?.revision || "—"})
+                  Stable (
+                  {deployment?.liveRevision || deployment?.revision || "—"})
                 </MenuItem>
                 {hasCanary && (
                   <MenuItem value="canary">
@@ -155,17 +189,59 @@ export default function LivePlaygroundPanel({ deployment }) {
                   </MenuItem>
                 )}
               </TextField>
+              <ConnectedModelSelect
+                value={connectedKey}
+                onChange={(key) => {
+                  setConnectedKey(key);
+                  connectedRun.reset();
+                }}
+                groups={groupedByProvider}
+                noneLabel="Off · use the deployment"
+                testId="playground-connected-select"
+                sx={{ minWidth: 220 }}
+              />
               <Button
                 size="small"
                 type="submit"
                 variant="contained"
                 color="primary"
-                disabled={!prompt.trim() || !isHealthy || running}
+                disabled={
+                  !prompt.trim() ||
+                  (connectedModel
+                    ? connectedRun.running
+                    : !isHealthy || running)
+                }
                 data-testid="playground-invoke-btn"
               >
-                {running ? "Running…" : "Stream run"}
+                {connectedModel
+                  ? connectedRun.running
+                    ? "Running…"
+                    : "Run test"
+                  : running
+                    ? "Running…"
+                    : "Stream run"}
               </Button>
             </Box>
+            {connectedModel ? (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="playground-connected-note"
+              >
+                {`Sends your prompt to ${connectedModel.providerLabel} · ${connectedModel.displayName} through your connected accounts. The deployed agent's tools and memory aren't part of this run.`}
+              </Typography>
+            ) : connectedModels.length === 0 ? (
+              <Typography typography="s3" color="text.secondary">
+                Connect an AI account to test with it here.{" "}
+                <Box
+                  component={inRouter ? RouterLink : "a"}
+                  href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+                  sx={{ color: "primary.main" }}
+                >
+                  Connected Accounts →
+                </Box>
+              </Typography>
+            ) : null}
             <TextField
               size="small"
               multiline
@@ -173,7 +249,7 @@ export default function LivePlaygroundPanel({ deployment }) {
               placeholder="Enter a prompt to invoke this deployment…"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              disabled={!isHealthy}
+              disabled={!connectedModel && !isHealthy}
               InputProps={{ sx: { px: 1.5, py: 1 } }}
               inputProps={{
                 "aria-label": "Playground prompt",
@@ -185,7 +261,17 @@ export default function LivePlaygroundPanel({ deployment }) {
                 {invokeError}
               </Alert>
             )}
-            {run ? (
+            {connectedModel && (connectedRun.running || connectedRun.result) ? (
+              <Box data-testid="playground-connected-output">
+                {connectedRun.running ? (
+                  <Typography typography="s2" color="text.secondary">
+                    Running on your connected account…
+                  </Typography>
+                ) : (
+                  <ConnectedAccountTestResult result={connectedRun.result} />
+                )}
+              </Box>
+            ) : run ? (
               <Box
                 data-testid="playground-output"
                 sx={{
@@ -229,8 +315,28 @@ export default function LivePlaygroundPanel({ deployment }) {
           </Box>
 
           {/* Right: Live traceAI spans & evals */}
-          <Box
-            data-testid="playground-trace-pane"
+          {connectedModel ? (
+            <Box
+              data-testid="playground-connected-trace-note"
+              sx={{
+                p: 1.5,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+                bgcolor: "background.default",
+              }}
+            >
+              <Typography typography="s2" fontWeight={600} sx={{ mb: 0.5 }}>
+                Connected Account test
+              </Typography>
+              <Typography typography="s3" color="text.secondary">
+                traceAI spans and eval grades come from deployment runs. Switch
+                the selector off to run the deployed agent.
+              </Typography>
+            </Box>
+          ) : (
+            <Box
+              data-testid="playground-trace-pane"
               sx={{
                 display: "flex",
                 p: 1.5,
@@ -328,15 +434,13 @@ export default function LivePlaygroundPanel({ deployment }) {
                 </Box>
               )}
             </Box>
+          )}
         </Box>
       </Section>
 
       {/* Protocol Surfaces (/mcp, /a2a, SSE) */}
       {endpoints.length > 0 && (
-        <Section
-          variant="panel"
-          title="Protocol endpoints (/mcp · /a2a · SSE)"
-        >
+        <Section variant="panel" title="Protocol endpoints (/mcp · /a2a · SSE)">
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             {endpoints.map((ep) => (
               <Box

@@ -39,6 +39,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import JSONObject, Round
+from django.http.request import RawPostDataException
 from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework import serializers, status
@@ -350,6 +351,21 @@ _ATTEMPT_FAILURE_REASON: dict[str, _SpanListReason] = {
     "clickhouse_shape": "clickhouse_shape",
     "clickhouse_unavailable": "clickhouse_unavailable",
 }
+
+
+def _request_payload_bytes(request) -> int:
+    """Size of the request payload, for usage metering.
+
+    DRF has already read the stream by the time a span is stored, so the raw
+    body is gone; the declared length is what was parsed then.
+    """
+    try:
+        return len(request.body or b"")
+    except RawPostDataException:
+        try:
+            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
+        except (TypeError, ValueError):
+            return 0
 
 
 class _SpanListFailure(NamedTuple):
@@ -2441,6 +2457,29 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from typing import Any
+
+            from tracer.ee_boundary import NOT_BILLED, check_usage
+            from tracer.utils.usage_emit import emit_span_ingestion_usage
+
+            raw_spans: Any = data_arr
+            span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
+            usage_check = check_usage(
+                str(organization_id),
+                "tracing_event",
+                amount=max(1, span_count),
+            )
+            if usage_check is not NOT_BILLED and not usage_check.allowed:
+                limited = self._gm.custom_error_response(
+                    status.HTTP_402_PAYMENT_REQUIRED,
+                    {
+                        "message": usage_check.reason or "Usage limit exceeded",
+                        "error_code": "USAGE_LIMIT_EXCEEDED",
+                    },
+                )
+                limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                return limited
+
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
             # and from other attributes are scrubbed span by span after it.
@@ -2509,6 +2548,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(ID_REFUSAL)
             if len(parsed_spans) != len(data_arr):
                 return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
+            if created_span_ids:
+                distinct_traces = {
+                    str(p.get("trace")) for p in admitted if p.get("trace")
+                }
+                emit_span_ingestion_usage(
+                    organization_id=organization_id,
+                    num_traces=len(distinct_traces),
+                    num_spans=len(created_span_ids),
+                    payload_bytes=_request_payload_bytes(request),
+                    source="create_otel_span",
+                )
             if created_span_ids and request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user, span=observation_span
