@@ -1,6 +1,7 @@
 """Public API docs (Bruno collection) must not publish
 personal data: personal home-directory paths, real people's email addresses or
-hard-coded passwords. Use fixtures (example.com, ./fixtures/..., {{pwd}})."""
+hard-coded passwords. Use fixtures (example.com, ./fixtures/..., {{pwd}} or
+<YOUR_PASSWORD>)."""
 
 import re
 from pathlib import Path
@@ -18,7 +19,7 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 FIXTURE_EMAIL_DOMAINS = {"example.com", "example.org", "example.net"}
 FIXTURE_EMAILS = {"user@futureagi.com"}
 LITERAL_PASSWORD_RE = re.compile(
-    r'"(?:password|new_password|repeat_password)"\s*:\s*"(?!\{\{)[^"]+"'
+    r'"(?:password|new_password|repeat_password)"\s*:\s*"(?!\{\{|<[^"<>]+>")[^"]+"'
 )
 
 
@@ -62,6 +63,7 @@ def test_detector_flags_personal_data(text):
         "file: @file(./fixtures/SAML Metadata.xml)",
         '"email": "user@example.com"',
         '"password": "{{pwd}}"',
+        '"password":"<YOUR_PASSWORD>"',
     ],
 )
 def test_detector_allows_fixtures(text):
