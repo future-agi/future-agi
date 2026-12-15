@@ -221,3 +221,9 @@ NOTE     The application keys (including AGENTCC_WEBHOOK_SECRET and GATEWAY_POOL
          of the eight is missing. (secrets.agentccWebhookSecret and secrets.gatewayPoolMasterKey,
          when set, provide those keys instead.)
 {{- end }}
+{{- if and $v.secrets.existingSecret $v.codeExecutor.enabled (not (hasKey ($v.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN")) }}
+
+NOTE     code-executor and the pods that call it read CODE_EXECUTOR_API_TOKEN from the Secret
+         {{ $v.secrets.existingSecret }}. Without that key they start, but every code eval is
+         refused: add it (e.g. openssl rand -hex 32).
+{{- end }}

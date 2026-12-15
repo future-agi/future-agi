@@ -10,7 +10,6 @@ import { GatewayIcon } from "../shell/gateway-icons";
 import {
   POPULAR_BYOK_PROVIDERS,
   PROVIDER_BRANDS,
-  SHARED_BYOK_SURFACES,
   providerBrandSrc,
 } from "./providerBrands";
 
@@ -149,7 +148,7 @@ export default function ByokOverviewStrip({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {/* 4 Compact KPI Cards */}
+      {/* Compact live KPI summary cards */}
       <Box
         data-testid="byok-kpi-strip"
         sx={{
@@ -157,7 +156,6 @@ export default function ByokOverviewStrip({
           gridTemplateColumns: {
             xs: "1fr",
             sm: "repeat(2, minmax(0, 1fr))",
-            md: "repeat(4, minmax(0, 1fr))",
           },
           gap: 1.5,
         }}
@@ -182,73 +180,10 @@ export default function ByokOverviewStrip({
           accent={theme.palette.info.main}
         />
 
-        <KpiCard
-          label="Shared Across"
-          icon="routing"
-          accent={theme.palette.secondary.main}
-        >
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.6 }}>
-            {SHARED_BYOK_SURFACES.map((surface) => (
-              <Box
-                key={surface}
-                component="span"
-                sx={{
-                  px: 0.85,
-                  py: 0.25,
-                  borderRadius: 99,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: "text.primary",
-                  bgcolor: isDark
-                    ? alpha(theme.palette.common.white, 0.07)
-                    : alpha(theme.palette.grey[500], 0.1),
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                {surface}
-              </Box>
-            ))}
-          </Box>
-        </KpiCard>
-
-        <KpiCard
-          label="Key Security"
-          icon="lock"
-          accent={theme.palette.success.main}
-        >
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.35 }}>
-            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
-              <Box
-                component="span"
-                sx={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "50%",
-                  bgcolor: "success.main",
-                  flexShrink: 0,
-                }}
-              />
-              <Typography
-                variant="subtitle2"
-                color="success.main"
-                sx={{ fontWeight: 600, fontSize: 14 }}
-              >
-                Encrypted at Rest
-              </Typography>
-            </Box>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: 11.5 }}
-            >
-              Write-only secrets · Masked in UI
-            </Typography>
-          </Box>
-        </KpiCard>
       </Box>
 
-      {/* 1-Click Popular Providers Quick-Connect Strip */}
+      {/* 1-Click Popular Providers Quick-Connect Strip (empty state only) */}
+      {connectedCount === 0 && (
       <Box
         data-testid="byok-popular-strip"
         sx={{
@@ -462,6 +397,7 @@ export default function ByokOverviewStrip({
           })}
         </Box>
       </Box>
+      )}
     </Box>
   );
 }

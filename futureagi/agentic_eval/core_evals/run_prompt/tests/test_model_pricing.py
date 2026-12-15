@@ -1069,8 +1069,9 @@ class TestGatewayLitellmPricingParity:
             / "modeldb"
             / "litellm.json"
         )
-        if not litellm_path.exists():
-            pytest.skip("agentcc-gateway litellm.json not present in checkout")
+        assert litellm_path.exists(), (
+            "agentcc-gateway/internal/modeldb/litellm.json must be present in checkout"
+        )
 
         gw = json.loads(litellm_path.read_text())
         for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
@@ -1088,3 +1089,57 @@ class TestGatewayLitellmPricingParity:
             assert abs(fa_out - gw_out) / max(gw_out, 1e-9) <= 0.01, (
                 f"{model_name} output drift: FA={fa_out} vs gateway={gw_out}"
             )
+
+
+def test_all_shared_available_models_match_litellm_gateway_within_1pct():
+    """OME-1597: Every exact-name shared row between AVAILABLE_MODELS and the
+    gateway litellm.json must match within 1%; never skip when litellm.json is missing."""
+    import json
+    from pathlib import Path
+
+    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+
+    repo_root = Path(__file__).resolve().parents[5]
+    litellm_path = (
+        repo_root / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+    )
+    assert litellm_path.is_file(), f"litellm.json missing at {litellm_path}"
+    litellm = json.loads(litellm_path.read_text())
+
+    def _drifts(fa_val: float, gw_val: float) -> bool:
+        if fa_val == 0 and gw_val == 0:
+            return False
+        return abs(fa_val - gw_val) / max(abs(fa_val), abs(gw_val), 1e-12) > 0.01
+
+    shared = 0
+    mismatches = []
+    for item in AVAILABLE_MODELS:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("model_name")
+        row = litellm.get(name) if name else None
+        if not isinstance(row, dict):
+            continue
+        pricing = item.get("pricing") or {}
+        fa_in = pricing.get("input_per_1M_tokens")
+        fa_out = pricing.get("output_per_1M_tokens")
+        gw_in = row.get("input_cost_per_token")
+        gw_out = row.get("output_cost_per_token")
+        if fa_in is None and fa_out is None:
+            continue
+        shared += 1
+        if (
+            fa_in is not None
+            and gw_in is not None
+            and _drifts(float(fa_in), float(gw_in) * 1e6)
+        ):
+            mismatches.append((name, "input", fa_in, round(float(gw_in) * 1e6, 6)))
+        if (
+            fa_out is not None
+            and gw_out is not None
+            and _drifts(float(fa_out), float(gw_out) * 1e6)
+        ):
+            mismatches.append((name, "output", fa_out, round(float(gw_out) * 1e6, 6)))
+
+    assert shared >= 200, f"expected >=200 shared models, saw {shared}"
+    assert not mismatches, f"FA/gateway model price drift (>1%): {mismatches}"
